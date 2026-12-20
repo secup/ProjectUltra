@@ -19,7 +19,6 @@ namespace ultra::session {
 
 namespace {
 
-constexpr std::uint64_t kBackoffSlots = 2;
 constexpr std::uint64_t kGolden = 0x9E3779B97F4A7C15ULL;
 
 // A deaf-after as a frame's field carries it, in milliseconds.
@@ -347,7 +346,8 @@ void CallControl::timeOut(SampleTime deadline, SampleTime decided_through) {
     // time, not decision progress, which jumps as the receiver's pending chirps resolve. The
     // slots stay a whole exchange apart, so two callers on different slots never overlap.
     const auto slot = static_cast<SampleTime>(splitmix64Next(rng_) % kBackoffSlots);
-    retry_at_ = std::max(decided_through, missedAnswerOver(deadline)) + slot * exchangeSamples();
+    retry_at_ =
+        std::max(decided_through, missedAnswerOver(deadline)) + slot * exchangeSamples(announced_);
 }
 
 void CallControl::retimeDisconnect(SampleTime not_before) {

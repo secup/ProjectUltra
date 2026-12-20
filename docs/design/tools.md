@@ -1732,6 +1732,24 @@ station_live --self-test
   sum to 2550 ms can round to one sample over.
 - **In CI** (no sound card): `--self-test`, the command line's checks.
 
+## chirp_probe
+
+A dual chirp of any geometry through `sim::Path` (`--fading`, `--snr-db` as PEP over noise in
+3 kHz, `--cfo-hz`) and `sync::ChirpDetector` at its production threshold. For each SNR one stdout
+line: the seeds whose strongest UpDown detection lies within `kChirpMargin` of the truth, that
+lock's mean and spread in samples, its CFO error rms, and every other detection. The recording
+runs 2 s past the chirp, or as long as the detector needs to report it (a 500 Hz chirp needs
+more). No files.
+
+```
+chirp_probe --sweep-s 0.125 --gap-s 0.025 --band 300:2700 --fading poor --snr-db -6,0,6
+            [--cfo-hz 7.3] [--seeds 200] [--seed 1]
+```
+
+`chirp_probe --self-test` (CTest `chirp_probe_self_test`) reproduces sync.md's AWGN row for the
+wideband chirp at -14 dB, finds a quarter-length sweep on every seed at 0 dB, and finds the 500 Hz
+chirp once, timed within a sample, at 20 dB and 0 Hz.
+
 ## sync_cost
 
 The paired trial measures the cost of finding one OFDM frame after a dual chirp.

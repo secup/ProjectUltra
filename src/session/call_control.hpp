@@ -319,7 +319,10 @@ class CallControl {
     std::uint8_t deafClass() const;
     bool ackWaiting() const;
     bool onAir(ControlJob kind) const;  // a job of this exchange taken, not yet reported
-    SampleTime exchangeSamples() const;
+    // A retry's back-off slots, each one exchange long at the caller's announced deaf-after.
+    static constexpr std::uint64_t kBackoffSlots = 2;
+    SampleTime exchangeSamples(SampleTime deaf_after) const;
+    void withholdCrossedAnswer(SampleTime heard_end, SampleTime envelope);
     // When the peer, heard ending at `heard_end`, hears again (link::replyNotBefore at its
     // deaf-after).
     SampleTime peerFreeAfter(SampleTime heard_end) const;

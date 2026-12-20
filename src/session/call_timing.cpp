@@ -84,9 +84,6 @@ void CallControl::waitForCrossedAnswer(const Heard& heard) {
         deadline_.reset();
         return;
     }
-    // A lower hash is here only when it could not answer (canAnswerCrossed), and the higher never
-    // answers a crossed call: it waits for nothing. Its Connect keys past the higher's
-    // could-have-heard envelope (any path delay only moves it later), where it is a new call.
     const bool withheld = me_.value < peer_.value;
     const SampleTime heard_end = heard.start + heard.samples;
     const SampleTime envelope = kReplyGuard + settings_.reply_slack + link::kRoundTrip;
@@ -95,12 +92,38 @@ void CallControl::waitForCrossedAnswer(const Heard& heard) {
     deadline_ = heard_end + kReplyGuard + settings_.reply_slack;
     if (could_have_heard || attempt_ >= settings_.attempts) return;
     deadline_.reset();
-    sendConnect(withheld ? std::max(peer_free_at_, heard_end + envelope + kReplyGuard)
-                         : peer_free_at_);
+    if (!withheld) {
+        sendConnect(peer_free_at_);
+        return;
+    }
+    withholdCrossedAnswer(heard_end, envelope);
 }
 
-SampleTime CallControl::exchangeSamples() const {
-    return 2 * longFrameSamples(settings_.band) + 2 * announced_ + 2 * kReplyGuard +
+// A lower hash is here only when it could not answer (canAnswerCrossed), and the higher never
+// answers a crossed call. A Connect keyed past the higher's could-have-heard envelope (any path
+// delay only moves it later) is a new call to it, but only if the higher hears all of it before its
+// own retry may key: no earlier than missedAnswerOver of its answer deadline. Too late for that
+// (this station's turn is held longer), it would cross the retry on the air; so it stays silent
+// and answers the retry, its turn free by then. If none comes by the last back-off slot's frame
+// (the higher out of attempts), its own deadline runs out and it retries as any caller does.
+void CallControl::withholdCrossedAnswer(SampleTime heard_end, SampleTime envelope) {
+    const SampleTime start = std::max(
+        {peer_free_at_, heard_end + envelope + kReplyGuard, air_free_at_, callee_ident_until_});
+    const SampleTime frame = longFrameSamples(settings_.band);
+    const SampleTime peer_deadline =
+        link::replyWindow(heard_end, peer_deaf_after_, settings_.reply_slack).latest;
+    const SampleTime peer_retry = missedAnswerOver(peer_deadline);
+    if (start + frame + link::kRoundTrip + kReplyGuard <= peer_retry) {
+        sendConnect(start);
+        return;
+    }
+    const auto last_slot = static_cast<SampleTime>(kBackoffSlots - 1);
+    deadline_ = peer_retry + last_slot * exchangeSamples(peer_deaf_after_) + frame + kReplyGuard +
+                settings_.reply_slack;
+}
+
+SampleTime CallControl::exchangeSamples(SampleTime deaf_after) const {
+    return 2 * longFrameSamples(settings_.band) + 2 * deaf_after + 2 * kReplyGuard +
            settings_.reply_slack + link::kRoundTrip;
 }
 

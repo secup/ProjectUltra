@@ -8,6 +8,7 @@
 #include <span>
 #include <vector>
 
+#include "base/design_channel.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
 #include "chirp_air.hpp"
@@ -58,7 +59,57 @@ int foundWithin(const sim::FadingProfile& profile, ChirpOrder order, double boun
     return count;
 }
 
+// The detections that start before `to`, the capture pushed `step` samples at a time (0: at once)
+// and never finished: finish() would settle pairs the stream has not closed.
+std::vector<ChirpDetection> startingBefore(const std::vector<float>& audio,
+                                           const ChirpGeometry& geometry, std::size_t step,
+                                           SampleTime to) {
+    ChirpDetector detector(geometry, 1.0);
+    std::vector<ChirpDetection> found;
+    const std::size_t block = step == 0 ? audio.size() : step;
+    for (std::size_t n = 0; n < audio.size(); n += block)
+        detector.push(std::span(audio).subspan(n, std::min(block, audio.size() - n)), found);
+    std::erase_if(found, [to](const ChirpDetection& detection) { return detection.start >= to; });
+    return found;
+}
+
+// One length sent over one channel, seeds 1-5, both detectors on the same capture: long enough
+// for the slower of them to report a chirp at the sent one's start (Codex on cut21: with the
+// short chirp's 2 s of quiet the full detector could report nothing). The sent length's own
+// detector finds it once, the other nothing that starts within the chirp.
+void checkLengthAlone(const ChirpGeometry& sent, const ChirpGeometry& other,
+                      const std::optional<sim::FadingProfile>& fading) {
+    const SampleTime horizon =
+        std::max(ChirpDetector(sent, 1.0).reportLag(), ChirpDetector(other, 1.0).reportLag()) + 1;
+    const SampleTime to = kLead + 2 * sweepSpacingSamples(sent);
+    for (std::uint64_t seed = 1; seed <= 5; ++seed) {
+        const std::vector<float> audio = received({.snr_db = 20.0,
+                                                   .cfo_hz = 7.3,
+                                                   .fading = fading,
+                                                   .seed = seed,
+                                                   .geometry = &sent,
+                                                   .quiet_samples = horizon});
+        for (const std::size_t step : {std::size_t{0}, std::size_t{127}}) {
+            const std::vector<ChirpDetection> own = startingBefore(audio, sent, step, to);
+            CHECK(own.size() == 1 && own[0].order == ChirpOrder::UpDown);
+            CHECK(startingBefore(audio, other, step, to).empty());
+        }
+    }
+}
+
 }  // namespace
+
+// Each length's detector finds its own chirp and pairs nothing from the other's (sync.md, Short
+// chirps): a Full sweep runs at a quarter of a Short template's rate, so their correlation builds
+// only where the two frequencies cross. At 20 dB and 7.3 Hz on AWGN, Good and Poor.
+ULTRA_TEST(eachChirpLengthIgnoresTheOther) {
+    const std::array<std::optional<sim::FadingProfile>, 3> channels{std::nullopt, kItuGood,
+                                                                    kItuPoor};
+    for (const std::optional<sim::FadingProfile>& fading : channels) {
+        checkLengthAlone(kWideChirp, kWideShortChirp, fading);
+        checkLengthAlone(kWideShortChirp, kWideChirp, fading);
+    }
+}
 
 ULTRA_TEST(chirpThresholdFollowsTheFalseAlarmBudget) {
     // One false sweep an hour over a 2500 Hz band: -ln(1 / (3600 * 2500)) = 16.0.

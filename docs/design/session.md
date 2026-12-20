@@ -247,14 +247,23 @@ The lower hash can answer a crossing only if the reply turn is free. A short
 callee may still have to identify, even when the caller hears a full Connect
 from the same address. A short report still due can extend that reservation.
 If the turn is uncertain or held past the ordinary reply start, leave the full
-reply allowance intact. Withhold the answer and continue as a caller under
-the same rules as the higher hash. A later Connect is considered afresh.
+reply allowance intact. Withhold the answer: the higher never answers a crossed
+call, so there is nothing to wait for. The lower keys its Connect no earlier than
+the higher's could-have-heard limit (the Connect heard's end plus `G + slack +`
+the round trip) plus `G`, and its own held turn, where the higher takes it as a new
+call and calls again at once. That holds only if the higher hears all of it before its
+own retry may key: `missedAnswerOver` of the higher's answer deadline. A Connect that
+cannot end, plus the round trip and `G`, by then would cross that retry on the air; the
+lower keys nothing, answers the retry once its turn is free, and, with no retry by the
+end of the last back-off slot's frame (the higher out of attempts), retries as any
+caller does. A later Connect is considered afresh.
 
 Crossed calls: on hearing the lower's Connect, the higher drops any Connect of its own still
 queued (an untaken one gives its attempt back) and cancels a pending retry. Then:
-- **The lower could have heard ours** - its Connect started no later than `G + L` after our latest
-  Connect ended (an answer would have come by then), or a Connect of ours is on the air now (taken,
-  not yet reported: it began after the lower's): the lower is answering. Wait for that answer with
+- **The lower could have heard ours** - its Connect started no later than `G + slack +` the
+  round trip after our latest Connect ended (an answer would have come by then), or a Connect of
+  ours is on the air now (taken, not yet reported: it began after the lower's): the lower is
+  answering. Wait for that answer with
   no retry before it: from the heard Connect's end plus `G + slack`, or, while ours is on the air,
   from our report (a deadline running out during our own key-down would fail or re-send the call
   over the answer).
