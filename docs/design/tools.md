@@ -1757,17 +1757,23 @@ station_live --self-test
 
 A dual chirp of any geometry through `sim::Path` (`--fading`, `--snr-db` as PEP over noise in
 3 kHz, `--cfo-hz`) and `sync::ChirpDetector` at its production threshold. For each SNR one stdout
-line: the seeds whose strongest UpDown detection lies within `kChirpMargin` of the truth, that
-lock's mean and spread in samples, its CFO error rms, and every other detection. The recording
-runs 2 s past the chirp, or as long as the detector needs to report it (a 500 Hz chirp needs
-more). No files.
+line: the channel and first seed, the seeds whose strongest UpDown detection lies within
+`kChirpMargin` of the truth, that lock's mean and spread in samples, its CFO error rms, and every
+other detection. The recording runs 2 s past the chirp, or as long as the detector needs to report
+it (a 500 Hz chirp needs more). No files.
 
 ```
-chirp_probe --sweep-s 0.125 --gap-s 0.025 --band 300:2700 --fading poor --snr-db -6,0,6
+chirp_probe --snr-db -6,0,6 [--sweep-s 0.125] [--gap-s 0.064] [--band 300:2700] [--fading poor]
             [--cfo-hz 7.3] [--seeds 200] [--seed 1]
 ```
 
-`chirp_probe --self-test` (CTest `chirp_probe_self_test`) reproduces sync.md's AWGN row for the
+The geometry defaults to the full wideband chirp's and the channel to AWGN. The command line is
+the sweeps' strict one (`sweep::parseOptions`): each option once, every value whole, the seed and
+the count as integers (a count of at least one, its last seed within 64 bits); anything else exits
+2 before a line (Codex on cut22: a second `--fading` was silently ignored, seeds went through a
+double).
+
+`chirp_probe --self-test` (CTest `chirp_probe_self_test`) checks that command line, reproduces sync.md's AWGN row for the
 wideband chirp at -14 dB, finds a quarter-length sweep on every seed at 0 dB, and finds the 500 Hz
 chirp once, timed within a sample, at 20 dB and 0 Hz.
 
