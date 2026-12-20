@@ -163,8 +163,8 @@ ULTRA_TEST(aSealedDescriptorMustMatchThePairAndLayout) {
     const auto valid = body;
     body.frames = 3;  // more members than the window holds
     refuse(frame);
-    body.frames = 0;
-    refuse(frame);
+    // No frames at all: the packer asserts it never sends one, and wire's parse refuses its byte
+    // (test_control_frame, outOfRangeFieldsAreRefused).
     body = valid;
     ++body.codewords;
     refuse(frame);

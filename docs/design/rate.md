@@ -415,15 +415,21 @@ The short chirp pays when the frames it is missed on beyond the full chirp's cos
 expected retries than the airtime it saves: `extra_miss(reading) * retry_s < saved_s`.
 - `kShortChirpExtraMiss` is the measurement: the frames the short chirp loses that the full one
   delivers, robust_fer's paired `--chirp` arms through the station's receiver (tools.md), 200
-  seeds a point from 92001, dial 7.3 Hz. Rungs 1 and 2, whose frames the full chirp delivers at
-  every point, give the chirp's own loss; the worst channel at each SNR: 17.5 % at -6 dB (Good;
-  Moderate 13 %, Poor 14 %), 5 % at -3, 1 % at 0, 0.5 % at +3. Rung 3 (DQPSK R1/4) loses its
-  frames to the channel either way, and its differences are inside their paired noise (-5 to
-  +3.5 %). The detector alone (chirp_probe, Poor against Poor) misses 20.5 / 6 / 3 / 1.5 %: the
-  receiver, reading the short chirp at the call's prior, finds a little more than the bare
-  detector, and the lock and CFO cost nothing measurable. Linear between points, the last share
+  seeds a point from 92001, dial 7.3 Hz, the short chirp read at a prior centred on the
+  simulator's true offset (its bound the full chirp's phantom bound plus 10 s of drift). Rungs 1
+  and 2, whose frames the full chirp delivers at every point, give the chirp's own loss; the
+  worst channel at each SNR: 17.5 % at -6 dB (Good; Moderate 13 %, Poor 14 %), 5 % at -3, 1 % at
+  0, 0.5 % at +3. Rung 3 (DQPSK R1/4) loses its frames to the channel either way, and its
+  differences are inside their paired noise (-5 to +3.5 %). Linear between points, the last share
   held above them; below -6 dB (not measured) or without a reading, the full chirp whatever a
   retry costs.
+- The table is the truth-centred one. The station centres the prior on its peer's last decoded
+  frame, and a prior off its centre is not measured: rx reads the short chirp at the prior only
+  after its detector reported it, so the prior cannot find a chirp, but the frame's spread grid
+  and DQPSK's residual are read about it. At a 10 s retry and 0.82 s saved, a loss above 8.2 %
+  names the full chirp. The detector's own misses (chirp_probe at the 64 ms gaps, Poor: 22 / 6.5
+  / 2.5 / 1.5 %) are another outcome on other seeds (a report inside the probe's timing margin,
+  against a decoded payload), not the same loss measured twice.
 - The table is indexed by the channel's SNR. Readings on fading average lower (a mean of dB:
   0.7-1.7 dB under the dial on either chirp, sync.md, Short chirps), so a lookup at the station's
   reading errs toward the full chirp.
