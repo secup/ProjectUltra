@@ -882,8 +882,9 @@ At full band the CFO error grows with the sweep rate, as `phantomBoundHz` says (
   named (one session rule), and rx accepts a Full chirp anywhere.
 - **Interface.** sync: `ChirpLength {Full, Short}` and `chirpOf(band, length)`; a 500 Hz short
   chirp waits for its own measurement (1.0 s sweeps). tx: every robust frame, burst and OFDM anchor
-  takes a `ChirpLength` (Full by default) and `robustFrameSamples` counts it. rate: the length for
-  a frame from the latest reading of the peer and its age. session: chooses it per frame, Full on
+  takes a `ChirpLength` (Full by default) and `robustFrameSamples` counts it. rate:
+  `shortChirpPays` from the station's reading of the peer (rate.md, Short chirps). session:
+  chooses it per frame, Full on
   frame 1 and on every retry; the session's timing bounds take Full for a latest end and Short for
   an earliest. wire: one bit at each naming site (both signatures, ShortConnect, ShortConnectAck,
   the ACK word), a `kWireVersion` bump. rx: both detectors on every sample, a Short chirp kept

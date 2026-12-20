@@ -405,6 +405,25 @@ choose the lowest rate. The gap of 0.24 has two parts.
 The 224-bit code qualifies at 160/224 + 0.24, about 0.954 bits per coded bit or +4.4 dB.
 The short-call study checks this choice separately from the first DATA rung.
 
+## Short chirps
+
+In `rate/chirp_choice.hpp`, `shortChirpPays(reading_db, retry_s, saved_s)` decides whether a
+station names the short chirp for its peer's next frame (sync.md, Short chirps). The reading is
+the station's own of that peer (rx's `FrameEvidence::channel_snr_db` of its last frame): the SNR
+the next frame's chirp is detected at, on the path it takes, so no reciprocity margin enters.
+The short chirp pays when the frames it is missed on beyond the full chirp's cost less in
+expected retries than the airtime it saves: `extra_miss(reading) * retry_s < saved_s`.
+- `kShortChirpExtraMiss` is the measurement: chirp_probe, 200 paired seeds a point, the worst of
+  ITU Good, Moderate and Poor at each reading (Poor at every one): 18 % at -6 dB, 4.5 % at -3,
+  2.5 % at 0, 1.5 % at +3. Linear between points, the last share above them; below -6 dB (not
+  measured) or without a reading, every frame, so the full chirp.
+- The caller supplies the costs: `retry_s` what a missed frame costs the call (the sender's wait
+  and the full resend, session's timing), `saved_s` the full chirp's airtime less the short
+  one's (0.9 s wideband, sync's geometries). At 10 s a retry the short chirp pays from
+  -4.0 dB.
+- A reading's age does not enter: the table's readings are mean SNRs over fading, and every
+  naming site reads a frame of the same call. A reading from an earlier call is no reading.
+
 ## Tests
 
 - `tests/rate/test_short_answer.cpp` checks the exact 224-bit threshold, the next lower
