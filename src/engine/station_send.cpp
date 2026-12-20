@@ -15,17 +15,22 @@
 namespace ultra::engine {
 
 void StationCore::Impl::installSender(const session::DataSetup& setup) {
-    if (!batch_to_send) return;
+    if (!dialled) return;
+    const auto queue = std::ranges::find(queues, dialled->peer, &PeerQueue::peer);
+    const std::size_t count = dialled->items;
+    dialled.reset();
+    if (queue == queues.end()) return;
+    const link::PreparedBatch batch = queue->items.take(count);
+    if (queue->items.empty()) queues.erase(queue);
     link::CallsignItem item{};
     std::span<const std::uint8_t> prefix;
     if (setup.callsign_item) {
         item = link::encodeCallsignItem(settings.callsign);
         prefix = item;
     }
-    data_tx = std::make_unique<DataSender>(setup, me, batch_to_send->stream,
-                                           settings.chirpless_floor_db, prefix);
-    data_tx->trackItems(batch_to_send->ends);
-    batch_to_send.reset();
+    data_tx =
+        std::make_unique<DataSender>(setup, me, batch.stream, settings.chirpless_floor_db, prefix);
+    data_tx->trackItems(batch.ends);
 }
 
 // The window's one event: only the open window's turn closes it (an event of a dropped call, or of

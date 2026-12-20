@@ -267,7 +267,13 @@ struct StationCore::Impl {
     // exactly the bytes it announced, through retries and short-to-long fallback.
     std::optional<link::FileStream> pending_file;
     std::deque<PeerQueue> queues;
-    std::optional<link::PreparedBatch> batch_to_send;
+    // The accepted dial's batch: its callsign's first `items` queued, taken only as the caller's
+    // setup installs the sender. A dial that ends first leaves them queued, in order.
+    struct Dialled {
+        wire::Callsign peer;
+        std::size_t items = 0;
+    };
+    std::optional<Dialled> dialled;
     std::deque<AckJob> acks_due;
     SampleTime last_evidence = 0;
     wire::StationHash data_peer = wire::kNoStation;  // the transfer's, whatever session says now

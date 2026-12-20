@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -136,6 +137,44 @@ ULTRA_TEST(aBatchTakenByAnAbandonedDialNeverReachesTheNextPeer) {
     CHECK(a.items.empty() && b.items.empty());
     ReceivedItem none;
     CHECK(!b.core.takeItem(none));
+}
+
+// Crossed dials: the station that answers was calling too. Its batch never reached the air, so it
+// stays queued, ahead of what it queued later, for that callsign's next call: nothing is lost and
+// nothing is sent twice.
+ULTRA_TEST(aCrossedCallKeepsTheAnswerersBatchQueuedInOrder) {
+    const auto ve = ofdmSettingsFor("VE2ABC", 7);
+    const auto w = ofdmSettingsFor("W1AW", 8);
+    Station a(ve);
+    Station b(w);
+    Air air{0, 71, 72};
+    CHECK(a.core.queueItem(w.callsign, {}, Bytes{'a'}) &&
+          b.core.queueItem(ve.callsign, {}, Bytes{'b'}));
+    CHECK(a.core.call(w.callsign) && b.core.call(ve.callsign));
+    CHECK(a.core.queueItem(w.callsign, {}, Bytes{'A'}) &&
+          b.core.queueItem(ve.callsign, {}, Bytes{'B'}));
+    const auto received = [](const Station& s) {
+        return std::ranges::count(s.items, Kind::FileReceived, &StationEvent::kind);
+    };
+    CHECK(runUntil(a, b, air, 300.0, [&] {
+              return received(a) + received(b) == 1 && a.saw(Kind::Disconnected) &&
+                     b.saw(Kind::Disconnected);
+          }) > 0.0);
+    // The caller's batch was its first item; the answerer received it and sent nothing.
+    Station& answerer = received(a) == 1 ? a : b;
+    Station& caller = received(a) == 1 ? b : a;
+    const Bytes answerer_first = &answerer == &a ? Bytes{'a'} : Bytes{'b'};
+    const Bytes answerer_later = &answerer == &a ? Bytes{'A'} : Bytes{'B'};
+    ReceivedItem got;
+    CHECK(answerer.core.takeItem(got) &&
+          got.content.bytes == (&answerer == &a ? Bytes{'b'} : Bytes{'a'}));
+    CHECK(!answerer.core.takeItem(got) && !caller.core.takeItem(got));
+
+    CHECK(answerer.core.call(&answerer == &a ? w.callsign : ve.callsign));
+    CHECK(runUntil(a, b, air, 300.0, [&] { return received(caller) == 2; }) > 0.0);
+    CHECK(caller.core.takeItem(got) && got.content.bytes == answerer_first);
+    CHECK(caller.core.takeItem(got) && got.content.bytes == answerer_later);
+    CHECK(!caller.core.takeItem(got));
 }
 
 ULTRA_TEST(aSlowFrontendDrainsAnAcceptedBatchInOrderWithoutASecondTransmission) {

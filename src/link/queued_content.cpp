@@ -15,11 +15,14 @@
 namespace ultra::link {
 namespace {
 
-// Both the dial and the accepted batch stop at the first item that cannot fit.
-std::size_t plan(const std::deque<FileStream>& items, PreparedBatch* batch) {
+// Both the dial and the accepted batch stop at the first item that cannot fit, or at `limit`.
+std::size_t plan(const std::deque<FileStream>& items, PreparedBatch* batch,
+                 std::size_t limit = SIZE_MAX) {
     std::size_t total = 0;
     std::size_t original = 0;
+    std::size_t count = 0;
     for (const auto& content : items) {
+        if (count++ == limit) break;
         // Filling one hole can release every original in the batch at once.
         if (content.bytes.size() > wire::kStreamLimit - total ||
             content.original_bytes > wire::kStreamLimit - original)
@@ -70,9 +73,15 @@ std::size_t ContentQueue::plannedBytes() const {
     return plan(items_, nullptr);
 }
 
-PreparedBatch ContentQueue::take() {
+std::size_t ContentQueue::plannedItems() const {
     PreparedBatch batch;
-    const auto total = plan(items_, &batch);
+    plan(items_, &batch);
+    return batch.ends.size();
+}
+
+PreparedBatch ContentQueue::take(std::size_t items) {
+    PreparedBatch batch;
+    const auto total = plan(items_, &batch, items);
     if (batch.ends.empty()) return batch;
     if (batch.ends.size() == 1) {
         batch.stream = std::move(items_.front());

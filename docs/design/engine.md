@@ -798,11 +798,16 @@ alone cannot distinguish two stations with the same hash. `sendFile` retains its
 slot, replaced on another `sendFile`. An idle dial to a different station than this one appends
 that slot behind any items addressed to the dialled peer. A busy dial leaves both queues alone.
 
-An accepted dial takes its batch in order, subject to both of link's size bounds. Items queued
-later wait for a future dial. The request advertises the total with headers, saturated at
-65,535. Zero means unknown. Only the successful short setup adds the callsign item to DATA.
-Fallback keeps the exact prepared content. A failed or cancelled setup cannot move the frozen
-items to a different peer. Items that did not fit remain queued for their original peer.
+An accepted dial plans its batch in order, subject to both of link's size bounds: its first
+items, counted. Items queued later wait for a future dial. The request advertises the total
+with headers, saturated at 65,535. Zero means unknown. Only the successful short setup adds the
+callsign item to DATA. Fallback keeps the exact prepared content. The items leave the queue only
+when the caller's setup installs the sender: later items only append, so the counted prefix is
+still the batch. A dial that ends before that (it answers a crossed call, its operator hangs up,
+the call fails) leaves them queued, in order, for that exact callsign's next call: they never
+reached the air, so nothing is lost and nothing is sent twice. Once a sender exists, its bytes
+may be on the air and are never replayed; the transfer's end reports them. Items that did not
+fit remain queued for their original peer.
 
 The sender reports `FileSent` once for each end covered by bytes the ACK proves have reached
 the peer's assembler (link.md, The receipt). A single ACK can report several. The batch ends

@@ -185,8 +185,8 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
     renderStep(take_until - period_size);
     submitJobs(take_until);
     installSetups(from);  // the answerer's, published as its ConnectAck was taken
-    // An abandoned dial never hands its stream to a later peer.
-    if (calls->state() != session::CallState::Calling) batch_to_send.reset();
+    // An abandoned dial never hands its stream to a later peer; its items stay queued.
+    if (calls->state() != session::CallState::Calling) dialled.reset();
     flushFiles(from);
     while (const std::optional<session::CallEvent> call_event = calls->takeEvent()) {
         StationEvent event{};
