@@ -37,7 +37,8 @@ PAIRS = {"3": ("fs", "ss"), "4": ("ff", "fs")}  # frame: (full arm, short arm)
 HEARD = {"full": "F", "short": "S"}
 MIN_PAIRS = 40
 BIN_DB = 3
-PLATEAU_END_DB = 0.01  # a plateau's right end, this far before the next bin's edge
+PLATEAU_END_DB = 1e-6  # a plateau's right end, this far before the next bin's edge: the
+# ramp rate's linear lookup draws to the next share is narrower than any reading's resolution
 SAVED_S = 0.82  # the wideband full chirp's airtime less the short one's (sync.md)
 KEY = ("cell", "channel", "snr_db", "seed", "call")
 TRIAL = ("channel", "seed", "call")
@@ -198,7 +199,7 @@ def report(args):
               f"{100 * bound(c):.2f} %")
     for code, (rows, why) in sorted(shares(all_cells).items()):
         points = table(rows)
-        print(f"{code}: " + (", ".join(f"{r:+.2f} dB {s:.3f}" for r, s in points) or why))
+        print(f"{code}: " + (", ".join(f"{r:+.6f} dB {s:.3f}" for r, s in points) or why))
         start = pays_from(points, args.retry_s)
         print(f"  short pays at {args.retry_s:g} s from "
               + (f"{start:.2f} dB" if start is not None else "no reading measured"))

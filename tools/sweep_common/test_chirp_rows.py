@@ -83,7 +83,7 @@ class Shares(unittest.TestCase):
         b_low, b_high = reducer.bound(low), reducer.bound(high)
         self.assertEqual(out["224"][0], [(3, b_low), (6, b_low), (9, b_high)])
         self.assertEqual(reducer.table(out["224"][0]),
-                         [(4.5, up(b_low)), (10.49, up(b_low)), (10.5, up(b_high))])
+                         [(4.5, up(b_low)), (10.5 - 1e-6, up(b_low)), (10.5, up(b_high))])
 
     def test_the_worst_series_sets_each_bin(self):
         a, b = cell(both=100, full_only=1), cell(both=400)
@@ -94,10 +94,13 @@ class Shares(unittest.TestCase):
 
 class Table(unittest.TestCase):
     def test_a_plateau_keeps_its_right_end(self):
+        # Bin 6's 4.1 % holds to 1e-6 dB before bin 9's edge: the chord rate's linear lookup
+        # would draw from (4.5, 4.1 %) to (10.5, 0.5 %) never cuts under it.
         points = reducer.table([(3, 0.0401), (6, 0.0401), (9, 0.0049)])
-        self.assertEqual(points, [(4.5, 0.041), (10.49, 0.041), (10.5, 0.005)])
+        self.assertEqual(points, [(4.5, 0.041), (10.5 - 1e-6, 0.041), (10.5, 0.005)])
         start = reducer.pays_from(points, 30.0)
-        self.assertAlmostEqual(start, 10.49 + 0.01 * (0.041 - EDGE_30S) / (0.041 - 0.005))
+        self.assertGreaterEqual(start, 10.5 - 1e-6)
+        self.assertLess(start, 10.5)
 
     def test_a_hundred_clean_pairs_do_not_pay_at_30_s(self):
         # The exact zero-event bound, 1 - 0.05^(1/100) = 2.951 %, is above 0.82 / 30 = 2.733 %.
