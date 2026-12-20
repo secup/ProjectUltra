@@ -118,8 +118,11 @@ std::optional<Options> parse(int argc, char** argv) {
     return options;
 }
 
-// A dual chirp kLead samples into the stream, through the path and the receiver, then quiet.
-std::vector<float> received(const Options& options, double snr_db, std::uint64_t seed) {
+// A dual chirp kLead samples into the stream, through the path and the receiver, then quiet: 2 s,
+// or as long as the detector needs to report a chirp at kLead (a 500 Hz chirp needs more, Codex on
+// cut21).
+std::vector<float> received(const Options& options, double snr_db, std::uint64_t seed,
+                            SampleTime report_lag) {
     const sync::ChirpGeometry& geometry = options.geometry;
     std::vector<std::complex<double>> analytic(static_cast<std::size_t>(kLead));
     for (const bool up : {true, false}) {
@@ -128,7 +131,9 @@ std::vector<float> received(const Options& options, double snr_db, std::uint64_t
         analytic.resize(analytic.size() +
                         static_cast<std::size_t>(samplesFromSeconds(geometry.gap_s)));
     }
-    analytic.resize(analytic.size() + static_cast<std::size_t>(2.0 * kSampleRateHz));
+    const auto quiet = std::max(static_cast<SampleTime>(2.0 * kSampleRateHz),
+                                kLead + report_lag + 1 - static_cast<SampleTime>(analytic.size()));
+    analytic.resize(analytic.size() + static_cast<std::size_t>(quiet));
     const sim::Random random(seed);
     sim::PathConfig path_config;
     path_config.gain = sim::pathGainForSnr(snr_db, kAmplitude, kNoiseSigma);
@@ -154,8 +159,8 @@ struct Point {
 };
 
 void trial(const Options& options, double snr_db, std::uint64_t seed, Point& point) {
-    const std::vector<float> audio = received(options, snr_db, seed);
     sync::ChirpDetector detector(options.geometry, 1.0);
+    const std::vector<float> audio = received(options, snr_db, seed, detector.reportLag());
     std::vector<sync::ChirpDetection> detections;
     detector.push(audio, detections);
     const sync::ChirpDetection* best = nullptr;
@@ -184,7 +189,8 @@ Point measure(const Options& options, double snr_db) {
 }
 
 // The wideband chirp as sync.md measures it (AWGN, -14 dB: every seed found, under a sample of
-// spread, the CFO at its bound), and a quarter-length sweep found on every seed at 0 dB.
+// spread, the CFO at its bound), a quarter-length sweep found on every seed at 0 dB, and the
+// 500 Hz chirp found once and timed within a sample at 20 dB, 0 Hz.
 int selfTest() {
     Options wide;
     wide.cfo_hz = 12.0;
@@ -198,9 +204,16 @@ int selfTest() {
     quarter.geometry.gap_s = 0.025;
     const Point strong = measure(quarter, 0.0);
     const bool quarter_ok = strong.found == quarter.seeds && strong.false_pairs == 0;
-    std::printf("chirp_probe self-test: wide %s, quarter %s\n", wide_ok ? "ok" : "FAILED",
-                quarter_ok ? "ok" : "FAILED");
-    return wide_ok && quarter_ok ? 0 : 1;
+    Options narrow;
+    narrow.geometry = sync::kNarrowChirp;
+    narrow.cfo_hz = 0.0;
+    narrow.seeds = 1;
+    const Point clean = measure(narrow, 20.0);
+    const bool narrow_ok = clean.found == 1 && clean.false_pairs == 0 && clean.start_squares < 1.0;
+    std::printf("chirp_probe self-test: wide %s, quarter %s, 500 Hz %s\n",
+                wide_ok ? "ok" : "FAILED", quarter_ok ? "ok" : "FAILED",
+                narrow_ok ? "ok" : "FAILED");
+    return wide_ok && quarter_ok && narrow_ok ? 0 : 1;
 }
 
 }  // namespace
