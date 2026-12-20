@@ -837,7 +837,7 @@ field zero means "none". The parse rule stays: unused bytes are zero.
 | ShortConnectAck | 14 of 16 | 2 | `payload_bytes` (2, the answerer's own queue) |
 | Descriptor | 15 of 16; flags bits 1-7 | 1 byte, 7 bits | none: kept spare |
 | TurnOver | 9 of 16 (no fields today) | 7 | `return_rung` (1), `grant` (1, Turn, Identify or Idle), turn and attempt identifiers (M7 proposal) |
-| Tone ACK | 32 of 32 bits | none | unchanged: nothing here needs an ACK bit |
+| Tone ACK | 32 of 32 bits | none | the frame mask's bit 0, false by definition, names the next anchor's chirp length (v3, wire.md Chirp length requests) |
 | Stream header | 8 bytes: length, CRC-32C | length bits 24-31 (`kStreamLimit` is 2^24) | the item flags and kind |
 
 None of this costs air. Every field rides in spare bytes of frames whose code length is unchanged.

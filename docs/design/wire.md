@@ -269,7 +269,7 @@ bump fails closed. The bump to `kWireVersion` 3 changes every pair key, the publ
 | --- | --- | --- |
 | Answer signature | the `ControlCode` nibble's bit 3 (its codes are 1 and 2) | frame 3, the ShortConnect |
 | ShortConnect | byte 13 bit 7 (the reply code's high bits) | frame 4, the ShortConnectAck |
-| ShortConnectAck | byte 14 bit 0 (zero padding today) | the first DATA burst's anchor |
+| ShortConnectAck | byte 9 bit 7 (the rung takes bits 0-4; bits 5 and 6 stay refused) | the first DATA burst's anchor |
 | Tone ACK | word bit 6, the frame mask's bit 0 | the next burst's anchor |
 
 - **A request, never a promise.** A sender on its retry, timeout or RTO path sends the Full chirp
@@ -284,8 +284,9 @@ bump fails closed. The bump to `kWireVersion` 3 changes every pair key, the publ
   last nibble is unsent, RS(14, 7)), and naming it needs a per-peer reading store first. Then it
   takes the signature's 8th symbol (a joint change with fec and the detector's report lag), never a
   coarser deaf-after class.
-- **Known bits.** The short answer's flag is not known to the caller: `knownShortConnectAck` drops
-  byte 14 bit 0 from its mask (87 bits).
+- **Known bits.** The short answer's flag shares byte 9, which `knownShortConnectAck` already leaves
+  free: its 88 known bits stand, and bytes 14-15 stay padding, kept for the answerer's
+  `payload_bytes` at M7 (link.md, The budget; Codex: a flag there would alias a 256-byte count).
 
 ## OFDM data frames and the descriptor (M5, agreed with Mac 2026-12-13; measurements pending)
 
