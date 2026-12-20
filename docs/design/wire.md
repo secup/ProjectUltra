@@ -258,7 +258,7 @@ alone guards it. Up to 16 decoder iterations each test the check: 16 x 2^-24 = 9
 under the 1e-5 asked of it; CRC-16 would give 2.4e-4 (rx.md measures the sync and the per-try
 pass rate).
 
-### Chirp length requests (version 3; session names frames 3 and 4, the DATA anchors not yet)
+### Chirp length requests (version 3; session names frames 3 and 4 and the first DATA anchor)
 
 The station that will receive a frame names the length of its chirp (`sync::ChirpLength`, sync.md
 Short chirps), as it already names the frame's code or rung: its own reading of that sender, on

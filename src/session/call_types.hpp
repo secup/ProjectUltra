@@ -1,0 +1,141 @@
+#pragma once
+
+// What CallControl reads and emits (docs/design/session.md): the frames and signatures the station
+// heard, its key-downs' reports, its events and jobs, and the data setup a call publishes.
+
+#include <cstdint>
+#include <limits>
+#include <optional>
+
+#include "base/band.hpp"
+#include "base/rung.hpp"
+#include "base/sample_time.hpp"
+#include "session/control_check.hpp"
+#include "sync/chirp.hpp"
+#include "wire/control_frame.hpp"
+#include "wire/signature.hpp"
+#include "wire/station.hpp"
+
+namespace ultra::session {
+
+// A control frame the station decoded, parsed: its chirp's start on this station's clock, and its
+// length on the air, from the code it decoded at (tx::robustFrameSamples): a frame's end is never
+// assumed from its kind.
+struct Heard {
+    wire::ControlFrame frame;
+    SampleTime start;
+    SampleTime samples;
+    // Both call lengths use the request's chirp SNR for the first DATA rung. A nonfinite
+    // reading leaves the fallback to connectRung.
+    double channel_snr_db = -std::numeric_limits<double>::infinity();
+};
+
+// A short call's signature the station accepted (rx's event at a signature code, parsed by wire),
+// and the code this station names for the peer's next frame: frame 3's on a call, frame 4's on
+// an answer (rate's pick from the signature's reading; the engine's).
+struct HeardSignature {
+    wire::Signature signature;
+    SampleTime start;
+    SampleTime samples;
+    wire::ControlCode named;
+    // Its chirp's channel SNR (rx's FrameEvidence::channel_snr_db): what this station names the
+    // peer's next chirp by (rate::shortChirpPays). Without one, the Full chirp.
+    double channel_snr_db = -std::numeric_limits<double>::infinity();
+};
+
+// Where a short caller expects the answer signature: its chirp starting in [from, to], from the
+// callee (the receiver pins its hash).
+struct AnswerWindow {
+    SampleTime from;
+    SampleTime to;
+    wire::StationHash callee;
+};
+
+// A key-down that left the air (audio::KeyDownReport): its frames' last sample + 1, and when the
+// receiver hears again.
+struct Sent {
+    SampleTime frame_end;
+    SampleTime hears_again;
+    // Every sample of its frames played: no fault, no stop short. Only a whole frame carrying the
+    // callsign identifies the station.
+    bool whole = true;
+    SampleTime planned_end = 0;  // a peer may time its reply from the whole key-down even if cut
+};
+
+enum class CallState : std::uint8_t { Idle, Calling, Answered, Connected };
+
+enum class CallEventKind : std::uint8_t { Calling, Connected, CallFailed, Disconnected };
+
+struct CallEvent {
+    CallEventKind kind;
+    wire::StationHash peer;
+    // Connected's: the call's setup, the same at both ends. Its Connect's seq, its first DATA
+    // rung, and a short call's frame 4 code (empty for the full Connect).
+    std::uint16_t seq = 0;
+    RungCode first_rung{1};
+    std::optional<wire::ControlCode> short_code;
+};
+
+// The control frames session keys, one job each.
+enum class ControlJob : std::uint8_t {
+    Connect,
+    ConnectAck,
+    Disconnect,
+    CallSignature,
+    AnswerSignature,
+    ShortConnect,
+    ShortConnectAck,
+    Ident,
+};
+
+// The next job to take (monitoring, sweeps): its kind, the station it goes to (the call's when it
+// was queued; an answer signature's is none), and the short code a ShortConnect or
+// ShortConnectAck goes at (empty for every other frame: a signature's code is its kind's).
+struct ControlJobInfo {
+    ControlJob kind;
+    wire::StationHash to;
+    std::optional<wire::ControlCode> code;
+};
+
+enum class CallRole : std::uint8_t { Caller, Answerer };
+
+// The first data rung where neither the operator nor the pick names one: the catalog's most
+// robust.
+inline constexpr RungCode kFirstDataRung{1};
+
+// What the data path needs from the CONNECT exchange (docs/design/engine.md, The call's data
+// setup), published once per call before any DATA can come: by the answerer when it takes its
+// first ConnectAck (once on the air, the caller may key its first burst as soon as it ends: the
+// answerer's Connected, on that key-down's report, is a period or more later), by the caller when
+// it accepts the ConnectAck. A take is the irrevocable hand-off to the transmitter: exactly one
+// report follows it, in order (nothing revokes a taken job).
+struct DataSetup {
+    CallRole role;
+    wire::StationHash peer;
+    std::uint16_t seq;
+    // Changes with every exchange: a later setup, or an event of a later call, supersedes this.
+    std::uint32_t generation;
+    Band band;  // the call's (CallSettings::band): every DATA burst and ACK of the call is on it
+    RungCode first_rung;
+    SampleTime deaf_after;       // this station's, as its frames announced it (whole 10 ms)
+    SampleTime peer_deaf_after;  // the peer's, as its latest frame announced it
+    // When the peer hears again after its latest frame heard (the caller's first burst keys no
+    // earlier), and that frame's chirp start (air time): the engine's CFO snapshot is that frame's
+    // - the accepted ConnectAck at the caller, at the answerer the Connect its first committed
+    // answer replied to (a later retry does not move it).
+    SampleTime peer_free_at;
+    SampleTime peer_frame_start;
+    // The call's keys (CallControl::keys): its DATA and ACKs are sealed to the callee's callsign.
+    CallKeys keys;
+    // A short call with content starts the caller's stream with its callsign item on every rung.
+    bool callsign_item = false;
+    // The request's complete stream count, including any callsign item. Zero means unknown,
+    // 65535 means at least that many bytes (wire::announcedPayloadBytes).
+    std::uint16_t payload_bytes = 0;
+    // The first DATA burst's anchor as the answerer named it (ShortConnectAck::data_short; wire.md,
+    // Chirp length requests): Short only on a short call that named it. A request: its resend goes
+    // Full, and the answerer's Full detector still runs.
+    sync::ChirpLength first_chirp = sync::ChirpLength::Full;
+};
+
+}  // namespace ultra::session

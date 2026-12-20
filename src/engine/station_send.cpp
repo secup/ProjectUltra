@@ -139,11 +139,7 @@ void StationCore::Impl::reportAck(const KeyedJob& job, const audio::KeyDownRepor
         job.generation != data_generation)
         return;
     data_rx->ackSent(report.planned_end, settings.keying.input_latency);
-    ReceiverRequest next{};
-    next.kind = ReceiverRequest::Kind::Expectation;
-    next.expectation = data_rx->expectation();
-    next.from = step_from;
-    request(std::move(next));
+    requestDataExpectation(step_from);
 }
 
 }  // namespace ultra::engine

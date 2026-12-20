@@ -54,6 +54,7 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
       me_(me),
       peer_(setup.peer),
       band_(setup.band),
+      first_chirp_(setup.first_chirp),
       chirpless_floor_db_(chirpless_floor_db) {
     assert(setup.role == session::CallRole::Caller);
     assert(prefix.size() == (setup.callsign_item ? link::kCallsignItemBytes : 0));
@@ -129,6 +130,7 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now, SampleTime lateness
     job.shape = ofdm ? tx::TxShape::OfdmBurst : tx::TxShape::RobustBurst;
     job.rung = rung.code;
     job.band = band_;
+    job.chirp = std::exchange(first_chirp_, sync::ChirpLength::Full);
     const TraceAnchor anchor =
         ofdm ? anchorOf(*plan, std::max(plan->not_before, now + lateness)) : TraceAnchor::None;
     if (ofdm) {

@@ -351,8 +351,16 @@ difference on a short-call frame). Without a reading: Full. The sender keys the 
 (`tx::TxJob::chirp`); the receiver searches for the Short chirp only while it awaits that frame
 (`acceptanceChirp`, read at the CFO of the frame it named it from: the engine's
 `shortChirpPrior`), its Full detector always. A lost frame 3 or 4 is never resent: the full
-Connect series follows, all Full. The first DATA anchor's chirp is not named yet
-(`ShortConnectAck::data_short` stays clear).
+Connect series follows, all Full.
+
+**The first DATA burst's anchor** is named the same way, by the answerer in its ShortConnectAck
+(`data_short`, `CallControl::nameDataChirp`): on frame 3's reading, at the first rung's
+modulation (rate has measured the short chirp ahead of spread only; DQPSK and every OFDM rung
+take Full), and what a lost first burst costs (`CallSettings::first_burst_retry`, the engine's
+turn: link charges a burst lost whole at its window's latest, and the turn is spent again).
+Both setups carry it (`DataSetup::first_chirp`); a full Connect's is Full. The sender keys only
+its first burst so; every later burst, a resend included, goes Full. The tone ACK names no
+anchor yet (`AckWord::next_short` stays clear): rate has no measurement for it.
 
 The caller can accept frame 4 only after taking frame 3 for transmission. If the
 answer arrives before the local playout report, record it on that outstanding

@@ -67,8 +67,8 @@ void StationCore::Impl::flushRequests() {
         requests_waiting.pop_front();
 }
 
-void StationCore::Impl::noteControlCfo(SampleTime air_start, double cfo_hz) {
-    control_cfo.emplace_back(air_start, cfo_hz);
+void StationCore::Impl::noteControlCfo(const HeardChirp& frame) {
+    control_cfo.push_back(frame);
     if (control_cfo.size() > kControlCfoKept) control_cfo.pop_front();
 }
 
@@ -92,10 +92,13 @@ void StationCore::Impl::installSetups(SampleTime from) {
         // Heard (and noted) in this step or an earlier one; a control step sees far fewer than
         // kControlCfoKept frames, so a miss is a fault.
         const auto frame = std::find_if(control_cfo.begin(), control_cfo.end(), [&](const auto& c) {
-            return c.first == setup->peer_frame_start;
+            return c.start == setup->peer_frame_start;
         });
         assert(frame != control_cfo.end());
-        data_cfo_hz = frame != control_cfo.end() ? frame->second : 0.0;
+        data_cfo_hz = frame != control_cfo.end() ? frame->cfo_hz : 0.0;
+        first_data_short.reset();
+        if (setup->first_chirp == sync::ChirpLength::Short && frame != control_cfo.end())
+            first_data_short = chirpPrior(*frame, from);
         last_evidence = setup->peer_frame_start;
         if (setup->role == session::CallRole::Caller) {
             installSender(*setup);
@@ -107,12 +110,20 @@ void StationCore::Impl::installSetups(SampleTime from) {
                       .policy = settings.ofdm_rate,
                       .scripted = settings.scripted_ofdm_wishes},
             readBudget(settings));
-        ReceiverRequest next{};
-        next.kind = ReceiverRequest::Kind::Expectation;
-        next.expectation = data_rx->expectation();
-        next.from = data_rx_from = from;
-        request(std::move(next));
+        data_rx_from = from;
+        requestDataExpectation(from);
     }
+}
+
+// Until DATA of the call is heard, a first burst named Short is read at its prior too; its resend
+// goes Full, which every expectation reads.
+void StationCore::Impl::requestDataExpectation(SampleTime from) {
+    ReceiverRequest next{};
+    next.kind = ReceiverRequest::Kind::Expectation;
+    next.expectation = data_rx->expectation();
+    if (!data_heard) next.expectation.short_chirp = first_data_short;
+    next.from = from;
+    request(std::move(next));
 }
 
 // The call's setup no longer stands (session ended or renewed its exchange): its data state goes

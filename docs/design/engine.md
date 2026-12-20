@@ -206,6 +206,10 @@ then). Every period has the first one's size. One `period()`:
   latest the named frame can start (`shortChirpPrior`; the full acquisition range when rx
   reported no span). The Full chirp is found under every acceptance (receiver_request.hpp holds
   the requests and their translation, `callExpectation`);
+- a short call's first DATA burst named Short (`DataSetup::first_chirp`): the sender keys its
+  first burst behind the Short anchor and every later one Full (`DataSender`); the answerer reads
+  it at the CFO of the frame 3 its setup rests on, bounded the same way (`chirpPrior`), added to
+  the data receiver's expectation until DATA of the call is heard (`requestDataExpectation`);
 - the caller waiting for the short answer has both `FromPeer` and the code it named
   in frame 3. At that code only, `callExpectation` uses the current sequence, both
   addresses and the known zero padding to constrain one decode. Frame 4 has no other

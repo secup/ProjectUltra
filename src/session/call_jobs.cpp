@@ -118,7 +118,8 @@ void CallControl::publishSetup(CallRole role, std::uint16_t payload_bytes) {
                        .peer_frame_start = last_peer_start_,
                        .keys = keys(),
                        .callsign_item = callsign_item_,
-                       .payload_bytes = payload_bytes};
+                       .payload_bytes = payload_bytes,
+                       .first_chirp = first_chirp_};
 }
 
 std::optional<DataSetup> CallControl::takeSetup() {

@@ -7,11 +7,13 @@
 #include <optional>
 #include <variant>
 
+#include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "link/callsign_item.hpp"
 #include "link/turn_timing.hpp"
 #include "rate/chirp_choice.hpp"
 #include "session/call_control.hpp"
+#include "sync/burst_places.hpp"
 #include "sync/chirp.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/signature_tx.hpp"
@@ -34,21 +36,40 @@ std::uint8_t CallControl::deafClass() const {
 // A named frame missed costs the call its sender's wait for the reply that never comes (the
 // latest start past its deaf-after, then a missed reply's longest frame: missedAnswerOver), then
 // the full Connect series' first exchange, which gets the call where that frame would have
-// (session.md, A short call: every failed step goes to the full Connect). The Short chirp saves
-// its frame the two chirps' difference (tx's airtime of a short-call frame at both).
+// (session.md, A short call: every failed step goes to the full Connect).
 sync::ChirpLength CallControl::nameChirp(double reading_db) const {
-    if (!sync::hasShortChirp(settings_.band)) return sync::ChirpLength::Full;
     const SampleTime latest = link::replyWindow(0, peer_deaf_after_, settings_.reply_slack).latest;
     const SampleTime retry =
         missedAnswerOver(latest) + exchangeSamples(std::max(announced_, peer_deaf_after_));
-    const std::size_t bits =
-        tx::controlCode(tx::kControlModulation, wire::kShortContentBytes).air_bits;
-    const auto frame = [&](sync::ChirpLength length) {
-        return tx::robustFrameSamples(settings_.band, tx::kControlModulation, bits, length);
-    };
-    const SampleTime saved = frame(sync::ChirpLength::Full) - frame(sync::ChirpLength::Short);
     // Frames 3 and 4 are control frames: the chirp heads tx's control modulation.
-    return rate::shortChirpPays(tx::kControlModulation, reading_db, secondsFromSamples(retry),
+    return chirpFor(tx::kControlModulation, reading_db, retry);
+}
+
+// A lost first burst costs the sender's ACK wait and the burst again (the engine's turn), and the
+// Short anchor saves it the two chirps' difference, as on any frame it heads. Rate has measured
+// the short chirp only ahead of some modulations: any other takes the Full anchor.
+sync::ChirpLength CallControl::nameDataChirp(double reading_db) const {
+    if (!settings_.first_burst_retry) return sync::ChirpLength::Full;
+    const Rung* rung = rungOfCode(first_rung_);
+    if (rung == nullptr) return sync::ChirpLength::Full;
+    return chirpFor(rung->modulation, reading_db,
+                    settings_.first_burst_retry(first_rung_, peer_deaf_after_));
+}
+
+// A peer's request for the Short chirp, honoured where the call's band has one: the wire carries
+// the bit on every band, and a 500 Hz call has only the Full chirp (sync::hasShortChirp).
+sync::ChirpLength CallControl::requested(bool named_short) const {
+    return named_short && sync::hasShortChirp(settings_.band) ? sync::ChirpLength::Short
+                                                              : sync::ChirpLength::Full;
+}
+
+sync::ChirpLength CallControl::chirpFor(Modulation next, double reading_db,
+                                        SampleTime retry) const {
+    if (!sync::hasShortChirp(settings_.band)) return sync::ChirpLength::Full;
+    const SampleTime saved = static_cast<SampleTime>(
+        sync::anchorSamples(sync::chirpOf(settings_.band, sync::ChirpLength::Full)) -
+        sync::anchorSamples(sync::chirpOf(settings_.band, sync::ChirpLength::Short)));
+    return rate::shortChirpPays(next, reading_db, secondsFromSamples(retry),
                                 secondsFromSamples(saved))
                ? sync::ChirpLength::Short
                : sync::ChirpLength::Full;
@@ -136,7 +157,7 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
         .reply_short = awaited_chirp_ == sync::ChirpLength::Short};
     // Frame 3 goes at the chirp the answer named: its code's and its chirp's request alike.
     queue(ControlJob::ShortConnect, {request}, peer_free_at_, heard.signature.reply_code,
-          heard.signature.reply_short ? sync::ChirpLength::Short : sync::ChirpLength::Full);
+          requested(heard.signature.reply_short));
 }
 
 // Frame 3: the caller names itself; the answer's DATA rung is the long call's pick (connectRung)
@@ -159,11 +180,13 @@ void CallControl::onShortConnect(const Heard& heard) {
     short_code_.reset();
     awaited_chirp_ = sync::ChirpLength::Full;
     setup_code_ = request.answer_code;
+    first_chirp_ = nameDataChirp(heard.channel_snr_db);  // on frame 3's reading, as the rung
     wire::ShortConnectAck ack{};
     ack.rung = first_rung_;
+    ack.data_short = first_chirp_ == sync::ChirpLength::Short;
     ack.deaf_after_ms = static_cast<std::uint16_t>(announced_ / kSamplesPerMs);
     queue(ControlJob::ShortConnectAck, {ack}, peer_free_at_, request.answer_code,
-          request.reply_short ? sync::ChirpLength::Short : sync::ChirpLength::Full);
+          requested(request.reply_short));
 }
 
 // Frame 4: connected at the answer's rung. Only a caller without content keys a separate Ident.
@@ -185,6 +208,7 @@ void CallControl::onShortConnectAck(const Heard& heard) {
     endExchange();
     notePeer(heard, ack.deaf_after_ms);
     first_rung_ = ack.rung;
+    first_chirp_ = requested(ack.data_short);
     setup_code_ = frame4_code;
     callsign_item_ = bytes != 0;
     if (!callsign_item_ && !queue(ControlJob::Ident, {ident()}, peer_free_at_)) return;
@@ -209,6 +233,7 @@ void CallControl::endShort() {
     setup_code_.reset();
     answer_window_.reset();
     first_rung_ = configuredRung();
+    first_chirp_ = sync::ChirpLength::Full;
     callsign_item_ = false;
     ident_unconfirmed_ = false;
 }

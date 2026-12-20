@@ -6,9 +6,11 @@
 #include <cstddef>
 #include <vector>
 
+#include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
+#include "rx/data_shape.hpp"
 #include "rx/rx_event.hpp"
 #include "sync/chirp.hpp"
 
@@ -33,7 +35,8 @@ struct HeardChirps {
 HeardChirps chirpsOf(const Station& station) {
     HeardChirps chirps;
     for (const StationEvent& heard : station.frames_heard) {
-        if (heard.frame_kind != rx::RxEventKind::FrameDecoded) continue;
+        if (heard.frame_kind != rx::RxEventKind::FrameDecoded || rx::isDataCode(heard.code))
+            continue;
         (heard.signature ? chirps.signatures : chirps.frames)
             .push_back(heard.evidence.chirp_length);
     }
@@ -67,7 +70,52 @@ void checkCall(double level, sync::ChirpLength named) {
     CHECK((at_b.frames == std::vector{named}));
 }
 
+// The chirp behind each DATA burst a station decoded from, in order (its members share its
+// chirp's start).
+std::vector<sync::ChirpLength> dataChirpsOf(const Station& station) {
+    std::vector<sync::ChirpLength> chirps;
+    SampleTime burst = -1;
+    for (const StationEvent& heard : station.frames_heard) {
+        if (heard.frame_kind != rx::RxEventKind::FrameDecoded || !rx::isDataCode(heard.code) ||
+            heard.evidence.start == burst)
+            continue;
+        burst = heard.evidence.start;
+        chirps.push_back(heard.evidence.chirp_length);
+    }
+    return chirps;
+}
+
+// A short call that carries a file at `level`: the chirps of the DATA the answerer decoded.
+std::vector<sync::ChirpLength> firstBurstsAt(double level) {
+    auto caller = settingsFor("VE2ABC", 1);
+    auto callee = settingsFor("W1AW", 2);
+    caller.short_attempts = 1;
+    callee.short_attempts = 1;
+    Station a{caller};
+    Station b{callee};
+    CHECK(a.core.sendFile(fileOf(400, 7)));
+    Air air{0, 11, 22, level};
+    CHECK(a.core.call(callee.callsign));
+    CHECK(runUntil(a, b, air, 300, [&] { return b.saw(StationEventKind::FileReceived); }) >= 0);
+    return dataChirpsOf(b);
+}
+
 }  // namespace
+
+// The first DATA burst goes behind the chirp the answerer named on frame 3's reading, and every
+// later burst behind the Full one (a request names one burst).
+ULTRA_TEST(theFirstDataBurstFollowsTheNameAndTheRestGoFull) {
+    using sync::ChirpLength;
+    const std::vector<ChirpLength> strong = firstBurstsAt(kQuiet);
+    CHECK(strong.size() >= 2);
+    CHECK(!strong.empty() && strong.front() == ChirpLength::Short);
+    for (std::size_t i = 1; i < strong.size(); ++i)
+        CHECK(strong[i] == ChirpLength::Full);
+    const std::vector<ChirpLength> weak = firstBurstsAt(weakLevel());
+    CHECK(!weak.empty());
+    for (const ChirpLength chirp : weak)
+        CHECK(chirp == ChirpLength::Full);
+}
 
 ULTRA_TEST(aStrongShortCallSendsFrames3And4BehindTheShortChirp) {
     checkCall(kQuiet, sync::ChirpLength::Short);

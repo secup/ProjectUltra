@@ -121,6 +121,11 @@ void StationCore::Impl::startSession(SampleTime period) {
         return link::deliveryCost(bytes, senderRungs(band, rung), dataWindow(band, rung), timing,
                                   {.full_turn = full, .member_loss = loss});
     };
+    // A burst lost whole is charged at its window's latest (link.md): its turn is spent again.
+    call.first_burst_retry = [band = settings.band, acker](RungCode rung,
+                                                           SampleTime caller_deaf_after) {
+        return turnSamples(band, rung, caller_deaf_after, acker);
+    };
     calls = std::make_unique<session::CallControl>(call);
     calls->takeCalls(settings.take_calls);
     followAcceptance(0);

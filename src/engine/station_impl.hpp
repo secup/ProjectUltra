@@ -105,6 +105,13 @@ struct PeerQueue {
 inline constexpr SampleTime kHeldJob = std::numeric_limits<SampleTime>::max() / 4;
 
 struct StationCore::Impl {
+    // A control frame's chirp as rx measured it (FrameEvidence): air start, CFO and span.
+    struct HeardChirp {
+        SampleTime start;
+        double cfo_hz;
+        double span_hz;
+    };
+
     explicit Impl(const StationSettings& s);
 
     // The control step, either threading.
@@ -116,6 +123,10 @@ struct StationCore::Impl {
     void deliver(const rx::RxEvent& event, SampleTime at);
     void followAcceptance(SampleTime from);
     std::optional<sync::CfoPrior> shortChirpPrior(SampleTime from) const;
+    std::optional<sync::CfoPrior> chirpPrior(const HeardChirp& frame, SampleTime from) const;
+    // The data receiver's expectation from `from`, to the receiver side (with the first burst's
+    // Short prior while it holds).
+    void requestDataExpectation(SampleTime from);
     void request(ReceiverRequest&& request);
 
     // The data path (station_data.cpp).
@@ -154,7 +165,7 @@ struct StationCore::Impl {
     bool closingHolds(SampleTime decided_through);
     bool jobsLeft() const;
     void takeCommands();
-    void noteControlCfo(SampleTime air_start, double cfo_hz);
+    void noteControlCfo(const HeardChirp& frame);
     void submitJobs(SampleTime take_until);
     bool keysNow(SampleTime not_before, SampleTime end) const;
     audio::KeyDown keyDownAt(SampleTime not_before, SampleTime take_until,
@@ -271,15 +282,12 @@ struct StationCore::Impl {
     bool closing = false;
     std::uint16_t closing_seq = 0;  // the closing call's seq: its Disconnect's
     SampleTime closing_until = 0;   // the sender surely gave up (air time; fixed at the hang-up)
-    std::deque<std::pair<SampleTime, double>> control_cfo;  // recent control frames' air start, CFO
-    // The latest control frame heard from a peer: its chirp's air start, CFO and span (rx's
-    // FrameEvidence), what a Short chirp this station names next is read at (shortChirpPrior).
-    struct HeardChirp {
-        SampleTime start;
-        double cfo_hz;
-        double span_hz;
-    };
-    std::optional<HeardChirp> last_chirp;
+    // Recent control frames heard from a peer, what a data setup's CFO and a Short chirp this
+    // station named are read at.
+    std::deque<HeardChirp> control_cfo;
+    // A short call's first DATA burst, named Short: the prior its chirp is read at, until DATA of
+    // the call is heard (dataExpectation).
+    std::optional<sync::CfoPrior> first_data_short;
     std::uint32_t ack_turn = 0;              // reported DATA bursts, including retired ones
     std::optional<std::uint32_t> open_turn;  // the window whose event control waits for
     // The station's own turn runs to its last data burst's announced end (KeyDownReport::
