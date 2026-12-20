@@ -8,7 +8,7 @@
 //              [--dial-hz 7.3] [--clock-ppm 0] [--frames 200]
 //              [--seed 1] [--jobs 1] [--require-fer F] [--outcomes FILE [--tx-label NAME]]
 //              [--read-budget BOUND:READ:PASS] [--if-filter LOW,HIGH[,SKIRT[,TILT]]]
-//              [--chirp full|short]
+//              [--chirp full|short [--prior-error-hz E]]
 //   robust_fer --self-test
 //
 // Rungs: 1 spread R3/14, 2 spread R3/7, 3 DQPSK R1/4 (base/rung.hpp), each its own DATA frame to a
@@ -37,7 +37,9 @@
 // --chirp short: each frame behind the band's short chirp, its receiver's expectation naming it at
 // a prior centred on the offset it hears (FrameSetup::chirp); the receiver holds both lengths
 // either way, as a station does. Its outcomes are tx "station.short" unless --tx-label names
-// them, so the two arms on the same seeds pair frame by frame.
+// them, so the two arms on the same seeds pair frame by frame. --prior-error-hz E: that prior
+// centred E Hz above the offset heard, |E| up to its bound (5.3 Hz: the full chirp's phantom
+// bound and 10 s of drift); a nonzero E is the arm station.short.priorpE (or .priormE).
 
 #include <algorithm>
 #include <array>

@@ -15,28 +15,32 @@ namespace ultra::sync {
 
 namespace {
 
-// 21 ms: a projection this short loses nothing to 1 Hz Doppler, and the 10 Hz offset a chirp
-// shows on a path 2 ms late costs it 6 % of that path's power.
+// The gap reader's FFT block (chirpGapNoise).
 constexpr std::size_t kBlockSamples = kGapBlockSamples;
+
+double sweepRateHzPerS(const ChirpGeometry& geometry) {
+    return (geometry.high_hz - geometry.low_hz) / geometry.sweep_s;
+}
 
 // Sums each block's projection of the received chirp on its known waveform.
 struct Projector {
     std::span<const dsp::Complex> analytic;
     double cfo_hz;
     double noise_per_sample;
-    double signal = 0.0;     // sum over blocks of |<x, t>|^2 - noise * |t|^2
-    double template2 = 0.0;  // sum over blocks of (|t|^2)^2
+    std::size_t block_samples;  // chirpProjectionSamples
+    double signal = 0.0;        // sum over blocks of |<x, t>|^2 - noise * |t|^2
+    double template2 = 0.0;     // sum over blocks of (|t|^2)^2
 
     // One sweep, its first sample at `start` in the span; blocks the span does not hold are left
     // out.
     void add(std::span<const dsp::Complex> sweep, long long start) {
-        for (std::size_t block = 0; block + kBlockSamples <= sweep.size(); block += kBlockSamples) {
+        for (std::size_t block = 0; block + block_samples <= sweep.size(); block += block_samples) {
             const long long first = start + static_cast<long long>(block);
-            if (first < 0 || static_cast<std::size_t>(first) + kBlockSamples > analytic.size())
+            if (first < 0 || static_cast<std::size_t>(first) + block_samples > analytic.size())
                 continue;
             std::complex<double> inner{};
             double energy = 0.0;
-            for (std::size_t n = block; n < block + kBlockSamples; ++n) {
+            for (std::size_t n = block; n < block + block_samples; ++n) {
                 const double phase =
                     -2.0 * std::numbers::pi * cfo_hz * static_cast<double>(n) / kSampleRateHz;
                 const std::complex<double> t(sweep[n]);
@@ -107,10 +111,19 @@ std::optional<double> gapNoise(std::span<const dsp::Complex> analytic, const Chi
 
 }  // namespace
 
+std::size_t chirpProjectionSamples(const ChirpGeometry& geometry) {
+    const double shorter = sweepRateHzPerS(kWideChirp) / sweepRateHzPerS(geometry);
+    const auto samples = static_cast<std::size_t>(
+        std::floor(static_cast<double>(kGapBlockSamples) * shorter + 1e-9));
+    return std::clamp<std::size_t>(samples, 1, kGapBlockSamples);
+}
+
 double chirpPower(std::span<const dsp::Complex> analytic, const ChirpPlace& place,
                   const ChirpGeometry& geometry, double noise_per_sample) {
-    Projector projector{
-        .analytic = analytic, .cfo_hz = place.cfo_hz, .noise_per_sample = noise_per_sample};
+    Projector projector{.analytic = analytic,
+                        .cfo_hz = place.cfo_hz,
+                        .noise_per_sample = noise_per_sample,
+                        .block_samples = chirpProjectionSamples(geometry)};
     const long long first = std::llround(place.start);
     const bool up_first = place.order == ChirpOrder::UpDown;
     projector.add(chirpSweep(geometry, up_first), first);
@@ -127,11 +140,12 @@ double chirpSnrReadingSigma(const ChirpGeometry& geometry, double snr) {
     double sum_e2 = 0.0;               // sum of E_b^2
     double projection_variance = 0.0;  // sum of 2 E_b^3 / q + E_b^2 / q^2: Var(|A|^2 read) / |A|^4,
                                        // before the division by sum_e2^2
+    const std::size_t projection = chirpProjectionSamples(geometry);
     for (const bool up : {true, false}) {
         const std::vector<dsp::Complex> sweep = chirpSweep(geometry, up);
-        for (std::size_t block = 0; block + kBlockSamples <= sweep.size(); block += kBlockSamples) {
+        for (std::size_t block = 0; block + projection <= sweep.size(); block += projection) {
             double energy = 0.0;
-            for (std::size_t n = block; n < block + kBlockSamples; ++n)
+            for (std::size_t n = block; n < block + projection; ++n)
                 energy += std::norm(std::complex<double>(sweep[n]));
             sum_e += energy;
             sum_e2 += energy * energy;

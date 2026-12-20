@@ -924,13 +924,18 @@ At full band the CFO error grows with the sweep rate, as `phantomBoundHz` says (
   (25 ms: 174 / 194 / 196 / 199 and 158 / 188 / 194 / 197); Poor at +3: lock mean 18.2, spread
   30.4 samples, CFO 8.9 Hz rms. The frames behind it, through the station's receiver: rate.md,
   Short chirps.
-- Open: the short chirp's channel SNR reads 1.7-2 dB under the full one's on Poor (robust_fer,
-  both arms' readings on the same seeds; 0.2-0.9 dB either way on Good). Its sweep is four times
-  as fast, so a path 2 ms late lands 38 Hz off within a 1024-sample block (the full chirp's
-  10 Hz keeps 94 % of its power) and most of it leaves the projection. The block should follow
-  the sweep rate: the full chirp's 1024 samples times the full rate over the chirp's, at most
-  1024 (a block short against the coherence time), so 256 for the short chirp and the full and
-  500 Hz chirps unchanged. Also open: the OFDM anchor's window placement at the short lock (an
+- **The SNR reading's projection follows the sweep rate** (`chirpProjectionSamples`). In
+  1024-sample blocks the short chirp read 1.7-2 dB under the full one on Poor (robust_fer, both
+  arms on the same seeds), 2.8 dB on two equal paths 2 ms apart: its sweep is four times as fast,
+  so the late path lands 38 Hz off within a block (the full chirp's 9.6 Hz keeps 88 % of its
+  power) and most of it left the projection. A block is now the full wideband chirp's 1024
+  samples times the full rate over the chirp's, at most 1024 (short against the coherence time):
+  256 for the short chirp, the full and 500 Hz chirps unchanged bit for bit. The two paths now read
+  within 0.5 dB on either chirp (`aPathAtTheDesignDelayReadsOnEitherChirp`), and on Poor the short
+  chirp reads within 0.3 dB of the full one (-2.70 against -3.02 dB at -3, 3.27 against 2.96 at
+  +3, 60 seeds). The spread it costs: 0.170 against 0.158 at -6 dB, 0.119 against 0.116 at 0,
+  unchanged at 20 (`chirpSnrReadingSigma`).
+- Open: the OFDM anchor's window placement at the short lock (an
   18-sample bias and 30-sample spread on Poor), robust frames certifying the tracker (their
   residual CFO has no sigma yet, so a robust decode never certifies), and the 500 Hz chirp
   measured the same way.

@@ -36,6 +36,13 @@ double chirpPower(std::span<const dsp::Complex> analytic, const ChirpPlace& plac
 double chirpGapNoise(std::span<const dsp::Complex> analytic, const ChirpPlace& place,
                      const ChirpGeometry& geometry);
 
+// The block a chirp's power is projected over: the full wideband chirp's kGapBlockSamples (21 ms,
+// short against a 1 Hz Doppler's coherence time), shortened in proportion to a faster sweep. A
+// path the design delay late (2 ms) shows as a tone the sweep's rate times that delay off, so it
+// then turns no further over a block than on the full wideband chirp (9.6 Hz over 21 ms, 88 % of
+// its power kept): 256 samples for the short chirp, 1024 for the full and 500 Hz chirps.
+std::size_t chirpProjectionSamples(const ChirpGeometry& geometry);
+
 inline constexpr std::size_t kGapGuardSamples = 1024;
 inline constexpr std::size_t kGapBlockSamples = 1024;
 // Every chirp's gap holds at least one block between its guards, or it has no SNR reading.

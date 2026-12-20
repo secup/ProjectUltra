@@ -276,9 +276,8 @@ FrameResult FrameRunner::run(std::uint64_t seed) const {
                                 sync::chirpOf(Band::Wide, sync::ChirpLength::Short));
     receiver.setExpectation(expected, 0);
     const auto name_short = [&](const sim::LinkTruth& link) {
-        expected.short_chirp = sync::CfoPrior{.hz = link.dial_offset_hz,
-                                              .bound_hz = sync::phantomBoundHz(sync::kWideChirp) +
-                                                          sync::kDialDriftHzPerS * kShortPriorAgeS,
+        expected.short_chirp = sync::CfoPrior{.hz = link.dial_offset_hz + setup_.prior_error_hz,
+                                              .bound_hz = kShortPriorBoundHz,
                                               .certified = false};
         receiver.setExpectation(expected, 0);
     };
