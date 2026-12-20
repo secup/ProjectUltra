@@ -133,7 +133,7 @@ struct StationSettings {
     RungCode data_rung = kNoRung;
     // A measurement override (session::CallSettings::named_chirp): the chirp this station names
     // for frames 3 and 4 of a short call, whatever rate would pick. Unset, the default: rate's.
-    std::optional<sync::ChirpLength> named_chirp;
+    std::optional<sync::ChirpLength> named_chirp = std::nullopt;
     // The lowest rung operating SNR at which a burst may drop its anchor (link.md, The anchor).
     double chirpless_floor_db = link::kChirplessFloorDb;
     // Short calls before the full Connect series (session::CallSettings::short_attempts); 0 keys
