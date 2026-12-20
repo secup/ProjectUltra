@@ -9,7 +9,8 @@ namespace ultra::rate {
 
 // The frames a wideband short chirp loses that the full chirp delivers, by the receiver's reading
 // of the sender on the one SNR scale (PEP over the noise in 3 kHz): robust_fer's paired --chirp
-// arms, 200 seeds a point from 92001, dial 7.3 Hz, rungs 1 and 2 (whose frames the full chirp
+// arms, 200 seeds a point from 92001, dial 7.3 Hz, the short chirp read at a prior centred on the
+// true offset (a prior off its centre is not measured), rungs 1 and 2 (whose frames the full chirp
 // always delivers, so the loss is the chirp's), the worst of ITU Good, Moderate and Poor at each
 // SNR (Good at -6 and -3 dB, Moderate at 0, Poor at +3; docs/design/rate.md, Short chirps).
 // Indexed by the channel's SNR: a fading channel's readings average lower (the short chirp's on

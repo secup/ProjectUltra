@@ -6,7 +6,6 @@
 // chirp_probe --self-test
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -23,6 +22,7 @@
 #include "sim/path.hpp"
 #include "sim/random.hpp"
 #include "sim/receiver.hpp"
+#include "sweep_common/options.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_detector.hpp"
 
@@ -44,11 +44,7 @@ struct Options {
 };
 
 std::optional<double> number(std::string_view text) {
-    double value = 0.0;
-    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-    if (error != std::errc{} || end != text.data() + text.size() || !std::isfinite(value))
-        return std::nullopt;
-    return value;
+    return sweep::parseNumber(std::string(text));
 }
 
 // One option's value into `options`; false for a value it refuses.

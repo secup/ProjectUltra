@@ -348,7 +348,7 @@ add_test(NAME s7_placement_render COMMAND test_s7_placement_render --only placem
 # The cost of finding an OFDM frame, measured against the same samples with known timing.
 # A dual chirp of any geometry through a simulated path (sync.md, Short chirps).
 add_executable(chirp_probe chirp_probe/main.cpp)
-target_link_libraries(chirp_probe PRIVATE ultra_sync ultra_sim)
+target_link_libraries(chirp_probe PRIVATE sweep_common ultra_sync ultra_sim)
 ultra_apply_standards(chirp_probe)
 add_test(NAME chirp_probe_self_test COMMAND chirp_probe --self-test)
 add_executable(sync_cost sync_cost/main.cpp sync_cost/report.cpp sync_cost/self_test.cpp
