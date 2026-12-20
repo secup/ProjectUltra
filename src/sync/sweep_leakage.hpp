@@ -22,6 +22,10 @@ namespace ultra::sync {
 // template (amplitude 1) to at most a^2 kCornuChord L_c^2, however much of it there is.
 inline constexpr double kCornuChord = 1.8014;
 
+// A sweep's coherent length in samples, L_c = fs / sqrt(2k): up times conjugated down turns at
+// pi (s / L_c)^2.
+double coherentSamples(const ChirpGeometry& geometry);
+
 class SweepLeakage {
    public:
     SweepLeakage(const ChirpGeometry& geometry, const ChirpCorrelator& correlator,

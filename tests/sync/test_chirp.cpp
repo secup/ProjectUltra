@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 #include <vector>
 
 #include "base/units.hpp"
@@ -21,6 +22,27 @@ ULTRA_TEST(dualChirpHasItsGeometry) {
     // Silent in the gaps, and ramped at the sweep's ends.
     CHECK(chirp[static_cast<std::size_t>(sweepSamples(kWideChirp)) + 10] == 0.0f);
     CHECK(std::abs(chirp[0]) < 0.001f);
+}
+
+// The Short chirp is the wideband chirp's band at a quarter of its sweep: 0.3 s in all.
+ULTRA_TEST(aShortChirpIsAQuarterOfTheWidebandSweep) {
+    CHECK(&chirpOf(Band::Wide, ChirpLength::Full) == &kWideChirp);
+    CHECK(&chirpOf(Band::Narrow, ChirpLength::Full) == &kNarrowChirp);
+    CHECK(&chirpOf(Band::Wide, ChirpLength::Short) == &kWideShortChirp);
+    CHECK(hasShortChirp(Band::Wide) && !hasShortChirp(Band::Narrow));
+    bool refused = false;
+    try {
+        (void)chirpOf(Band::Narrow, ChirpLength::Short);
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    CHECK(refused);
+    CHECK(kWideShortChirp.low_hz == kWideChirp.low_hz &&
+          kWideShortChirp.high_hz == kWideChirp.high_hz);
+    CHECK(sweepSamples(kWideShortChirp) * 4 == sweepSamples(kWideChirp));
+    CHECK(2 * sweepSpacingSamples(kWideShortChirp) == 14400);  // 0.3 s
+    // Four times the sweep rate: four times the phantom a path switch can fake.
+    CHECK_NEAR(phantomBoundHz(kWideShortChirp), 4.0 * phantomBoundHz(kWideChirp), 1e-9);
 }
 
 // The statistic's noise law, which sets every threshold: S * TB exponential with mean 1.

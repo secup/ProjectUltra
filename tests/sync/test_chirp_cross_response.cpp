@@ -27,9 +27,20 @@ namespace {
 
 constexpr double kAmplitude = 0.5;
 constexpr std::uint64_t kFirstSeed = 67601;
-// The shortest share of a sweep that must still give its chirp, percent: 5 %, over a coherent
-// length in both geometries (1.6 L_c at 500 Hz, 2.4 L_c wideband).
-constexpr int kShortestTold = 5;
+// A share of a sweep in coherent lengths (sweep_leakage.hpp): 5 % of the sweep is 2.4 L_c
+// wideband, 1.6 at 500 Hz and 1.2 on the Short sweep. Under one L_c a share tells no direction and
+// gives no chirp; from kTellsItsPlace (5 % at 500 Hz, the shortest the grid proved) it gives its
+// chirp once; between, it may or may not.
+constexpr double kTellsNothing = 1.0;
+constexpr double kTellsItsPlace = 1.6;
+
+double coherentLengths(const ChirpGeometry& geometry, int percent) {
+    return static_cast<double>(sweepSamples(geometry)) * percent / 100.0 /
+           coherentSamples(geometry);
+}
+
+// The share the large-offset rows keep: 5 %, 1.2-2.4 coherent lengths.
+constexpr int kOffsetShare = 5;
 
 enum class Erase : std::uint8_t {
     Tail,    // the sweep keeps its first share
@@ -73,10 +84,21 @@ std::vector<float> capture(const Row& row) {
     return audio;
 }
 
-// What the row must give: no chirp while the cut sweep keeps under kShortestTold (shorter than its
-// coherent length, it tells no direction) or only one sweep is left; otherwise the chirp, once.
-std::size_t expected(const Row& row) {
-    return row.erase == Erase::Prefix || row.percent < kShortestTold ? 0 : 1;
+// What the row must give, the fewest and the most chirps: none while only one sweep is left or the
+// cut one keeps under a coherent length; the chirp once from kTellsItsPlace; between, either.
+struct Count {
+    std::size_t least;
+    std::size_t most;
+};
+
+Count expected(const Row& row) {
+    const double kept = coherentLengths(*row.geometry, row.percent);
+    if (row.erase == Erase::Prefix || kept < kTellsNothing) return {.least = 0, .most = 0};
+    return {.least = kept >= kTellsItsPlace ? 1U : 0U, .most = 1};
+}
+
+bool within(std::size_t count, Count expected) {
+    return count >= expected.least && count <= expected.most;
 }
 
 std::size_t inOrder(const std::vector<ChirpDetection>& found, ChirpOrder order) {
@@ -94,7 +116,7 @@ void checkNoiseless(const Row& row) {
     std::vector<ChirpDetection> found;
     for (std::size_t n = 0; n < audio.size(); ++n)
         detector.push(std::span(audio).subspan(n, 1), found);
-    CHECK(inOrder(found, row.order) == expected(row));
+    CHECK(within(inOrder(found, row.order), expected(row)));
     CHECK(found.size() == inOrder(found, row.order));
     const std::size_t streamed = found.size();
     detector.finish(found);
@@ -115,7 +137,7 @@ void checkNoisy(const Row& row, double sigma, std::uint64_t seed, bool found_as_
     detector.push(audio, found);
     detector.finish(found);
     CHECK(found.size() == inOrder(found, row.order));
-    CHECK(found_as_in_silence ? found.size() == expected(row) : found.size() <= 1);
+    CHECK(found_as_in_silence ? within(found.size(), expected(row)) : found.size() <= 1);
 }
 
 // Every cut of every sweep for one geometry and order: Codex's grid, kept shares 0-100 % (a
@@ -220,8 +242,19 @@ double keptStrength(const Offset& row, double time_bandwidth) {
     return time_bandwidth * kept / sweep * kept / (kept + other);
 }
 
+// Whether most of the kept share is the sweep's ramp: each cut keeps one sweep end, and its ramp
+// against the template's, shifted by the CFO, pulls the matched peak off the share's place (the
+// Short sweep's 10 ms ramp is 8 % of it: a 9 % share 50 Hz in is read 11 samples late, 4.6 Hz
+// off). A 5 % share of the wideband or 500 Hz sweep holds its ramp and as much again.
+bool rampBound(const Offset& row) {
+    const ChirpGeometry& geometry = *row.geometry;
+    const double kept = static_cast<double>(sweepSamples(geometry)) * row.percent / 100.0;
+    return kept < 2.0 * geometry.ramp_s * kSampleRateHz;
+}
+
 // A whole chirp is found, exactly: both sweeps lose the same band end. A share wholly in the band
-// gives it, exactly, when its own statistic clears the threshold, and may when not; a share wholly
+// gives it when its own statistic clears the threshold, and may when not; exactly, unless most of
+// it is the sweep's ramp (rampBound); a share wholly
 // out of the band leaves one sweep and no chirp; one the band's edge cuts may give the chirp,
 // timed off by the band filter's edge.
 Expected expectation(const Offset& row, double threshold, double time_bandwidth) {
@@ -234,7 +267,7 @@ Expected expectation(const Offset& row, double threshold, double time_bandwidth)
         return {.least = 0, .most = 1, .exact = false};
     return {.least = keptStrength(row, time_bandwidth) >= threshold ? 1U : 0U,
             .most = 1,
-            .exact = true};
+            .exact = !rampBound(row)};
 }
 
 // The push patterns a receiver may use: the whole capture, odd blocks, one sample at a time.
@@ -266,7 +299,7 @@ void checkOffset(const Offset& row, const Expected& expected) {
     }
 }
 
-// Both orders, both cuts and both signs of each offset to kMaxChirpCfoHz, a 5 % share; and at the
+// Both orders, both cuts and both signs of each offset to kMaxChirpCfoHz, kOffsetShare; and at the
 // sign that keeps the share in the band, the controls: nothing kept, 10 %, whole.
 void checkOffsets(const ChirpGeometry& geometry) {
     const double threshold = ChirpDetector(geometry, 1.0).threshold();
@@ -279,7 +312,7 @@ void checkOffsets(const ChirpGeometry& geometry) {
             std::vector<Offset> rows;
             for (const double offset : offsets)
                 for (const double sign : {-1.0, 1.0})
-                    rows.push_back({&geometry, order, sign * offset, cut, kShortestTold});
+                    rows.push_back({&geometry, order, sign * offset, cut, kOffsetShare});
             // The sign that keeps the share in the band: down for the top, up for the bottom.
             const double inward = order == ChirpOrder::UpDown ? -70.0 : 70.0;
             for (const int percent : {0, 10, 100})
@@ -326,12 +359,24 @@ ULTRA_TEST(aCutNarrowDownUpChirpIsNeverReadInTheOtherOrder) {
     checkGrid(kNarrowChirp, ChirpOrder::DownUp, kFirstSeed + 100);
 }
 
+ULTRA_TEST(aCutShortUpDownChirpIsNeverReadInTheOtherOrder) {
+    checkGrid(kWideShortChirp, ChirpOrder::UpDown, kFirstSeed);
+}
+
+ULTRA_TEST(aCutShortDownUpChirpIsNeverReadInTheOtherOrder) {
+    checkGrid(kWideShortChirp, ChirpOrder::DownUp, kFirstSeed + 100);
+}
+
 ULTRA_TEST(aCutWideChirpAtALargeOffsetIsFoundInItsOrder) {
     checkOffsets(kWideChirp);
 }
 
 ULTRA_TEST(aCutNarrowChirpAtALargeOffsetIsFoundInItsOrder) {
     checkOffsets(kNarrowChirp);
+}
+
+ULTRA_TEST(aCutShortChirpAtALargeOffsetIsFoundInItsOrder) {
+    checkOffsets(kWideShortChirp);
 }
 
 }  // namespace ultra::sync

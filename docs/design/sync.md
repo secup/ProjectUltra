@@ -838,6 +838,75 @@ Item 1 is about 5 core-hours, item 2 about 5 on the builder; item 3 about one.
 
 ## Open
 
+### Short chirps (measured 2026-12-20, proposed: to agree before it is built)
+
+The user's fast connect (2026-12-20): fast down to about 0 dB, the robust path after. The short
+call is already fast in its codes (rate's `shortControlCode`), but each of its four frames starts
+with the 1.2 s chirp: 4.88 s of the 10.86 s setup on a 20-byte status, against 3.84 s of content
+and 2.14 s of gaps (#368). The chirp's length buys detection near -19 dB on AWGN; a frame whose
+sender has just heard its peer at a strong reading does not need it.
+
+**Measured** (`chirp_probe`, the production `ChirpDetector`, 200 paired seeds 90001-90200 per
+point, dial 7.3 Hz, 25 ms gaps for the short sweeps). Found of 200, then on Poor the lock's mean
+and spread in samples and the CFO error rms:
+
+| Sweep, band | AWGN -12 | Good -6 / -3 / 0 / +3 | Poor -6 / -3 / 0 / +3 | Poor at +3: mean, spread, CFO |
+| --- | --- | --- | --- | --- |
+| 0.5 s, 300-2700 Hz (today: 1.2 s) | 200 | 194 / 197 / 199 / 200 | 199 / 200 / 200 / 200 | 3.6, 14.4, 1.50 Hz |
+| 0.25 s, 300-2700 Hz (0.55 s) | 200 | 191 / 196 / 199 / 199 | 191 / 198 / 199 / 200 | 13.9, 25.7, 4.40 Hz |
+| 0.125 s, 300-2700 Hz (0.3 s) | 132 | 174 / 194 / 196 / 199 | 158 / 188 / 194 / 197 | 17.6, 32.1, 7.49 Hz |
+| 0.125 s, 1200-1800 Hz (0.3 s) | 116 | 156 / 178 / 192 / 198 | 160 / 187 / 194 / 197 | 32.9, 38.6, 2.22 Hz |
+| 0.0625 s, 300-2700 Hz (0.175 s) | 3 | 108 / 163 / 192 / 195 | 104 / 157 / 182 / 194 | 27.2, 39.7, 13.6 Hz |
+
+Detection follows the sweep's energy (a quarter of it costs 6 dB), not its band: the 600 Hz sweep
+keeps today's sweep rate and so its phantom (CFO 2.2 Hz rms on Poor), but locks 2.6 times wider.
+At full band the CFO error grows with the sweep rate, as `phantomBoundHz` says (19.2 Hz bound at
+0.125 s). False pairs: 4 in 36,000 trials, all short sweeps. Moderate falls between Good and Poor.
+
+**Proposal.**
+- A quarter-length chirp, 0.125 s sweeps over today's band with 25 ms gaps: 0.3 s instead of
+  1.2 s, about 0.9 s per frame. It is found 97-98.5 % from 0 dB on every fading channel (94-97 %
+  at -3), close to today's chirp at -6.
+- Only inside a call, where the sender has just heard its peer and the call's CFO is certified:
+  short-call frames 2-4, robust DATA bursts and OFDM anchors. Frame 1 keeps the long chirp in the
+  first slice (session.md). The short chirp's CFO reading is held to its own phantom bound and
+  never replaces the session's; its timing carries the geometry's own `lock_spread_samples`
+  (rounded up from the matrix's largest from -3 dB up: 36.6 on Poor, so 37).
+- **The receiver names it**, as it names the next frame's code and the DATA rung: its reading is
+  of that sender's signal against its own noise, on the path the next frame takes, so it is the
+  SNR detection depends on (no reciprocity margin; Windows' review). The callee names frame 3's in
+  the answer signature, the caller frame 4's in frame 3, the receiver's DATA ACK the next burst's;
+  the caller names frame 2's in frame 1 from its stored reading of the callee, Full without one.
+  Rate decides from that reading and its age: Short when its detection at that reading costs less
+  in expected retries than the 0.9 s it saves. Every retry, timeout and RTO sends Full whatever was
+  named (one session rule), and rx accepts a Full chirp anywhere.
+- **Interface.** sync: `ChirpLength {Full, Short}` and `chirpOf(band, length)`; a 500 Hz short
+  chirp waits for its own measurement (1.0 s sweeps). tx: every robust frame, burst and OFDM anchor
+  takes a `ChirpLength` (Full by default) and `robustFrameSamples` counts it. rate: the length for
+  a frame from the latest reading of the peer and its age. session: chooses it per frame, Full on
+  frame 1 and on every retry; the session's timing bounds take Full for a latest end and Short for
+  an earliest. wire: one bit at each naming site (both signatures, ShortConnect, ShortConnectAck,
+  the ACK word), a `kWireVersion` bump. rx: the Full detector always, the Short one only inside a
+  window where its station named Short; each candidate keeps the geometry that found it, and every
+  placement, read span and closure lag takes that geometry's.
+- **CFO in a call.** A Short candidate is read only under an expectation that carries the call's
+  CFO prior (`sync::CfoTracker::prior`: certified, its bound grown with drift), at that prior and
+  its bound, never at the short chirp's own reading and its 19.2 Hz phantom span. Outside a named
+  window no Short detector runs, so an idle station's false-pair budget is the Full detector's
+  alone, and the decode costs are Full always plus Short where named. Robust decodes feed the call's tracker as OFDM frames do (`accepted`).
+- **Built in sync** (`chirp.hpp`): `ChirpLength`, `kWideShortChirp`, `hasShortChirp` (wideband
+  only), `chirpOf(band, length)`. Each length's detector pairs nothing from the other's chirp
+  (`eachChirpLengthIgnoresTheOther`), and every cut-chirp cross-response test runs on the short
+  sweep too, with the cut share counted in coherent lengths: under one it gives no chirp, from 1.6
+  (the 500 Hz grid's 5 %) the chirp once. The 10 ms ramp is 8 % of a short sweep (2 % wideband),
+  so a cut that keeps mostly ramp is found in its order but timed where its ramp and the
+  template's overlap pull it: a 9 % share 50 Hz in reads 11 samples late and 4.6 Hz off, 16 %
+  1.4 samples and 0.55 Hz, 25 % 0.3 and 0.12. The in-call read at the call's CFO prior covers the
+  CFO, and 11 samples is inside the short chirp's 37-sample lock spread.
+- Open before building: the read spans at the wider lock (rx), the OFDM anchor's window
+  placement at a 17-sample bias and 32-sample spread (rx, phy), both chirp lengths in the
+  detector's decode costs, and the 500 Hz chirp measured the same way.
+
 ### First arrival for OFDM (proposal, no receiver change)
 
 **M5 decision for Good and Moderate.** Defer the first-arrival search

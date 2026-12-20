@@ -56,6 +56,34 @@ constexpr const ChirpGeometry& chirpOf(Band band) {
     throw std::invalid_argument("not a band");
 }
 
+// A chirp's length. Full: the band's chirp above, for every frame a receiver may meet cold. Short:
+// a quarter of the wideband sweep, for a frame whose sender has just heard its peer inside a call
+// (sync.md, Short chirps): a quarter of the energy (6 dB) for 0.9 s less per frame.
+enum class ChirpLength : std::uint8_t { Full, Short };
+
+// The wideband band and sweep rate's quarter, 0.3 s in all: found 97-98.5 % from 0 dB on every
+// fading channel (sync.md, Short chirps, measured). Its lock spreads 36.6 samples on ITU Poor at
+// -3 dB, the largest from -3 dB up, rounded up.
+inline constexpr ChirpGeometry kWideShortChirp{.low_hz = 300.0,
+                                               .high_hz = 2700.0,
+                                               .sweep_s = 0.125,
+                                               .gap_s = 0.025,
+                                               .ramp_s = 0.01,
+                                               .lock_spread_samples = 37.0};
+
+// Whether a band has a Short chirp: the 500 Hz one waits for its own measurement.
+constexpr bool hasShortChirp(Band band) {
+    return band == Band::Wide;
+}
+
+// A band's chirp of `length`. Throws std::invalid_argument for a Short chirp on a band without one
+// (hasShortChirp).
+constexpr const ChirpGeometry& chirpOf(Band band, ChirpLength length) {
+    if (length == ChirpLength::Full) return chirpOf(band);
+    if (!hasShortChirp(band)) throw std::invalid_argument("no short chirp on this band");
+    return kWideShortChirp;
+}
+
 // The dual chirp's sweep order: UpDown on every frame, DownUp a burst's mark (link: the sender's
 // rung epoch).
 enum class ChirpOrder : std::uint8_t { UpDown, DownUp };
