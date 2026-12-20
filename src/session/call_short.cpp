@@ -47,7 +47,9 @@ sync::ChirpLength CallControl::nameChirp(double reading_db) const {
         return tx::robustFrameSamples(settings_.band, tx::kControlModulation, bits, length);
     };
     const SampleTime saved = frame(sync::ChirpLength::Full) - frame(sync::ChirpLength::Short);
-    return rate::shortChirpPays(reading_db, secondsFromSamples(retry), secondsFromSamples(saved))
+    // Frames 3 and 4 are control frames: the chirp heads tx's control modulation.
+    return rate::shortChirpPays(tx::kControlModulation, reading_db, secondsFromSamples(retry),
+                                secondsFromSamples(saved))
                ? sync::ChirpLength::Short
                : sync::ChirpLength::Full;
 }
