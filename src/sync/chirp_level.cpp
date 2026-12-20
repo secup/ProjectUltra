@@ -17,7 +17,7 @@ namespace {
 
 // 21 ms: a projection this short loses nothing to 1 Hz Doppler, and the 10 Hz offset a chirp
 // shows on a path 2 ms late costs it 6 % of that path's power.
-constexpr std::size_t kBlockSamples = 1024;
+constexpr std::size_t kBlockSamples = kGapBlockSamples;
 
 // Sums each block's projection of the received chirp on its known waveform.
 struct Projector {

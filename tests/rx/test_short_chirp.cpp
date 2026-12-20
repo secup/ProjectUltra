@@ -1,7 +1,9 @@
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -81,6 +83,41 @@ bool decoded(const RxEvent& event, const Transmission& sent, std::size_t frame) 
     return event.kind == RxEventKind::FrameDecoded && event.info == sent.infos[frame];
 }
 
+// The events before and after a receiver's expectation changes from `first` to `then` (both from
+// sample 0), the heard audio pushed in 1024-sample pieces with the change at the piece holding
+// sample `at`.
+struct Split {
+    std::vector<RxEvent> before;
+    std::vector<RxEvent> after;
+};
+Split receiveChanging(const Heard& heard, const Transmission& sent,
+                      std::optional<sync::CfoPrior> first, std::optional<sync::CfoPrior> then,
+                      std::size_t at) {
+    constexpr std::size_t kPiece = 1024;
+    const std::vector<RobustShape> shapes{kShape};
+    const Acceptance accepts = test::sentBlocks(sent.infos);
+    RobustReceiver receiver(sync::kWideChirp, shapes, accepts, std::nullopt, sync::kWideShortChirp);
+    const auto expectation = [&accepts](std::optional<sync::CfoPrior> prior) {
+        Expectation expected{.accepts = accepts, .known = {}};
+        expected.short_chirp = prior;
+        return expected;
+    };
+    receiver.setExpectation(expectation(first), 0);
+    Split split;
+    bool changed = false;
+    for (std::size_t n = 0; n < heard.audio.size(); n += kPiece) {
+        if (!changed && n + kPiece > at) {
+            receiver.setExpectation(expectation(then), 0);
+            changed = true;
+        }
+        const std::size_t size = std::min(kPiece, heard.audio.size() - n);
+        receiver.push(std::span(heard.audio).subspan(n, size),
+                      changed ? split.after : split.before);
+    }
+    receiver.finish(split.after);
+    return split;
+}
+
 }  // namespace
 
 // A short chirp heads a frame only under an expectation that names it: named, all three frames
@@ -97,6 +134,9 @@ ULTRA_TEST(aShortChirpHeadsAFrameOnlyWhereItsStationNamedIt) {
             CHECK(decoded(named[k], sent, k));
         CHECK(named[0].evidence.cfo_span_hz == 1.0 && named[2].evidence.cfo_span_hz == 1.0);
         CHECK(named[1].evidence.cfo_span_hz == sync::phantomBoundHz(sync::kWideChirp));
+        CHECK(named[0].evidence.chirp_length == ChirpLength::Short &&
+              named[1].evidence.chirp_length == ChirpLength::Full &&
+              named[2].evidence.chirp_length == ChirpLength::Short);
         for (const RxEvent& event : named)
             CHECK(std::abs(event.evidence.cfo_hz - kDialHz) < 1.0);
     }
@@ -134,6 +174,30 @@ ULTRA_TEST(aShortChirpsBurstMembersFollowItsEnd) {
     for (std::size_t k = 0; k < 3; ++k)
         CHECK(decoded(events[k], sent, k) && events[k].member == k);
     CHECK(events[2].last);
+}
+
+// A new expectation re-reads a short chirp found but not yet read: withdrawn, the chirp heads no
+// frame; at a new prior, its frame is read at that prior. Swept across the frame, so the change
+// lands before its chirp is found, between that and its read, and after.
+ULTRA_TEST(aNewExpectationRereadsOrDropsAPendingShortChirp) {
+    Transmission sent;
+    appendFrames(sent, ChirpLength::Short, 1, 50);
+    sent.audio.resize(sent.audio.size() + 6 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 6});
+    const sync::CfoPrior tight{.hz = kDialHz, .bound_hz = 1.0, .certified = true};
+    const sync::CfoPrior wider{.hz = kDialHz, .bound_hz = 2.0, .certified = true};
+    const auto first = static_cast<std::size_t>(kSampleRateHz);  // the frame's chirp
+    const std::size_t step = first / 10;
+    for (std::size_t at = first; at <= first + 40 * step; at += step) {
+        const Split withdrawn = receiveChanging(heard, sent, tight, std::nullopt, at);
+        CHECK(withdrawn.after.empty());
+        const Split moved = receiveChanging(heard, sent, tight, wider, at);
+        CHECK(moved.before.size() + moved.after.size() == 1);
+        for (const RxEvent& event : moved.before)
+            CHECK(event.evidence.cfo_span_hz == 1.0);
+        for (const RxEvent& event : moved.after)
+            CHECK(decoded(event, sent, 0) && event.evidence.cfo_span_hz == 2.0);
+    }
 }
 
 }  // namespace ultra::rx

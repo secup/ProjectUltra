@@ -23,6 +23,7 @@
 #include "sim/if_filter.hpp"
 #include "sim/path.hpp"
 #include "sweep_common/outcomes.hpp"
+#include "sync/chirp.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::robustfer {
@@ -56,7 +57,15 @@ struct FrameSetup {
     std::optional<rx::ReadBudget> read_budget{};
     // The receiving radio's IF filter; none: the audio passes as it arrives.
     std::optional<sim::IfFilter> if_filter{};
+    // The frame's chirp (--chirp). Short: the receiver's expectation names it, at a prior centred
+    // on the offset the receiver hears, within the span of a frame read at its own full chirp
+    // grown by the dial's drift over kShortPriorAgeS (sync.md, Short chirps).
+    sync::ChirpLength chirp = sync::ChirpLength::Full;
 };
+
+// How old the receiver's reading of the sender is when it names a short chirp: a short call's
+// turn and more (its frames are 2-4 s apart).
+inline constexpr double kShortPriorAgeS = 10.0;
 
 // The two stations: the sweeps' radios (sweep::stationConfig), A sending with its dial and card
 // off by half the differences one way, B receiving the other way through setup's IF filter.

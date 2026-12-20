@@ -414,13 +414,15 @@ the next frame's chirp is detected at, on the path it takes, so no reciprocity m
 The short chirp pays when the frames it is missed on beyond the full chirp's cost less in
 expected retries than the airtime it saves: `extra_miss(reading) * retry_s < saved_s`.
 - `kShortChirpExtraMiss` is the measurement: chirp_probe, 200 paired seeds a point, the worst of
-  ITU Good, Moderate and Poor at each reading (Poor at every one): 18 % at -6 dB, 4.5 % at -3,
-  2.5 % at 0, 1.5 % at +3. Linear between points, the last share above them; below -6 dB (not
-  measured) or without a reading, every frame, so the full chirp.
+  ITU Good, Moderate and Poor at each reading, each channel's short chirp against its own full
+  one (Poor at every one): 20.5 % at -6 dB, 6 % at -3, 3 % at 0, 1.5 % at +3. Linear between
+  points, the last share held above them; below -6 dB (not measured) or without a reading, the
+  full chirp whatever a retry costs. Detector misses only: robust_fer's `--chirp` arms measure
+  every frame the short chirp loses (tools.md) and replace it.
 - The caller supplies the costs: `retry_s` what a missed frame costs the call (the sender's wait
   and the full resend, session's timing), `saved_s` the full chirp's airtime less the short
-  one's (0.9 s wideband, sync's geometries). At 10 s a retry the short chirp pays from
-  -4.0 dB.
+  one's (0.82 s wideband, sync's geometries). At 10 s a retry the short chirp pays from
+  -3.5 dB.
 - A reading's age does not enter: the table's readings are mean SNRs over fading, and every
   naming site reads a frame of the same call. A reading from an earlier call is no reading.
 

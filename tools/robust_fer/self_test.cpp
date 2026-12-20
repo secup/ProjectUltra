@@ -266,6 +266,20 @@ void checkIfFilter() {
     check(FrameRunner(setup).run(1).decoded, "a frame decodes through the 2.4 kHz filter");
 }
 
+// --chirp short: a frame behind the short chirp, named at the receiver's prior, decodes at 0 dB
+// AWGN as its full-chirp twin does, its chirp found.
+void checkShortChirp() {
+    const FrameSetup setup{.rung = RungCode{3},
+                           .fading = std::nullopt,
+                           .snr_db = 0.0,
+                           .dial_hz = 7.3,
+                           .clock_ppm = 0.0,
+                           .chirp = sync::ChirpLength::Short};
+    const FrameResult short_frame = FrameRunner(setup).run(1);
+    check(short_frame.decoded && short_frame.found && short_frame.wrong_accepts == 0,
+          "a frame behind the short chirp decodes at 0 dB");
+}
+
 }  // namespace
 
 int selfTest() {
@@ -278,6 +292,7 @@ int selfTest() {
     checkFrames();
     checkReadBudget();
     checkIfFilter();
+    checkShortChirp();
     std::printf("self-test passed\n");
     return 0;
 }

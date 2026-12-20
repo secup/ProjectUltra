@@ -279,6 +279,7 @@ RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
                                  .reread_attempted = rung_ && decision.reread_attempted,
                                  .reread_accepted = rung_ && decision.reread_accepted,
                                  .acquired = anchor_ ? Acquired::Chirp : Acquired::Structure,
+                                 .chirp_length = anchor_length_,
                                  .cfo_span_hz = prior_.bound_hz};
     RxEvent event{.kind = decision.accepted ? RxEventKind::FrameDecoded : RxEventKind::FrameFailed,
                   .modulation = format.tables.shape.modulation,

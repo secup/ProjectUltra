@@ -350,6 +350,7 @@ FrameEvidence RobustReceiver::measure(const Candidate& candidate, const phy::Fra
             .chirp_order = chirp.order,
             .bit_information = information,
             .clock_ratio = candidate.clock_ratio,
+            .chirp_length = candidate.length,
             .cfo_span_hz = candidate.cfo_span_hz};
 }
 

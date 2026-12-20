@@ -14,6 +14,7 @@
 #include "sim/if_filter.hpp"
 #include "sim/path.hpp"
 #include "sweep_common/options.hpp"
+#include "sync/chirp.hpp"
 
 namespace ultra::robustfer {
 
@@ -42,6 +43,9 @@ struct Plan {
     // --if-filter LOW,HIGH[,SKIRT[,TILT]]: the receiving radio's IF filter (sweep::parseIfFilter);
     // none: the audio passes as it arrives.
     std::optional<sim::IfFilter> if_filter;
+    // --chirp full|short: the DATA frame's chirp (FrameSetup::chirp). A short arm's outcomes take
+    // the label station.short unless --tx-label names them.
+    sync::ChirpLength chirp = sync::ChirpLength::Full;
 };
 
 // The plan of `args` (argv after the program name); none when an option is unknown or repeated, a

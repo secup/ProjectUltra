@@ -19,6 +19,8 @@ double shortChirpExtraMiss(double reading_db) {
 }
 
 bool shortChirpPays(double reading_db, double retry_s, double saved_s) {
+    // Below what was measured, or without a reading (NaN): the full chirp, whatever a retry costs.
+    if (!(reading_db >= kShortChirpExtraMiss.front().reading_db)) return false;
     return shortChirpExtraMiss(reading_db) * retry_s < saved_s;
 }
 

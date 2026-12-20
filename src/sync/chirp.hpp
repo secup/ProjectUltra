@@ -58,16 +58,17 @@ constexpr const ChirpGeometry& chirpOf(Band band) {
 
 // A chirp's length. Full: the band's chirp above, for every frame a receiver may meet cold. Short:
 // a quarter of the wideband sweep, for a frame whose sender has just heard its peer inside a call
-// (sync.md, Short chirps): a quarter of the energy (6 dB) for 0.9 s less per frame.
+// (sync.md, Short chirps): a quarter of the energy (6 dB) for 0.82 s less per frame.
 enum class ChirpLength : std::uint8_t { Full, Short };
 
-// The wideband band and sweep rate's quarter, 0.3 s in all: found 97-98.5 % from 0 dB on every
-// fading channel (sync.md, Short chirps, measured). Its lock spreads 36.6 samples on ITU Poor at
-// -3 dB, the largest from -3 dB up, rounded up.
+// The wideband band and sweep rate's quarter: found 97-98.5 % from 0 dB on every fading channel
+// (sync.md, Short chirps, measured). Its lock spreads 36.6 samples on ITU Poor at -3 dB, the
+// largest from -3 dB up, rounded up. Each gap holds the channel SNR's noise reading, one block
+// between its two guards (chirp_level.hpp: 3072 samples, 64 ms), so 0.378 s in all.
 inline constexpr ChirpGeometry kWideShortChirp{.low_hz = 300.0,
                                                .high_hz = 2700.0,
                                                .sweep_s = 0.125,
-                                               .gap_s = 0.025,
+                                               .gap_s = 0.064,
                                                .ramp_s = 0.01,
                                                .lock_spread_samples = 37.0};
 

@@ -208,6 +208,9 @@ class RobustReceiver {
         // How far its frames' CFO may lie from chirp.cfo_hz: the full chirp's phantom bound, or
         // the prior's (or the short chirp's own) bound.
         double cfo_span_hz = 0.0;
+        // The detector's own CFO reading: a short chirp's read returns to it when a new
+        // expectation's prior is looser than its phantom bound (readShortAt).
+        double own_cfo_hz = 0.0;
         Expectation expected;
         std::size_t epoch = 0;       // which expectation: refused readings join only within one
         std::size_t next_shape = 0;  // shapes before it were tried and refused
@@ -328,6 +331,9 @@ class RobustReceiver {
     const sync::ChirpGeometry& geometryOf(sync::ChirpLength length) const;
     SampleTime reportLagOf(sync::ChirpLength length) const;  // that length's detector's
     void takeChirp(const sync::ChirpDetection& chirp, sync::ChirpLength length);
+    // A short chirp's candidate read under `expected`: false where it does not name the short
+    // chirp; else its CFO and span the tighter of the prior and its own reading.
+    bool readShortAt(Candidate& candidate, const Expectation& expected) const;
     SampleTime memberSpan(const Candidate& candidate) const;  // a member's samples, as heard
     SampleTime historyEnd() const;
     void trimHistory();

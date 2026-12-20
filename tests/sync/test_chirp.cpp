@@ -24,7 +24,8 @@ ULTRA_TEST(dualChirpHasItsGeometry) {
     CHECK(std::abs(chirp[0]) < 0.001f);
 }
 
-// The Short chirp is the wideband chirp's band at a quarter of its sweep: 0.3 s in all.
+// The Short chirp is the wideband chirp's band at a quarter of its sweep, its gaps the noise
+// reading's least (chirp_level.hpp): 0.378 s in all.
 ULTRA_TEST(aShortChirpIsAQuarterOfTheWidebandSweep) {
     CHECK(&chirpOf(Band::Wide, ChirpLength::Full) == &kWideChirp);
     CHECK(&chirpOf(Band::Narrow, ChirpLength::Full) == &kNarrowChirp);
@@ -40,7 +41,7 @@ ULTRA_TEST(aShortChirpIsAQuarterOfTheWidebandSweep) {
     CHECK(kWideShortChirp.low_hz == kWideChirp.low_hz &&
           kWideShortChirp.high_hz == kWideChirp.high_hz);
     CHECK(sweepSamples(kWideShortChirp) * 4 == sweepSamples(kWideChirp));
-    CHECK(2 * sweepSpacingSamples(kWideShortChirp) == 14400);  // 0.3 s
+    CHECK(2 * sweepSpacingSamples(kWideShortChirp) == 18144);  // 0.378 s
     // Four times the sweep rate: four times the phantom a path switch can fake.
     CHECK_NEAR(phantomBoundHz(kWideShortChirp), 4.0 * phantomBoundHz(kWideChirp), 1e-9);
 }

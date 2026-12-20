@@ -41,13 +41,22 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
     std::erase_if(expected.known, [](const KnownBlock& known) {
         return std::ranges::all_of(known.mask, [](std::uint8_t byte) { return byte == 0xFF; });
     });
+    const auto unread = [from](const Candidate& candidate) {
+        return candidate.chirp.start >= from && candidate.next_shape == 0 &&
+               !candidate.first_decided;
+    };
+    // A short chirp the new expectation no longer names goes, as one found unnamed would.
+    if (!expected.short_chirp)
+        std::erase_if(candidates_, [&unread](const Candidate& candidate) {
+            return unread(candidate) && candidate.length == sync::ChirpLength::Short;
+        });
     for (Candidate& candidate : candidates_) {
-        if (candidate.chirp.start >= from && candidate.next_shape == 0 &&
-            !candidate.first_decided) {
-            candidate.expected = expected;
-            candidate.epoch = epoch;
-            armBurst(candidate, ofdm);  // link may name it after its chirp was found
-        }
+        if (!unread(candidate)) continue;
+        // A short one is read at the new expectation's prior (readShortAt names it: it stayed).
+        if (candidate.length == sync::ChirpLength::Short) (void)readShortAt(candidate, expected);
+        candidate.expected = expected;
+        candidate.epoch = epoch;
+        armBurst(candidate, ofdm);  // link may name it after its chirp was found
     }
     // A window keeps only the origins before the new acceptance; the new one's start there
     // (Codex on #360: a window across a call change read the new call's burst at the old key).

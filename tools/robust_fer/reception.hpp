@@ -5,12 +5,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <vector>
 
 #include "base/sample_time.hpp"
 #include "rx/robust_receiver.hpp"
 #include "rx/rx_event.hpp"
+#include "sim/air.hpp"
 
 namespace ultra::robustfer {
 
@@ -36,8 +38,11 @@ struct Reception {
     void notePush(const LiveReport& report);
 };
 
-// Empty audio is an unkeyed transmitter throughout one noise-only listening window.
+// Empty audio is an unkeyed transmitter throughout one noise-only listening window. on_link, if
+// given, sees the link's truth before any audio plays (an expectation built from what the
+// receiver hears).
 Reception throughAir(const FrameSetup& setup, std::uint64_t seed, std::span<const float> audio,
-                     rx::RobustReceiver& receiver);
+                     rx::RobustReceiver& receiver,
+                     const std::function<void(const sim::LinkTruth&)>& on_link = {});
 
 }  // namespace ultra::robustfer
