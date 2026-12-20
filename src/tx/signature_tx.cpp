@@ -23,8 +23,8 @@ std::optional<TxFrame> signatureTxFrame(const wire::Signature& signature) {
     return frame;
 }
 
-SampleTime signatureSamples(Band band, wire::SignatureKind kind) {
-    return robustFrameSamples(band, kControlModulation, signatureCode(kind).air_bits);
+SampleTime signatureSamples(Band band, wire::SignatureKind kind, sync::ChirpLength length) {
+    return robustFrameSamples(band, kControlModulation, signatureCode(kind).air_bits, length);
 }
 
 }  // namespace ultra::tx

@@ -72,6 +72,10 @@ struct TxJob {
     // An OfdmBurst's anchor: false, the descriptor first and no chirp (it must have a descriptor
     // that says so; link.md, The anchor).
     bool anchored = true;
+    // Every robust frame's chirp, or a RobustBurst's: Short only where the receiver named it and
+    // sync::hasShortChirp(band) (sync.md, Short chirps). An OfdmBurst's anchor is Full only, until
+    // sync places a Short one.
+    sync::ChirpLength chirp = sync::ChirpLength::Full;
 };
 
 // The lead-in tone's raised-cosine ramps: 5 ms each.

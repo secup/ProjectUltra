@@ -23,8 +23,8 @@ namespace {
 
 constexpr double kPeak = 0.5;
 
-std::size_t chirpSamples() {
-    return sync::dualChirp(sync::kWideChirp, kPeak).size();
+std::size_t chirpSamples(sync::ChirpLength length = sync::ChirpLength::Full) {
+    return sync::dualChirp(sync::chirpOf(Band::Wide, length), kPeak).size();
 }
 
 bool acceptsExpected(std::span<const std::uint8_t> info, const void* context) {
@@ -33,17 +33,25 @@ bool acceptsExpected(std::span<const std::uint8_t> info, const void* context) {
 }
 
 // The frame's soft bits as a receiver that knows where the frame starts reads them.
-std::vector<float> demodulate(Modulation modulation, std::vector<float> audio,
-                              std::size_t air_bits) {
+std::vector<float> demodulate(Modulation modulation, std::vector<float> audio, std::size_t air_bits,
+                              sync::ChirpLength length = sync::ChirpLength::Full) {
     dsp::AnalyticFilter filter({.transition_hz = 100.0, .stopband_db = 60.0}, kSampleRateHz);
     audio.resize(audio.size() + filter.delaySamples(), 0.0F);
     std::vector<dsp::Complex> analytic(audio.size());
     filter.process(audio, analytic);
     const phy::RobustFrameRead read{
-        .first = static_cast<double>(chirpSamples() + filter.delaySamples())};
+        .first = static_cast<double>(chirpSamples(length) + filter.delaySamples())};
     std::vector<float> llrs(air_bits);
     phy::robustModem(modulation).make_reader(air_bits)->read(read, analytic, llrs);
     return llrs;
+}
+
+// One frame behind the wideband chirp of `length`: a burst of one member.
+std::vector<float> frameBehind(Modulation modulation, const std::vector<std::uint8_t>& air,
+                               std::size_t air_bits, sync::ChirpLength length) {
+    const std::vector<std::vector<std::uint8_t>> one{air};
+    return robustBurst(modulation, one, air_bits, kPeak,
+                       {.band = Band::Wide, .order = sync::ChirpOrder::UpDown, .length = length});
 }
 
 double largestEnvelope(std::vector<float> audio) {
@@ -69,6 +77,34 @@ ULTRA_TEST(aFrameIsTheChirpThenItsSymbols) {
         CHECK(audio.size() == chirpSamples() +
                                   phy::robustSymbols(m, air_bits) * phy::kRobustSymbolSamples +
                                   kPeakControlTailSamples);
+    }
+}
+
+// A Short-headed frame is the Short dual chirp, untouched by the payload's lead-in (its closing gap
+// holds it), then the same payload as the Full-headed frame, sample for sample.
+ULTRA_TEST(aShortHeadedFrameIsTheShortChirpThenTheSamePayload) {
+    for (const Modulation m : phy::kRobustModulations) {
+        const std::size_t air_bits = controlCode(m, wire::kLongContentBytes).air_bits;
+        const std::vector<std::uint8_t> air(air_bits / 8, 0xA5);
+        const auto full = robustFrame(Band::Wide, m, air, air_bits, kPeak);
+        const auto brief = frameBehind(m, air, air_bits, sync::ChirpLength::Short);
+        const std::size_t full_chirp = chirpSamples();
+        const std::size_t short_chirp = chirpSamples(sync::ChirpLength::Short);
+        CHECK(short_chirp < full_chirp && brief.size() + full_chirp == full.size() + short_chirp);
+        const std::vector<float> chirp = sync::dualChirp(sync::kWideShortChirp, kPeak);
+        const auto sweeps =
+            static_cast<std::ptrdiff_t>(sync::sweepSpacingSamples(sync::kWideShortChirp) +
+                                        sync::sweepSamples(sync::kWideShortChirp));
+        CHECK(std::equal(chirp.begin(), chirp.begin() + sweeps, brief.begin()));
+        CHECK(std::equal(brief.begin() + static_cast<std::ptrdiff_t>(short_chirp), brief.end(),
+                         full.begin() + static_cast<std::ptrdiff_t>(full_chirp)));
+        // The lead-in on the closing gap is the Full frame's too.
+        const std::size_t gap =
+            static_cast<std::size_t>(sync::sweepSpacingSamples(sync::kWideShortChirp) -
+                                     sync::sweepSamples(sync::kWideShortChirp));
+        CHECK(std::equal(brief.begin() + static_cast<std::ptrdiff_t>(short_chirp - gap),
+                         brief.begin() + static_cast<std::ptrdiff_t>(short_chirp),
+                         full.begin() + static_cast<std::ptrdiff_t>(full_chirp - gap)));
     }
 }
 
@@ -122,12 +158,14 @@ ULTRA_TEST(aCodedFrameDecodesThroughTheDemodulators) {
             b = static_cast<std::uint8_t>(splitmix64Next(state));
         std::vector<std::uint8_t> air(spec.air_bits / 8);
         codec.encode(block, air);
-        const std::vector<float> llrs =
-            demodulate(m, robustFrame(Band::Wide, m, air, spec.air_bits, kPeak), spec.air_bits);
-        std::vector<std::uint8_t> info(block.size());
-        const fec::DecodeOutcome out = codec.decode(llrs, {acceptsExpected, &block}, info);
-        CHECK(out.stop == fec::DecodeStop::Accepted);
-        CHECK(info == block);
+        for (const sync::ChirpLength length : {sync::ChirpLength::Full, sync::ChirpLength::Short}) {
+            const std::vector<float> llrs =
+                demodulate(m, frameBehind(m, air, spec.air_bits, length), spec.air_bits, length);
+            std::vector<std::uint8_t> info(block.size());
+            const fec::DecodeOutcome out = codec.decode(llrs, {acceptsExpected, &block}, info);
+            CHECK(out.stop == fec::DecodeStop::Accepted);
+            CHECK(info == block);
+        }
     }
 }
 
