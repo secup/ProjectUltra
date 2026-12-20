@@ -1319,42 +1319,6 @@ arm `station.short.priorpE` (or `.priormE`) on the same seeds, so each pairs wit
 the centred arms: the table holds for any prior in its bound when its edges (E = -5.3, +5.3) and
 half a spread grid step (about 0.9 Hz) lose no more than the centred arm.
 
-### Frames 3 and 4 behind the short chirp
-
-The rows rate's `kShortChirpLosses` lacks for the short call's frames (rate.md, Short chirps;
-protocol on #368):
-
-```
-robust_fer --control chirp-row --frame 3|4 --code 224|336 --fading awgn|good|moderate|poor
-           --snr-db S[,S...] --seed FIRST --frames COUNT [--dial-hz 7.3] [--jobs N]
-           --outcomes FILE
-```
-
-Each trial is one call's step, on one path from one seed (the fade a station decides on is the
-fade the frame meets, a few seconds later; Codex on ae19b00b):
-- The station receiving the frame first hears the signature before it (the call signature
-  before frame 3, the answer signature before frame 4). Its receiver is built as StationCore
-  builds one, both chirp lengths, under session's acceptance.
-- Its first decoded frame must be that signature, reported before it keys its reply. From that
-  event, at the push that reported it, it builds the prior it names a short chirp at
-  (`engine::namedChirpPrior`) and switches to the frame's acceptance.
-- It then keys its reply, deaf as a half-duplex radio is (the answer signature before frame 3,
-  frame 3 behind the full chirp before frame 4), after the peer's announced deaf-after and the
-  guard (`link::replyNotBefore`); the peer's frame follows at the earliest the replier's
-  deaf-after allows, where the two fades correlate most.
-- Both arms run that same stream, up to the frame's chirp, from the same seed: the frame behind
-  the full chirp, and again behind the short chirp read at the prior. The arms must report the
-  same signature event. Frame 3 is read at first contact; frame 4 by a caller that pins its
-  known bits.
-- Each arm counts a reception at the chirp (`found`) and the first live acceptance after the
-  switch by the end of its own frame (`decoded`; a short frame is due 39,456 samples sooner).
-- A trial whose signature fails, or decodes too late to name the chirp, has no arms.
-
-One row per seed and SNR, with the signature's reading, the prior's error against the offset
-heard and its bound, every coordinate written back exactly (`sweep::exact`). The self-test checks
-the plan, the row, two SNRs a millionth of a dB apart writing apart, and one strong trial of each
-frame, both arms decoded: the station's Short arming end to end.
-
 ### Short-call paired trials
 
 For each point the command takes one SNR and one range of seeds.

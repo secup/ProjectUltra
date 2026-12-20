@@ -45,19 +45,4 @@ Reception throughAir(const FrameSetup& setup, std::uint64_t seed, std::span<cons
                      rx::RobustReceiver& receiver,
                      const std::function<void(const sim::LinkTruth&)>& on_link = {});
 
-// What a run tells its caller as it goes: the link's truth before any audio plays, and after each
-// push that reported events those events and the receiver's sample count (a station's control
-// step, which may change the receiver's expectation there). `keyed`, if given, says whether the
-// receiving station holds its PTT for the period starting at that receiver sample: its own
-// transmission, when its half-duplex radio hears nothing.
-struct AirHooks {
-    std::function<void(const sim::LinkTruth&)> on_link;
-    std::function<void(std::span<const rx::RxEvent>, SampleTime)> on_events;
-    std::function<bool(SampleTime)> keyed;
-};
-Reception throughAir(const FrameSetup& setup, std::uint64_t seed, std::span<const float> audio,
-                     rx::RobustReceiver& receiver, const AirHooks& hooks);
-// Where the run puts sample `k` of the audio in the receiver's stream.
-double heardAt(const sim::LinkTruth& truth, SampleTime k);
-
 }  // namespace ultra::robustfer

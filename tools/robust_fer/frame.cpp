@@ -87,8 +87,7 @@ class Player : public sim::CardClient {
 // timed (a tool's wall clock, never the modem's).
 class Listener : public sim::CardClient {
    public:
-    explicit Listener(rx::RobustReceiver& receiver, const AirHooks& hooks = {})
-        : receiver_(receiver), on_events_(hooks.on_events), keyed_(hooks.keyed) {}
+    explicit Listener(rx::RobustReceiver& receiver) : receiver_(receiver) {}
     // Begin on the first whole period past the virtual card's silent input buffer. At zero
     // clock error a minute of air must supply exactly a minute of live receiver audio.
     void listenForMinute(sim::Air& air, std::size_t period_samples) {
@@ -104,14 +103,10 @@ class Listener : public sim::CardClient {
     bool period(std::span<const float> heard, std::span<float> played) override {
         std::ranges::fill(played, 0.0F);
         if (priming_) return false;
-        const bool ptt = keyed_ && keyed_(consumed_);
-        const std::size_t before = result.events.size();
         const double elapsed = timed([&] { receiver_.push(heard, result.events); });
         consumed_ += static_cast<SampleTime>(heard.size());
         result.notePush({consumed_, elapsed, receiver_.work()});
-        if (on_events_ && result.events.size() > before)
-            on_events_(std::span<const rx::RxEvent>(result.events).subspan(before), consumed_);
-        return ptt;
+        return false;
     }
     void finish() {
         result.finish_s = timed([&] { receiver_.finish(result.events); });
@@ -130,8 +125,6 @@ class Listener : public sim::CardClient {
     }
 
     rx::RobustReceiver& receiver_;
-    std::function<void(std::span<const rx::RxEvent>, SampleTime)> on_events_;
-    std::function<bool(SampleTime)> keyed_;
     SampleTime consumed_ = 0;
     bool priming_ = false;
 };
@@ -250,30 +243,22 @@ std::array<sim::StationConfig, 2> stationConfigs(const FrameSetup& setup) {
 Reception throughAir(const FrameSetup& setup, std::uint64_t seed, std::span<const float> audio,
                      rx::RobustReceiver& receiver,
                      const std::function<void(const sim::LinkTruth&)>& on_link) {
-    return throughAir(setup, seed, audio, receiver, AirHooks{.on_link = on_link, .on_events = {}, .keyed = {}});
-}
-
-double heardAt(const sim::LinkTruth& truth, SampleTime k) {
-    return truth.clock_ratio * static_cast<double>(kLeadSamples + k) + truth.offset_samples;
-}
-
-Reception throughAir(const FrameSetup& setup, std::uint64_t seed, std::span<const float> audio,
-                     rx::RobustReceiver& receiver, const AirHooks& hooks) {
     const auto configs = stationConfigs(setup);
     const std::array<sim::PairConfig, 1> pairs{
         {{.from = 0, .to = 1, .snr_db = setup.snr_db, .fading = setup.fading}}};
     Player player(audio);
-    Listener listener(receiver, hooks);
+    Listener listener(receiver);
     const std::array<sim::CardClient*, 2> clients{&player, &listener};
     sim::Air air(configs, pairs, clients, seed);
-    if (hooks.on_link) hooks.on_link(air.truth(0, 1));
+    if (on_link) on_link(air.truth(0, 1));
     if (audio.empty())
         listener.listenForMinute(air, configs[1].card.period_samples);
     else
         air.run(kLeadSamples + static_cast<SampleTime>(audio.size()) + kTrailSamples);
     listener.finish();
     const sim::LinkTruth truth = air.truth(0, 1);
-    listener.result.chirp_start = heardAt(truth, 0);
+    listener.result.chirp_start =
+        truth.clock_ratio * static_cast<double>(kLeadSamples) + truth.offset_samples;
     return std::move(listener.result);
 }
 
