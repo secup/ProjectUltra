@@ -47,7 +47,7 @@ struct CallSettings {
         delivery_cost = nullptr;
     // What a lost first DATA burst on a rung costs the call (the engine's: the sender's wait for
     // the ACK that never comes, then the burst again), given the caller's deaf-after: what the
-    // answerer names that burst's anchor by (CallControl::nameChirp). Unset: the Full anchor.
+    // answerer names that burst's anchor by (CallControl::nameDataChirp). Unset: the Full anchor.
     std::function<SampleTime(RungCode, SampleTime caller_deaf_after)> first_burst_retry = nullptr;
 };
 

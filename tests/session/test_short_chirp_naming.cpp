@@ -1,6 +1,6 @@
 // The short call's chirp requests (wire.md, Chirp length requests): the station that will receive
-// frame 3 or 4 names its chirp from its reading of the peer's signature, the sender keys it so,
-// and every fallback goes Full.
+// frame 3, frame 4 or the first DATA burst names its chirp from its reading of the peer, at what
+// rate measured for that frame's shape; the sender keys it so, and every fallback goes Full.
 
 #include <cstdint>
 #include <optional>
@@ -118,85 +118,80 @@ ULTRA_TEST(aFullConnectsFirstAnchorIsFull) {
     CHECK(at_b && at_b->first_chirp == sync::ChirpLength::Full);
 }
 
-// A strong peer: each station names the next frame Short, and its sender keys it so; the frames
-// are the two chirps' difference shorter and still decode. The call ends awaiting no Short chirp.
-ULTRA_TEST(aStrongSignatureNamesTheNextFramesChirpShort) {
-    Station a = shortStation("VE2ABC", 1);
-    Station b = shortStation("W1AW", 2);
-    const ShortExchange x = shortCallAt(a, b, kStrongDb);
-    const auto answer = signatureOf(x.answer, wire::SignatureKind::Answer, b.hash, kFrame4);
-    CHECK(answer && answer->signature.reply_short);
-    CHECK(x.request.decoded && x.request.chirp == sync::ChirpLength::Short);
-    const auto* request = std::get_if<wire::ShortConnect>(&x.request.frame.body);
-    CHECK(request && request->reply_short);
-    CHECK(x.accept.decoded && x.accept.chirp == sync::ChirpLength::Short);
-    CHECK(std::holds_alternative<wire::ShortConnectAck>(x.accept.frame.body));
-    // Each frame is the same frame at a weak peer's Full chirp, less the chirps' difference.
-    Station weak_a = shortStation("VE2ABC", 1);
-    Station weak_b = shortStation("W1AW", 2);
-    const ShortExchange weak = shortCallAt(weak_a, weak_b, kWeakDb);
-    CHECK(weak.request.chirp == sync::ChirpLength::Full && weak.accept.decoded);
-    CHECK(frameSamples(x.request) == frameSamples(weak.request) - kChirpSaved);
-    CHECK(frameSamples(x.accept) == frameSamples(weak.accept) - kChirpSaved);
-    CHECK(a.control.state() == CallState::Connected && b.control.state() == CallState::Connected);
-    CHECK(a.control.acceptanceChirp() == sync::ChirpLength::Full);
-    CHECK(b.control.acceptanceChirp() == sync::ChirpLength::Full);
-}
-
-// A weak peer, or one without a reading: every frame stays at the Full chirp, and none is named.
-ULTRA_TEST(aWeakOrUnreadSignatureKeepsTheFullChirp) {
-    for (const double snr_db : {kWeakDb, kNoReading}) {
+// Frames 3 and 4 have no measured row (rate::kShortChirpLosses: 16 and 24 spread blocks, not the
+// DATA frames'): this station names them Full at any reading, and awaits them Full.
+ULTRA_TEST(frames3And4AreNamedFullUntilTheirShapeIsMeasured) {
+    for (const double snr_db : {kStrongDb, kWeakDb, kNoReading}) {
         Station a = shortStation("VE2ABC", 1);
         Station b = shortStation("W1AW", 2);
         const ShortExchange x = shortCallAt(a, b, snr_db);
         const auto answer = signatureOf(x.answer, wire::SignatureKind::Answer, b.hash, kFrame4);
         CHECK(answer && !answer->signature.reply_short);
-        CHECK(x.request.chirp == sync::ChirpLength::Full);
+        CHECK(x.call.chirp == sync::ChirpLength::Full && x.answer.chirp == sync::ChirpLength::Full);
+        CHECK(x.request.decoded && x.request.chirp == sync::ChirpLength::Full);
         const auto* request = std::get_if<wire::ShortConnect>(&x.request.frame.body);
         CHECK(request && !request->reply_short);
         CHECK(x.accept.decoded && x.accept.chirp == sync::ChirpLength::Full);
         CHECK(a.control.state() == CallState::Connected);
+        CHECK(a.control.acceptanceChirp() == sync::ChirpLength::Full);
+        CHECK(b.control.acceptanceChirp() == sync::ChirpLength::Full);
     }
 }
 
-// Each station awaits its named frame at the chirp it named, and only while it awaits it.
-ULTRA_TEST(theAwaitedFramesChirpIsTheOneNamed) {
-    Station a = shortStation("VE2ABC", 1);
-    Station b = shortStation("W1AW", 2);
+namespace {
+
+// A short call whose answer and frame 3 carry the peer's Short requests as given (a peer whose
+// rate has their row), each frame heard as sent.
+ShortExchange askedCall(Station& a, Station& b, bool frame3_short, bool frame4_short) {
+    ShortExchange x;
     b.control.takeCalls(true);
     a.control.call(callsignOf("W1AW"));
-    CHECK(b.control.acceptanceChirp() == sync::ChirpLength::Full);
-    const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
-    CHECK(call.chirp == sync::ChirpLength::Full);  // nobody named the call's
-    CHECK(hearSignatureAt(b.control, signatureOf(call, wire::SignatureKind::Call, b.hash, kFrame3),
-                          kStrongDb));
-    CHECK(b.control.acceptanceCode() == kFrame3);
-    CHECK(b.control.acceptanceChirp() == sync::ChirpLength::Short);
-    const OnAir answer = b.transmit(call.end, wire::kNoStation).value_or(OnAir{});
-    CHECK(answer.chirp == sync::ChirpLength::Full);  // nor the answer's
-    a.control.advance(answer.start);
-    CHECK(hearSignatureAt(
-        a.control, signatureOf(answer, wire::SignatureKind::Answer, b.hash, kFrame4), kWeakDb));
-    CHECK(a.control.acceptanceChirp() == sync::ChirpLength::Full);
-    // Frame 3 is never answered: the callee stops awaiting it, at its Short chirp too.
-    b.control.advance(answer.end + 400 * kReplySlack);
-    CHECK(b.control.state() == CallState::Idle);
-    CHECK(b.control.acceptanceChirp() == sync::ChirpLength::Full);
+    x.call = a.transmit(0, b.hash).value_or(OnAir{});
+    CHECK(hearSignature(b.control, x.call, wire::SignatureKind::Call, b.hash, kFrame3));
+    x.answer = b.transmit(x.call.end, wire::kNoStation).value_or(OnAir{});
+    a.control.advance(x.answer.start);
+    auto answer = signatureOf(x.answer, wire::SignatureKind::Answer, b.hash, kFrame4);
+    CHECK(answer.has_value());
+    if (!answer) return x;
+    answer->signature.reply_short = frame3_short;
+    a.control.heardSignature(*answer);
+    x.request = a.transmit(x.answer.end, b.hash).value_or(OnAir{});
+    Heard request = heardOf(x.request);
+    if (auto* body = std::get_if<wire::ShortConnect>(&request.frame.body))
+        body->reply_short = frame4_short;
+    b.control.heard(request);
+    x.accept = b.transmit(x.request.end, a.hash).value_or(OnAir{});
+    return x;
 }
 
-// A lost frame 4 sends the caller to the full Connect, whose frames go Full whatever was named.
+}  // namespace
+
+// The peer's requests are kept on wideband: frames 3 and 4 go behind the Short chirp, the two
+// chirps' difference shorter than at Full, and still decode and connect.
+ULTRA_TEST(aPeersShortRequestsAreKeptOnWideband) {
+    Station a = shortStation("VE2ABC", 1);
+    Station b = shortStation("W1AW", 2);
+    const ShortExchange asked = askedCall(a, b, true, true);
+    CHECK(asked.request.decoded && asked.request.chirp == sync::ChirpLength::Short);
+    CHECK(asked.accept.decoded && asked.accept.chirp == sync::ChirpLength::Short);
+    a.control.heard(heardOf(asked.accept));
+    CHECK(a.control.state() == CallState::Connected && b.control.state() == CallState::Connected);
+    Station full_a = shortStation("VE2ABC", 1);
+    Station full_b = shortStation("W1AW", 2);
+    const ShortExchange full = askedCall(full_a, full_b, false, false);
+    CHECK(full.request.chirp == sync::ChirpLength::Full && full.accept.decoded);
+    CHECK(frameSamples(asked.request) == frameSamples(full.request) - kChirpSaved);
+    CHECK(frameSamples(asked.accept) == frameSamples(full.accept) - kChirpSaved);
+}
+
+// Frame 3 sent Short on request; frame 4 lost: the full Connect that follows goes Full.
 ULTRA_TEST(theFullConnectAfterAShortAttemptGoesFull) {
     Station a = shortStation("VE2ABC", 1);
     Station b = shortStation("W1AW", 2);
-    b.control.takeCalls(true);
-    a.control.call(callsignOf("W1AW"));
-    const OnAir request = sendShortRequest(a, b, kStrongDb).request;
-    CHECK(request.chirp == sync::ChirpLength::Short);
-    CHECK(a.control.acceptanceChirp() == sync::ChirpLength::Short);
-    b.control.heard(heardOf(request));
-    const OnAir lost = b.transmit(request.end, a.hash).value_or(OnAir{});  // never heard by A
-    CHECK(lost.chirp == sync::ChirpLength::Short);
-    const std::optional<OnAir> next = nextFrame(a, lost.end, b.hash);
+    const ShortExchange x = askedCall(a, b, true, false);  // frame 4 never heard by A
+    CHECK(x.request.chirp == sync::ChirpLength::Short);
+    CHECK(x.accept.decoded && x.accept.chirp == sync::ChirpLength::Full);
+    const std::optional<OnAir> next = nextFrame(a, x.accept.end, b.hash);
     CHECK(next && std::holds_alternative<wire::Connect>(next->frame.body));
     CHECK(next && next->chirp == sync::ChirpLength::Full);
     CHECK(a.control.acceptanceChirp() == sync::ChirpLength::Full);

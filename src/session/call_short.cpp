@@ -12,6 +12,8 @@
 #include "link/callsign_item.hpp"
 #include "link/turn_timing.hpp"
 #include "rate/chirp_choice.hpp"
+#include "rx/data_shape.hpp"
+#include "rx/robust_receiver.hpp"
 #include "session/call_control.hpp"
 #include "sync/burst_places.hpp"
 #include "sync/chirp.hpp"
@@ -37,23 +39,28 @@ std::uint8_t CallControl::deafClass() const {
 // latest start past its deaf-after, then a missed reply's longest frame: missedAnswerOver), then
 // the full Connect series' first exchange, which gets the call where that frame would have
 // (session.md, A short call: every failed step goes to the full Connect).
-sync::ChirpLength CallControl::nameChirp(double reading_db) const {
+sync::ChirpLength CallControl::nameChirp(wire::ControlCode code, double reading_db) const {
+    const std::optional<fec::CodeSpec> spec = tx::shortCallCode(code);
+    if (!spec) return sync::ChirpLength::Full;
     const SampleTime latest = link::replyWindow(0, peer_deaf_after_, settings_.reply_slack).latest;
     const SampleTime retry =
         missedAnswerOver(latest) + exchangeSamples(std::max(announced_, peer_deaf_after_));
-    // Frames 3 and 4 are control frames: the chirp heads tx's control modulation.
-    return chirpFor(tx::kControlModulation, reading_db, retry);
+    // Frames 3 and 4 are control frames at their named code: the shape the chirp heads.
+    return chirpFor({tx::kControlModulation, *spec}, reading_db, retry);
 }
 
 // A lost first burst costs the sender's ACK wait and the burst again (the engine's turn), and the
-// Short anchor saves it the two chirps' difference, as on any frame it heads. Rate has measured
-// the short chirp only ahead of some modulations: any other takes the Full anchor.
+// Short anchor saves it the two chirps' difference, as on any frame it heads. Its shape is the
+// rung's frame (an OFDM rung's: its modulation and data code); rate has measured the short chirp
+// ahead of some shapes only, and any other takes the Full anchor.
 sync::ChirpLength CallControl::nameDataChirp(double reading_db) const {
     if (!settings_.first_burst_retry) return sync::ChirpLength::Full;
     const Rung* rung = rungOfCode(first_rung_);
     if (rung == nullptr) return sync::ChirpLength::Full;
-    return chirpFor(rung->modulation, reading_db,
-                    settings_.first_burst_retry(first_rung_, peer_deaf_after_));
+    const rx::RobustShape shape = isOfdm(*rung)
+                                      ? rx::RobustShape{rung->modulation, rx::ofdmDataCode(*rung)}
+                                      : rx::robustDataShape(*rung);
+    return chirpFor(shape, reading_db, settings_.first_burst_retry(first_rung_, peer_deaf_after_));
 }
 
 // A peer's request for the Short chirp, honoured where the call's band has one: the wire carries
@@ -63,7 +70,7 @@ sync::ChirpLength CallControl::requested(bool named_short) const {
                                                               : sync::ChirpLength::Full;
 }
 
-sync::ChirpLength CallControl::chirpFor(Modulation next, double reading_db,
+sync::ChirpLength CallControl::chirpFor(const rx::RobustShape& next, double reading_db,
                                         SampleTime retry) const {
     if (!sync::hasShortChirp(settings_.band)) return sync::ChirpLength::Full;
     const SampleTime saved = static_cast<SampleTime>(
@@ -119,7 +126,7 @@ void CallControl::onCallSignature(const HeardSignature& heard) {
     peer_deaf_after_ = classSamples(heard.signature.deaf_after_class);
     peer_free_at_ = peerFreeAfter(heard.start + heard.samples);
     short_code_ = heard.named;
-    awaited_chirp_ = nameChirp(heard.channel_snr_db);  // frame 3's
+    awaited_chirp_ = nameChirp(heard.named, heard.channel_snr_db);  // frame 3's
     queueSignature(ControlJob::AnswerSignature,
                    {wire::SignatureKind::Answer, me_, deafClass(), heard.named,
                     awaited_chirp_ == sync::ChirpLength::Short},
@@ -145,8 +152,8 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
     peer_free_at_ = peerFreeAfter(heard.start + heard.samples);
     short_ = ShortStep::Requesting;
     callee_ident_until_ = calleeIdentOver(heard.start + heard.samples, peer_deaf_after_);
-    short_code_ = heard.named;  // frame 4's
-    awaited_chirp_ = nameChirp(heard.channel_snr_db);
+    short_code_ = heard.named;                                      // frame 4's
+    awaited_chirp_ = nameChirp(heard.named, heard.channel_snr_db);  // frame 4's
     const wire::ShortConnect request{
         .waveform_mask = catalogWaveformMask(),  // every rung's waveform, as the long Connect
         .forced_rung = settings_.data_rung,      // as the Connect: kNoRung, the answerer picks

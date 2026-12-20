@@ -343,20 +343,23 @@ link, not a gate on the default.
 **Frames 3 and 4's chirps** (wire.md, Chirp length requests): the station that will receive
 each names it, in the same frame that names its code: the callee frame 3's in the answer
 signature, the caller frame 4's in the ShortConnect (`CallControl::nameChirp`). Short where the
-band has one and rate's verdict pays (`rate::shortChirpPays`) at the station's reading of the
-signature it answers (`HeardSignature::channel_snr_db`, rx's chirp SNR), what a missed frame
+band has one and rate's verdict pays (`rate::shortChirpPays`) for the frame's shape (spread at its
+named code) at the station's reading of the signature it answers (`HeardSignature::channel_snr_db`, rx's chirp SNR), what a missed frame
 costs (the sender's wait for the reply that never comes, `missedAnswerOver` past the latest
 start, then the full Connect's first exchange) and what the short chirp saves (the two chirps'
-difference on a short-call frame). Without a reading: Full. The sender keys the named length
+difference). Without a reading, or for a shape rate has not measured, Full: frames 3 and 4 (16
+and 24 spread blocks) have no row yet, so this station names them Full today. A peer's request
+is kept wherever the band has a Short chirp (`CallControl::requested`; on the 500 Hz band every
+request is Full). The sender keys the named length
 (`tx::TxJob::chirp`); the receiver searches for the Short chirp only while it awaits that frame
 (`acceptanceChirp`, read at the CFO of the frame it named it from: the engine's
 `shortChirpPrior`), its Full detector always. A lost frame 3 or 4 is never resent: the full
 Connect series follows, all Full.
 
 **The first DATA burst's anchor** is named the same way, by the answerer in its ShortConnectAck
-(`data_short`, `CallControl::nameDataChirp`): on frame 3's reading, at the first rung's
-modulation (rate has measured the short chirp ahead of spread only; DQPSK and every OFDM rung
-take Full), and what a lost first burst costs (`CallSettings::first_burst_retry`, the engine's
+(`data_short`, `CallControl::nameDataChirp`): on frame 3's reading, for the first rung's frame
+shape (`rx::robustDataShape`, an OFDM rung's modulation and data code; rate has measured the
+short chirp ahead of rungs 1 and 2 only, so DQPSK and every OFDM rung take Full), and what a lost first burst costs (`CallSettings::first_burst_retry`, the engine's
 turn: link charges a burst lost whole at its window's latest, and the turn is spent again).
 Both setups carry it (`DataSetup::first_chirp`); a full Connect's is Full. The sender keys only
 its first burst so; every later burst, a resend included, goes Full. The tone ACK names no
