@@ -93,13 +93,15 @@ ULTRA_TEST(theAwaitedFramesChirpIsTheOneNamed) {
     CHECK(b.control.acceptanceChirp() == sync::ChirpLength::Full);
     const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
     CHECK(call.chirp == sync::ChirpLength::Full);  // nobody named the call's
-    CHECK(hearSignature(b.control, call, wire::SignatureKind::Call, b.hash, kFrame3, kStrongDb));
+    CHECK(hearSignatureAt(b.control, signatureOf(call, wire::SignatureKind::Call, b.hash, kFrame3),
+                          kStrongDb));
     CHECK(b.control.acceptanceCode() == kFrame3);
     CHECK(b.control.acceptanceChirp() == sync::ChirpLength::Short);
     const OnAir answer = b.transmit(call.end, wire::kNoStation).value_or(OnAir{});
     CHECK(answer.chirp == sync::ChirpLength::Full);  // nor the answer's
     a.control.advance(answer.start);
-    CHECK(hearSignature(a.control, answer, wire::SignatureKind::Answer, b.hash, kFrame4, kWeakDb));
+    CHECK(hearSignatureAt(
+        a.control, signatureOf(answer, wire::SignatureKind::Answer, b.hash, kFrame4), kWeakDb));
     CHECK(a.control.acceptanceChirp() == sync::ChirpLength::Full);
     // Frame 3 is never answered: the callee stops awaiting it, at its Short chirp too.
     b.control.advance(answer.end + 400 * kReplySlack);
@@ -142,7 +144,8 @@ ULTRA_TEST(aBandWithoutAShortChirpNamesFull) {
     Station a{CallControl(caller), wire::hashCallsign(caller.me)};
     a.control.call(callsignOf("W1AW"));
     const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
-    CHECK(hearSignature(b.control, call, wire::SignatureKind::Call, b.hash, kFrame3, kStrongDb));
+    CHECK(hearSignatureAt(b.control, signatureOf(call, wire::SignatureKind::Call, b.hash, kFrame3),
+                          kStrongDb));
     CHECK(b.control.acceptanceCode() == kFrame3);
     CHECK(b.control.acceptanceChirp() == sync::ChirpLength::Full);
 }

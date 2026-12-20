@@ -161,11 +161,11 @@ inline Heard heardOf(const OnAir& air) {
 inline constexpr double kNoReading = -std::numeric_limits<double>::infinity();
 
 // A signature as rx reads it on a clean channel: its air bits decoded at its kind's code with the
-// awaited station's hash pinned (session::SignatureCheck), its chirp read at `snr_db`. None when
-// it does not decode: another station's, the other kind, or nothing on the air.
+// awaited station's hash pinned (session::SignatureCheck), without a chirp reading. None when it
+// does not decode: another station's, the other kind, or nothing on the air.
 inline std::optional<HeardSignature> signatureOf(const OnAir& air, wire::SignatureKind kind,
-                                                 wire::StationHash awaited, wire::ControlCode named,
-                                                 double snr_db = kNoReading) {
+                                                 wire::StationHash awaited,
+                                                 wire::ControlCode named) {
     const fec::CodeSpec spec = tx::signatureCode(kind);
     if (air.air.size() != fec::airBytes(spec)) return std::nullopt;
     std::vector<fec::Llr> llrs(spec.air_bits);
@@ -191,16 +191,24 @@ inline std::optional<HeardSignature> signatureOf(const OnAir& air, wire::Signatu
     if (outcome.stop != fec::DecodeStop::Accepted) return std::nullopt;
     const auto signature = wire::parseSignature(info, kind);
     if (!signature) return std::nullopt;
-    return HeardSignature{*signature, air.start, air.end - air.start, named, snr_db};
+    return HeardSignature{*signature, air.start, air.end - air.start, named};
 }
 
 // The station hears a signature it awaits, as the engine hands rx's event to session.
 inline bool hearSignature(CallControl& control, const OnAir& air, wire::SignatureKind kind,
-                          wire::StationHash awaited, wire::ControlCode named,
-                          double snr_db = kNoReading) {
-    const std::optional<HeardSignature> heard = signatureOf(air, kind, awaited, named, snr_db);
+                          wire::StationHash awaited, wire::ControlCode named) {
+    const std::optional<HeardSignature> heard = signatureOf(air, kind, awaited, named);
     if (heard) control.heardSignature(*heard);
     return heard.has_value();
+}
+
+// The same signature, its chirp read at `snr_db` (rx's FrameEvidence::channel_snr_db).
+inline bool hearSignatureAt(CallControl& control, std::optional<HeardSignature> heard,
+                            double snr_db) {
+    if (!heard) return false;
+    heard->channel_snr_db = snr_db;
+    control.heardSignature(*heard);
+    return true;
 }
 
 inline constexpr wire::ControlCode kFrame3 = wire::ControlCode::Bits224;
@@ -215,10 +223,12 @@ struct ShortExchange {
 inline ShortExchange sendShortRequest(Station& a, Station& b, double snr_db = kNoReading) {
     ShortExchange x;
     x.call = a.transmit(0, b.hash).value_or(OnAir{});
-    CHECK(hearSignature(b.control, x.call, wire::SignatureKind::Call, b.hash, kFrame3, snr_db));
+    CHECK(hearSignatureAt(b.control,
+                          signatureOf(x.call, wire::SignatureKind::Call, b.hash, kFrame3), snr_db));
     x.answer = b.transmit(x.call.end, wire::kNoStation).value_or(OnAir{});
     a.control.advance(x.answer.start);
-    CHECK(hearSignature(a.control, x.answer, wire::SignatureKind::Answer, b.hash, kFrame4, snr_db));
+    CHECK(hearSignatureAt(
+        a.control, signatureOf(x.answer, wire::SignatureKind::Answer, b.hash, kFrame4), snr_db));
     x.request = a.transmit(x.answer.end, b.hash).value_or(OnAir{});
     CHECK(x.request.decoded && std::holds_alternative<wire::ShortConnect>(x.request.frame.body));
     return x;

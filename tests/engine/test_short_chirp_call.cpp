@@ -20,7 +20,9 @@ using namespace station_pair;  // NOLINT(google-build-using-namespace)
 
 // A weak path: kNoisy (-12 dB) less 4 dB of noise, -8 dB, where the short call still connects
 // and below every reading rate measured the short chirp at (rate::kShortChirpExtraMiss, -6 dB).
-const double kWeak = kNoisy * std::pow(10.0, -4.0 / 20.0);
+double weakLevel() {
+    return kNoisy * std::pow(10.0, -4.0 / 20.0);
+}
 
 // The chirps of the frames a station decoded: its signature's, then the short-call frame's.
 struct HeardChirps {
@@ -72,7 +74,7 @@ ULTRA_TEST(aStrongShortCallSendsFrames3And4BehindTheShortChirp) {
 }
 
 ULTRA_TEST(aWeakShortCallKeepsFrames3And4BehindTheFullChirp) {
-    checkCall(kWeak, sync::ChirpLength::Full);
+    checkCall(weakLevel(), sync::ChirpLength::Full);
 }
 
 }  // namespace ultra::engine
