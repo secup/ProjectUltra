@@ -61,9 +61,11 @@ inline SampleTime dataBurstSamples(Band band, RungCode rung, std::size_t members
 
 // A burst of `members` at `rung` from its chirp's first sample to its rendered end: what a
 // receiver that heard the chirp keys the ACK from. A robust burst starts with its chirp; an OFDM
-// burst's precursor (tx::OfdmBurstLayout::lead) comes before it. Without `members`, a full burst
-// (a tail burst's descriptor announces fewer, link.md, The tail).
-SampleTime chirpToEndSamples(Band band, RungCode rung, std::size_t members);
+// burst's precursor (tx::OfdmBurstLayout::lead) comes before it. `chirp`: the length rx found
+// (FrameEvidence::chirp_length). Without `members`, a full burst behind the Full chirp (a tail
+// burst's descriptor announces fewer, link.md, The tail).
+SampleTime chirpToEndSamples(Band band, RungCode rung, std::size_t members,
+                             sync::ChirpLength chirp = sync::ChirpLength::Full);
 SampleTime chirpToEndSamples(Band band, RungCode rung);
 
 // The members a heard burst's decoded descriptor announced; none from any other head (a lost
@@ -73,7 +75,8 @@ std::optional<std::size_t> announcedMembers(const rx::RxEvent& head);
 // A heard burst's chirp-to-end in the receiver's samples: chirpToEndSamples at its `members`,
 // converted once with the clock ratio rx measured at its chirp and rounded to the nearest sample
 // (Codex on f81feaf5: nominal was off 160 samples on a full burst at 200 ppm).
-SampleTime heardChirpToEnd(Band band, RungCode rung, std::size_t members, double clock_ratio);
+SampleTime heardChirpToEnd(Band band, RungCode rung, std::size_t members, double clock_ratio,
+                           sync::ChirpLength chirp = sync::ChirpLength::Full);
 
 // Where a heard burst's anchor starts, or would have: rx's evidence.start is its chirp's first
 // sample, or for a burst found by its structure (no anchor) its descriptor's. Less the anchor it

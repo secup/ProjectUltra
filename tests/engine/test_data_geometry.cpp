@@ -98,6 +98,12 @@ ULTRA_TEST(aShortChirpShortensAWidebandBurstByTheChirpsAlone) {
                                            sync::ChirpLength::Full) == full);
             CHECK(engine::dataBurstSamples(Band::Wide, rung.code, members, true,
                                            sync::ChirpLength::Short) == full - kSaved);
+            // Heard from its chirp to its end, the receiver's reply timing (rx reports the length).
+            const SampleTime heard = engine::chirpToEndSamples(Band::Wide, rung.code, members);
+            CHECK(engine::chirpToEndSamples(Band::Wide, rung.code, members,
+                                            sync::ChirpLength::Short) == heard - kSaved);
+            CHECK(engine::heardChirpToEnd(Band::Wide, rung.code, members, 1.0,
+                                          sync::ChirpLength::Short) == heard - kSaved);
             if (!isOfdm(rung)) continue;
             const SampleTime bare = engine::dataBurstSamples(Band::Wide, rung.code, members, false);
             CHECK(engine::dataBurstSamples(Band::Wide, rung.code, members, false,

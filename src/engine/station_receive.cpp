@@ -98,7 +98,8 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     // Its span from the code rx decoded it at, never assumed from its kind (call_control.hpp).
     const session::Heard heard{
         *frame, airOf(event.evidence.start),
-        tx::robustFrameSamples(settings.band, event.modulation, event.code.air_bits),
+        tx::robustFrameSamples(settings.band, event.modulation, event.code.air_bits,
+                               event.evidence.chirp_length),
         event.evidence.channel_snr_db};
     if (closingHeard(heard)) return;
     const std::uint32_t identified = calls->identifications();
@@ -120,10 +121,10 @@ bool StationCore::Impl::deliverSignature(const rx::RxEvent& event,
     if (!signatureKindOf(event)) return false;
     if (!signature) return true;  // a signature's code, but wire refuses its fields
     noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
-    calls->heardSignature(
-        {*signature, airOf(event.evidence.start),
-         tx::robustFrameSamples(settings.band, event.modulation, event.code.air_bits),
-         namedCode(event)});
+    calls->heardSignature({*signature, airOf(event.evidence.start),
+                           tx::robustFrameSamples(settings.band, event.modulation,
+                                                  event.code.air_bits, event.evidence.chirp_length),
+                           namedCode(event)});
     return true;
 }
 

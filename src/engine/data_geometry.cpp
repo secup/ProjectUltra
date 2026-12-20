@@ -71,8 +71,9 @@ SampleTime dataBurstSamples(Band band, RungCode rung, std::size_t members, bool 
     return tx::robustBurstSamples(band, shape.modulation, shape.code.air_bits, members, chirp);
 }
 
-SampleTime chirpToEndSamples(Band band, RungCode rung, std::size_t members) {
-    const SampleTime burst = dataBurstSamples(band, rung, members);
+SampleTime chirpToEndSamples(Band band, RungCode rung, std::size_t members,
+                             sync::ChirpLength chirp) {
+    const SampleTime burst = dataBurstSamples(band, rung, members, true, chirp);
     if (const std::optional<rx::OfdmDataShape> data = ofdmData(band, rung))
         return burst - static_cast<SampleTime>(tx::ofdmBurstLayout(data->shape, 1, true).lead);
     return burst;
@@ -87,8 +88,9 @@ std::optional<std::size_t> announcedMembers(const rx::RxEvent& head) {
     return head.descriptor->frames;
 }
 
-SampleTime heardChirpToEnd(Band band, RungCode rung, std::size_t members, double clock_ratio) {
-    const SampleTime nominal = chirpToEndSamples(band, rung, members);
+SampleTime heardChirpToEnd(Band band, RungCode rung, std::size_t members, double clock_ratio,
+                           sync::ChirpLength chirp) {
+    const SampleTime nominal = chirpToEndSamples(band, rung, members, chirp);
     return static_cast<SampleTime>(std::llround(static_cast<double>(nominal) * clock_ratio));
 }
 

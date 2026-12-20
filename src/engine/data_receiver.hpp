@@ -193,9 +193,12 @@ class DataReceiver {
     std::optional<rx::ReadBudget> read_budget_;
     bool closing_ = false;
     double burst_clock_ratio_ = 1.0;  // the closing burst's, read by the commander's BurstLength
+    // with the chirp length rx found it behind (a structure-acquired burst's reads Full: its end
+    // comes from the anchor it would have had, anchorStart),
     // and its members, when a decoded descriptor announced them (fewer than W on a tail burst);
     // a full burst otherwise: a receiver that lost the descriptor answers from the W end.
     std::optional<std::size_t> burst_members_;
+    sync::ChirpLength burst_chirp_ = sync::ChirpLength::Full;
     std::uint32_t bursts_closed_ = 0;              // the call trace's rx_burst
     std::optional<rx::ReplyWindow> reply_window_;  // the last ACK's, until a burst closes
     std::optional<sync::CfoTracker> path_cfo_;     // the latest OFDM burst's (RxEvent::path_cfo)

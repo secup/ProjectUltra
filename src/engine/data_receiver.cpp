@@ -124,7 +124,7 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
       commander_(setup.first_rung,
                  [this](RungCode rung) {
                      const auto members = burst_members_.value_or(dataWindow(band_, rung));
-                     return heardChirpToEnd(band_, rung, members, burst_clock_ratio_);
+                     return heardChirpToEnd(band_, rung, members, burst_clock_ratio_, burst_chirp_);
                  }),
       side_(setup.first_rung),
       rate_(sideFirst(setup.first_rung, false), callLadder(setup)),
@@ -220,6 +220,7 @@ void DataReceiver::closeOnDescriptor(const rx::RxEvent& head, SampleTime input_l
     if (head.kind != rx::RxEventKind::DescriptorDecoded || !head.descriptor) return;
     const RungCode rung = head.descriptor->rung;
     burst_clock_ratio_ = head.evidence.clock_ratio;
+    burst_chirp_ = head.evidence.chirp_length;
     burst_members_ = announcedMembers(head);
     static_cast<void>(commander_.burst(anchorStart(head.evidence, band_) - input_latency,
                                        head.evidence.chirp_order == sync::ChirpOrder::DownUp,
@@ -247,6 +248,7 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     const std::optional<RungCode> proven = provenRung(events, refused, *read_at);
     const rx::FrameEvidence& chirp = events.front().evidence;
     burst_clock_ratio_ = chirp.clock_ratio;
+    burst_chirp_ = chirp.chirp_length;
     burst_members_ = announcedMembers(events.front());
     const RungCode highest = commander_.highestNamed();  // before the burst moves the commander
     const std::optional<SampleTime> end =
