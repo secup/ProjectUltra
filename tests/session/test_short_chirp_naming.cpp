@@ -72,8 +72,9 @@ sync::ChirpLength firstChirpOf(Station& a, Station& b, double snr_db) {
 
 }  // namespace
 
-// The first DATA burst's anchor: Short ahead of a measured modulation (spread) on a strong frame
-// 3, Full on a weak one, ahead of an unmeasured modulation (DQPSK, OFDM), or with no cost given.
+// The first DATA burst's anchor: Short ahead of a measured modulation (spread, DQPSK) on a strong
+// frame 3, Full on a weak one, ahead of an unmeasured modulation (OFDM), or with no cost given.
+// DQPSK's row pays at a 10 s retry from about -0.6 dB (rate's kDqpskDataExtraMiss): Full at -2.
 ULTRA_TEST(theFirstDataAnchorIsNamedOnFrame3sReading) {
     const auto first = [](RungCode rung, double snr_db, bool priced = true) {
         Station a = dataStation("VE2ABC", 1, rung, priced);
@@ -84,7 +85,8 @@ ULTRA_TEST(theFirstDataAnchorIsNamedOnFrame3sReading) {
     CHECK(first(RungCode{2}, kStrongDb) == sync::ChirpLength::Short);
     CHECK(first(RungCode{1}, kWeakDb) == sync::ChirpLength::Full);
     CHECK(first(RungCode{1}, kNoReading) == sync::ChirpLength::Full);
-    CHECK(first(RungCode{3}, kStrongDb) == sync::ChirpLength::Full);
+    CHECK(first(RungCode{3}, kStrongDb) == sync::ChirpLength::Short);
+    CHECK(first(RungCode{3}, -2.0) == sync::ChirpLength::Full);
     CHECK(first(RungCode{5}, kStrongDb) == sync::ChirpLength::Full);
     CHECK(first(RungCode{1}, kStrongDb, false) == sync::ChirpLength::Full);
 }
