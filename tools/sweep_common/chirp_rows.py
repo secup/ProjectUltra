@@ -17,14 +17,18 @@ share of pairs the full chirp decoded and the short one lost: P(Full) - P(Short)
 share. The extra loss falls as the reading rises (the short chirp is found ever more surely), so
 a bin's bound holds for every reading above the bin.
 
-Each code is certified by a fixed-sequence test, which holds the family's error at 5 % with no
-split: from the highest bin where every registered series (frame x channel) has MIN_PAIRS pairs,
-bins are taken downward while every series' cell has MIN_PAIRS pairs and a bound (rounded up to
-SHARE_STEP) under the edge, saved / retry; the first that fails ends it. A code stays Full if a
-series has no supported bin, nothing passes, or any populated cell at or above the lowest passed
-bin (thin ones too) has its exact lower limit at or above the edge: the fall it rests on does not
-hold there. A certified code's row is one point: from the lowest passed bin's upper edge, the
-largest bound it passed. The row decides the registered retry only.
+Each code is tested by a fixed-sequence walk: from the highest bin where every registered series
+(frame x channel) has MIN_PAIRS pairs, bins are taken downward while every series' cell has
+MIN_PAIRS pairs and a bound (rounded up to SHARE_STEP) under the edge, saved / retry; the first
+that fails ends it. Per code and at the registered retry this holds the error at 5 % given the
+support map, which is counted from the same calls (a frame-3 loss in fs can thin a frame-4 cell).
+A code stays Full if a series has no supported bin, no bin is common to all, nothing passes, or
+any populated cell at or above the lowest passed bin (thin ones too) has its exact lower limit at
+or above the edge. A passing code's row is one point: from the lowest passed bin's upper edge,
+the largest bound it passed. Nothing is claimed above the measured readings.
+
+The rows are CANDIDATES. The live policy stays Full until the SPEC matrix A/B validates each
+frozen row on independent seeds (whole calls, both frames Short together).
 Usage: chirp_rows.py --ff FILE [...] --ss FILE [...] --fs FILE [...] --block SNR FIRST_SEED COUNT
        [--block ...] [--channels good moderate poor] [--retry-s 30]"""
 import argparse
@@ -33,6 +37,7 @@ import math
 import os
 import sys
 from collections import Counter, defaultdict
+from fractions import Fraction
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -51,7 +56,7 @@ SHARE_STEP = 1e-4
 SAVED_S = 0.82  # the wideband full chirp's airtime less the short one's (sync.md)
 RADIO = ("file_bytes", "dial_hz", "clock_ppm", "keying", "caller_short", "callee_short",
          "contention")
-EMPTY_UNSENT = ("decoded", "chirp", "chirp_reading", "keyed_at")
+FRAME_COLUMNS = ("reading", "named", "sent", "decoded", "chirp_reading", "chirp", "keyed_at")
 
 
 def finite(text):
@@ -62,14 +67,17 @@ def finite(text):
 
 
 def checked_frame(r, frame, chirp):
-    """A frame's columns are one of the outcomes the study writes, or the row is refused."""
+    """A frame's columns are one of the outcomes the study writes (study.cpp's addShortFrames),
+    or the row is refused: all empty when it never went, else codes, flags and readings."""
     f = f"f{frame}_"
     if not r[f + "sent"]:
-        if any(r[f + c] for c in EMPTY_UNSENT):
+        if any(r[f + c] for c in FRAME_COLUMNS):
             raise ValueError(f"frame {frame} unsent with an outcome")
         return
-    if r[f + "sent"] not in CODES or r[f + "decoded"] not in ("0", "1"):
-        raise ValueError(f"frame {frame}: code {r[f + 'sent']!r}, decoded {r[f + 'decoded']!r}")
+    if (r[f + "sent"] not in CODES or r[f + "named"] not in CODES
+            or r[f + "decoded"] not in ("0", "1")):
+        raise ValueError(f"frame {frame}: code {r[f + 'sent']!r} named {r[f + 'named']!r}, "
+                         f"decoded {r[f + 'decoded']!r}")
     finite(r[f + "reading"])
     finite(r[f + "chirp_reading"])
     if not int(r[f + "keyed_at"] or 0) > 0:
@@ -90,6 +98,8 @@ def trial(r, path, arm, channels):
         raise ValueError(f"{path}: channel {r['channel']!r} not registered")
     for frame, chirp in zip(FRAMES, forced):
         checked_frame(r, frame, chirp)
+    if r["f4_sent"] and r["f3_decoded"] != "1":
+        raise ValueError(f"{path}: frame 4 sent after frame 3 was lost")
     return r["channel"], finite(r["snr_db"]), int(r["seed"]), int(r["call"])
 
 
@@ -119,18 +129,21 @@ def manifest(blocks, channels=CHANNELS):
 
 
 def matched(arms, registered):
-    """Every arm holds exactly the registered trials at one set of radio settings."""
+    """Every arm holds exactly the registered trials, all at one set of radio settings (the cells
+    carry none of them): that set, or the input is refused."""
     for name, rows in arms.items():
         if set(rows) != registered:
             raise ValueError(f"arm {name}: {len(set(rows) - registered)} trials not registered, "
                              f"{len(registered - set(rows))} registered ones missing")
-    for key in registered:
-        if len({tuple(rows[key][c] for c in RADIO) for rows in arms.values()}) != 1:
-            raise ValueError(f"{key}: the arms' radio settings differ")
+    radios = {tuple(r[c] for c in RADIO) for rows in arms.values() for r in rows.values()}
+    if len(radios) != 1:
+        raise ValueError(f"the trials' radio settings differ: {sorted(radios)}")
+    return dict(zip(RADIO, radios.pop()))
 
 
 def reading_bin(reading_db):
-    return BIN_DB * math.floor(reading_db / BIN_DB + 0.5)
+    """The bin holding a reading, exactly: [b - 1.5, b + 1.5) in the reading's binary value."""
+    return BIN_DB * math.floor((Fraction(reading_db) + Fraction(BIN_DB, 2)) / BIN_DB)
 
 
 def cells(full, short, frame, counts):
@@ -179,12 +192,15 @@ def certify(all_cells, code, edge, channels=CHANNELS):
     """A code's row (reading from, share), or None and why: the fixed-sequence test."""
     series = [(frame, ch) for frame in FRAMES for ch in channels]
     mine = {(k[0], k[2], k[3]): c for k, c in all_cells.items() if k[1] == code and pairs_of(c)}
-    supported = {s: [b for (f, ch, b), c in mine.items() if (f, ch) == s
-                     and pairs_of(c) >= MIN_PAIRS] for s in series}
+    supported = {s: {b for (f, ch, b), c in mine.items() if (f, ch) == s
+                     and pairs_of(c) >= MIN_PAIRS} for s in series}
     unsupported = [s for s in series if not supported[s]]
     if unsupported:
         return None, f"unsupported {unsupported}"
-    passed, b = [], min(max(bins) for bins in supported.values())
+    common = set.intersection(*supported.values())
+    if not common:
+        return None, "no bin every series supports"
+    passed, b = [], max(common)
     while True:
         here = [mine.get((*s, b), Counter()) for s in series]
         if any(pairs_of(c) < MIN_PAIRS or rounded_up(bound(c)) >= edge for c in here):
@@ -204,7 +220,8 @@ def certify(all_cells, code, edge, channels=CHANNELS):
 def report(args):
     channels = tuple(args.channels)
     arms = {arm: load(getattr(args, arm), arm, channels) for arm in ARMS}
-    matched(arms, manifest(args.block, channels))
+    radio = matched(arms, manifest(args.block, channels))
+    print(f"radio: {radio}")
     all_cells, counts = paired(arms)
     for (frame, ch), c in sorted(counts.items()):
         print(f"frame {frame} ({'/'.join(PAIRS[frame])}) {ch}: {dict(c)}")

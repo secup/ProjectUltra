@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """chirp_rows on constructed cells and outcomes (Codex on cut25, f134f2ec and d36cf9aa)."""
 import csv
+import math
 import os
 import sys
 import tempfile
@@ -14,6 +15,7 @@ import chirp_rows as reducer  # noqa: E402
 import short_call as study  # noqa: E402
 
 EDGE = reducer.SAVED_S / 30.0
+UNSENT4 = dict.fromkeys((f"f4_{c}" for c in reducer.FRAME_COLUMNS), "")
 SERIES = [(frame, ch) for frame in reducer.FRAMES for ch in reducer.CHANNELS]
 
 
@@ -33,7 +35,8 @@ def outcome(arm, seed, **fields):
     f3, f4 = reducer.ARMS[arm]
     r = dict.fromkeys(study.HEADER + study.CHIRP_COLUMNS, "")
     r.update(cell="x", channel="good", snr_db="3", seed=str(seed), call="0", clock_ppm="0",
-             f3_reading="3.5", f3_sent="224", f3_decoded="1", f3_chirp_reading="3.5",
+             f3_reading="3.5", f3_named="224", f4_named="224", f3_sent="224", f3_decoded="1",
+             f3_chirp_reading="3.5",
              f3_keyed_at="300", f3_chirp=reducer.HEARD[f3], f4_reading="6.25", f4_sent="224",
              f4_decoded="1", f4_chirp_reading="6.25", f4_keyed_at="400",
              f4_chirp=reducer.HEARD[f4], forced_f3_chirp=f3, forced_f4_chirp=f4)
@@ -80,11 +83,18 @@ class Certify(unittest.TestCase):
         cells = every_series(b6=cell(both=107, full_only=3), b3=cell(both=110))
         self.assertEqual(reducer.certify(cells, "224", EDGE), (None, "bin +6 fails"))
 
-    def test_the_walk_starts_where_every_series_is_supported(self):
-        cells = every_series(b3=cell(both=300), b6=cell(both=300))
-        cells[("3", "224", "good", 9)] = cell(both=600)
-        row, _ = reducer.certify(cells, "224", EDGE)
-        self.assertEqual(row[0], 4.5)
+    def test_the_walk_starts_at_the_highest_bin_every_series_supports(self):
+        # Codex: all clean at +3, Good's frame 3 also at +9 and the other five at +6. The common
+        # bins are {+3}: the walk starts there, not at +6, which Good's frame 3 lacks.
+        cells = every_series(b3=cell(both=300))
+        for f, ch in SERIES:
+            cells[(f, "224", ch, 9 if (f, ch) == ("3", "good") else 6)] = cell(both=300)
+        self.assertEqual(reducer.certify(cells, "224", EDGE)[0][0], 4.5)
+        disjoint = every_series(b6=cell(both=300))
+        del disjoint[("3", "224", "good", 6)]
+        disjoint[("3", "224", "good", 3)] = cell(both=300)
+        self.assertEqual(reducer.certify(disjoint, "224", EDGE),
+                         (None, "no bin every series supports"))
 
     def test_a_thin_contrary_cell_above_stops_the_code(self):
         # Codex: 300 clean at +3 and 19 lost of 39 at +6 held the row indefinitely.
@@ -117,9 +127,11 @@ class Certify(unittest.TestCase):
         row, _ = reducer.certify(cells, "224", EDGE)
         self.assertEqual(row[1], reducer.rounded_up(reducer.bound(cell(both=150))))
 
-    def test_bins_are_half_up(self):
-        self.assertEqual([reducer.reading_bin(r) for r in (1.5, 1.4999, -1.5, -1.5001, 4.5)],
-                         [3, 0, 0, -3, 6])
+    def test_bins_are_half_up_exactly(self):
+        below, under = math.nextafter(1.5, 0), math.nextafter(-1.5, -math.inf)
+        self.assertEqual(below, 1.4999999999999998)  # (x / 3 + 0.5) rounds this one into +3
+        readings = (1.5, below, -1.5, under, 4.5, math.nextafter(4.5, 0), 20.0)
+        self.assertEqual([reducer.reading_bin(r) for r in readings], [3, 0, 0, -3, 6, 3, 21])
 
 
 class Pairing(unittest.TestCase):
@@ -147,13 +159,16 @@ class Pairing(unittest.TestCase):
         return out
 
     def test_frame_3_pairs_fs_with_ss_and_frame_4_ff_with_fs(self):
-        arms = self.arms(ff=[(1, {"f3_decoded": "0", "f3_chirp": ""})],
-                         ss=[(1, {"f4_decoded": "0", "f4_chirp": ""})])
+        # Trial 1: ff lost frame 3 (so sent no frame 4); trial 2: ss lost frame 4. Neither is a
+        # pair's arm for that frame, so both frames read decoded both ways where they pair.
+        lost3 = dict(UNSENT4, f3_decoded="0", f3_chirp="")
+        arms = self.arms(seeds=(1, 2), ff=[(1, lost3)],
+                         ss=[(2, {"f4_decoded": "0", "f4_chirp": ""})])
         all_cells, counts = reducer.paired(arms)
-        self.assertEqual(all_cells[("3", "224", "good", 3)], Counter(both=1))
+        self.assertEqual(all_cells[("3", "224", "good", 3)], Counter(both=2))
         self.assertEqual(all_cells[("4", "224", "good", 6)], Counter(both=1))
-        self.assertEqual(counts, {("3", "good"): Counter(pairs=1),
-                                  ("4", "good"): Counter(pairs=1)})
+        self.assertEqual(counts, {("3", "good"): Counter(pairs=2),
+                                  ("4", "good"): Counter(pairs=1, unsent=1)})
 
     def test_a_frame_pairs_only_on_the_same_key_down_and_readings(self):
         arms = self.arms(seeds=range(1, 7), fs=[(1, {"f4_decoded": "0", "f4_chirp": ""}),
@@ -169,16 +184,16 @@ class Pairing(unittest.TestCase):
 
     def test_a_row_the_study_cannot_write_voids_the_input(self):
         bad = ({"forced_f3_chirp": "short"}, {"f4_chirp": "F"}, {"f4_decoded": "2"},
-               {"f4_decoded": "2", "f4_chirp": ""},
+               {"f4_decoded": "2", "f4_chirp": ""}, {"f4_named": "225"}, {"f4_named": ""},
+               dict(UNSENT4, f4_reading="6.25"), dict(UNSENT4, f4_named="224"),
+               {"f3_decoded": "0", "f3_chirp": ""},
                {"f4_sent": "225"}, {"f3_chirp_reading": "nan"}, {"f4_keyed_at": "0"},
                {"f3_keyed_at": ""}, {"f4_decoded": "0"}, {"channel": "awgn"},
                {"f4_sent": "", "f4_decoded": "", "f4_chirp": ""})
         for fields in bad:
             with self.assertRaises(ValueError, msg=fields):
                 reducer.load(self.write("fs.csv", [outcome("fs", 1, **fields)]), "fs")
-        unsent = {f"f4_{c}": "" for c in ("sent", "decoded", "chirp", "chirp_reading",
-                                          "keyed_at")}
-        self.assertTrue(reducer.load(self.write("fs.csv", [outcome("fs", 1, **unsent)]), "fs"))
+        self.assertTrue(reducer.load(self.write("fs.csv", [outcome("fs", 1, **UNSENT4)]), "fs"))
 
     def test_a_short_or_long_row_voids_the_input(self):
         path = self.write("ff.csv", [outcome("ff", 1)])[0]
@@ -203,8 +218,15 @@ class Pairing(unittest.TestCase):
             reducer.matched(self.arms(seeds=(1,)), registered)  # one shard gone from every arm
         with self.assertRaisesRegex(ValueError, "1 trials not registered"):
             reducer.matched(self.arms(seeds=(1, 2, 3)), registered)
+        radio = reducer.matched(self.arms(seeds=(1, 2)), registered)
+        self.assertEqual(radio["clock_ppm"], "0")
         with self.assertRaisesRegex(ValueError, "radio settings differ"):
             reducer.matched(self.arms(seeds=(1, 2), fs=[(1, {"clock_ppm": "50"})]), registered)
+        # Codex: a whole trial at another clock in every arm, each arm agreeing with itself.
+        other = {"clock_ppm": "50"}
+        with self.assertRaisesRegex(ValueError, "radio settings differ"):
+            reducer.matched(self.arms(seeds=(1, 2), ff=[(2, other)], ss=[(2, other)],
+                                      fs=[(2, other)]), registered)
 
 
 if __name__ == "__main__":

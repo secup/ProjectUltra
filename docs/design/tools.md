@@ -813,23 +813,31 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
     - A pair counts where both arms sent the frame at one code, keyed it on one sample and read
       the same readings (the code's and the chirp's).
     - Every arm holds exactly the registered trials (`--block SNR FIRST_SEED COUNT`,
-      `--channels`) at one set of radio settings. Within an arm a trial (channel, seed, call)
-      appears once, its numbers parsed, so a seed reused at another SNR or label is refused. A row
-      the study cannot write is refused: its width, the codes, the decode flags, finite readings,
-      a key-down start on a sent frame, and the chirp heard on a decoded one.
+      `--channels`), and every trial of every arm one set of radio settings, which the report
+      prints: the cells carry none of them. Within an arm a trial (channel, seed, call) appears
+      once, its numbers parsed, so a seed reused at another SNR or label is refused. A row the
+      study cannot write is refused: its width; an absent frame with any column filled; on a sent
+      one, its codes named and sent, its decode flag, finite readings, a key-down start and the
+      chirp heard when decoded; a frame 4 after a lost frame 3. Bins are exact in the reading's
+      binary value.
     - A cell (frame, code, channel, 3 dB bin of the chirp reading, [b - 1.5, b + 1.5)) is bounded
       by the exact one-sided 95 % Clopper-Pearson upper limit on its Full-only share. P(Full) -
       P(Short) is at most P(Full only), so the bound is conservative. The extra loss falls as the
       reading rises, so a bin's bound holds above the bin.
-    - Each code is certified by a fixed-sequence test, which holds the family's error at 5 % with
-      no split. It starts from the highest bin where every registered series (both frames x every
-      channel) has 40 pairs and goes down while every series' cell there has 40 pairs and a bound,
-      rounded up to 1e-4, under the edge (0.82 s / 30 s). The first bin that fails ends it.
-    - The code stays Full if a series has no supported bin, if nothing passes, or if any populated
-      cell at or above the lowest passed bin (thin ones too) has its exact lower limit at or above
-      the edge.
-    - A certified code's row is one point: from the lowest passed bin's upper edge, the largest
-      bound passed. It decides the registered retry only.
+    - Each code is tested by a fixed-sequence walk. It starts from the highest bin where every
+      registered series (both frames x every channel) has 40 pairs and goes down while every
+      series' cell there has 40 pairs and a bound, rounded up to 1e-4, under the edge (0.82 s /
+      30 s). The first bin that fails ends it. Per code at the registered retry, the error is 5 %
+      given the support map, which comes from the same calls: a frame-3 loss in `fs` can thin a
+      frame-4 cell.
+    - The code stays Full if a series has no supported bin, no bin is common to every series,
+      nothing passes, or any populated cell at or above the lowest passed bin (thin ones too) has
+      its exact lower limit at or above the edge.
+    - A passing code's row is one point: from the lowest passed bin's upper edge, the largest
+      bound passed. Nothing is claimed above the measured readings.
+    - The rows are candidates. The live policy stays Full until the SPEC matrix A/B validates
+      each frozen row on independent seeds: whole calls, both frames Short together, up to the
+      matrix's highest SNR.
   - The ordinary study population refuses a forced row (sweep_common's `short_call.py`), and it
     reads the 40 columns before these as well.
   - Question 5, from the caller's record: its first key-down carrying DATA after its Connected
