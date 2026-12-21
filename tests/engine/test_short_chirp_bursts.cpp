@@ -209,10 +209,8 @@ std::size_t checkRule(const Traced& call) {
 
 void noCut(Station&, Station&, const std::vector<CallTrace>&, const std::vector<CallTrace>&) {}
 
-// A station that holds DQPSK (rung 3), whose short-chirp row holds at every prior the receiver
-// reads a Short chirp at (rate::ShortChirpLoss): no receiver commands, so no climb to a rung
-// without a row. Spread's row holds only at the prior its measurement used, under the drift a
-// burst's turn adds, so its bursts name Full until the row widens.
+// A station that holds DQPSK (rung 3), a rung with a short-chirp row (rate::ShortChirpLoss): no
+// receiver commands, so no climb to a rung without one.
 StationSettings heldAtDqpsk(const char* callsign, std::uint64_t seed) {
     StationSettings settings = settingsFor(callsign, seed);
     settings.data_rung = RungCode{3};
