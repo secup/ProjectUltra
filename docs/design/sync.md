@@ -600,8 +600,9 @@ its last member 80 samples, where Poor's window has 8 to spare early and 24 late
   | Good | 100 | 120221-120230 | 261 / 262 | -0.6 % (se 0.8) |
 
 - **Known limit.** A descriptor whose first arrival is false and early moves the whole burst. The
-  members outvote it from the third on, the fourth when the first member errs with it, but a
-  sender 200 ppm slow has by then drifted out of the arrival search and the burst is lost. Left to
+  members can outvote it, from the third or fourth on when they agree; how soon depends on their
+  offsets and on the arrivals the search finds. A sender 200 ppm slow can drift out of the search
+  first, and the burst is lost. Left to
   do: search again around the chirp's own place after misses in a row.
 
 ### Clock bias in chirp CFO and timing

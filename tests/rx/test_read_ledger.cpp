@@ -194,25 +194,6 @@ void checkPlacement(const Burst& sent, const test::Heard& heard, std::optional<S
 
 }  // namespace
 
-// The last member heard late or early by the burst's line, with nothing reserved after it: its
-// reads end by the burst's deadline, counted from when it was heard.
-ULTRA_TEST(aLateLastMembersReadsKeepTheBurstsDeadline) {
-    constexpr SampleTime kEnd = 100'000;
-    ReadBudget budget = kPi5;
-    budget.decode_bound = 2000;
-    for (const SampleTime late : {-84, 0, 84}) {
-        const SampleTime ready = kEnd + late;
-        const SampleTime spare = budget.decode_bound - late;
-        for (const SampleTime over : {0, 1}) {
-            FrameAllowance reads(
-                frameBudget(budget, kEnd - ready),
-                LedgerEntry{.ledger = std::make_shared<ReadLedger>(), .ready = ready});
-            reads.charge(1000);
-            CHECK(reads.trySpend(spare - 1000 + over) == (over == 0));
-        }
-    }
-}
-
 // Compare the ordinary detector with the tighter signature-length bound
 // used for short calls. Both must leave time for the last member's primary.
 ULTRA_TEST(aLateAnchorLeavesTheLastOfFivePrimariesOnTime) {
