@@ -40,6 +40,15 @@ struct CfoReading {
 // its distance from that mean plus three of the mean's sigmas. None when no frame had a reading.
 std::optional<CfoPrior> certifiedBy(std::span<const CfoReading> reads);
 
+// How far the sender may lie from the grid `read_hz` an accepted frame was read at: within `own_hz`
+// of it by the frame's own measurement (+inf: none), and within `prior_bound_hz` of the prior's
+// centre `prior_hz`, which is that much further from a grid the read moved off the centre.
+constexpr double boundAtGrid(double read_hz, double own_hz, double prior_hz,
+                             double prior_bound_hz) {
+    const double moved = read_hz > prior_hz ? read_hz - prior_hz : prior_hz - read_hz;
+    return own_hz < prior_bound_hz + moved ? own_hz : prior_bound_hz + moved;
+}
+
 class CfoTracker {
    public:
     // A chirp of the peer at `at`: an uncertified prior at its reading, bounded by its phantom

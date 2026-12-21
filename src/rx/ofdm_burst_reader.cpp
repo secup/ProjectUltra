@@ -1,10 +1,10 @@
 #include "rx/ofdm_burst_reader.hpp"
 
-#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -49,13 +49,15 @@ std::optional<sync::CfoReading> cfoReading(const OfdmDecision& decision) {
                             .sigma_hz = decision.lts_residual_sigma_hz};
 }
 
-// How far a frame's read CFO may lie from the sender's: what its own LTS certified, never past the
-// bound of the prior it was read at.
-double cfoSpanHz(const OfdmDecision& decision, double prior_bound_hz) {
-    const std::optional<sync::CfoReading> reading = cfoReading(decision);
-    if (!reading) return prior_bound_hz;
-    const std::optional<sync::CfoPrior> own = sync::certifiedBy(std::span(&*reading, 1));
-    return own ? std::min(own->bound_hz, prior_bound_hz) : prior_bound_hz;
+// How far the sender may lie from the grid a frame was read at: what its own LTS certified, within
+// the prior's bound (sync::boundAtGrid).
+double cfoSpanHz(const OfdmDecision& decision, const sync::CfoPrior& prior) {
+    if (!std::isfinite(decision.read_cfo_hz)) return prior.bound_hz;
+    double own_hz = std::numeric_limits<double>::infinity();
+    if (const std::optional<sync::CfoReading> reading = cfoReading(decision))
+        if (const auto certified = sync::certifiedBy(std::span(&*reading, 1)))
+            own_hz = certified->bound_hz;
+    return sync::boundAtGrid(decision.read_cfo_hz, own_hz, prior.hz, prior.bound_hz);
 }
 
 }  // namespace
@@ -295,7 +297,7 @@ RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
                                  .reread_accepted = rung_ && decision.reread_accepted,
                                  .acquired = anchor_ ? Acquired::Chirp : Acquired::Structure,
                                  .chirp_length = anchor_length_,
-                                 .cfo_span_hz = cfoSpanHz(decision, prior_.bound_hz)};
+                                 .cfo_span_hz = cfoSpanHz(decision, prior_)};
     RxEvent event{.kind = decision.accepted ? RxEventKind::FrameDecoded : RxEventKind::FrameFailed,
                   .modulation = format.tables.shape.modulation,
                   .code = format.codec.spec(),

@@ -896,8 +896,8 @@ At full band the CFO error grows with the sweep rate, as `phantomBoundHz` says (
   the length that found it, and every placement, read span and closure lag takes that length's.
 - **CFO in a call.** The expectation that names Short carries the CFO prior the station reads it
   at (`sync::CfoPrior`: the engine's, from the peer's last decoded frame, `FrameEvidence::cfo_hz`
-  within `cfo_span_hz` grown by `kDialDriftHzPerS`). That span is the decoded frame's own, never
-  past the prior's bound: spread's half a coherent block's resolution (3.9 Hz,
+  within `cfo_span_hz` grown by `kDialDriftHzPerS`). That span is the decoded frame's own, within
+  the prior's bound carried to the grid the frame was read at (`boundAtGrid`): spread's half a coherent block's resolution (3.9 Hz,
   `phy::spread::kCfoReadBoundHz`), DQPSK's z^4 reading and an OFDM frame's LTS each the offset left
   in the read plus three standard errors (`certifiedBy`, the tracker's rule for one frame). So each
   frame of a run of Short bursts measures the sender anew, and the bound does not grow from burst
