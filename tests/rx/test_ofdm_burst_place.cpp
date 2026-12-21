@@ -132,14 +132,15 @@ LastRefused lastRefused(std::size_t members, bool descriptor, double ratio) {
     return out;
 }
 
-// The last member's reads, each 1000 samples of a budget of `bound`, the audio streamed.
+// The last member's reads, each 1000 samples of a budget of `bound`, the audio streamed. The soft
+// re-read never fits the budget, though a member's reads do fit its airtime (prepareOfdmBurst).
 std::size_t lastMembersReads(const LastRefused& burst, SampleTime bound) {
     const auto& g = phy::kWideOfdm;
     std::vector<dsp::Complex> analytic(burst.audio.size());
     dsp::AnalyticFilter filter(kReceiverAnalytic, kSampleRateHz);
     filter.process(burst.audio, analytic);
     const auto expected = burst_test::expect(g, burst.chirp.order, kWindow).ofdm_burst;
-    const ReadBudget budget{.decode_bound = bound, .ofdm = {.read = 1000, .reread = 1'000'000}};
+    const ReadBudget budget{.decode_bound = bound, .ofdm = {.read = 1000, .reread = 50'000}};
     const auto decoder = prepareOfdmBurst(expected, sync::ofdmChirp(g), nullptr, budget);
     CHECK(decoder != nullptr);
     if (!decoder) return 0;
