@@ -261,4 +261,42 @@ ULTRA_TEST(aNamingHoldsFromItsSampleToTheNextAcceptance) {
     if (between.size() == 1) CHECK(decoded(between[0], sent, 1));
 }
 
+// A naming whose span has passed changes nothing: once the acceptance in force from 0 is dropped
+// (no chirp can start under it any more), a late withdrawal from 0 leaves the later acceptance's
+// prior, and the short frame decodes at it (Codex on 67fd7b66). A naming at the retained
+// acceptance's own sample still replaces its prior.
+ULTRA_TEST(aNamingWhoseSpanHasPassedChangesNothing) {
+    Transmission sent;
+    sent.audio.resize(5 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
+    appendFrames(sent, ChirpLength::Short, 1, 60);
+    sent.audio.resize(sent.audio.size() + 6 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 8});
+    const std::vector<RobustShape> shapes{kShape};
+    const Acceptance accepts = test::sentBlocks(sent.infos);
+    constexpr SampleTime kLater = 4096;
+    const sync::CfoPrior later{.hz = kDialHz, .bound_hz = 1.0, .certified = true};
+    const sync::CfoPrior replaced{.hz = kDialHz, .bound_hz = 2.0, .certified = true};
+    // The decoded frame's span, after a naming at `late_from` once 4 s have been heard.
+    const auto spans = [&](std::optional<sync::CfoPrior> late, SampleTime late_from) {
+        RobustReceiver receiver(sync::kWideChirp, shapes, accepts, std::nullopt,
+                                sync::kWideShortChirp);
+        receiver.setExpectation(Expectation{.accepts = accepts, .known = {}}, 0);
+        Expectation named{.accepts = accepts, .known = {}};
+        named.short_chirp = later;
+        receiver.setExpectation(std::move(named), kLater);
+        const std::size_t quiet = 4 * static_cast<std::size_t>(kSampleRateHz);
+        std::vector<RxEvent> events;
+        receiver.push(std::span(heard.audio).first(quiet), events);
+        receiver.nameShortChirp(late, late_from);
+        receiver.push(std::span(heard.audio).subspan(quiet), events);
+        receiver.finish(events);
+        std::vector<double> decoded_spans;
+        for (const RxEvent& event : events)
+            if (decoded(event, sent, 0)) decoded_spans.push_back(event.evidence.cfo_span_hz);
+        return decoded_spans;
+    };
+    CHECK(spans(std::nullopt, 0) == std::vector<double>{1.0});
+    CHECK(spans(replaced, kLater) == std::vector<double>{2.0});
+}
+
 }  // namespace ultra::rx

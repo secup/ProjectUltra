@@ -82,9 +82,12 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
 }
 
 void RobustReceiver::nameShortChirp(std::optional<sync::CfoPrior> prior, SampleTime from) {
-    // The first acceptance is in force from the stream's start, so one is in force at `from`.
     const auto next = std::ranges::find_if(
         acceptances_, [from](const ScheduledAcceptance& s) { return s.from > from; });
+    // Every acceptance retained starts after `from`: the ones in force there were dropped once no
+    // chirp could start under them (takeChirps), so the naming's span has passed. The schedule
+    // stays: the first retained acceptance is a later exchange's, not the one named.
+    if (next == acceptances_.begin()) return;
     const auto in_force = std::prev(next);
     ScheduledAcceptance named = *in_force;  // its epoch and OFDM decoder: the same exchange
     named.from = from;
