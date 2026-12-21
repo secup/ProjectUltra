@@ -61,6 +61,21 @@ ULTRA_TEST(oneWrongArrivalNeverKeepsTheLine) {
             }
 }
 
+// A burst moved the design delay early by a false first arrival: its descriptor agrees with the
+// move and every member lies 96 samples later. The third member outvotes the descriptor.
+ULTRA_TEST(theMembersOutvoteAFalseEarlyDescriptor) {
+    for (const double ppm : {-100.0, 0.0, 100.0}) {
+        BurstLine line(kPlace);
+        line.add(0.0, 0.0);
+        for (std::size_t k = 1; k < kFrames; ++k) {
+            const double nominal = static_cast<double>(k) * kMember;
+            const double heard = 96.0 + ppm * 1e-6 * nominal;
+            line.add(nominal, heard);
+            if (k >= 3) CHECK(std::abs(line.at(nominal) - heard) < 8.0);
+        }
+    }
+}
+
 // The steepest clock the tracker accepts, five sigmas of the prior, is still followed.
 ULTRA_TEST(theSteepestPlausibleClockIsFollowed) {
     BurstLine line(kPlace);
