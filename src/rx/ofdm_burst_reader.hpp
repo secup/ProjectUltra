@@ -169,6 +169,9 @@ class OfdmBurstReader {
     // symbol lies in the stream: its place, moved by the burst's line.
     std::size_t frameFirst() const;
     double heardFirst() const;
+    // When the stream holds the burst's first `samples` sender samples: their nominal place's end,
+    // later by the line where the sender is slow. When a read there can start.
+    SampleTime heardBy(std::size_t samples) const;
     SampleTime frameEnd() const;
     std::optional<SampleTime> readBudget() const;
     Reservation primariesFrom(std::size_t frame) const;

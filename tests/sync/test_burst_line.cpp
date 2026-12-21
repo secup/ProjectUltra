@@ -43,6 +43,35 @@ ULTRA_TEST(aPathSwitchMovesNothing) {
     }
 }
 
+// One arrival up to the design delay off, at any frame and either way, costs its own frame at most:
+// the line is the others' again from the second frame after it, at any plausible cards' drift.
+ULTRA_TEST(oneWrongArrivalNeverKeepsTheLine) {
+    for (const double ppm : {-200.0, -100.0, 0.0, 100.0, 200.0})
+        for (std::size_t wrong = 0; wrong < kFrames; ++wrong)
+            for (int step = -8; step <= 8; ++step) {
+                const double off = 12.0 * step;
+                BurstLine line(kPlace);
+                for (std::size_t k = 0; k < kFrames; ++k) {
+                    const double nominal = static_cast<double>(k) * kMember;
+                    const double drift = ppm * 1e-6 * nominal;
+                    line.add(nominal, k == wrong ? drift + off : drift);
+                }
+                const double last = static_cast<double>(kFrames - 1) * kMember;
+                CHECK(std::abs(line.at(last) - ppm * 1e-6 * last) < 24.0);
+            }
+}
+
+// The steepest clock the tracker accepts, five sigmas of the prior, is still followed.
+ULTRA_TEST(theSteepestPlausibleClockIsFollowed) {
+    BurstLine line(kPlace);
+    for (std::size_t k = 0; k < kFrames; ++k) {
+        const double nominal = static_cast<double>(k) * kMember;
+        line.add(nominal, 500e-6 * nominal);
+    }
+    const double last = static_cast<double>(kFrames - 1) * kMember;
+    CHECK(std::abs(line.at(last) - 500e-6 * last) < 8.0);
+}
+
 // Without an arrival the line is the nominal places.
 ULTRA_TEST(aLineWithoutArrivalsIsNominal) {
     const BurstLine line(kPlace);

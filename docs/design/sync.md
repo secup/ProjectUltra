@@ -574,10 +574,15 @@ its last member 80 samples, where Poor's window has 8 to spare early and 24 late
 
 - Each frame's own LTS pair is heard before the frame is read. On an unmeasured clock rx takes its
   first arrival (`LtsPlacement`) and adds it to one line for the burst, offset = c + s * nominal,
-  and reads the frame at the line. The line is a Gaussian posterior: s starts at 0 +- 100 ppm
-  (`kSlopeSigma`), c at the window's advance, each arrival strays 6 samples (`kArrivalSigma`).
-- No frame is re-timed on its own arrival, which lost about half the bursts on fading (SPEC). An
-  arrival further than 3 sigma from the line, a frame that heard only the later path, moves nothing.
+  and reads the frame at the line. Every arrival so far, the frame's own included, is weighed again
+  at each frame: the line of least cost, each arrival's squared misfit over 6 samples
+  (`kArrivalSigma`) capped at 3 sigmas, s from 0 +- 100 ppm (`kSlopeSigma`), c from 0 +- the
+  window's advance.
+- No frame is re-timed on its own arrival alone, which lost about half the bursts on fading (SPEC).
+  The first arrivals pull the most, as they must to find a drift; one that heard only the later
+  path pulls at most its own frame and the next, since the cap leaves it out once the others agree.
+  A running filter with a gate, the first version, could take one wrong early arrival for the drift
+  and then refuse every right one (Codex on f808f3b6).
 - Only where frames are read moves. The events' start, ends and clock ratio stay nominal: they are
   the answer's time reference. A slow sender's last member ends later than its
   nominal end by the drift, and its event with it: the answer's guard covers it (engine.md).
