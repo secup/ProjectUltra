@@ -17,6 +17,7 @@
 #include "robust_fer/traffic.hpp"
 #include "rx/robust_receiver.hpp"
 #include "rx/rx_event.hpp"
+#include "rx/short_read.hpp"
 #include "session/control_check.hpp"
 #include "sim/random.hpp"
 #include "sweep_common/stations.hpp"
@@ -38,9 +39,11 @@ struct Sent {
     std::vector<float> audio;
 };
 
-std::vector<float> render(std::optional<tx::TxFrame> frame) {
+std::vector<float> render(std::optional<tx::TxFrame> frame,
+                          sync::ChirpLength chirp = sync::ChirpLength::Full) {
     if (!frame) throw std::runtime_error("invalid short call frame");
     tx::TxJob job;
+    job.chirp = chirp;
     job.frames.push_back(std::move(*frame));
     return tx::renderJob(job, sweep::kPeak, 0);
 }
@@ -67,7 +70,8 @@ Sent signature(Role role, wire::ControlCode code, const sim::Random& trial,
 
 // Frame 3 is heard at first contact, before the caller has been identified.
 // The receiver knows only the code the answer signature selected, never the seq.
-Sent third(wire::ControlCode code, const sim::Random& trial, const TrialStations& stations) {
+Sent third(wire::ControlCode code, const sim::Random& trial, const TrialStations& stations,
+           sync::ChirpLength chirp = sync::ChirpLength::Full) {
     const auto spec = tx::shortCallCode(code);
     const auto callee_key = wire::callsignKey(stations.callee);
     if (!spec) throw std::invalid_argument("unassigned frame 3 code");
@@ -87,11 +91,12 @@ Sent third(wire::ControlCode code, const sim::Random& trial, const TrialStations
                         .keys = {callee_key, callee_key}},
             .code = *spec,
             .info = controlBlock(frame, callee_key),
-            .audio = render(tx::controlTxFrame(frame, tx::kControlModulation, code, callee_key))};
+            .audio =
+                render(tx::controlTxFrame(frame, tx::kControlModulation, code, callee_key), chirp)};
 }
 
-bool readOne(const Sent& sent, const TrialStations& stations, const FrameSetup& channel,
-             std::uint64_t seed) {
+Reception listen(const Sent& sent, const TrialStations& stations, const FrameSetup& channel,
+                 std::uint64_t seed) {
     const auto config = stationConfigs(channel)[1];
     const bool at_caller = sent.request.answer_from != wire::kNoStation;
     auto settings = sweep::stationSettings(at_caller ? kSender : kReceiver, config, seed);
@@ -102,19 +107,30 @@ bool readOne(const Sent& sent, const TrialStations& stations, const FrameSetup& 
     const auto expected = engine::callExpectation(sent.request, station);
     const auto shapes = engine::stationShapes();
     rx::RobustReceiver receiver(sync::kWideChirp, shapes, expected.accepts,
-                                engine::shortCallReportLag(settings));
+                                engine::shortCallReportLag(settings),
+                                sync::chirpOf(Band::Wide, sync::ChirpLength::Short));
     engine::applyAcceptance(receiver, sent.request, station);
-    const auto heard = throughAir(channel, seed, sent.audio, receiver);
-    return shortDecoded(heard, sent.code, sent.info,
-                        static_cast<SampleTime>(config.card.period_samples));
+    return throughAir(channel, seed, sent.audio, receiver);
+}
+
+bool decoded(const Reception& heard, const Sent& sent, const FrameSetup& channel,
+             sync::ChirpLength chirp = sync::ChirpLength::Full) {
+    const auto period = static_cast<SampleTime>(stationConfigs(channel)[1].card.period_samples);
+    return shortDecoded(heard, sent.code, sent.info, period, chirp);
+}
+
+bool readOne(const Sent& sent, const TrialStations& stations, const FrameSetup& channel,
+             std::uint64_t seed) {
+    return decoded(listen(sent, stations, channel, seed), sent, channel);
 }
 
 }  // namespace
 
 bool shortDecoded(const Reception& heard, const fec::CodeSpec& code,
-                  std::span<const std::uint8_t> sent, SampleTime period) {
-    const auto end = static_cast<SampleTime>(std::floor(heard.chirp_start)) +
-                     tx::robustFrameSamples(Band::Wide, tx::kControlModulation, code.air_bits);
+                  std::span<const std::uint8_t> sent, SampleTime period, sync::ChirpLength chirp) {
+    const auto end =
+        static_cast<SampleTime>(std::floor(heard.chirp_start)) +
+        tx::robustFrameSamples(Band::Wide, tx::kControlModulation, code.air_bits, chirp);
     const auto due = end + engine::kReceiverStep + engine::kAnalyticDelayBound + period;
     for (std::size_t i = 0; i < heard.live.size(); ++i) {
         const auto& event = heard.events.at(i);
@@ -142,6 +158,39 @@ ShortResult ShortRunner::run(std::uint64_t seed) const {
     if (point_.role)
         result.signature =
             readOne(signature(*point_.role, point_.code, trial, stations), stations, channel, air);
+    return result;
+}
+
+ChirpResult ChirpRunner::run(std::uint64_t seed) const {
+    const sim::Random trial(seed);
+    const auto stations = drawStations(seed);
+    FrameSetup channel{};
+    channel.fading = point_.fading;
+    channel.snr_db = point_.snr_db;
+    channel.dial_hz = point_.dial_hz;
+    channel.clock_ppm = point_.clock_ppm;
+    const Sent call = signature(Role::Call, point_.code, trial, stations);
+    const Reception before = listen(call, stations, channel, trial.child("air before").next());
+    ChirpResult result;
+    std::optional<sync::CfoPrior> prior;
+    if (decoded(before, call, channel)) {
+        const auto event =
+            std::ranges::find(before.events, rx::RxEventKind::FrameDecoded, &rx::RxEvent::kind);
+        const rx::FrameEvidence& heard = event->evidence;
+        result.reading_db = heard.channel_snr_db;
+        prior = engine::namedChirpPrior(
+            Band::Wide,
+            {.start = heard.start, .cfo_hz = heard.cfo_hz, .span_hz = heard.cfo_span_hz},
+            heard.start + samplesFromSeconds(kShortPriorAgeS));
+        result.named = prior->bound_hz < rx::kWideShortPriorLimitHz;
+    }
+    const auto air = trial.child("air").next();
+    result.full = readOne(third(point_.code, trial, stations), stations, channel, air);
+    if (!result.named) return result;
+    constexpr auto kShort = sync::ChirpLength::Short;
+    Sent brief = third(point_.code, trial, stations, kShort);
+    brief.request.short_chirp = prior;
+    result.brief = decoded(listen(brief, stations, channel, air), brief, channel, kShort);
     return result;
 }
 

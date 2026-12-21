@@ -637,7 +637,8 @@ endif()
 # Robust DATA and call frames against the channel SNR through the production path, on the sweeps'
 # scale (docs/design/tools.md).
 add_executable(robust_fer robust_fer/control.cpp robust_fer/control_sweep.cpp
-                          robust_fer/control_test.cpp robust_fer/frame.cpp
+                          robust_fer/control_test.cpp robust_fer/chirp_sweep.cpp
+                          robust_fer/frame.cpp
                           robust_fer/foreign.cpp robust_fer/foreign_row.cpp
                           robust_fer/foreign_sweep.cpp robust_fer/foreign_test.cpp
                           robust_fer/main.cpp robust_fer/measure.cpp
@@ -661,6 +662,15 @@ foreach(kind connect answer disconnect)
   add_test(NAME robust_fer_control_${kind}
            COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:robust_fer> "-DARGS=${args}" -DEXIT=0
                    "-DPATTERN=,${kind},spread,[^\n]*,72001,1,0,1,[^\n]*,spread"
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
+endforeach()
+# The short call's frames 3 and 4 behind each chirp: both decode on AWGN at 20 dB.
+foreach(code 224 336)
+  string(JOIN "|" args --control short-chirp --code ${code} --fading awgn --snr-db 20 --frames 2
+                       --seed 1)
+  add_test(NAME robust_fer_short_chirp_${code}
+           COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:robust_fer> "-DARGS=${args}" -DEXIT=0
+                   "-DPATTERN=awgn,20,${code},1,1,[^\n]*,1,1\n"
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
 endforeach()
 # --outcomes: each point's lines count what its row prints, and two arms pair frame by frame.

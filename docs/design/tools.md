@@ -1454,6 +1454,14 @@ step, the analytic allowance and one card period. This measures the receive side
 the separate CPU hold and transmitter turn. A decision at recording end earns no credit.
 `robust_fer --control self-test` checks the two roles at each code and the deadline.
 
+`robust_fer --control short-chirp --code 224|336 --fading CHANNEL --snr-db S[,S...] --seed N
+--frames N [--jobs N] [--dial-hz D] [--clock-ppm P]` measures what the short chirp costs the short
+call's frames 3 and 4, whose shapes their codes give. Each seed's receiver hears the call signature
+on a draw of its own, then frame 3 behind each chirp on one draw, the short one at the prior the
+station keeps from that signature. A row: `channel,snr_db,code,seed,named,reading_db,full,short`;
+`named` 0 when the signature failed or its prior is too wide to read at, where a station names the
+full chirp and the short arm does not run.
+
 ### Foreign traffic listener
 
 ```text
