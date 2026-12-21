@@ -31,6 +31,7 @@ namespace {
 using namespace station_pair;  // NOLINT(google-build-using-namespace)
 
 constexpr std::size_t kTraceCapacity = 4096;
+constexpr RungCode kDqpsk{3};
 // Past a Full anchor's chirp (57,600 samples) with a second's margin for the lead-in and the
 // keying: inside a burst's frames.
 constexpr SampleTime kFullAnchorGuard = 57'600 + 48'000;
@@ -209,11 +210,11 @@ std::size_t checkRule(const Traced& call) {
 
 void noCut(Station&, Station&, const std::vector<CallTrace>&, const std::vector<CallTrace>&) {}
 
-// A station that holds DQPSK (rung 3), a rung with a short-chirp row (rate::ShortChirpLoss): no
-// receiver commands, so no climb to a rung without one.
-StationSettings heldAtDqpsk(const char* callsign, std::uint64_t seed) {
+// A station that holds `rung`, one with a short-chirp row (rate::ShortChirpLoss): no receiver
+// commands, so no climb to a rung without one.
+StationSettings heldAt(const char* callsign, std::uint64_t seed, RungCode rung) {
     StationSettings settings = settingsFor(callsign, seed);
-    settings.data_rung = RungCode{3};
+    settings.data_rung = rung;
     settings.receiver_commands = false;
     return settings;
 }
@@ -231,7 +232,7 @@ ULTRA_TEST(aCleanCallKeysItsLaterBurstsShort) {
     for (const CallTrace& burst : climbing.keyed)
         CHECK(burst.chirp == sync::ChirpLength::Full || measuredRung(burst.rung));
     const Traced call =
-        callOf(heldAtDqpsk("VE2ABC", 1), heldAtDqpsk("W1AW", 2), 3000, {kQuiet}, noCut);
+        callOf(heldAt("VE2ABC", 1, kDqpsk), heldAt("W1AW", 2, kDqpsk), 3000, {kQuiet}, noCut);
     CHECK(call.received);
     CHECK(call.keyed.size() >= 3);
     CHECK(shortBursts(call) >= 2);
@@ -250,7 +251,7 @@ ULTRA_TEST(aBurstAfterAMissedAckGoesFull) {
         a.deaf_to_peer = acks_at_cut && acks <= *acks_at_cut;
     };
     const Traced call =
-        callOf(heldAtDqpsk("VE2ABC", 1), heldAtDqpsk("W1AW", 2), 3000, {kQuiet}, deafen);
+        callOf(heldAt("VE2ABC", 1, kDqpsk), heldAt("W1AW", 2, kDqpsk), 3000, {kQuiet}, deafen);
     CHECK(call.received);
     CHECK(checkRule(call) >= 1);
     CHECK(shortBursts(call) >= 2);
@@ -265,7 +266,7 @@ ULTRA_TEST(anRtoResendGoesFull) {
         b.deaf_to_peer = !ofKind(at_a, TraceKind::DataKeyDown).empty() && verdicts < 2;
     };
     const Traced call =
-        callOf(heldAtDqpsk("VE2ABC", 1), heldAtDqpsk("W1AW", 2), 3000, {kQuiet}, deafen);
+        callOf(heldAt("VE2ABC", 1, kDqpsk), heldAt("W1AW", 2, kDqpsk), 3000, {kQuiet}, deafen);
     CHECK(call.received);
     CHECK(checkRule(call) >= 1);
 }
@@ -278,12 +279,30 @@ ULTRA_TEST(anRtoResendGoesFull) {
 ULTRA_TEST(aResendAfterANamingJoinsItsFirstCopy) {
     const double chirps = kNoisy * std::pow(10.0, -24.0 / 20.0);
     const double members = kNoisy * std::pow(10.0, -8.0 / 20.0);
-    const Traced call =
-        callOf(heldAtDqpsk("VE2ABC", 1), heldAtDqpsk("W1AW", 2), 3000, {chirps, members}, noCut);
+    const Traced call = callOf(heldAt("VE2ABC", 1, kDqpsk), heldAt("W1AW", 2, kDqpsk), 3000,
+                               {chirps, members}, noCut);
     CHECK(call.received);
     checkRule(call);
     CHECK(shortBursts(call) >= 1);
     CHECK(call.joined_across_naming >= 1);
+}
+
+// A held spread call (rungs 1 and 2) on a quiet path names its later bursts Short. Each is named
+// from a frame read behind a chirp (a Full one's span is its 4.8 Hz phantom bound) grown by the
+// drift of at least one turn, so the prior it is named at lies past the 5.3 Hz spread was first
+// measured at and below the short chirp's own bound, where rate's row now holds (#368).
+ULTRA_TEST(aHeldSpreadCallNamesItsLaterBurstsShort) {
+    for (const RungCode spread : {RungCode{1}, RungCode{2}}) {
+        const Traced call =
+            callOf(heldAt("VE2ABC", 1, spread), heldAt("W1AW", 2, spread), 600, {kQuiet}, noCut);
+        CHECK(call.received);
+        checkRule(call);
+        const std::size_t later =
+            static_cast<std::size_t>(std::ranges::count_if(call.keyed, [](const CallTrace& burst) {
+                return burst.turn > 1 && burst.chirp == sync::ChirpLength::Short;
+            }));
+        CHECK(later >= 2);
+    }
 }
 
 // No measured row for an OFDM rung's frame: every burst goes Full on a quiet path.
