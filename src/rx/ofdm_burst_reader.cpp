@@ -136,8 +136,7 @@ Reservation OfdmBurstReader::primariesFrom(std::size_t frame) const {
     Reservation reserved{.deadline = burstEnd() + budget->decode_bound};
     for (std::size_t k = frame; k <= members_; ++k)
         reserved.reads.push_back(
-            {.ready = static_cast<SampleTime>(std::ceil(place(layout.memberStart(k)))),
-             .cost = budget->ofdm.read});
+            {.ready = heardBy(layout.memberStart(k)), .cost = budget->ofdm.read});
     return reserved;
 }
 
@@ -177,6 +176,11 @@ double OfdmBurstReader::heardFirst() const {
     return line_ ? nominal + line_->at(static_cast<double>(frameFirst())) : nominal;
 }
 
+SampleTime OfdmBurstReader::heardBy(std::size_t samples) const {
+    const double late = line_ ? std::max(0.0, line_->at(static_cast<double>(samples))) : 0.0;
+    return static_cast<SampleTime>(std::ceil(place(samples) + late));
+}
+
 void OfdmBurstReader::startFrame() {
     const auto& g = decoder_->front.geometry();
     const double ratio = ratio_ + (line_ ? line_->slope() : 0.0);
@@ -198,7 +202,7 @@ void OfdmBurstReader::startFrame() {
     std::optional<LedgerEntry> entry;
     if (ledger_)
         entry = LedgerEntry{.ledger = ledger_,
-                            .ready = frameEnd(),
+                            .ready = heardBy(layout_->memberStart(rung_ ? member_ + 1 : 0)),
                             .reserved = primariesFrom(rung_ ? member_ + 2 : 1)};
     if (rung_) {
         reader_.emplace(
@@ -223,6 +227,13 @@ SampleTime OfdmBurstReader::keepFrom() const {
     if (!placed_ && decoder_->placement) return decoder_->placement->needFrom(heardFirst());
     if (reader_) {
         if (const auto first = reader_->earliestNeeded()) return static_cast<SampleTime>(*first);
+    }
+    if (line_ && decoder_->placement) {
+        // The next frame's arrival is searched from before its place on the line.
+        const std::size_t next = layout_->memberStart(rung_ ? member_ + 1 : 0);
+        const double heard = place(next) + line_->at(static_cast<double>(next));
+        return std::min(frameEnd(),
+                        decoder_->placement->needFrom(heard + static_cast<double>(delay_)));
     }
     return frameEnd();
 }
