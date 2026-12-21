@@ -457,12 +457,22 @@ chirp's cost less in expected retries than the airtime it saves:
   edge would both pass: a nominal 5 % for each cost separately (given valid component tests
   conditional on the support map, and the assumed fall of the loss with the reading; tools.md),
   not over all costs at once.
-  The registered sweep (2026-12-20, #368: 10,800 calls, ff/ss/fs x Good/Moderate/Poor at dial +3
-  and +6 dB) certified neither code, so frames 3 and 4 stay Full. For 224 the walk starts at +9,
-  the highest bin every series supports and the thinnest (63-142 pairs), and fails there (103
-  clean pairs bound at 2.87 %). For 336, Good never supports a bin, because the callee names 224
-  there. Descriptively the net extra loss is 0.35 % (224) and 0.44 % (336), 6-8x under the
-  2.73 % break-even. Certifying it needs more pairs at the top bins, and Good calls at 336.
+  The registered sweep (2026-12-20, #368) certified neither code, so frames 3 and 4 stay Full.
+  It ran 10,800 arm runs: ff/ss/fs x Good/Moderate/Poor x 1,200 calls, at configured SNR
+  (`--snr-db`) +3 dB on seeds 97001-97600 and +6 dB on 98001-98600, each block its own `--seed`.
+  - For 224 the walk starts at +9, the highest bin every series supports and the thinnest
+    (63-142 pairs). It fails there: 103 clean pairs bound at 1 - 0.05^(1/103) = 2.87 %.
+  - For 336 Good never supports a bin: frame 3's code (the callee's pick) reached at most 24 pairs
+    in any Good bin, and frame 4's (the caller's) at most 24.
+  - Descriptively, over every aligned pair in every bin (pooled pairs, frames 3 and 4 together):
+    net extra loss (sum Full-only - sum Short-only) / sum aligned is (38 - 17) / 6007 = 0.35 % for
+    224 and (6 - 1) / 1137 = 0.44 % for 336. The break-even is 2.73 %. This does not stand in for
+    the worst cell's bound.
+  - A row needs at least 109 clean pairs in every series at the common start bin (108 rounds to
+    2.74 %). A top-up must not open a thinner, higher common bin, which would move the start.
+  - Reproduction: transfer_sweep built at f134f2ec, reduced by `chirp_rows.py` at 726f4261. The
+    radio tuple was 64 B, dial 7.3 Hz, 0 ppm, PTT, short attempts 1,1, no contention. The commands
+    are on #368.
 - A frame decoded alone was read at the CFO it reports (a CRC or a signature's code accepted it
   there). A joined decode (rx's `copies > 1`) confirms its payload but no copy's CFO, so rx
   reports its span unknown (NaN), and a short chirp named on it is read at its own reading and
