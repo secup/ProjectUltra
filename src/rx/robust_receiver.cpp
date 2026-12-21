@@ -13,6 +13,7 @@
 #include "rx/frame_span.hpp"
 #include "rx/ofdm_burst_decoder.hpp"
 #include "sync/chirp_level.hpp"
+#include "sync/lts_placement.hpp"
 
 namespace ultra::rx {
 
@@ -125,6 +126,8 @@ SampleTime RobustReceiver::decidedThrough() const {
     SampleTime through = undetectedFrom();
     for (const Candidate& candidate : candidates_)
         through = std::min(through, candidate.chirp.start);
+    // A burst's place can lie before its chirp's (OfdmBurstReader::settlePlace).
+    through -= sync::LtsPlacement::kFurthestMove;
     for (const ChirplessBurst& burst : chirpless_)
         through = std::min(through, burst.pendingFrom());
     return through;

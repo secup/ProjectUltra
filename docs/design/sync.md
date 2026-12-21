@@ -929,8 +929,13 @@ At full band the CFO error grows with the sweep rate, as `phantomBoundHz` says (
   when both take the second. The FFT window absorbs its advance, 24 samples. So an anchored burst
   waits for its descriptor's LTS pair and reads `LtsSearch`'s statistic around the chirp's place.
   The strongest path is the first arrival unless more stands out before it than after, each start
-  weighed over what the strongest path's sidelobe there and the noise can make together. Only a
-  burst more than the advance late is moved, to that arrival; every other keeps the chirp's place.
+  weighed over what the strongest path's sidelobe there and the noise can make together. The
+  reader moves a burst later than the advance it reads with (24 samples, 16 on a tracked clock) to
+  that arrival; every other keeps the chirp's place. A place moves at most the design delay and the
+  advance (`kFurthestMove`), and rx's `decidedThrough()` stays that far behind every chirp. The
+  comparison with what stands after keeps a close pair of opposite paths, whose response is as large
+  on both sides, from passing for an arrival; its price is a third path: with one 48 samples either
+  side of the strongest and the later the stronger, the burst starts at the strongest, 48 late.
   At 500 Hz the pair does not separate paths 2 ms apart (its lobe is 98 samples) and the prefix
   holds twice the delay: no placement. Unlike the withdrawn fit (rx.md, Held-out wideband LTS
   timing experiment) it subtracts no fitted path, so a close pair's sidelobes cannot pass for an

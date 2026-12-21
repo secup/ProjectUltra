@@ -24,16 +24,22 @@ class LtsPlacement {
     }
     explicit LtsPlacement(const phy::OfdmGeometry& geometry);
 
-    // The first arrival, when it lies further before `predicted` than the window's advance absorbs:
-    // the pair the chirp placed at `predicted` (analytic stream samples, the
+    // The first arrival of the pair the chirp placed at `predicted` (analytic stream samples, the
     // first LTS symbol's CP start), read at `cfo_hz` over `stream`, whose first sample is stream
-    // sample `offset`. None when the chirp's place stands: its lock is not
-    // that late, no pair stands out, or the span is short of readyAt.
+    // sample `offset`: from needFrom to the design delay past the chirp's place. None when no pair
+    // stands out or the span does not hold [needFrom, readyAt). How late a lock may be before the
+    // burst must move is the reader's to say: its window's advance.
     std::optional<SampleTime> firstArrival(std::span<const dsp::Complex> stream, SampleTime offset,
                                            double predicted, double cfo_hz) const;
     // The samples firstArrival reads for a pair predicted there: [needFrom, readyAt).
     SampleTime needFrom(double predicted) const;
     SampleTime readyAt(double predicted) const;
+
+    // The furthest before its chirp's place a burst can be moved: needFrom's reach and its
+    // rounding.
+    static constexpr SampleTime kFurthestMove =
+        static_cast<SampleTime>(phy::kDesignDelaySamples) +
+        static_cast<SampleTime>(phy::kWideNominalStrideAdvance) + 1;
 
    private:
     // A path beside the strongest: where, and how far over what the strongest and noise make there

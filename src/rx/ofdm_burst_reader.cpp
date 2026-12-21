@@ -154,7 +154,9 @@ bool OfdmBurstReader::settlePlace(const sync::LtsPlacement& placement,
     const auto from = static_cast<SampleTime>(offset);
     if (!finish && from + static_cast<SampleTime>(stream.size()) < placement.readyAt(predicted))
         return false;
-    if (const auto arrival = placement.firstArrival(stream, from, predicted, prior_.hz))
+    // The window absorbs a start up to its advance late; one later moves to its first arrival.
+    if (const auto arrival = placement.firstArrival(stream, from, predicted, prior_.hz);
+        arrival && predicted - static_cast<double>(*arrival) > static_cast<double>(advance_))
         start_ += static_cast<double>(*arrival) - predicted;
     placed_ = true;
     startFrame();

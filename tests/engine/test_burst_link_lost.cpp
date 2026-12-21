@@ -13,6 +13,7 @@
 #include "rx/rx_event.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_detector.hpp"
+#include "sync/lts_placement.hpp"
 
 namespace ultra::engine {
 
@@ -30,7 +31,9 @@ void checkExpiry(const Station& station, SampleTime last, SampleTime reported,
                  SampleTime decode_bound) {
     CHECK(station.failed_why == std::vector<TransferEnd>{TransferEnd::LinkLost});
     const SampleTime lag = sync::ChirpDetector(sync::kWideChirp, 1.0).reportLag();
-    const SampleTime delay = station.keying.input_latency + lag;
+    // rx's decidedThrough: the undetected air, less how far a burst's place can lie before its
+    // chirp's.
+    const SampleTime delay = station.keying.input_latency + lag + sync::LtsPlacement::kFurthestMove;
     const SampleTime deadline = last + kLinkLost;
     const SampleTime step = ((deadline + delay) / kReceiverStep + 1) * kReceiverStep;
     CHECK(station.timeOf(Event::TransferFailed) == step - delay);

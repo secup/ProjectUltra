@@ -70,6 +70,7 @@ struct Trial {
 struct Lock {
     rx::OfdmOrigin origin;
     sync::ChirpOrder order;
+    double heard_cfo_hz = 0.0;  // the detection's own reading, whatever prior the frame is read at
 };
 
 struct Truth {
@@ -81,6 +82,8 @@ struct Truth {
 };
 
 std::uint32_t checkKey();
+// The dual chirp the setup's frame goes behind (structure: the full one, for its bands).
+const sync::ChirpGeometry& anchorOf(const Setup& setup);
 rx::OfdmOrigin originOf(const phy::OfdmGeometry& g, double start, double ratio, double cfo_hz);
 Arm score(const Truth& truth, std::span<const Lock> locks, const rx::OfdmDecision& decision);
 Events extras(const Truth& truth, std::span<const Lock> locks);

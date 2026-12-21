@@ -7,10 +7,10 @@ import sys
 import tempfile
 
 
-def run(path, levels, frames, seed, expected):
+def run(path, levels, frames, seed, expected, *options):
     command = [sys.argv[1], "--rung", "5", "--snr-db", levels, "--geometry", "wide",
                "--order", "down-up", "--fading", "awgn", "--tx-clip", "2.1,4",
-               "--frames", str(frames), "--seed", str(seed), "--outcomes", str(path)]
+               "--frames", str(frames), "--seed", str(seed), "--outcomes", str(path), *options]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     if result.returncode != expected:
         raise AssertionError((result.returncode, result.stdout, result.stderr))
@@ -34,7 +34,7 @@ def check_records(path):
         assert row["advance"] == "24"
         assert row["clip_ratio"] == "2.1" and row["passes"] == "4"
         assert row["final_limit"] == "0"
-        assert row["acquire"] == "chirp" and row["prior_error_hz"] == "0"
+        assert row["acquire"] == row["place"] == "chirp" and row["prior_error_hz"] == "0"
         assert row["acquired"] == row["handed"] == "success"
         assert row["acquired_wrong_order"] == row["handed_wrong_order"] == "0"
         assert row["acquired_attempts"] == row["handed_attempts"] == "1"
@@ -68,3 +68,16 @@ with tempfile.TemporaryDirectory() as directory:
         target.write_bytes(malformed)
         assert run(target, "40", 1, 1, 1) == ""
         assert target.read_bytes() == malformed
+    # Paired arms share one file whichever ran first, told apart by their columns. The noise
+    # exposure is the arm's own chirp's.
+    arms = {("short-chirp", place): ("--acquire", "short-chirp", "--place", place)
+            for place in ("chirp", "lts")}
+    for order in (list(arms), list(arms)[::-1]):
+        pair = Path(directory) / f"{order[0][1]}-first.csv"
+        for arm in order:
+            report = run(pair, "40", 1, 7, 0, "--noise-seconds", "2", *arms[arm])
+            assert "Noise only, a 0.378 s chirp" in report
+        with pair.open(newline="") as file:
+            assert [(row["acquire"], row["place"]) for row in csv.DictReader(file)] == order
+    full = run(Path(directory) / "full.csv", "40", 1, 7, 0, "--noise-seconds", "2")
+    assert "Noise only, a 1.200 s chirp" in full

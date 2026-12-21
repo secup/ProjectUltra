@@ -95,7 +95,7 @@ Events extras(const Truth& truth, std::span<const Lock> locks) {
         if (it->order != truth.sent.order) ++counts.reversed;
         if (std::abs(dt + truth.spacing) <= truth.cp) ++counts.early;
         if (std::abs(dt - truth.spacing) <= truth.cp) ++counts.late;
-        const double df = std::abs(it->origin.chirp_cfo_hz - truth.sent.origin.chirp_cfo_hz);
+        const double df = std::abs(it->heard_cfo_hz - truth.sent.origin.chirp_cfo_hz);
         // Diagnostic band around the observed 38 Hz offset. Never used for selection.
         if (df >= 33.0 && df <= 43.0) ++counts.offset;
     }
@@ -175,6 +175,12 @@ Recording render(const Setup& setup, const tx::OfdmKeyDown& job, double sigma, s
 
 }  // namespace
 
+const sync::ChirpGeometry& anchorOf(const Setup& setup) {
+    return sync::ofdmChirp(setup.geometry, setup.acquire == Acquire::ShortChirp
+                                               ? sync::ChirpLength::Short
+                                               : sync::ChirpLength::Full);
+}
+
 rx::OfdmOrigin originOf(const phy::OfdmGeometry& g, double start, double ratio, double cfo_hz) {
     return {.first = start,
             .stride = static_cast<double>(phy::symbolSamples(g)) * ratio,
@@ -184,12 +190,6 @@ rx::OfdmOrigin originOf(const phy::OfdmGeometry& g, double start, double ratio, 
 }
 
 namespace {
-
-const sync::ChirpGeometry& anchorOf(const Setup& setup) {
-    return sync::ofdmChirp(setup.geometry, setup.acquire == Acquire::ShortChirp
-                                               ? sync::ChirpLength::Short
-                                               : sync::ChirpLength::Full);
-}
 
 // The prior a call's tracker would hold, on the receiver's clock.
 double priorHz(const Setup& setup) {
@@ -217,13 +217,16 @@ std::vector<Lock> acquire(const Recording& recording, const Setup& setup) {
             detection.start_fraction + recording.filter_delay;
         const double cfo_hz =
             setup.acquire == Acquire::ShortChirp ? priorHz(setup) : detection.cfo_hz;
-        locks.push_back({originOf(g, first, 1.0, cfo_hz), detection.order});
+        locks.push_back({originOf(g, first, 1.0, cfo_hz), detection.order, detection.cfo_hz});
     }
     if (setup.lts_place && !locks.empty()) {
         rx::OfdmOrigin& origin = locks.front().origin;
         const auto arrival = sync::LtsPlacement(g).firstArrival(recording.analytic, 0, origin.first,
                                                                 origin.chirp_cfo_hz);
-        if (arrival) origin.first = static_cast<double>(*arrival);
+        // Moved past the advance the frame is read with, as rx::OfdmBurstReader moves a burst.
+        const auto advance = static_cast<double>(phy::defaultOfdmAdvance(g));
+        if (arrival && origin.first - static_cast<double>(*arrival) > advance)
+            origin.first = static_cast<double>(*arrival);
     }
     return locks;
 }
@@ -247,8 +250,8 @@ std::vector<Lock> acquireStructure(const Recording& recording, const Setup& setu
     std::vector<Lock> locks;
     locks.reserve(found.size());
     for (const sync::LtsCandidate& c : found)
-        locks.push_back(
-            {originOf(setup.geometry, static_cast<double>(c.origin), 1.0, prior), setup.order});
+        locks.push_back({originOf(setup.geometry, static_cast<double>(c.origin), 1.0, prior),
+                         setup.order, prior});
     return locks;
 }
 
