@@ -181,13 +181,22 @@ bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
     unheard_ = 0;
     probation_.reset();
     // The peer heard us and moved the call (a fade at an up step ends in a command back).
-    if (word.rung != kNoRung) (void)changeRung(word.rung);
+    if (word.rung != kNoRung) (void)changeRung(word.rung, MoveCause::Command);
+    if (arq_.sendsSpent()) {
+        // Answered, yet a frame never arrived: the rung does not carry, and bursts that bring a
+        // frame or two never make two unheard turns. The answer named the next burst's
+        // acquisition and chirp for a rung this one leaves.
+        anchor_optional_ = false;
+        short_chirp_ = false;
+        stepDown(MoveCause::SendsSpent);
+    }
     return true;
 }
 
-bool SenderTurns::changeRung(RungCode rung) {
+bool SenderTurns::changeRung(RungCode rung, MoveCause cause) {
     const std::size_t window = window_for_(rung);
-    move_ = RungMove{.requested = rung, .accepted = false, .rung = rung_, .epoch = arq_.epoch()};
+    move_ = RungMove{
+        .cause = cause, .requested = rung, .accepted = false, .rung = rung_, .epoch = arq_.epoch()};
     if (capacity_ && capacity_(rung) != capacity_(rung_)) {
         if (!arq_.recut(capacity_(rung), window)) return false;
     } else {
@@ -202,7 +211,9 @@ bool SenderTurns::changeRung(RungCode rung) {
     // The frames' sends at the old rung say nothing about the new one, nor its member loss.
     arq_.freshSends();
     loss_.reset();
-    move_ = RungMove{.requested = rung, .accepted = true, .rung = rung_, .epoch = arq_.epoch()};
+    move_->accepted = true;
+    move_->rung = rung_;
+    move_->epoch = arq_.epoch();
     return true;
 }
 
@@ -213,11 +224,18 @@ void SenderTurns::unheard() {
     // shape. On probation one window is enough, and the step goes back to the rung it left.
     ++unheard_;
     if (probation_) {
-        (void)changeRung(*probation_);
+        (void)changeRung(*probation_, MoveCause::Unheard);
         return;
     }
-    if (unheard_ < kUnheardTurnsToStepDown || rung_ == kRungs.front().code) return;
-    (void)changeRung(RungCode{static_cast<std::uint8_t>(rung_.value - 1)});
+    if (unheard_ >= kUnheardTurnsToStepDown)
+        stepDown(MoveCause::Unheard);
+    else if (arq_.sendsSpent())
+        stepDown(MoveCause::SendsSpent);
+}
+
+void SenderTurns::stepDown(MoveCause cause) {
+    if (rung_ == kRungs.front().code) return;
+    (void)changeRung(RungCode{static_cast<std::uint8_t>(rung_.value - 1)}, cause);
 }
 
 void SenderTurns::missed(SampleTime ack_samples) {

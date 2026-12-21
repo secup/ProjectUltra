@@ -78,6 +78,9 @@ class ArqSender {
     std::vector<std::uint16_t> nextBurst() { return nextBurst(window_); }
     // The same filled to `slots` (the frames due up to `window`; link::tailSlots).
     std::vector<std::uint16_t> nextBurst(std::size_t slots);
+    // Whether one of the frames the next burst carries has had its kMaxSends sends: nextBurst()
+    // would fail the transfer.
+    bool sendsSpent() const;
     // The tail (docs/design/link.md, The tail): how many frames the next burst carries when every
     // frame the transfer still owes lies within `window` of the oldest; nullopt while frames wait
     // past that reach, or when nothing is due.
@@ -147,6 +150,8 @@ class ArqSender {
         std::uint16_t first;  // its first seq; the next epoch's first is one past its last sent
     };
     const Frame& frame(std::uint16_t seq) const;
+    // The unacknowledged seqs within the window, oldest first.
+    std::vector<std::uint16_t> due() const;
     void retireFront(std::size_t superseded);
     // A burst answered: progress (a frame newly acknowledged) restarts the count.
     void answered(bool progress);

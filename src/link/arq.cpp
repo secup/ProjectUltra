@@ -98,23 +98,31 @@ bool ArqSender::owes(std::uint16_t seq) const {
     return !frames_[at].acked && !frames_[at].abandoned;
 }
 
-std::vector<std::uint16_t> ArqSender::nextBurst(std::size_t slots) {
-    assert(slots >= 1 && slots <= window_);
-    std::vector<std::uint16_t> burst;
-    if (failed_ || awaiting_) return burst;  // one burst at a time: no send charged while it waits
+std::vector<std::uint16_t> ArqSender::due() const {
     // The window reaches from the oldest frame still due: abandoned ones are never sent again.
     std::size_t first = 0;
     while (first < frames_.size() && (frames_[first].acked || frames_[first].abandoned))
         ++first;
     const std::size_t reach = std::min(first + window_, frames_.size());
-    for (std::size_t i = first; i < reach; ++i) {
-        if (frames_[i].acked) continue;
-        if (frames_[i].sends >= kMaxSends) {
-            failed_ = true;
-            return {};
-        }
-        burst.push_back(static_cast<std::uint16_t>(base_ + i));
+    std::vector<std::uint16_t> seqs;
+    for (std::size_t i = first; i < reach; ++i)
+        if (!frames_[i].acked) seqs.push_back(static_cast<std::uint16_t>(base_ + i));
+    return seqs;
+}
+
+bool ArqSender::sendsSpent() const {
+    return std::ranges::any_of(due(),
+                               [this](std::uint16_t seq) { return frame(seq).sends >= kMaxSends; });
+}
+
+std::vector<std::uint16_t> ArqSender::nextBurst(std::size_t slots) {
+    assert(slots >= 1 && slots <= window_);
+    if (failed_ || awaiting_) return {};  // one burst at a time: no send charged while it waits
+    if (sendsSpent()) {
+        failed_ = true;
+        return {};
     }
+    std::vector<std::uint16_t> burst = due();
     for (const std::uint16_t seq : burst) {
         const std::size_t at = offset(seq, base_);
         ++frames_[at].sends;

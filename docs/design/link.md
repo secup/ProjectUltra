@@ -196,8 +196,12 @@ what the receiver and the sender know on the air (review on #120):
   a working link step down one rung (rate's to win back; `aStaleCommandCanStepAWorkingLinkDown`).
   Counted as heard, those words held a sender at a rung that did not carry until its sends ran
   out.
-- **A frame fails** after 10 sends at one rung (`kMaxSends`, base's; v1's count; an obeyed rung
-  command restarts it); the transfer fails and the call ends with a Disconnect. rx drops a held
+- **A frame's sends run out** after 10 at one rung (`kMaxSends`, base's; v1's count; an obeyed rung
+  command restarts it). The sender steps one rung down on its own, across to rung 3 from the lowest
+  OFDM rung, and the frame starts a new 10 there (`ArqSender::sendsSpent`). Answered bursts
+  that carry one frame in ten never make two unheard turns, so without this step a call died at
+  rung 4 with the robust rungs untried. At rung 1, or when the re-cut is refused, the transfer
+  fails and the call ends with a Disconnect. rx drops a held
   data member once `kMaxSends` later bursts of its shape have passed: each carried a copy of every
   frame it could have been while that frame was unacknowledged.
 - **No progress** (Codex on #141): 30 bursts in a row with no frame newly acknowledged
