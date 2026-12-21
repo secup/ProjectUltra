@@ -10,8 +10,9 @@ namespace ultra::sync {
 
 namespace {
 
-constexpr double kMember = 53.0 * 1152.0;  // a wideband DATA member, sender samples
-constexpr std::size_t kFrames = 14;        // a descriptor and a full window
+constexpr double kMember = 53.0 * 1152.0;     // a wideband DATA member, sender samples
+constexpr double kDescriptor = 9.0 * 1152.0;  // the descriptor before them
+constexpr std::size_t kFrames = 14;           // a descriptor and a full window
 constexpr double kPlace = static_cast<double>(phy::kWideNominalStrideAdvance);
 
 }  // namespace
@@ -74,6 +75,19 @@ ULTRA_TEST(theMembersOutvoteAFalseEarlyDescriptor) {
             if (k >= 3) CHECK(std::abs(line.at(nominal) - heard) < 8.0);
         }
     }
+}
+
+// As many arrivals can fit a refitted line as before without being the same ones (Codex on
+// ff126d8e): a refit that stopped at the count kept a costlier line, the last frame at 39.9.
+ULTRA_TEST(aRefitEndsOnlyWhenTheSameArrivalsFit) {
+    BurstLine line(kPlace);
+    line.add(0.0, 6.0);
+    double nominal = kDescriptor;
+    for (const double offset : {-26.0, 15.0, -27.0, 46.0, -8.0, 41.0}) {
+        line.add(nominal, offset);
+        nominal += kMember;
+    }
+    CHECK(std::abs(line.at(nominal - kMember) - 47.2) < 0.5);
 }
 
 // The steepest clock the tracker accepts, five sigmas of the prior, is still followed.

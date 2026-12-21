@@ -124,7 +124,7 @@ SampleTime OfdmBurstReader::frameEnd() const {
 std::optional<SampleTime> OfdmBurstReader::readBudget() const {
     const std::optional<ReadBudget>& budget = decoder_->budget;
     if (!budget) return std::nullopt;
-    return frameBudget(*budget, burstEnd() - frameEnd());
+    return frameBudget(*budget, burstEnd() - frameHeard());
 }
 
 // The primaries of frame `frame` on (0 the descriptor, k + 1 member k), each one read at its
@@ -176,6 +176,10 @@ double OfdmBurstReader::heardFirst() const {
     return line_ ? nominal + line_->at(static_cast<double>(frameFirst())) : nominal;
 }
 
+SampleTime OfdmBurstReader::frameHeard() const {
+    return heardBy(layout_->memberStart(rung_ ? member_ + 1 : 0));
+}
+
 SampleTime OfdmBurstReader::heardBy(std::size_t samples) const {
     const double late = line_ ? std::max(0.0, line_->at(static_cast<double>(samples))) : 0.0;
     return static_cast<SampleTime>(std::ceil(place(samples) + late));
@@ -202,7 +206,7 @@ void OfdmBurstReader::startFrame() {
     std::optional<LedgerEntry> entry;
     if (ledger_)
         entry = LedgerEntry{.ledger = ledger_,
-                            .ready = heardBy(layout_->memberStart(rung_ ? member_ + 1 : 0)),
+                            .ready = frameHeard(),
                             .reserved = primariesFrom(rung_ ? member_ + 2 : 1)};
     if (rung_) {
         reader_.emplace(

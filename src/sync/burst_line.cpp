@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <iterator>
+#include <utility>
 
 namespace ultra::sync {
 
@@ -51,11 +52,10 @@ BurstLine::Line BurstLine::through(std::span<const Arrival> arrivals) const {
 BurstLine::Line BurstLine::refined(Line line) const {
     std::vector<Arrival> held;
     for (std::size_t refit = 0; refit < kRefits; ++refit) {
-        const std::size_t before = held.size();
-        held.clear();
+        const std::vector<Arrival> before = std::exchange(held, {});
         std::ranges::copy_if(arrivals_, std::back_inserter(held),
                              [&](const Arrival& a) { return fits(line, a); });
-        if (refit > 0 && held.size() == before) break;
+        if (refit > 0 && held == before) break;
         line = through(held);
     }
     return line;
