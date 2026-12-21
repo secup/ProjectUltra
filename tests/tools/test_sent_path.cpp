@@ -2,8 +2,10 @@
 #include <initializer_list>
 #include <span>
 #include <stdexcept>
+#include <string>
 
 #include "check.hpp"
+#include "link/turns.hpp"
 #include "transfer_sweep/sent_path.hpp"
 #include "transfer_sweep/trace.hpp"
 #include "wire/ack_word.hpp"
@@ -43,8 +45,10 @@ CallTrace reply(std::uint32_t turn, TraceDisposition disposition, std::uint8_t r
     return verdict;
 }
 
-CallTrace move(std::uint32_t turn, std::uint8_t requested, std::uint8_t after, std::uint8_t epoch) {
+CallTrace move(std::uint32_t turn, std::uint8_t requested, std::uint8_t after, std::uint8_t epoch,
+               link::MoveCause cause = link::MoveCause::Command) {
     auto recut = row(TraceKind::Recut, turn);
+    recut.cause = cause;
     recut.requested = RungCode{requested};
     recut.flag = requested == after;
     recut.rung = RungCode{after};
@@ -59,6 +63,10 @@ bool rejected(std::initializer_list<CallTrace> records) {
         return true;
     }
     return false;
+}
+
+std::string pathOf(std::initializer_list<CallTrace> records) {
+    return sentPath(records);
 }
 
 }  // namespace
@@ -108,7 +116,7 @@ ULTRA_TEST(theSenderPathCountsOnlyReportedBurstsAndLabelsBothDirections) {
                           move(2, 4, 4, 1),
                           burst(3, 4, 1),
                           reply(3, TraceDisposition::Missed),
-                          move(3, 3, 3, 2),
+                          move(3, 3, 3, 2, link::MoveCause::Unheard),
                           burst(4, 3, 2),
                           reply(4, TraceDisposition::Applied, 2),
                           move(4, 2, 2, 2)};
@@ -125,7 +133,7 @@ ULTRA_TEST(aSenderCanReturnSeveralRungsOnProbation) {
                               move(1, 10, 10, 1),
                               burst(2, 10, 1),
                               answer,
-                              move(2, 2, 2, 2),
+                              move(2, 2, 2, 2, link::MoveCause::Unheard),
                               burst(3, 2, 2)};
         CHECK(sentPath(records) == "2x1 command 10x1 local 2x1");
     }
@@ -139,10 +147,34 @@ ULTRA_TEST(aRefusedRecutKeepsTheRunAndADownCommandIsNotLocal) {
 }
 
 ULTRA_TEST(anUnheardTurnCanStepDownWithinTheSameEpoch) {
-    const auto records = {burst(1, 3),      reply(1, TraceDisposition::Missed),
-                          burst(2, 3),      reply(2, TraceDisposition::Missed),
-                          move(2, 2, 2, 0), burst(3, 2)};
+    const auto records = {burst(1, 3),
+                          reply(1, TraceDisposition::Missed),
+                          burst(2, 3),
+                          reply(2, TraceDisposition::Missed),
+                          move(2, 2, 2, 0, link::MoveCause::Unheard),
+                          burst(3, 2)};
     CHECK(sentPath(records) == "3x2 local 2x1");
+}
+
+// A frame's spent sends step the sender down one rung after an applied answer, with no command or
+// past a refused one, across an epoch or within it; refused itself, it keeps the rung.
+ULTRA_TEST(spentSendsAreALocalMoveAfterAnAppliedAnswer) {
+    constexpr auto kSpent = link::MoveCause::SendsSpent;
+    constexpr auto kApplied = TraceDisposition::Applied;
+    const auto hold = reply(1, kApplied);
+    CHECK(pathOf({burst(1, 4), hold, move(1, 3, 3, 1, kSpent), burst(2, 3, 1)}) == "4x1 local 3x1");
+    CHECK(pathOf({burst(1, 2), hold, move(1, 1, 1, 0, kSpent), burst(2, 1)}) == "2x1 local 1x1");
+    CHECK(pathOf({burst(1, 4), hold, move(1, 3, 4, 0, kSpent), burst(2, 4)}) == "4x2");
+    CHECK(pathOf({burst(1, 3), reply(1, kApplied, 5), move(1, 2, 2, 0, kSpent), burst(2, 2)}) ==
+          "3x1 local 2x1");
+    CHECK(rejected({burst(1, 4), hold, move(1, 3, 3, 1), burst(2, 3, 1)}));
+    CHECK(rejected({burst(1, 4), hold, move(1, 3, 3, 1, link::MoveCause::Unheard)}));
+    CHECK(rejected({burst(1, 4), hold, move(1, 2, 2, 1, kSpent), burst(2, 2, 1)}));
+    CHECK(rejected({burst(1, 4), hold, move(1, 5, 5, 1, kSpent), burst(2, 5, 1)}));
+    CHECK(rejected({burst(1, 4), hold, move(1, 3, 3, 1, kSpent), burst(2, 3, 2)}));
+    auto causeless = move(1, 3, 3, 1, kSpent);
+    causeless.cause.reset();
+    CHECK(rejected({burst(1, 4), hold, causeless, burst(2, 3, 1)}));
 }
 
 ULTRA_TEST(theSenderPathPreservesTimeoutsAndTerminalBursts) {

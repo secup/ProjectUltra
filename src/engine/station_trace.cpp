@@ -135,6 +135,7 @@ void StationCore::Impl::traceAnswer(std::uint32_t turn, SampleTime at, TraceDisp
         record.kind = TraceKind::Recut;
         record.turn = turn;
         record.at = at;
+        record.cause = move->cause;
         record.requested = move->requested;
         record.flag = move->accepted;
         record.rung = move->rung;

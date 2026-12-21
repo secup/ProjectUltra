@@ -851,8 +851,8 @@ The sender (A) records:
   link-lost deadline), Cancelled (the sender retired before its turn was decided), or Pending
   (still open when the trace was finished), with the word when one decoded.
 - **Acknowledged**: each stream interval that verdict newly acknowledged.
-- **Recut**: the rung move it caused (a command obeyed, or the sender's own step down): the rung
-  asked for, whether the move was accepted (a re-cut can be refused by the epoch cap), and the rung
+- **Recut**: the rung move it caused, and why (`link::MoveCause`: a command obeyed, or the sender's
+  own step down after unheard turns or a frame's spent sends): the rung asked for, whether the move was accepted (a re-cut can be refused by the epoch cap), and the rung
   and epoch after it.
 - **LateAck**: a decoded word for a turn no longer open. This is a diagnostic, outside the one
   verdict per turn.

@@ -110,9 +110,17 @@ enum class AckFate : std::uint8_t {
     NoWindow,  // a word with no window open: a duplicate or another window's
 };
 
-// A rung change the sender tried: a command obeyed, or its own step down. Refused (accepted
-// false) when the re-cut it needs is (the epoch cap): nothing then changed.
+// Why a sender tried a rung change.
+enum class MoveCause : std::uint8_t {
+    Command,     // the word's command, obeyed
+    Unheard,     // its own: unheard turns, or one on probation
+    SendsSpent,  // its own: a frame had kMaxSends sends at the rung, heard or not
+};
+
+// A rung change the sender tried. Refused (accepted false) when the re-cut it needs is (the epoch
+// cap): nothing then changed.
 struct RungMove {
+    MoveCause cause;
     RungCode requested;
     bool accepted;
     RungCode rung;       // the rung after it
@@ -184,16 +192,17 @@ class SenderTurns {
     bool acked(const wire::AckWord& word, SampleTime ack_end);
     void missed(SampleTime ack_samples);
     // The last acked word's fate (a missed window has no word: its verdict is the caller's), and
-    // the rung moves the last window made (one at most); taking the moves clears them.
+    // the rung move the last window tried last (a refused command's gives way to the step down that
+    // spent sends then try); taking it clears it.
     AckFate lastFate() const { return fate_; }
     std::optional<RungMove> takeMove() { return std::exchange(move_, std::nullopt); }
 
    private:
     // False (nothing changes) if the re-cut it needs is refused.
-    bool changeRung(RungCode rung);
+    bool changeRung(RungCode rung, MoveCause cause);
     void unheard();
     // One rung down on the sender's own; at the slowest, nothing.
-    void stepDown();
+    void stepDown(MoveCause cause);
     // The next burst's slots: W, or the tail's (tailSlots).
     std::size_t slotsOfNext() const;
     // The answered burst's members whose air outcome `word` settles, and of them those the

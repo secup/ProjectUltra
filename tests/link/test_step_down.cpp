@@ -153,10 +153,35 @@ ULTRA_TEST(spentSendsStepTheSenderDownThoughEveryBurstIsAnswered) {
         CHECK(answered((2U << n) - 2U) == kRung4);
     CHECK(!arq.failed() && turns.rung() == kRung3 && turns.mark());
     const std::optional<link::RungMove> move = turns.takeMove();
-    CHECK(move && move->accepted && move->requested == kRung3);
+    CHECK(move && move->accepted && move->requested == kRung3 &&
+          move->cause == link::MoveCause::SendsSpent);
     // The answer spoke for the rung it left.
     const std::optional<link::BurstPlan> crossed = turns.next(0);
     CHECK(crossed && !crossed->anchor_optional);
+}
+
+// With four epochs open no re-cut is accepted. Each word's command is refused; the one that spends
+// the sends is followed by the sender's own step, refused too, and that is the move on record.
+ULTRA_TEST(aRefusedCommandGivesWayToTheSpentSendsStep) {
+    ArqSender arq(13);
+    ArqReceiver rx;
+    queueFile(arq, RungCode{8});
+    link::SenderTurns turns(arq, kA, {RungCode{8}, &capacityOf}, fixedWindow(13), 0);
+    for (int n = 0; n < 6; ++n)
+        (void)unheardTurn(turns);
+    CHECK(turns.rung() == RungCode{5} && arq.openEpochs() == link::kMaxOpenEpochs);
+    for (int n = 1; n <= kMaxSends; ++n) {
+        CHECK(turns.next(0).has_value());
+        turns.sent(lengthOf(turns.rung()));
+        CHECK(turns.acked(rx.ack(RungCode{8}, wire::DriveAdvice::Hold), 0));
+        const std::optional<link::RungMove> move = turns.takeMove();
+        const bool spent = n == kMaxSends;
+        CHECK(move && !move->accepted && move->rung == RungCode{5});
+        CHECK(move && move->requested == RungCode{static_cast<std::uint8_t>(spent ? 4 : 8)});
+        CHECK(move &&
+              move->cause == (spent ? link::MoveCause::SendsSpent : link::MoveCause::Command));
+    }
+    CHECK(!turns.next(0) && arq.failed());
 }
 
 ULTRA_TEST(spentSendsFailTheTransferOnlyAtTheSlowestRung) {
