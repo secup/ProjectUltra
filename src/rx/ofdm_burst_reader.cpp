@@ -77,6 +77,7 @@ OfdmBurstReader::OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder,
                                  : phy::defaultOfdmAdvance(decoder_->front.geometry())),
       delay_(filter_delay),
       ledger_(decoder_->budget ? std::move(ledger) : nullptr) {
+    if (decoder_->placement && !clock.significant) line_.emplace(static_cast<double>(advance_));
     if (decoder_->placement)
         placed_ = false;
     else
@@ -150,25 +151,37 @@ Reservation OfdmBurstReader::pending() const {
 bool OfdmBurstReader::settlePlace(const sync::LtsPlacement& placement,
                                   std::span<const dsp::Complex> stream, std::size_t offset,
                                   bool finish) {
-    const double predicted = place(layout_->anchor_samples) + static_cast<double>(delay_);
+    const double predicted = heardFirst();
     const auto from = static_cast<SampleTime>(offset);
     if (!finish && from + static_cast<SampleTime>(stream.size()) < placement.readyAt(predicted))
         return false;
     // The window absorbs a start up to its advance late; one later moves to its first arrival.
-    if (const auto arrival = placement.firstArrival(stream, from, predicted, prior_.hz);
-        arrival && predicted - static_cast<double>(*arrival) > static_cast<double>(advance_))
-        start_ += static_cast<double>(*arrival) - predicted;
+    if (const auto arrival = placement.firstArrival(stream, from, predicted, prior_.hz)) {
+        const double heard = static_cast<double>(*arrival);
+        if (!rung_ && predicted - heard > static_cast<double>(advance_))
+            start_ += heard - predicted;
+        const double nominal = place(frameFirst()) + static_cast<double>(delay_);
+        if (line_) line_->add(static_cast<double>(frameFirst()), heard - nominal);
+    }
     placed_ = true;
     startFrame();
     return true;
 }
 
+std::size_t OfdmBurstReader::frameFirst() const {
+    return rung_ ? layout_->memberStart(member_) : layout_->anchor_samples;
+}
+
+double OfdmBurstReader::heardFirst() const {
+    const double nominal = place(frameFirst()) + static_cast<double>(delay_);
+    return line_ ? nominal + line_->at(static_cast<double>(frameFirst())) : nominal;
+}
+
 void OfdmBurstReader::startFrame() {
     const auto& g = decoder_->front.geometry();
-    const auto& layout = *layout_;
-    const auto first = rung_ ? layout.memberStart(member_) : layout.anchor_samples;
-    const OfdmOrigin origin{.first = place(first) + static_cast<double>(delay_),
-                            .stride = ratio_ * static_cast<double>(phy::symbolSamples(g)),
+    const double ratio = ratio_ + (line_ ? line_->slope() : 0.0);
+    const OfdmOrigin origin{.first = heardFirst(),
+                            .stride = ratio * static_cast<double>(phy::symbolSamples(g)),
                             .chirp_cfo_hz = prior_.hz,
                             .phantom_bound_hz = prior_.bound_hz,
                             .advance = static_cast<double>(advance_)};
@@ -207,6 +220,7 @@ void OfdmBurstReader::startFrame() {
 
 SampleTime OfdmBurstReader::keepFrom() const {
     if (!rung_ && anchor_) return anchor_->start;  // the descriptor's meter needs the raw anchor
+    if (!placed_ && decoder_->placement) return decoder_->placement->needFrom(heardFirst());
     if (reader_) {
         if (const auto first = reader_->earliestNeeded()) return static_cast<SampleTime>(*first);
     }
@@ -250,7 +264,11 @@ std::optional<RxEvent> OfdmBurstReader::next(std::span<const dsp::Complex> strea
     }
     auto event = takeDecision(std::move(*decision_));
     decision_.reset();
-    if (!done()) startFrame();
+    if (done()) return event;
+    if (line_)
+        placed_ = false;
+    else
+        startFrame();
     return event;
 }
 

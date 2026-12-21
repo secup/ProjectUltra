@@ -6,11 +6,12 @@
 
 #include "check.hpp"
 #include "dsp/analytic.hpp"
+#include "dsp/resampler.hpp"
 #include "ofdm_burst_air.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/analytic_design.hpp"
 #include "rx/ofdm_burst_reader.hpp"
-#include "sync/lts_placement.hpp"
+#include "sim/card.hpp"
 
 namespace ultra::rx {
 
@@ -50,6 +51,42 @@ ULTRA_TEST(aBurstMovesOnlyPastTheAdvanceItIsReadWith) {
             CHECK(start_of(late, significant) == late);
         for (const SampleTime late : {advance + 1, SampleTime{48}, SampleTime{96}})
             CHECK(start_of(late, significant) == 0);
+    }
+}
+
+// A full window through cards 100 ppm apart, the call's clock unmeasured: every member decodes,
+// where the nominal places put the last 80 samples off. Its events keep the nominal clock.
+ULTRA_TEST(anUnmeasuredClocksBurstIsReadWhereItsFramesLie) {
+    const auto& g = phy::kWideOfdm;
+    const auto order = sync::ChirpOrder::UpDown;
+    constexpr std::size_t kMembers = 13;
+    const auto sent = burst_test::render(g, order, kMembers);
+    const auto heard =
+        test::overTheAir(sent.audio, {.snr_db = 20.0, .dial_offset_hz = 7.3, .seed = 52012});
+    const auto decoder =
+        prepareOfdmBurst(burst_test::expect(g, order, kMembers).ofdm_burst, sync::ofdmChirp(g));
+    CHECK(decoder != nullptr);
+    if (!decoder) return;
+    for (const double ratio : {1.0 - 100e-6, 1.0 + 100e-6}) {
+        std::vector<float> card;
+        dsp::Resampler(sim::kCardResampler, kSampleRateHz, 1.0 / ratio).process(heard.audio, card);
+        std::vector<dsp::Complex> analytic(card.size());
+        dsp::AnalyticFilter filter(kReceiverAnalytic, kSampleRateHz);
+        filter.process(card, analytic);
+        const double start = static_cast<double>(sent.anchor + heard.delay) * ratio;
+        const sync::ChirpDetection chirp{.start = static_cast<SampleTime>(std::lround(start)),
+                                         .start_fraction = 0.0,
+                                         .cfo_hz = 7.3,
+                                         .strength = 1.0,
+                                         .order = order};
+        OfdmBurstReader reader(decoder, OfdmAnchor{.chirp = chirp}, {}, filter.delaySamples());
+        std::size_t decoded = 0;
+        while (const auto event = reader.next(analytic, 0, true)) {
+            decoded += event->kind == RxEventKind::FrameDecoded ? 1U : 0U;
+            CHECK(event->evidence.clock_ratio == 1.0);
+            CHECK(event->evidence.start == chirp.start);
+        }
+        CHECK(decoded == kMembers);
     }
 }
 

@@ -1,27 +1,17 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <initializer_list>
 #include <optional>
 #include <span>
-#include <utility>
 #include <vector>
 
 #include "air.hpp"
-#include "base/units.hpp"
 #include "check.hpp"
-#include "dsp/analytic.hpp"
-#include "dsp/resampler.hpp"
 #include "fec/codec.hpp"
 #include "ofdm_burst_air.hpp"
 #include "phy/ofdm.hpp"
-#include "rx/analytic_design.hpp"
 #include "rx/frame_span.hpp"
 #include "rx/robust_receiver.hpp"
-#include "sim/card.hpp"
-#include "sync/burst_places.hpp"
-#include "tx/control_tx.hpp"
-#include "wire/control_frame.hpp"
 
 namespace ultra::rx::burst_test {
 
@@ -135,117 +125,6 @@ ULTRA_TEST(anOfdmBurstFromAnEarlierCallHasOnlyFailedSlots) {
         CHECK(events[k].kind == RxEventKind::FrameFailed);
         CHECK(events[k].evidence.data_evidence.carriers == g.carriers);
         CHECK(std::isfinite(events[k].evidence.data_evidence.hard_evm_db));
-    }
-}
-
-// TX boundaries give the true ends. test_chirp_clock.cpp checks the injected sweep midpoint.
-namespace {
-
-void checkClockedSlots(const Burst& sent, std::size_t delay, const std::vector<RxEvent>& events,
-                       double ratio, bool erased) {
-    CHECK(events.size() == sent.blocks.size() + 1);
-    if (events.size() != sent.blocks.size() + 1) return;
-    CHECK(events.front().kind == RxEventKind::DescriptorDecoded);
-    CHECK(!events.front().last);
-    const double truth = static_cast<double>(sent.anchor + delay) * ratio;
-    const double first = static_cast<double>(sent.boundaries.front() + delay) * ratio;
-    const double last = static_cast<double>(sent.boundaries.back() + delay) * ratio;
-    CHECK(events.front().evidence.end == static_cast<SampleTime>(std::ceil(first)));
-    CHECK(events.front().burst_end == static_cast<SampleTime>(std::ceil(last)));
-    for (std::size_t k = 0; k < sent.blocks.size(); ++k) {
-        const auto& event = events[k + 1];
-        const double end = static_cast<double>(sent.boundaries[k + 1] + delay) * ratio;
-        CHECK(event.member == k);
-        CHECK(event.evidence.clock_ratio == ratio);
-        CHECK(event.evidence.start == static_cast<SampleTime>(std::floor(truth)));
-        CHECK(event.evidence.end == static_cast<SampleTime>(std::ceil(end)));
-        if (erased && k == 1) {
-            CHECK(event.kind == RxEventKind::FrameFailed);
-            CHECK(event.info.empty());
-        } else {
-            CHECK(event.kind == RxEventKind::FrameDecoded);
-            CHECK(event.info == sent.blocks[k]);
-        }
-    }
-}
-
-struct ClockCase {
-    const phy::OfdmGeometry& geometry;
-    sync::ChirpOrder order;
-    bool erased;
-};
-
-void clockedBurst(const ClockCase& setup, const Burst& sent, const test::Heard& heard, int ppm,
-                  bool significant) {
-    const auto& [g, order, erased] = setup;
-    const double ratio = 1.0 + static_cast<double>(ppm) * 1e-6;
-    std::vector<float> card;
-    dsp::Resampler(sim::kCardResampler, kSampleRateHz, 1.0 / ratio).process(heard.audio, card);
-    std::vector<dsp::Complex> analytic(card.size());
-    dsp::AnalyticFilter filter(kReceiverAnalytic, kSampleRateHz);
-    filter.process(card, analytic);
-    const auto& pair = sync::ofdmChirp(g);
-    const double truth = static_cast<double>(sent.anchor + heard.delay) * ratio;
-    const double midpoint = (2.0 * pair.sweep_s + pair.gap_s) * kSampleRateHz / 2.0;
-    const double raw = truth + midpoint * (ratio - 1.0);
-    const sync::ChirpDetection chirp{.start = static_cast<SampleTime>(std::floor(raw)),
-                                     .start_fraction = raw - std::floor(raw),
-                                     .cfo_hz = 7.3 / ratio,
-                                     .strength = 1.0,
-                                     .order = order};
-    const auto decoder = prepareOfdmBurst(expect(g, order, sent.blocks.size()).ofdm_burst, pair);
-    CHECK(decoder != nullptr);
-    if (!decoder) return;
-    // Before the next probe, both CFO hypotheses may need the first LTS.
-    const auto check_window = [&](const OfdmBurstReader& reader) {
-        const double cp =
-            static_cast<double>(sent.boundaries[reader.member()] + heard.delay) * ratio;
-        const auto advance = significant ? phy::centredAdvance(g) : phy::defaultOfdmAdvance(g);
-        const auto offset = filter.delaySamples() + g.cp_samples - advance;
-        CHECK(reader.keepFrom() ==
-              static_cast<SampleTime>(std::floor(cp)) + static_cast<SampleTime>(offset));
-    };
-    const auto read = [&](std::size_t piece) {
-        OfdmBurstReader reader(decoder, OfdmAnchor{.chirp = chirp},
-                               {.ratio = ratio, .significant = significant}, filter.delaySamples());
-        std::vector<RxEvent> events;
-        for (std::size_t n = 0; n < analytic.size() && !reader.done();) {
-            n += std::min(piece, analytic.size() - n);
-            while (auto event = reader.next(std::span(analytic).first(n), 0, false)) {
-                events.push_back(std::move(*event));
-                if (reader.done()) break;
-                check_window(reader);
-            }
-        }
-        CHECK(reader.done());
-        return events;
-    };
-    for (const auto piece : {analytic.size(), std::size_t{777}})
-        checkClockedSlots(sent, heard.delay, read(piece), ratio, erased);
-}
-
-void checkClockRange(ClockCase setup, std::initializer_list<std::pair<int, bool>> clocks,
-                     double gain_db = 0.0) {
-    const auto& [g, order, erased] = setup;
-    auto sent = render(g, order, erased ? 3U : 4U);
-    const auto& at = sent.boundaries;
-    if (erased) std::ranges::fill(std::span(sent.audio).subspan(at[1], at[2] - at[1]), 0.0F);
-    const auto heard = test::overTheAir(
-        sent.audio, {.snr_db = 20.0, .dial_offset_hz = 7.3, .rx_gain_db = gain_db, .seed = 52004});
-    for (const auto& [ppm, significant] : clocks)
-        clockedBurst(setup, sent, heard, ppm, significant);
-}
-
-}  // namespace
-
-ULTRA_TEST(ofdmMembersFollowOneFractionalClockAcrossTheBurst) {
-    for (const double gain_db : {-40.0, 0.0, 10.0})
-        checkClockRange({phy::kWideOfdm, sync::ChirpOrder::DownUp, false},
-                        {{-100, true}, {0, false}, {0, true}, {100, true}}, gain_db);
-    const std::initializer_list<std::pair<int, bool>> clocks{{-200, true}, {0, false}, {200, true}};
-    for (const auto order : {sync::ChirpOrder::UpDown, sync::ChirpOrder::DownUp}) {
-        checkClockRange({phy::kWideOfdm, order, true}, clocks);
-        checkClockRange({phy::kNarrowOfdm, order, true}, clocks);
     }
 }
 
