@@ -1847,16 +1847,24 @@ every held copy added.
 - **Which copy.** No wire field says it. A copy is one whose soft bits agree with the member's as
   two receptions of one codeword do (`sameCodeword`, the robust combiner's test), at the same rung.
   The CRC judges the join. A frame re-cut by a rung change is another codeword and matches nothing.
-- **When.** After the primary, before the alternate CFO and the soft re-read, at a read's cost under
-  the frame's budget: a station at its deadline skips it.
-- **What it reports.** `OfdmDecode::Joined`, with the primary's measurements. It gives the CFO
-  tracker no reading, since the earlier copy may have carried the CRC.
+- **When.** After the primary, before the alternate CFO, at a read's cost under the frame's budget: a
+  station at its deadline skips it. A refused join takes the soft re-read's place, so a member never
+  has more than three reads and they fit its own airtime.
+- **What it reports.** `OfdmDecode::Joined`, with the primary's measurements and `RxEvent::copies`,
+  the receptions added. The sum confirms the payload, not any copy's CFO: its CFO span is unknown,
+  it gives the tracker no reading, and a burst decoded by joins alone teaches it no chirp either.
 - **What is held.** Failed members of an announced burst, and of one whose descriptor was lost, at
-  most three windows, the oldest dropped first. A decoded member releases its copies.
+  most three windows, the oldest dropped first. A burst can be read under two hypotheses at once, so
+  each reading keeps its own (`rx::BurstCopies`) and only the one that won hands them to the call,
+  when it closes: the same samples never count as two receptions.
+- **What drops a copy.** A decoded frame, for the copies proven to be its codeword (re-encoded, the
+  robust release's test). A proven burst at another rung, which has re-cut every frame in flight.
+  The `kMaxSends`-th proven burst from its own, or half the seq space of decoded frames, so no copy
+  meets a later frame of its seq. A burst nothing decoded from ages nothing.
 - **Not yet.** Rate does not count held copies, so a rung change still throws them away.
 
-`tests/rx/test_member_copies.cpp`: at 4 dB AWGN no member of eight sends decodes alone, and the
-second send decodes with the first.
+`tests/rx/test_member_copies.cpp`: at 4 dB AWGN no member of twelve bursts decodes alone, with the
+call's channel evidence or without, and the second send decodes with the first.
 
 ### Soft re-read (M5, agreed 2026-12-15)
 
@@ -2061,7 +2069,7 @@ origin, the CFO and the candidates.
 - **As built** (`rx/chirpless_burst.hpp`, `RobustReceiver::armChirpless`). `setExpectation` arms one
   `ChirplessBurst` per expectation with a window, only once the path's tracker has a prior (`PriorPool::
   cfo()`): an anchored burst teaches it, its chirp first and then its accepted frames' readings
-  (`OfdmBurstReader::teachCfo`), so a call's first burst is never searched for. The window is in
+  (`OfdmBurstReader::close`), so a call's first burst is never searched for. The window is in
   input samples; the search runs block by block on the analytic history (`sync::LtsWindowScan`),
   complete once its peaks are decided through the window's end plus the design delay, and stops
   once the burst is placed.

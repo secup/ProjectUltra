@@ -86,6 +86,7 @@ struct OfdmDecision {
     // attempt refused, the decoder reached with energy) and whether its block was accepted.
     bool reread_attempted = false;
     bool reread_accepted = false;
+    std::size_t copies = 1;  // the receptions the accepted block was decoded from
     // The named DATA member's primary soft bits, for its copies; empty without a decode.
     std::vector<float> member_llrs;
     // Use the accepted read's prior and evidence, or the named primary's on refusal.
@@ -107,9 +108,10 @@ struct OfdmReaderOptions {
     // spent plus their own cost fits.
     std::optional<SampleTime> budget = std::nullopt;
     OfdmReadCosts costs{};
-    // The call's failed members, borrowed: a refused primary joined with its copies is decoded
-    // before any other retry, at a read's cost. None: no join.
-    const MemberCopies* copies = nullptr;
+    // The failed members this burst's reading may join, borrowed: a refused primary joined with its
+    // copies is decoded before any other retry, at a read's cost, in the soft re-read's place.
+    // None: no join.
+    const BurstCopies* copies = nullptr;
     // Under a candidate's ledger (rx.md, Read budget): every read is timed on it.
     std::optional<LedgerEntry> ledger = std::nullopt;
 };
@@ -186,7 +188,8 @@ class OfdmFrameReader {
     phy::PriorEvidence pooled_;
     FrameAllowance allowance_;  // the reads' cost so far, against the frame's budget
     OfdmReadCosts costs_;
-    const MemberCopies* copies_;
+    const BurstCopies* copies_;
+    bool join_refused_ = false;
     std::optional<phy::PriorChoice> primary_prior_;  // the named primary read's choice
     std::optional<phy::PriorChoice> last_prior_;     // the latest read's
     // The named DATA member's primary decode, kept for its soft re-read: its noise per carrier,

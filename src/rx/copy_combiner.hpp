@@ -5,12 +5,14 @@
 // metrics gives what one reception at their combined SNR would.
 
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <span>
 #include <utility>
 #include <vector>
 
+#include "fec/codec.hpp"
 #include "phy/soft_bits.hpp"
 #include "wire/data_frame.hpp"
 
@@ -51,6 +53,10 @@ double proofFloor(double related);
 // Under v2's fixed whitening real frames of one call shared 0.70-0.74, and up to 0.85 (Codex on
 // #133); wire's head whitening (#135) brings them to about 0.5.
 double relatedAgreement(std::size_t systematic_air_bits, std::size_t air_bits);
+
+// The codeword of an accepted block as certain soft bits, |t| = 1: what a release proves the held
+// receptions against.
+std::vector<float> codewordLlrs(const fec::Codec& codec, std::span<const std::uint8_t> info);
 
 struct JoinedCopies {
     phy::SoftSymbols symbols;           // the new reception plus every matching held one

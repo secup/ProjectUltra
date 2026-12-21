@@ -6,10 +6,13 @@
 #include <utility>
 
 #include "base/arq_limits.hpp"
+#include "base/bits.hpp"
 
 namespace ultra::rx {
 
 namespace {
+
+constexpr float kCertainLlr = 32.0F;  // tanh(16) is 1 in float: a bit known for sure
 
 // S = sum(t_a t_b) and M = sum((t_a t_b)^2), t = tanh(LLR / 2).
 struct Agreement {
@@ -50,6 +53,15 @@ double relatedAgreement(std::size_t systematic_air_bits, std::size_t air_bits) {
     const double systematic =
         static_cast<double>(systematic_air_bits) / static_cast<double>(air_bits);
     return systematic + 0.5 * (1.0 - systematic);
+}
+
+std::vector<float> codewordLlrs(const fec::Codec& codec, std::span<const std::uint8_t> info) {
+    std::vector<std::uint8_t> air(fec::airBytes(codec.spec()));
+    codec.encode(info, air);
+    std::vector<float> certain(codec.spec().air_bits);
+    for (std::size_t i = 0; i < certain.size(); ++i)
+        certain[i] = bitOf(air, i) != 0 ? -kCertainLlr : kCertainLlr;
+    return certain;
 }
 
 CopyCombiner::CopyCombiner(std::vector<double> related) : related_(std::move(related)) {}
