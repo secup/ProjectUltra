@@ -1378,7 +1378,7 @@ half a spread grid step (about 0.9 Hz) lose no more than the centred arm.
 phantom bound (19.2 Hz): from that bound rx reads the frame at the chirp's own estimate instead
 (`readShortAt`). A station's prior grows past 5.3 Hz on every named frame (`namedChirpPrior` adds
 the dial's drift over each turn), and spread searches its CFO across the whole bound, so its table
-holds only up to the bound it was measured at (rate's `max_prior_bound_hz`). A given B is the arm
+is measured at the widest bound rx reads at too (rate.md, Short chirps). A given B is the arm
 `station.short.boundB` on the same seeds (after the prior's error, `station.short.priorpE.boundB`),
 paired with the full and centred arms.
 

@@ -11,7 +11,6 @@
 #include "rx/frame_span.hpp"
 #include "rx/robust_receiver.hpp"
 #include "rx/short_read.hpp"
-#include "sync/cfo_tracker.hpp"
 #include "sync/chirp.hpp"
 
 namespace ultra::rate {
@@ -79,19 +78,15 @@ ULTRA_TEST(aShortChirpPaysWhereItsMissesCostLessThanItSaves) {
     }
 }
 
-// A table holds at the priors rx reads its frames at as measured: spread up to its measured bound
-// (a full chirp's frame and 10 s of drift: 5.3 Hz), DQPSK under the short chirp's own phantom
-// bound, where rx turns to the chirp's own estimate; no bound (NaN) and no row, never.
-ULTRA_TEST(aTableHoldsAtThePriorsItWasMeasuredAt) {
-    const rx::RobustShape spread = kShortChirpLosses[0].shape;
-    const rx::RobustShape dqpsk = kShortChirpLosses[2].shape;
-    CHECK_NEAR(kSpreadMeasuredPriorBoundHz,
-               sync::phantomBoundHz(sync::kWideChirp) + sync::kDialDriftHzPerS * 10.0, 1e-12);
-    CHECK(kSpreadMeasuredPriorBoundHz < rx::kWideShortPriorLimitHz);
-    CHECK(shortChirpReadable(spread, kSpreadMeasuredPriorBoundHz));
-    CHECK(!shortChirpReadable(spread, kSpreadMeasuredPriorBoundHz + 0.01));
-    CHECK(shortChirpReadable(dqpsk, rx::kWideShortPriorLimitHz - 0.01));
-    CHECK(!shortChirpReadable(dqpsk, rx::kWideShortPriorLimitHz));
+// A table holds at every prior rx reads its frames at: a bound under the short chirp's own phantom
+// bound (19.2 Hz), where rx turns to the chirp's own estimate, which no table measured; no bound
+// (NaN) and no row, never.
+ULTRA_TEST(aTableHoldsAtThePriorsRxReadsAt) {
+    CHECK(rx::kWideShortPriorLimitHz == sync::phantomBoundHz(sync::kWideShortChirp));
+    for (const ShortChirpLoss& row : kShortChirpLosses) {
+        CHECK(shortChirpReadable(row.shape, rx::kWideShortPriorLimitHz - 0.01));
+        CHECK(!shortChirpReadable(row.shape, rx::kWideShortPriorLimitHz));
+    }
     // Where the price pays, a prior the table was not read at still takes the full chirp.
     for (const ShortChirpLoss& row : kShortChirpLosses) {
         CHECK(shortChirpReadable(row.shape, kReadableBoundHz));
