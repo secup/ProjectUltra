@@ -2,8 +2,8 @@
 // one file for each SNR and seed. A run counts only when the receiver took the whole file
 // and the sender had it acknowledged by the timeout, with no TransferFailed on either side.
 //
-//   transfer_sweep --snr-db -10[,-8,...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
-//                  [--clock-ppm 100] [--vox 0|1] [--file-bytes 1024] [--seeds 5] [--seed 1]
+//   transfer_sweep --snr-db -10[,-8,...] [--fading awgn|good|moderate|poor] [--dial-hz 0]
+//                  [--clock-ppm 0] [--vox 0|1] [--file-bytes 1024] [--seeds 5] [--seed 1]
 //                  [--timeout-s 1800] [--jobs 1] [--require N]
 //   The short call study (docs/study/short_call) adds [--short-attempts C,R] (the short calls a
 //   caller and a station that only answers try; default 0,0), [--contention none|crossed|
@@ -23,8 +23,9 @@
 //   [--direction ab|ba[,...]] (who sends the file, default ab), and [--level T:DB[,T:DB...]]
 //   [--level-ba T:DB[,...]] (dB added over air time, both ways unless --level-ba).
 //
-// One markdown table row per SNR. A row short of --require N delivered seeds exits 3; a malformed
-// command line exits 2, naming what it refuses.
+// The radios' offsets and keying go to stderr first: unset, both offsets are 0, which no pair of
+// radios has. Then one markdown table row per SNR. A row short of --require N delivered seeds exits
+// 3; a malformed command line exits 2, naming what it refuses.
 
 #include <algorithm>
 #include <array>
@@ -370,6 +371,9 @@ int run(const std::vector<std::string>& args) {
         return 2;
     }
     const Plan& accepted = std::get<Plan>(plan);
+    const Radios& radios = accepted.cell.radios;
+    std::cerr << "transfer_sweep: dial " << radios.dial_hz << " Hz, clocks " << radios.clock_ppm
+              << " ppm apart, keying " << (radios.vox ? "vox" : "ptt") << '\n';
     return accepted.arm.empty() ? sweep(accepted) : measureCalls(accepted);
 }
 

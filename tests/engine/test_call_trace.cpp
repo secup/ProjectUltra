@@ -109,7 +109,7 @@ std::pair<std::vector<CallTrace>, std::vector<CallTrace>> checkSender(
         // A key-down's chirp: its frames' end less the chirp-to-end of its own slots (the anchor
         // follows the band filter's precursor, never the key-down's first sample).
         CHECK(keyed[k].chirp_at ==
-              keyed[k].at - chirpToEndSamples(Band::Wide, kRung, keyed[k].count));
+              keyed[k].at - chirpToEndSamples(Band::Wide, kRung, keyed[k].count, keyed[k].chirp));
         CHECK(verdicts[k].disposition == TraceDisposition::Applied && verdicts[k].word_set);
     }
     // Burst 1: seqs 0..12, no repeat. Burst 2: seqs 13..19, then 13.. again as repeats.

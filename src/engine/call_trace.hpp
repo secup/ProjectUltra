@@ -11,6 +11,7 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "engine/scripted_outcome.hpp"
+#include "link/turns.hpp"
 #include "sync/chirp.hpp"
 #include "wire/ack_word.hpp"
 
@@ -25,7 +26,7 @@ enum class TraceKind : std::uint8_t {
     LateAck,         // a decoded word for no open window (a duplicate, another window's): at
     Acknowledged,    // a stream interval newly acknowledged at the ACK's acceptance: turn, offset,
                      // length
-    Recut,           // a rung move tried: turn, requested, accepted, rung and epoch after it
+    Recut,           // a rung move tried: turn, cause, requested, accepted, rung and epoch after it
     // The receiver (B).
     Settled,  // a burst closed, its descriptor lost or not: rx_burst, chirp_at, read_rung,
               // rung and epoch (the descriptor's, else unset), decoded, failed
@@ -95,8 +96,9 @@ struct CallTrace {
     // sample): the sender's key-down, or the receiver's sync less its input latency.
     SampleTime chirp_at = kTraceUnsetTime;
     RungCode rung = kNoRung;
-    RungCode read_rung = kNoRung;  // Settled: the rung the members were read at
-    RungCode requested = kNoRung;  // Recut: the rung asked for
+    RungCode read_rung = kNoRung;            // Settled: the rung the members were read at
+    RungCode requested = kNoRung;            // Recut: the rung asked for
+    std::optional<link::MoveCause> cause{};  // Recut: why
     std::uint8_t epoch = kTraceUnsetEpoch;
     bool flag = false;  // Member: a repeat; DataKeyDown: a descriptor; Recut: accepted
     std::uint16_t slot = 0;

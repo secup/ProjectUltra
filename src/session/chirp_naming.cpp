@@ -27,10 +27,7 @@ sync::ChirpLength chirpFor(Band band, const rx::RobustShape& next, PeerReading r
 sync::ChirpLength dataChirpFor(Band band, RungCode rung, PeerReading reading, SampleTime retry) {
     const Rung* found = rungOfCode(rung);
     if (found == nullptr) return sync::ChirpLength::Full;
-    const rx::RobustShape shape = isOfdm(*found)
-                                      ? rx::RobustShape{found->modulation, rx::ofdmDataCode(*found)}
-                                      : rx::robustDataShape(*found);
-    return chirpFor(band, shape, reading, retry);
+    return chirpFor(band, rx::dataShapeOf(*found), reading, retry);
 }
 
 }  // namespace ultra::session

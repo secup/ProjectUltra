@@ -159,7 +159,8 @@ Climbs countClimbs(std::span<const Run> runs) {
 
 }  // namespace
 
-CallStart callStart(RungCode initial, std::span<const engine::StationEvent> caller) {
+CallStart callStart(RungCode initial, std::span<const engine::StationEvent> caller,
+                    std::span<const engine::CallTrace> caller_trace) {
     using Kind = engine::StationEventKind;
     CallStart start;
     if (initial == kNoRung) {
@@ -170,6 +171,12 @@ CallStart callStart(RungCode initial, std::span<const engine::StationEvent> call
         return event.kind == Kind::FrameSent && event.data_frames > 0;
     });
     if (sent != caller.end()) start.first_sent_rung = sent->data_rung;
+    bool first = true;
+    for (const engine::CallTrace& row : caller_trace) {
+        if (row.kind != engine::TraceKind::DataKeyDown) continue;
+        if (!first && row.chirp == sync::ChirpLength::Short) ++start.later_short_bursts;
+        first = false;
+    }
     return start;
 }
 

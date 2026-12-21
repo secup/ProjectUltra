@@ -54,7 +54,8 @@ void data(std::ostream& out, const AuditCall& call, const AuditEvidence& evidenc
     }
     const auto& burst = records[i];
     out << "DATA," << static_cast<unsigned>(burst.rung.value) << ",turn=" << burst.turn
-        << " epoch=" << static_cast<unsigned>(burst.epoch);
+        << " epoch=" << static_cast<unsigned>(burst.epoch)
+        << " chirp=" << (burst.chirp == sync::ChirpLength::Short ? "short" : "full");
     if (charge.member) memberDetail(out, call, evidence, *charge.member);
 }
 

@@ -168,8 +168,10 @@ struct StationCore::Impl {
     audio::KeyDown keyDownAt(SampleTime not_before, SampleTime take_until,
                              std::optional<SampleTime> streamed = std::nullopt) const;
     SampleTime streamedStart(SampleTime decision, SampleTime ready);
+    // The next streamed burst's render: a frame's bound (streamedFrameBound), the margin, the wait.
+    RenderRoom renderRoom() const;
     // A streamed burst's key-down and its audio's start, its frames' render beginning at `from`
-    // (the decision, or where a missed head replans it), at `bound` a frame; `late`: its schedule
+    // (the decision, or where a missed head replans it), within `room`; `late`: its schedule
     // passed the answer envelope and was held at the latest legal start.
     struct StreamPlan {
         audio::KeyDown key_down;
@@ -177,7 +179,7 @@ struct StationCore::Impl {
         bool late = false;
     };
     StreamPlan streamPlan(const tx::TxJob& job, const tx::OfdmJobFeed& feed, SampleTime take_until,
-                          SampleTime from, SampleTime bound);
+                          SampleTime from, const RenderRoom& room);
     // A data burst's key-down: an OFDM burst streamed (BurstPump), any other rendered whole.
     audio::KeyDown dataKeyDown(const tx::TxJob& job, SampleTime take_until);
     void emit(StationEvent event);

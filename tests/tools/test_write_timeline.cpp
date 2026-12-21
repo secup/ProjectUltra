@@ -31,6 +31,7 @@ struct Replay {
         tx[1].epoch = 2;
         tx[1].turn = 7;
         tx[1].rung = RungCode{3};
+        tx[1].chirp = sync::ChirpLength::Short;
         tx[2].kind = TraceKind::Member;
         tx[2].seq = 65538;
         tx[2].slot = 1;
@@ -82,8 +83,8 @@ ULTRA_TEST(timelineUsesPhysicalStationNamesAndHalfOpenStreamOffsets) {
     const auto text = example.csv(1);
     CHECK(
         text.starts_with("start,end,station,category,kind,rung,detail\n"
-                         "0,5,B,data_head,DATA,3,turn=7 epoch=2\n"));
-    CHECK(text.find("5,7,B,useful,DATA,3,turn=7 epoch=2 slot=1 seq=65538 bytes=9..21 "
+                         "0,5,B,data_head,DATA,3,turn=7 epoch=2 chirp=short\n"));
+    CHECK(text.find("5,7,B,useful,DATA,3,turn=7 epoch=2 chirp=short slot=1 seq=65538 bytes=9..21 "
                     "accepted=1 deaf=A\n") != std::string::npos);
     CHECK(text.find("9,11,A,ack,ACK,,epoch=2 group=3 mask=4 command=4 valid=1\n") !=
           std::string::npos);

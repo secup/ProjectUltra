@@ -12,7 +12,8 @@ import unittest
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from whole_call_fixtures import SweepCase, before_data, delivery, sweep, update_rows  # noqa: E402
+from whole_call_fixtures import (SweepCase, before_data, delivery, sweep,  # noqa: E402
+                                 sweep_result, update_rows)
 from check_call_pair import transfer_bps  # noqa: E402
 
 CHECKER = Path(__file__).with_name("check_call_pair.py")
@@ -25,6 +26,15 @@ class SweepPlan(SweepCase):
         run_arm(self.folder, 2, **too_large)
         run_arm(self.folder, 2, arm=None, rung=None, out=None, **too_large)
         self.assertFalse(self.folder.exists())
+
+    def test_a_run_names_its_radios_first(self):
+        named = {"dial-hz": "7.3", "clock-ppm": "100", "vox": "1"}
+        for case, radios in (({"vox": "0"}, "dial 0 Hz, clocks 0 ppm apart, keying ptt"),
+                             (named, "dial 7.3 Hz, clocks 100 ppm apart, keying vox")):
+            with self.subTest(case=case):
+                folder = self.folder.with_name("vox" + case["vox"])
+                result = sweep_result(run_arm.args[0], folder, **case)
+                self.assertEqual(result.stderr.splitlines()[0], "transfer_sweep: " + radios)
 
     def test_a_failed_setup_still_reports_the_complete_raw_item(self):
         run_arm(self.folder, **{"file-bytes": "65536"})

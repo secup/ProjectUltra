@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 
-def sweep(program, folder, status=0, **overrides):
+def sweep_result(program, folder, status=0, **overrides):
     options = {"arm": "hold", "rung": "4", "snr-db": "-12,3", "jobs": "2",
                "timeout-s": "0.02", "out": str(folder)}
     options.update(overrides)
@@ -19,7 +19,11 @@ def sweep(program, folder, status=0, **overrides):
     if result.returncode != status:
         raise AssertionError(f"{args} exited {result.returncode}, expected {status}"
                              f"\n{result.stderr}")
-    return result.stdout.splitlines()
+    return result
+
+
+def sweep(program, folder, status=0, **overrides):
+    return sweep_result(program, folder, status, **overrides).stdout.splitlines()
 
 
 def update_rows(path, **fields):

@@ -299,7 +299,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
             const SampleTime on_air = decision + renderAllowance(settings, period_size) +
                                       2 * period_size + settings.keying.output_latency;
             const std::optional<tx::TxJob> job =
-                data_tx->nextJob(from, std::max<SampleTime>(0, on_air - from));
+                data_tx->nextJob(from, std::max<SampleTime>(0, on_air - from), renderRoom());
             if (!job) {
                 (void)senderEnded(from);  // planning found a frame's sends spent
                 return;

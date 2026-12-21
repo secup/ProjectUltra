@@ -253,6 +253,11 @@ void hiddenStepDown(SweepPath path) {
 }
 
 constexpr RungCode kAcross{4};
+// The crossing burst follows an applied ACK on a quiet path: behind the Short chirp it named.
+constexpr sync::ChirpLength kAcrossChirp = sync::ChirpLength::Short;
+SampleTime acrossChirpToEnd() {
+    return chirpToEndSamples(Band::Wide, kAcross, dataWindow(Band::Wide, kAcross), kAcrossChirp);
+}
 // The first period of PTT audio fits inside the meter, the previous burst is outside it.
 constexpr SampleTime kMeter = 2 * static_cast<SampleTime>(kPeriod);
 
@@ -271,10 +276,12 @@ SampleTime hearOnlySweeps(Station& a, Station& b, Air& air) {
     CHECK(played > 0 && played < kMeter);
     if (played <= 0 || played >= kMeter) return -1;
     const SampleTime start = air.at - played;
-    const auto end = start + fullBurstSamples(Band::Wide, kAcross);
-    const auto chirp = end - chirpToEndSamples(Band::Wide, kAcross);
-    const auto spacing = sync::sweepSpacingSamples(sync::kWideChirp);
-    const auto cut = chirp + spacing + sync::sweepSamples(sync::kWideChirp);
+    const auto end = start + dataBurstSamples(Band::Wide, kAcross, dataWindow(Band::Wide, kAcross),
+                                              true, kAcrossChirp);
+    const auto chirp = end - acrossChirpToEnd();
+    const auto& sweeps = sync::chirpOf(Band::Wide, kAcrossChirp);
+    const auto spacing = sync::sweepSpacingSamples(sweeps);
+    const auto cut = chirp + spacing + sync::sweepSamples(sweeps);
     while (air.at - b.keying.input_latency < cut)
         step(a, b, air, kQuiet);
     CHECK(air.at - b.keying.input_latency < start + 2 * spacing);
@@ -288,7 +295,7 @@ SampleTime hearOnlySweeps(Station& a, Station& b, Air& air) {
 void checkProbation(const std::vector<CallTrace>& sent, SampleTime chirp, link::PeerTiming timing) {
     std::vector<RungCode> path;
     std::vector<RungCode> moves;
-    const auto end = chirp + chirpToEndSamples(Band::Wide, kAcross);
+    const auto end = chirp + acrossChirpToEnd();
     const auto window = link::replyWindow(end, timing.my_deaf_after);
     const auto ready = link::afterLatestAnswer(window, tx::ackShapeFor(kAcross).rendered_samples,
                                                timing.peer_deaf_after);
@@ -303,7 +310,7 @@ void checkProbation(const std::vector<CallTrace>& sent, SampleTime chirp, link::
         path.push_back(r.rung);
         if (r.turn == 2) {
             CHECK(r.flag && r.anchor == TraceAnchor::Kept && r.epoch == 1);
-            CHECK(r.chirp_at == chirp && r.at == end);
+            CHECK(r.chirp == kAcrossChirp && r.chirp_at == chirp && r.at == end);
             CHECK(r.count == dataWindow(Band::Wide, kAcross));
         }
         if (r.turn == 3) CHECK(r.chirp_at >= ready && r.epoch == 2);

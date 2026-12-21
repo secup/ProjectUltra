@@ -613,8 +613,8 @@ the failed seeds and `--require`. A run ends when both are connected, when A giv
 attempts, or at the timeout; the air never runs past the timeout.
 
 ```
-connect_sweep --snr-db -12[,-10,...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
-              [--clock-ppm 100] [--vox 0|1] [--seeds 5] [--seed 1] [--timeout-s 300] [--require N]
+connect_sweep --snr-db -12[,-10,...] [--fading awgn|good|moderate|poor] [--dial-hz 0]
+              [--clock-ppm 0] [--vox 0|1] [--seeds 5] [--seed 1] [--timeout-s 300] [--require N]
               [--require-judged 0|1]
 connect_sweep --self-test
 ```
@@ -714,8 +714,8 @@ bounded by the timeout. The verdicts' times, not the run's end, make every repor
 `sendFile`, `takeFile`, `call`, `period` (through `sim::Air`) and `poll`.
 
 ```
-transfer_sweep --snr-db -10[,-8,...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
-               [--clock-ppm 100] [--vox 0|1] [--file-bytes 1024] [--seeds 5] [--seed 1]
+transfer_sweep --snr-db -10[,-8,...] [--fading awgn|good|moderate|poor] [--dial-hz 0]
+               [--clock-ppm 0] [--vox 0|1] [--file-bytes 1024] [--seeds 5] [--seed 1]
                [--timeout-s 1800] [--jobs 1] [--require N]
 ```
 
@@ -724,6 +724,9 @@ value that does not parse whole, zero bytes, seeds or jobs, or over 64 jobs exit
 naming what it refuses above the usage. Every mode rejects an original file larger than
 `link::kMaxFileBytes` before allocating it.
 
+- **The radios.** Each run first names its dial offset, clock offset and keying on stderr. Both
+  offsets default to 0, which no pair of radios has: a run standing for one sets them
+  (`--dial-hz 7.3 --clock-ppm 100`).
 - **Goodput** is the original file's bits over A's Connected to its FileSent, on the air: the sender's
   whole transfer, every burst, resend, ACK and turnaround in it. v1's gate reported the same span
   (the sender's transfer timer, start to done; the receiver's first-to-last decode over-reports).
@@ -985,7 +988,7 @@ effect must come from the call trace.
   must agree with its own setup. Reports pair only within one layout. Older tables
   give the file item as `stream_bytes` even on setup failure, or omit all lengths.
 
-  The final column `sent_path` records DATA reports in order. For example,
+  The column `sent_path` records DATA reports in order. For example,
   `3x2 command 4x1 local 3x1` means two robust bursts, one OFDM burst after
   a command, then a return to robust after an unheard answer. Each count
   describes one run of consecutive reports on a rung. No DATA leaves it blank.
@@ -999,8 +1002,17 @@ effect must come from the call trace.
   ACK naming that rung gives `command`, including a scripted request that
   took effect. A miss, an unusable reply or a command naming the sender's
   own rung can cause a `local` drop. On probation this can undo the entire
-  climb. An ignored request or a final ACK with no following transmission
+  climb. A frame whose sends ran out at the rung also causes a `local` drop of
+  one rung, after any answer: the Recut's cause says so. An ignored request or a final ACK with no following transmission
   adds no change. Receiver settlements remain in `settled_rungs`.
+
+  The final column `later_short_bursts` counts the file sender's DATA key-downs behind the
+  short chirp after its first, from its call trace (`CallTrace::chirp`). The first burst's
+  chirp comes from the handshake; each later one from the applied ACK before it (session.md).
+  It is evidence that later Short key-downs happened, not a pass criterion for one call: a
+  one-burst transfer reports zero, and so does a call whose ACKs all name Full because rate
+  prices the short chirp above its saving at that reading and rung. A check that Short is used
+  counts over a cell, at readings and rungs where rate names Short.
 
   The window and automatic-start readers match sender reports to DATA on
   the air timeline. Their two cards have zero clock offset. After the sender
@@ -1252,7 +1264,8 @@ The optional timeline has one CSV row per charged slice, in air sample order.
 `start,end` are half-open. `station` names the physical A or B, AB for both,
 or is blank during silence. `category` matches the corresponding sample total.
 `kind,rung` identify the reported key and actual DATA rung where known.
-`detail` names a member's turn, epoch, slot, unwrapped sequence, half-open stream
+`detail` names a DATA key-down's turn, epoch and chirp (`chirp=short|full`, as keyed), and a
+member's slot, unwrapped sequence, half-open stream
 byte range including the header, and acceptance. ACKs carry the group, mask,
 commanded rung and claim validity. A Close or an unverified reply has no implied
 byte claim. The deaf and clipped flags identify the affected radios even outside

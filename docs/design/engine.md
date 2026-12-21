@@ -359,7 +359,12 @@ progress never decides it. Both receivers' events are published before the progr
    knows a burst was found and which geometry it settled on (on rung 1 the one member's event is
    the only one), so every found burst of the call ends in exactly one `last` event, all members
    failed included, within `RobustReceiver::closureLag(expectation)` past the burst's last place,
-   plus the engine's push cadence; that bound is counted in `answerLateness`. A chirp inside a
+   plus the engine's push cadence; that bound is counted in `answerLateness`. An OFDM
+   burst's end is its nominal one: while the call's clock is unmeasured, a slow sender's burst of 13
+   members really ends later by the clock error (86 samples at 100 ppm, 431 at 500), and its
+   deaf-after runs longer by the same share (at most 61 at 500 ppm). The reply guard
+   (`wire::kReplyGuard`, 480 samples) takes both up to about 480 ppm; it is not time to decode in.
+   A chirp inside a
    decoded frame ends with no event: no burst, no ACK. The engine never infers a
    burst from elapsed time; late evidence for a closed burst makes no second ACK or rate reading. A
    lone control frame is no burst.
@@ -592,6 +597,12 @@ control step until the burst is out or stopped.
   protocol's envelope leaves an answer (72,000 samples less the path's other terms). A learned
   bound that would pass it is a configuration fault: the burst starts at the latest legal time and
   stops where it falls behind, `RenderLate` is emitted and `underruns()` counts it.
+- **The Short anchor needs the render to fit** (`rendersInTime`, `DataSender::chirpOf`). It plays
+  0.82 s less while the first members render. A station whose learned bound cannot start such a
+  burst within the allowance keys the Full anchor instead, whatever the ACK named: the receiver
+  searches Full under every expectation. Otherwise each named burst would stop, its resend go Full,
+  and the next ACK name Short again. At rung 5 a frame at three times the declared bound (0.75 s)
+  does not fit behind Short and does behind Full (`aSteadilySlowStationLearnsItsRenderAndDelivers`).
 - **Inline's model** (`StationSettings::render_costs`): `RenderCosts::frame`, what one frame's
   render takes this machine (only `>= 0` checked: a slower machine than declared is the fault being
   modelled), and a harness's `RenderStall` (one frame of one burst). Threads ignores both.
@@ -856,8 +867,8 @@ The sender (A) records:
   link-lost deadline), Cancelled (the sender retired before its turn was decided), or Pending
   (still open when the trace was finished), with the word when one decoded.
 - **Acknowledged**: each stream interval that verdict newly acknowledged.
-- **Recut**: the rung move it caused (a command obeyed, or the sender's own step down): the rung
-  asked for, whether the move was accepted (a re-cut can be refused by the epoch cap), and the rung
+- **Recut**: the rung move it caused, and why (`link::MoveCause`: a command obeyed, or the sender's
+  own step down after unheard turns or a frame's spent sends): the rung asked for, whether the move was accepted (a re-cut can be refused by the epoch cap), and the rung
   and epoch after it.
 - **LateAck**: a decoded word for a turn no longer open. This is a diagnostic, outside the one
   verdict per turn.

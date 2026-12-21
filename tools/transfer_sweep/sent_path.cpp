@@ -7,6 +7,7 @@
 #include <string>
 
 #include "base/rung.hpp"
+#include "link/turns.hpp"
 #include "wire/ack_word.hpp"
 #include "wire/field_widths.hpp"
 
@@ -72,14 +73,27 @@ struct Turn {
         }
         if (!reply || move || row.at != reply->at)
             throw std::runtime_error("unexpected sender recut");
-        // Probation can return the sender several rungs to the robust rung it left.
-        const bool requested = action == Action::Command && row.requested == reply->word.rung;
-        const bool local = action == Action::Recovery && row.requested.value < burst->rung.value;
-        if ((!requested && !local) || !rungOfCode(row.requested) || row.epoch >= wire::kEpochs ||
+        if (!explains(row) || !rungOfCode(row.requested) || row.epoch >= wire::kEpochs ||
             row.rung != (row.flag ? row.requested : burst->rung) ||
             (!row.flag && row.epoch != burst->epoch))
             throw std::runtime_error("recut disagrees with DATA and ACK");
         move = &row;
+    }
+
+    // Whether the reply allows the move's cause. Probation can return the sender several rungs to
+    // the robust rung it left. A frame's spent sends step it down one whatever the reply was: a
+    // command then in the word was refused.
+    bool explains(const CallTrace& row) const {
+        if (!row.cause) return false;
+        switch (*row.cause) {
+            case link::MoveCause::Command:
+                return action == Action::Command && row.requested == reply->word.rung;
+            case link::MoveCause::Unheard:
+                return action == Action::Recovery && row.requested.value < burst->rung.value;
+            case link::MoveCause::SendsSpent:
+                return action != Action::End && row.requested.value + 1 == burst->rung.value;
+        }
+        return false;
     }
 
     void check(const CallTrace* next) const {
@@ -108,7 +122,7 @@ std::string sentPath(std::span<const CallTrace> sender) {
         if (turn.burst) turn.check(&row);
         if (turn.burst && row.rung != turn.burst->rung) {
             path += std::to_string(count);
-            path += turn.action == Action::Command ? " command " : " local ";
+            path += turn.move->cause == link::MoveCause::Command ? " command " : " local ";
             count = 0;
         }
         if (!count) path += std::to_string(row.rung.value) + "x";

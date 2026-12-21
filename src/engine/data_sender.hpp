@@ -15,6 +15,7 @@
 #include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "engine/burst_pump.hpp"
 #include "engine/call_trace.hpp"
 #include "fec/codec.hpp"
 #include "link/arq.hpp"
@@ -66,7 +67,10 @@ class DataSender {
     // `lateness`: the most this station's frames can reach the air after `now` (a streamed burst's
     // start is capped at its decision's render allowance); a burst that could start past the
     // receiver's search keeps its anchor.
-    std::optional<tx::TxJob> nextJob(SampleTime now, SampleTime lateness = 0);
+    // `room`: what the station's render may take; an OFDM burst named Short that could not start
+    // within it goes Full (rendersInTime), which the receiver always searches. None: no limit.
+    std::optional<tx::TxJob> nextJob(SampleTime now, SampleTime lateness = 0,
+                                     const std::optional<RenderRoom>& room = std::nullopt);
     // What the next burst would carry new if its answer keeps the rung and the epoch, rendered
     // ahead while this one is on the air (engine.md, Turn timing): its rung, chirp order,
     // descriptor and the frames never sent. Only an OFDM burst's, and only while one awaits its
@@ -153,6 +157,9 @@ class DataSender {
    private:
     void noteBurst(const link::BurstPlan& plan, const std::optional<phy::OfdmShape>& shape,
                    TraceAnchor anchor, sync::ChirpLength chirp);
+    sync::ChirpLength chirpOf(const link::BurstPlan& plan,
+                              const std::optional<phy::OfdmShape>& shape,
+                              const std::optional<RenderRoom>& room) const;
     TraceAnchor anchorOf(const link::BurstPlan& plan, SampleTime latest_start) const;
     tx::TxFrame frameOf(std::uint16_t seq, const Rung& rung, const fec::Codec& codec) const;
     wire::ControlFrame descriptorOf(RungCode rung, std::size_t slots, const fec::CodeSpec& code,

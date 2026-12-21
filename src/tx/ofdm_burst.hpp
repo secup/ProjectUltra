@@ -53,6 +53,10 @@ inline OfdmBurstLayout ofdmBurstLayout(const phy::OfdmShape& member, std::size_t
                                        bool descriptor) {
     return ofdmBurstLayout(member, members, descriptor, true);
 }
+// Where each frame of the burst ends in its samples, the last at the burst's whole length: the
+// head (which carries member 0 when there is no descriptor), then every member after it.
+std::vector<std::size_t> ofdmFrameEnds(const OfdmBurstLayout& layout, std::size_t members,
+                                       bool descriptor);
 // A slice 1 burst's: no descriptor.
 inline OfdmBurstLayout ofdmBurstLayout(const phy::OfdmShape& member, std::size_t members) {
     return ofdmBurstLayout(member, members, false);
