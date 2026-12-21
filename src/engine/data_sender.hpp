@@ -169,9 +169,6 @@ class DataSender {
     wire::StationHash me_;
     wire::StationHash peer_;
     Band band_;  // the call's (session::DataSetup::band)
-    // The first burst's anchor as the answerer named it (DataSetup::first_chirp); every later
-    // burst, a resend included, goes Full.
-    sync::ChirpLength first_chirp_;
     double chirpless_floor_db_;
     SentBurst last_burst_;
     TraceDisposition disposition_ = TraceDisposition::None;

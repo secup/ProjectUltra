@@ -81,6 +81,7 @@ struct KeyedJob {
     RungCode rung = kNoRung;        // a data job's rung
     // Only a traced DATA job that outlives its sender needs a copy of the plan.
     std::optional<DataSender::SentBurst> retired = std::nullopt;
+    std::optional<HeardChirp> named_from = std::nullopt;  // an ACK's (AckJob::named_from)
 };
 
 // Whether two acceptances are the same session's: the kind and peer, and while FromPeer the
@@ -277,9 +278,9 @@ struct StationCore::Impl {
     // Recent control frames heard from a peer, what a data setup's CFO and a Short chirp this
     // station named are read at.
     std::deque<HeardChirp> control_cfo;
-    // A short call's first DATA burst, named Short: the prior its chirp is read at, until DATA of
-    // the call is heard (dataExpectation).
-    std::optional<sync::CfoPrior> first_data_short;
+    // The next DATA burst this station named Short (the call's setup for the first, each ACK
+    // keyed for the next): the prior its chirp is read at, until an ACK names it no more.
+    std::optional<sync::CfoPrior> named_data_short;
     std::uint32_t ack_turn = 0;              // reported DATA bursts, including retired ones
     std::optional<std::uint32_t> open_turn;  // the window whose event control waits for
     // The station's own turn runs to its last data burst's announced end (KeyDownReport::

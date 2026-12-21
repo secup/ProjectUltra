@@ -39,6 +39,12 @@ struct BurstPlan {
     // round trip; here the ACK is heard a path's delay late and read within one guard, so a start
     // by this deadline lies in it on any path within kMaxPropagation.
     SampleTime anchor_deadline = 0;
+    // The receiver named this burst's anchor Short (wire::AckWord::next_short; a call's first
+    // burst: its setup's name, nameFirstChirp): set only by the answer to the burst before this
+    // one, applied. A missed, unusable or own-rung answer leaves it clear, so every retry and RTO
+    // resend goes Full (session.md, the one rule). A request: the engine keys Short only on a
+    // band with a short chirp.
+    bool short_chirp = false;
 };
 
 // The lowest operating SNR (a rung's 10 % FER point on its carrier SNR curve, dB) at which a burst
@@ -133,6 +139,8 @@ class SenderTurns {
     // The next burst to key, or nullopt while one awaits its answer, when nothing waits, or once
     // the transfer failed. It keys at `now`, or once the peer hears again if that is later.
     std::optional<BurstPlan> next(SampleTime now);
+    // The call's setup named the first burst's anchor Short (session's DataSetup::first_chirp).
+    void nameFirstChirp(bool short_chirp) { short_chirp_ = short_chirp; }
     // When the next burst may key, if one is due (none awaits its answer, frames wait, the
     // transfer has not failed): what next() would plan, without charging a send.
     std::optional<SampleTime> readyAt() const;
@@ -219,6 +227,7 @@ class SenderTurns {
     int unheard_ = 0;                 // windows in a row with no usable answer
     bool anchor_optional_ = false;    // the last window's applied answer said so
     SampleTime anchor_deadline_ = 0;  // BurstPlan::anchor_deadline of the next burst
+    bool short_chirp_ = false;        // BurstPlan::short_chirp of the next burst
     WindowRule window_for_;
     std::optional<ReplyWindow> window_;  // the burst on the air's, once its end is known
     std::optional<ReplyWindow> late_;    // and from its W end, a tail burst shorter than W

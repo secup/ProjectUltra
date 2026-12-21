@@ -11,11 +11,8 @@
 #include "base/sample_time.hpp"
 #include "link/callsign_item.hpp"
 #include "link/turn_timing.hpp"
-#include "rate/chirp_choice.hpp"
-#include "rx/data_shape.hpp"
-#include "rx/robust_receiver.hpp"
 #include "session/call_control.hpp"
-#include "sync/burst_places.hpp"
+#include "session/chirp_naming.hpp"
 #include "sync/chirp.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/signature_tx.hpp"
@@ -47,21 +44,15 @@ sync::ChirpLength CallControl::nameChirp(wire::ControlCode code, double reading_
     const SampleTime retry =
         missedAnswerOver(latest) + exchangeSamples(std::max(announced_, peer_deaf_after_));
     // Frames 3 and 4 are control frames at their named code: the shape the chirp heads.
-    return chirpFor({tx::kControlModulation, *spec}, reading_db, retry);
+    return chirpFor(settings_.band, {tx::kControlModulation, *spec}, reading_db, retry);
 }
 
 // A lost first burst costs the sender's ACK wait and the burst again (the engine's turn), and the
-// Short anchor saves it the two chirps' difference, as on any frame it heads. Its shape is the
-// rung's frame (an OFDM rung's: its modulation and data code); rate has measured the short chirp
-// ahead of some shapes only, and any other takes the Full anchor.
+// Short anchor saves it the two chirps' difference, as on any frame it heads (dataChirpFor).
 sync::ChirpLength CallControl::nameDataChirp(double reading_db) const {
     if (!settings_.first_burst_retry) return sync::ChirpLength::Full;
-    const Rung* rung = rungOfCode(first_rung_);
-    if (rung == nullptr) return sync::ChirpLength::Full;
-    const rx::RobustShape shape = isOfdm(*rung)
-                                      ? rx::RobustShape{rung->modulation, rx::ofdmDataCode(*rung)}
-                                      : rx::robustDataShape(*rung);
-    return chirpFor(shape, reading_db, settings_.first_burst_retry(first_rung_, peer_deaf_after_));
+    return dataChirpFor(settings_.band, first_rung_, reading_db,
+                        settings_.first_burst_retry(first_rung_, peer_deaf_after_));
 }
 
 // A peer's request for the Short chirp, honoured where the call's band has one: the wire carries
@@ -69,18 +60,6 @@ sync::ChirpLength CallControl::nameDataChirp(double reading_db) const {
 sync::ChirpLength CallControl::requested(bool named_short) const {
     return named_short && sync::hasShortChirp(settings_.band) ? sync::ChirpLength::Short
                                                               : sync::ChirpLength::Full;
-}
-
-sync::ChirpLength CallControl::chirpFor(const rx::RobustShape& next, double reading_db,
-                                        SampleTime retry) const {
-    if (!sync::hasShortChirp(settings_.band)) return sync::ChirpLength::Full;
-    const SampleTime saved = static_cast<SampleTime>(
-        sync::anchorSamples(sync::chirpOf(settings_.band, sync::ChirpLength::Full)) -
-        sync::anchorSamples(sync::chirpOf(settings_.band, sync::ChirpLength::Short)));
-    return rate::shortChirpPays(next, reading_db, secondsFromSamples(retry),
-                                secondsFromSamples(saved))
-               ? sync::ChirpLength::Short
-               : sync::ChirpLength::Full;
 }
 
 bool CallControl::takesSignatureCalls() const {

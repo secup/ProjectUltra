@@ -161,10 +161,7 @@ void StationCore::Impl::identifyPrefix(DataOutcome& outcome, SampleTime at) {
         return;
     }
     data_rx->closeCall();
-    if (outcome.ack) {
-        outcome.ack->word.type = wire::AckType::Close;
-        outcome.ack->word.anchor_optional = false;
-    }
+    if (outcome.ack) closeAck(*outcome.ack);
 }
 
 void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {

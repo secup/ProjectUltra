@@ -15,7 +15,6 @@
 #include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
-#include "rx/robust_receiver.hpp"
 #include "session/call_settings.hpp"
 #include "session/call_types.hpp"
 #include "session/control_check.hpp"
@@ -196,8 +195,6 @@ class CallControl {
     // The same verdict for the first DATA burst's anchor, at its rung's modulation and what a lost
     // first burst costs (CallSettings::first_burst_retry).
     sync::ChirpLength nameDataChirp(double reading_db) const;
-    sync::ChirpLength chirpFor(const rx::RobustShape& next, double reading_db,
-                               SampleTime retry) const;
     sync::ChirpLength requested(bool named_short) const;
     // The call ended: this station identifies, no earlier than `not_before`, if it keyed since
     // its callsign was last on the air and no Ident is already queued to do it.

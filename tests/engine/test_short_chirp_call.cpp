@@ -109,15 +109,13 @@ std::vector<sync::ChirpLength> firstBurstsAt(double level) {
 
 }  // namespace
 
-// The first DATA burst goes behind the chirp the answerer named on frame 3's reading, and every
-// later burst behind the Full one (a request names one burst).
-ULTRA_TEST(theFirstDataBurstFollowsTheNameAndTheRestGoFull) {
+// The first DATA burst goes behind the chirp the answerer named on frame 3's reading (each later
+// burst's is its ACK's: test_short_chirp_bursts).
+ULTRA_TEST(theFirstDataBurstFollowsTheName) {
     using sync::ChirpLength;
     const std::vector<ChirpLength> strong = firstBurstsAt(kQuiet);
     CHECK(strong.size() >= 2);
     CHECK(!strong.empty() && strong.front() == ChirpLength::Short);
-    for (std::size_t i = 1; i < strong.size(); ++i)
-        CHECK(strong[i] == ChirpLength::Full);
     const std::vector<ChirpLength> weak = firstBurstsAt(weakLevel());
     CHECK(!weak.empty());
     for (const ChirpLength chirp : weak)

@@ -365,13 +365,21 @@ DATA anchor stays rate's.
 **The first DATA burst's anchor** is named the same way, by the answerer in its ShortConnectAck
 (`data_short`, `CallControl::nameDataChirp`): on frame 3's reading, for the first rung's frame
 shape (`rx::robustDataShape`, an OFDM rung's modulation and data code; rate has measured the
-short chirp ahead of rungs 1 and 2 only, so DQPSK and every OFDM rung take Full), and what a lost first burst costs (`CallSettings::first_burst_retry`, the engine's
-`missedTurnSamples`: the sender keeps the bound for an ACK it could not read, one started at the
-window's latest whose sender is deaf past its end, `SenderTurns::missed`, then sends the full
-burst again behind the Full anchor).
-Both setups carry it (`DataSetup::first_chirp`); a full Connect's is Full. The sender keys only
-its first burst so; every later burst, a resend included, goes Full. The tone ACK names no
-anchor yet (`AckWord::next_short` stays clear): rate has no measurement for it.
+short chirp ahead of rungs 1 and 2 only, so DQPSK and every OFDM rung take Full), and what a
+lost first burst costs (`CallSettings::first_burst_retry`, the engine's `missedTurnSamples`:
+the sender keeps the bound for an ACK it could not read, one started at the window's latest
+whose sender is deaf past its end, `SenderTurns::missed`, then sends the full burst again behind
+the Full anchor). Both setups carry it (`DataSetup::first_chirp`); a full Connect's is Full.
+Every naming site applies one rule (`session/chirp_naming.hpp`, `chirpFor` and `dataChirpFor`):
+Short where the band has a short chirp and rate's verdict pays.
+
+**Every later DATA burst's anchor** is named by the tone ACK that answers the burst before it
+(`AckWord::next_short`, set in the engine's `DataReceiver::close`): the same rule at the rung
+the ACK commands (the sender's own without a command), on the acknowledged burst's chirp
+reading (a burst found without a chirp has none and names Full), at `missedTurnSamples`. A
+Close names nothing. The sender keys Short only after applying that ACK (link.md, The anchor's
+length): a missed, unusable or own-rung answer leaves the name clear, so every retry and RTO
+resend goes Full.
 
 The caller can accept frame 4 only after taking frame 3 for transmission. If the
 answer arrives before the local playout report, record it on that outstanding

@@ -85,7 +85,8 @@ std::optional<BurstPlan> SenderTurns::next(SampleTime now) {
                      .rung = rung_,
                      .mark = mark_,
                      .anchor_optional = anchor_optional_,
-                     .anchor_deadline = anchor_deadline_};
+                     .anchor_deadline = anchor_deadline_,
+                     .short_chirp = short_chirp_};
 }
 
 std::size_t SenderTurns::slotsOfNext() const {
@@ -155,6 +156,7 @@ bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
     free_at_ = replyNotBefore(ack_end, timing_.peer_deaf_after);
     // Only an applied answer speaks for the next burst's acquisition.
     anchor_optional_ = false;
+    short_chirp_ = false;
     if (!arq_.onAck(word)) {
         fate_ = AckFate::Unusable;
         unsettle();
@@ -174,6 +176,7 @@ bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
     }
     fate_ = AckFate::Applied;
     anchor_optional_ = word.anchor_optional;
+    short_chirp_ = word.next_short;
     anchor_deadline_ = replyNotBefore(ack_end, timing_.peer_deaf_after) + wire::kMaxAnswerLateness;
     unheard_ = 0;
     probation_.reset();
@@ -222,6 +225,7 @@ void SenderTurns::missed(SampleTime ack_samples) {
     if (!window_ || !arq_.awaitingAck()) return;
     const ReplyWindow window = latestOf(*window_);
     anchor_optional_ = false;
+    short_chirp_ = false;
     unsettle();
     arq_.onNoAck();
     unheard();

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
 #include <optional>
 #include <utility>
 
@@ -11,6 +12,8 @@
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
 #include "rx/rx_event.hpp"
+#include "session/chirp_naming.hpp"
+#include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/ofdm_burst.hpp"
 #include "wire/data_frame.hpp"
@@ -28,6 +31,21 @@ bool isDescriptor(const rx::RxEvent& event) {
 }
 
 // The trace counts members wire refused as undecoded, as rate does.
+// The burst's last frame decoded and accepted, as a peer frame a name is read from: its air start,
+// CFO and span. None when no frame of the burst decoded.
+std::optional<HeardChirp> lastDecoded(const std::vector<rx::RxEvent>& events,
+                                      const std::vector<bool>& refused, SampleTime input_latency) {
+    for (std::size_t i = events.size(); i-- > 0;) {
+        const rx::RxEvent& event = events[i];
+        if (event.kind != rx::RxEventKind::FrameDecoded || refused[i] || isDescriptor(event))
+            continue;
+        return HeardChirp{.start = event.evidence.start - input_latency,
+                          .cfo_hz = event.evidence.cfo_hz,
+                          .span_hz = event.evidence.cfo_span_hz};
+    }
+    return std::nullopt;
+}
+
 BurstSettled settlementOf(const std::vector<rx::RxEvent>& events, const std::vector<bool>& refused,
                           std::uint32_t rx_burst, SampleTime input_latency) {
     assert(!events.empty());
@@ -230,6 +248,13 @@ void DataReceiver::closeOnDescriptor(const rx::RxEvent& head, SampleTime input_l
     side_.commanded(commander_.ackRung());
 }
 
+void closeAck(AckJob& ack) {
+    ack.word.type = wire::AckType::Close;
+    ack.word.anchor_optional = false;
+    ack.word.next_short = false;
+    ack.named_from.reset();
+}
+
 std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome& outcome) {
     const std::vector<rx::RxEvent> events = std::exchange(burst_, {});
     reply_window_.reset();  // answered, or not: the window was that burst's
@@ -270,11 +295,27 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     // not_before): the tracker's bound only grows, so the bit holds wherever it actually ends.
     plan.word.anchor_optional = anchorOptional(
         plan.not_before + wire::kMaxAnswerLateness + shape->rendered_samples, input_latency);
+    const std::optional<HeardChirp> named_from = lastDecoded(events, refused, input_latency);
+    if (named_from && plan.word.type == wire::AckType::Ack)
+        plan.word.next_short = nameNext(plan.word.rung != kNoRung ? plan.word.rung
+                                                                  : proven.value_or(*read_at),
+                                        chirp.channel_snr_db) == sync::ChirpLength::Short;
     return AckJob{.word = plan.word,
                   .key = ack_key_,
                   .shape = shape,
                   .not_before = plan.not_before,
-                  .rx_burst = bursts_closed_};
+                  .rx_burst = bursts_closed_,
+                  .named_from = plan.word.next_short ? named_from : std::nullopt};
+}
+
+// The next burst's anchor (sync.md, The receiver names it): at `rung`, the one this ACK commands
+// or the sender's own, from this station's reading of the burst it answers, at what that burst
+// lost costs the call (missedTurnSamples: the sender's wait for an ACK it cannot read, then the
+// burst again behind the Full anchor).
+sync::ChirpLength DataReceiver::nameNext(RungCode rung, double reading_db) const {
+    return session::dataChirpFor(
+        band_, rung, reading_db,
+        missedTurnSamples(band_, rung, timing_.peer_deaf_after, timing_.my_deaf_after));
 }
 
 void DataReceiver::settle(RungCode rung, bool accepted) {

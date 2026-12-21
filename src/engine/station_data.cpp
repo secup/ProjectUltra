@@ -96,9 +96,9 @@ void StationCore::Impl::installSetups(SampleTime from) {
         });
         assert(frame != control_cfo.end());
         data_cfo_hz = frame != control_cfo.end() ? frame->cfo_hz : 0.0;
-        first_data_short.reset();
+        named_data_short.reset();
         if (setup->first_chirp == sync::ChirpLength::Short && frame != control_cfo.end())
-            first_data_short = namedChirpPrior(settings.band, *frame, from);
+            named_data_short = namedChirpPrior(settings.band, *frame, from);
         last_evidence = setup->peer_frame_start;
         if (setup->role == session::CallRole::Caller) {
             installSender(*setup);
@@ -115,13 +115,13 @@ void StationCore::Impl::installSetups(SampleTime from) {
     }
 }
 
-// Until DATA of the call is heard, a first burst named Short is read at its prior too; its resend
-// goes Full, which every expectation reads.
+// A burst this station named Short is read at its prior too; a resend goes Full, which every
+// expectation reads.
 void StationCore::Impl::requestDataExpectation(SampleTime from) {
     ReceiverRequest next{};
     next.kind = ReceiverRequest::Kind::Expectation;
     next.expectation = data_rx->expectation();
-    if (!data_heard) next.expectation.short_chirp = first_data_short;
+    next.expectation.short_chirp = named_data_short;
     next.from = from;
     request(std::move(next));
 }
@@ -279,6 +279,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
             const AckJob& ack = acks_due.front();
             keyed_job.word = ack.word;
             keyed_job.rx_burst = ack.rx_burst;
+            keyed_job.named_from = ack.named_from;
             if (!keysNow(ack.not_before, take_until)) return;
             key_down = keyDownAt(ack.not_before, take_until);
             std::vector<float> audio = tx::voxLeadIn(key_down.lead_in, settings.peak);

@@ -131,15 +131,21 @@ void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownRepo
     request(std::move(next));
 }
 
-// An ACK that said anchor_optional left the air: the next burst may come without its anchor, in
-// the ACK's reply window, which the receiver searches from now on (rx.md, OFDM bursts without the
-// anchor). After any other ACK the sender keeps its anchor, and nothing is searched.
+// An ACK left the air. One that said anchor_optional: the next burst may come without its
+// anchor, in the ACK's reply window, which the receiver searches from now on (rx.md, OFDM bursts
+// without the anchor). One that named the next burst's chirp Short: the receiver reads a short
+// chirp at the prior of the frame it was named from, from the ACK's end; any other ACK names it no
+// more. The expectation changes only when one of the two does.
 void StationCore::Impl::reportAck(const KeyedJob& job, const audio::KeyDownReport& report) {
-    if (job.kind != KeyedJob::Kind::Ack || !job.word.anchor_optional || !data_rx ||
-        job.generation != data_generation)
-        return;
-    data_rx->ackSent(report.planned_end, settings.keying.input_latency);
-    requestDataExpectation(step_from);
+    if (job.kind != KeyedJob::Kind::Ack || !data_rx || job.generation != data_generation) return;
+    const bool was_named = named_data_short.has_value();
+    named_data_short.reset();
+    if (job.named_from)
+        named_data_short = namedChirpPrior(settings.band, *job.named_from, report.planned_end);
+    if (job.word.anchor_optional)
+        data_rx->ackSent(report.planned_end, settings.keying.input_latency);
+    if (job.word.anchor_optional || was_named || named_data_short)
+        requestDataExpectation(step_from);
 }
 
 }  // namespace ultra::engine

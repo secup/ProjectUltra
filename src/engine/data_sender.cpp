@@ -17,6 +17,7 @@
 #include "phy/ofdm.hpp"
 #include "rate/decode_odds.hpp"
 #include "rx/data_shape.hpp"
+#include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/ofdm_burst.hpp"
@@ -54,7 +55,6 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
       me_(me),
       peer_(setup.peer),
       band_(setup.band),
-      first_chirp_(setup.first_chirp),
       chirpless_floor_db_(chirpless_floor_db) {
     assert(setup.role == session::CallRole::Caller);
     assert(prefix.size() == (setup.callsign_item ? link::kCallsignItemBytes : 0));
@@ -68,6 +68,7 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
     turns_ = std::make_unique<link::SenderTurns>(
         arq_, timing, std::move(rungs),
         [band = band_](RungCode rung) { return dataWindow(band, rung); }, setup.peer_free_at);
+    turns_->nameFirstChirp(setup.first_chirp == sync::ChirpLength::Short);
 }
 
 // The burst's descriptor (wire.md, The descriptor): frames is W, the burst's slot count (every
@@ -130,7 +131,10 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now, SampleTime lateness
     job.shape = ofdm ? tx::TxShape::OfdmBurst : tx::TxShape::RobustBurst;
     job.rung = rung.code;
     job.band = band_;
-    job.chirp = std::exchange(first_chirp_, sync::ChirpLength::Full);
+    // The anchor the receiver named for this burst (BurstPlan::short_chirp), where the band has
+    // a short chirp; every retry and RTO resend goes Full (link left the name clear).
+    job.chirp = plan->short_chirp && sync::hasShortChirp(band_) ? sync::ChirpLength::Short
+                                                                 : sync::ChirpLength::Full;
     const TraceAnchor anchor =
         ofdm ? anchorOf(*plan, std::max(plan->not_before, now + lateness)) : TraceAnchor::None;
     if (ofdm) {

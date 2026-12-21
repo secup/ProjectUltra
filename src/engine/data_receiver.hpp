@@ -14,6 +14,7 @@
 #include "engine/controller_side.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/ofdm_wishes.hpp"
+#include "engine/receiver_request.hpp"
 #include "link/arq.hpp"
 #include "link/file_stream.hpp"
 #include "link/rung_command.hpp"
@@ -29,6 +30,7 @@
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
 #include "sync/cfo_tracker.hpp"
+#include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
 #include "wire/ack_word.hpp"
 #include "wire/station.hpp"
@@ -42,7 +44,14 @@ struct AckJob {
     const tx::AckShape* shape;  // the acknowledged burst's (tx::ackShapeFor its proven rung)
     SampleTime not_before;
     std::uint32_t rx_burst = 0;  // the burst it answers (the call trace's)
+    // The word names the next burst's anchor Short (next_short): the burst's last decoded frame,
+    // whose CFO the receiver reads that chirp at once this ACK is on the air (namedChirpPrior).
+    std::optional<HeardChirp> named_from = std::nullopt;
 };
+
+// The ACK turned into a Close (the transfer ends: a hang-up, a caller that is not the call's): it
+// names no next burst, neither its anchor as optional nor its chirp.
+void closeAck(AckJob& ack);
 
 // A burst the receiver closed, answered or not (the call trace's Settled): its descriptor lost
 // or not, its members read at `read_rung` (none when only a descriptor came).
@@ -171,6 +180,8 @@ class DataReceiver {
     // side hands the call over to that side's controller (rate.md, The crossing and the connect
     // pick).
     void settle(RungCode rung, bool accepted);
+    // The anchor this station names for the sender's next burst at `rung` (data_receiver.cpp).
+    sync::ChirpLength nameNext(RungCode rung, double reading_db) const;
     rx::OfdmBurstExpectation ofdmBurstExpectation(RungCode rung, bool mark) const;
 
     wire::StationHash me_;
