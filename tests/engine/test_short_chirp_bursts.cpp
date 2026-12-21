@@ -24,12 +24,15 @@
 #include "phy/ofdm.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/rx_event.hpp"
+#include "session/call_control.hpp"
 #include "session/chirp_naming.hpp"
 #include "sync/burst_places.hpp"
 #include "sync/chirp.hpp"
+#include "tx/ack_tx.hpp"
 #include "tx/ofdm_burst.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
+#include "wire/reply_timing.hpp"
 
 namespace ultra::engine {
 
@@ -64,6 +67,7 @@ struct Traced {
     std::vector<CallTrace> verdicts;  // A's AckDisposition, by turn
     std::vector<CallTrace> acks;      // B's AckSent
     bool received = false;
+    bool finished = false;  // one FileSent at A and one FileReceived at B, before the time limit
     // B's DATA frames that decoded joined across a naming (joinedAcrossANaming).
     std::size_t joined_across_naming = 0;
     std::ptrdiff_t lost_descriptors = 0;  // B's
@@ -181,6 +185,8 @@ Traced callOf(StationSettings caller, StationSettings callee, std::size_t bytes,
             .verdicts = ofKind(at_a, TraceKind::AckDisposition),
             .acks = ofKind(at_b, TraceKind::AckSent),
             .received = b.saw(StationEventKind::FileReceived),
+            .finished = a.count(StationEventKind::FileSent) == 1 &&
+                        b.count(StationEventKind::FileReceived) == 1,
             .joined_across_naming = joinedAcrossANaming(b, at_a),
             .lost_descriptors = std::ranges::count(b.frames_heard, rx::RxEventKind::DescriptorLost,
                                                    &StationEvent::frame_kind)};
@@ -339,8 +345,9 @@ ULTRA_TEST(anOfdmCallGoesShortOnlyFromATenDbReading) {
 // A's window times out once and the resend goes Full (Codex on the OFDM anchor row).
 ULTRA_TEST(aShortTailWithoutItsDescriptorIsAnsweredLateOrResentFull) {
     constexpr RungCode kOfdm{5};
+    const std::size_t window = dataWindow(Band::Wide, kOfdm);
     const std::size_t bytes =
-        (dataWindow(Band::Wide, kOfdm) + 1) *
+        (window + 1) *
             wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kOfdm))) -
         link::kFileHeaderBytes;
     const SampleTime anchor = static_cast<SampleTime>(
@@ -364,12 +371,21 @@ ULTRA_TEST(aShortTailWithoutItsDescriptorIsAnsweredLateOrResentFull) {
         };
         const Traced call =
             callOf(heldAt("VE2ABC", 1, kOfdm), heldAt("W1AW", 2, kOfdm), bytes, {kQuiet}, cut);
-        CHECK(call.received);
-        CHECK(checkRule(call) == (answer_lost ? 1U : 0U));
-        CHECK(call.keyed.size() == (answer_lost ? 3U : 2U));
-        if (call.keyed.size() < 2) continue;
+        const std::size_t turns = answer_lost ? 3 : 2;
+        CHECK(call.finished && checkRule(call) == turns - 2);
+        CHECK(call.keyed.size() == turns && call.verdicts.size() == turns && call.acks.size() >= 2);
+        if (call.keyed.size() != turns || call.verdicts.size() != turns || call.acks.size() < 2)
+            continue;
         CHECK(call.keyed[1].chirp == sync::ChirpLength::Short && call.keyed[1].count == 5);
         CHECK(call.lost_descriptors == 1);
+        for (std::size_t k = 0; k < turns; ++k)
+            CHECK(call.verdicts[k].disposition ==
+                  (answer_lost && k == 1 ? TraceDisposition::Missed : TraceDisposition::Applied));
+        // B's answer to the tail starts after the W places it read, not after the five sent.
+        const SampleTime late = call.keyed[1].at + dataBurstSamples(Band::Wide, kOfdm, window) -
+                                dataBurstSamples(Band::Wide, kOfdm, 5);
+        const SampleTime start = call.acks[1].at - tx::ackShapeFor(kOfdm).rendered_samples;
+        CHECK(start >= late && start <= late + session::kMaxDeafAfter + wire::kMaxAnswerLateness);
     }
 }
 
