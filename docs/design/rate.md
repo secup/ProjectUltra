@@ -440,28 +440,23 @@ chirp's cost less in expected retries than the airtime it saves:
   the span its source was searched over, not that frame's error, so it does not keep the centre
   within 0.9 Hz (Codex on cut23): DQPSK takes the full chirp until a real prior's error is
   measured. OFDM's frames were not measured either.
-- The short call's frames 3 and 4 have their own rows (`kShortCall224ExtraMiss`,
-  `kShortCall336ExtraMiss`): 16 and 24 spread blocks (160 bits at 224 and 336) against the DATA
-  frames' 80 and 160, so their lock, drift and fine-CFO grids are not the DATA frames' (Codex on
-  cut23). A lost frame there costs the fallback to the full Connect (~30 s): 2.7 % extra loss
-  spends the 0.82 s saved. Measured on whole stations (#368): transfer_sweep's short-call study
-  with both stations naming the chirp (`--named-chirp full|short`, the engine's measurement
-  override; tools.md), each seed under both, so each frame meets the same fade, noise, signature
-  reading, reply gaps, deaf spans and decode holds in both (a robust_fer row with its own call
-  timing was reverted: Codex). 200 seeds from 96001 at -6 to +6 dB on ITU Good, Moderate and
-  Poor, dial 7.3 Hz, 3,000 paired calls: every decoded frame was heard behind its arm's chirp,
-  and frame 3's signature reading matched in every pair. Both arms sent frame 3 in 88-91 % of
-  calls and frame 4 in 77-83 %. By the reading the chirp was named from (3 dB bins), the row is
-  the worst of frames 3 and 4 and of the channels with 40 pairs or more. Where a cell's paired 95 %
-  interval crosses the break-even, its upper bound counts. At the first bin where the short chirp
-  lost no frame the full one delivered (none in 612 pairs at 224's +6 dB, none in 199 at 336's +3)
-  the row is three over the pairs, held above: the zero-miss Wald interval is empty, and the
-  chirp's loss does not rise with the reading. Every share is rounded up:
-  - 224: 22.6 / 9.0 / 4.2 / 0.5 % at -3 / 0 / +3 / +6 dB.
-  - 336: 24.7 / 18.7 / 12.8 / 9.9 / 1.6 % at -9 / -6 / -3 / 0 / +3 dB.
-  At 30 s a retry the short chirp pays from 4.2 dB at 224 and 2.6 dB at 336. Pooled over the
-  channels, 224's +3 dB bin loses nothing either (7 frames Full-only against 8 Short-only in 858
-  pairs); the worst-cell rule keeps it Full (Moderate's frame 3: 1.4 %, up to 4.1 %).
+- The short call's frames 3 and 4 have no row (Codex on cut23): 16 and 24 spread blocks (160 bits
+  at 224 and 336) against the DATA frames' 80 and 160, so their lock, drift and fine-CFO grids
+  are not the measured frames', and frame 4 has known bits. A lost frame there costs the fallback
+  to the full Connect (~30 s): 2.7 % extra loss spends the 0.82 s saved. They take the full chirp
+  until measured. The measurement is on whole stations: transfer_sweep's `--frame3-chirp` and
+  `--frame4-chirp` arms over the same seeds, reduced by `sweep_common/chirp_rows.py`
+  (tools.md). A first sweep that forced both frames together was set aside (Codex on cut25):
+  its frame 4 went 0.82 s earlier in the Short arm, and its zero-loss bound pooled channels.
+  The sweep yields candidate rows, one point per code from `chirp_rows.py`'s fixed-sequence test
+  at the 30 s retry. They stay out of the live policy until the SPEC matrix A/B (Proof rules)
+  validates each frozen row on independent seeds: whole calls, both frames Short together, up
+  to the matrix's highest SNR. A one-point row's share is a price floor, not a loss estimate: the
+  largest of its passed bounds and of the veto cells' lower limits. So at any one retry cost
+  (the session prices each call's) it says Short only where the walk and its veto at that cost's
+  edge would both pass: a nominal 5 % for each cost separately (given valid component tests
+  conditional on the support map, and the assumed fall of the loss with the reading; tools.md),
+  not over all costs at once.
 - A frame decoded alone was read at the CFO it reports (a CRC or a signature's code accepted it
   there). A joined decode (rx's `copies > 1`) confirms its payload but no copy's CFO, so rx
   reports its span unknown (NaN), and a short chirp named on it is read at its own reading and
@@ -469,10 +464,9 @@ chirp's cost less in expected retries than the airtime it saves:
 - The detector's own misses (chirp_probe at the 64 ms gaps, Poor: 22 / 6.5 / 2.5 / 1.5 %) are
   another outcome on other seeds (a report inside the probe's timing margin, against a decoded
   payload), not the same loss measured twice.
-- The DATA table is indexed by the channel's SNR. Readings on fading average lower (a mean of dB:
+- The table is indexed by the channel's SNR. Readings on fading average lower (a mean of dB:
   0.7-1.7 dB under the dial on either chirp, sync.md, Short chirps), so a lookup at the station's
-  reading errs toward the full chirp. Frames 3 and 4's tables are indexed by the reading itself,
-  the value the station looks them up at.
+  reading errs toward the full chirp.
 - The caller supplies the costs: `retry_s` what a missed frame costs the call (the sender's wait
   and the full resend, session's timing), `saved_s` the full chirp's airtime less the short
   one's (0.82 s wideband, sync's geometries). At 10 s a retry the short chirp pays from

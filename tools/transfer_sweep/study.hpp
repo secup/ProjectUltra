@@ -14,6 +14,7 @@
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "engine/call_trace.hpp"
 #include "engine/station_core.hpp"
 #include "sync/chirp.hpp"
 #include "transfer_sweep/scene.hpp"
@@ -30,6 +31,9 @@ struct StationRun {
     SampleTime input_latency = 0;  // air sample j reaches its input stream at j + this
     std::vector<engine::StationEvent> events{};      // in poll order
     std::vector<std::vector<std::uint8_t>> taken{};  // every file it took, in order
+    // Its control key-downs as the engine traced them (KeyedSpan, Control), in order: each one's
+    // first frame sample on the air (`begin`) and its frames' end (`at`, its ControlSent's).
+    std::vector<engine::CallTrace> control_spans{};
 };
 
 // Frame 3 or 4 of a short exchange: the reading the receiver named the frame's code from (the
@@ -43,6 +47,9 @@ struct NamedFrame {
     bool decoded = false;
     double chirp_reading_db = 0.0;
     std::optional<sync::ChirpLength> heard_chirp;
+    // The frame's first sample on the air, on its sender's clock (0 if never keyed): a pair's
+    // arms keyed it alike when these match.
+    SampleTime keyed_at = 0;
 };
 
 struct StudyCall {
@@ -88,7 +95,8 @@ inline constexpr const char* kStudyHeader =
     "reached_intended,delivered_once,early_filesent,idle_60s,unintended_bytes,false_filesent,"
     "ident_rekeys,retries,airtime_caller_s,airtime_callee_s,f3_reading,f3_named,f3_sent,"
     "f3_decoded,f4_reading,f4_named,f4_sent,f4_decoded,burst1_rung,burst1_named,burst1_decoded,"
-    "named_chirp,f3_chirp_reading,f3_chirp,f4_chirp_reading,f4_chirp";
+    "forced_f3_chirp,forced_f4_chirp,f3_chirp_reading,f3_chirp,f3_keyed_at,f4_chirp_reading,"
+    "f4_chirp,f4_keyed_at";
 
 // A run's columns before its seed: every input that makes the cell, as given.
 struct StudyCell {
@@ -102,7 +110,8 @@ struct StudyCell {
     int caller_short;
     int callee_short;
     Contention contention;
-    std::string named_chirp;  // --named-chirp: full or short; empty, rate names it
+    std::string frame3_chirp;  // --frame3-chirp: full or short; empty, rate names it
+    std::string frame4_chirp;  // --frame4-chirp, likewise
 };
 
 // The study's outcome file: one line per call per seed, appended (a header starts a new file; a

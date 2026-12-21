@@ -105,7 +105,7 @@ The `transfer_sweep --outcomes FILE` contract is one CSV row per call per run, L
 a header on a new file and exit 4 on a foreign header. The header is:
 
 ```csv
-run,file_bytes,cell,channel,snr_db,dial_hz,clock_ppm,keying,caller_short,callee_short,contention,seed,call,delivered,time_s,fallback,short_done,same_setup,caller_identified,reached_intended,delivered_once,early_filesent,idle_60s,unintended_bytes,false_filesent,ident_rekeys,retries,airtime_caller_s,airtime_callee_s,f3_reading,f3_named,f3_sent,f3_decoded,f4_reading,f4_named,f4_sent,f4_decoded,burst1_rung,burst1_named,burst1_decoded,named_chirp,f3_chirp_reading,f3_chirp,f4_chirp_reading,f4_chirp
+run,file_bytes,cell,channel,snr_db,dial_hz,clock_ppm,keying,caller_short,callee_short,contention,seed,call,delivered,time_s,fallback,short_done,same_setup,caller_identified,reached_intended,delivered_once,early_filesent,idle_60s,unintended_bytes,false_filesent,ident_rekeys,retries,airtime_caller_s,airtime_callee_s,f3_reading,f3_named,f3_sent,f3_decoded,f4_reading,f4_named,f4_sent,f4_decoded,burst1_rung,burst1_named,burst1_decoded,forced_f3_chirp,forced_f4_chirp,f3_chirp_reading,f3_chirp,f3_keyed_at,f4_chirp_reading,f4_chirp,f4_keyed_at
 ```
 
 Pair on `file_bytes` (256 for Q3/Q4, 4096 for Q5), cell, seed and call. Each seed belongs to
@@ -790,14 +790,61 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
   - Question 3: `f3_*` and `f4_*`, the reading the code was named from (`%.6f` bits per coded
     bit: the callee's read of the call signature for frame 3, the caller's read of the answer for
     frame 4), the code named and sent (air bits) and the decode. Empty when the frame never went.
-  - Frames 3 and 4 behind the short chirp: `named_chirp` is the run's `--named-chirp` (`full`
-    or `short`: both stations name that chirp for frames 3 and 4, `engine::StationSettings::
-    named_chirp`; empty, rate names it). `f3_chirp_reading` and `f4_chirp_reading` are the
-    signature's channel SNR the chirp was named from (exact), `f3_chirp` and `f4_chirp` the
-    chirp a decoded frame was heard behind (`F` or `S`; empty when not decoded). The rows rate's
-    `kShortChirpLosses` takes for the short call's frames come from two runs of each seed, one
-    per arm, paired on cell, seed and call: whole stations on one path, so the reply gaps, deaf
-    spans, decode holds and codes are the stations' own.
+  - Frames 3 and 4 behind the short chirp: `forced_f3_chirp` and `forced_f4_chirp` are the
+    run's `--frame3-chirp` and `--frame4-chirp` (`full` or `short`; empty, rate names it). The
+    callee names frame 3's chirp and the caller frame 4's (`engine::StationSettings::named_chirp`
+    at that station), so each frame is forced on its own. The options need `--contention none`
+    and no `--arm`. `f3_chirp_reading` and `f4_chirp_reading` are the signature's channel SNR the
+    chirp was named from (exact). `f3_chirp` and `f4_chirp` are the chirp a decoded frame was
+    heard behind (`F` or `S`; empty when not decoded). `f3_keyed_at` and `f4_keyed_at` are the
+    frame's first sample on the air, on its sender's clock: the engine's trace of that key-down
+    (`KeyedSpan`), the span whose frames end at the frame's `ControlSent`.
+  - The rows rate's `kShortChirpLosses` takes for the short call's frames come from three arms
+    over one registered set of calls (`ff`, `ss`, `fs`: frame 3's chirp, then frame 4's),
+    reduced by `sweep_common/chirp_rows.py`. It is a paired station comparison: whole stations on
+    one path, so the reply gaps, deaf spans, decode holds and codes are the stations' own.
+    - Frame 3 pairs `fs` with `ss`, frame 4 pairs `ff` with `fs`. The arms differ in the chirps
+      named and in the bits that name them, which is the policy measured. Frame 4's chirp is
+      asked for in frame 3 (`ShortConnect::reply_short`), frame 3's in the answer signature, and
+      frame 4's own bit names the DATA chirp (`ShortConnectAck::data_short`). So frame 3's word
+      differs between `ff` and `fs`, and an answer decoded differently can change what frame 3
+      carries. The CSV holds no transmitted words: equal start, code and readings make the
+      frames' air alike, not their words identical.
+    - A pair counts where both arms sent the frame at one code, keyed it on one sample and read
+      the same readings (the code's and the chirp's).
+    - Every arm holds exactly the registered trials (`--block SNR FIRST_SEED COUNT`,
+      `--channels`), and every trial of every arm one set of radio settings, which the report
+      prints: the cells carry none of them. Within an arm a trial (channel, seed, call) appears
+      once, its numbers parsed, so a seed reused at another SNR or label is refused. A row the
+      study cannot write is refused: its width; an absent frame with any column filled; on a sent
+      one, its codes named and sent, its decode flag, finite readings, a key-down start and the
+      chirp heard when decoded; a frame 4 after a lost frame 3. Bins are exact in the reading's
+      binary value.
+    - A cell (frame, code, channel, 3 dB bin of the chirp reading, [b - 1.5, b + 1.5)) is bounded
+      by the exact one-sided 95 % Clopper-Pearson upper limit on its Full-only share. P(Full) -
+      P(Short) is at most P(Full only), so the bound is conservative. Assumed, not tested: the
+      extra loss does not rise with the reading, so a bin's bound holds above the bin.
+    - Each code is tested by a fixed-sequence walk. It starts from the highest bin where every
+      registered series (both frames x every channel) has 40 pairs and goes down while every
+      series' cell there has 40 pairs and a bound, rounded up to 1e-4, under the edge (0.82 s /
+      30 s). The first bin that fails ends it. That the extra loss does not rise with the reading
+      is an assumption, not something the walk tests.
+    - The code stays Full if a series has no supported bin, no bin is common to every series,
+      nothing passes, or any populated cell at or above the lowest passed bin (thin ones too) has
+      its exact lower limit at or above the edge.
+    - A passing code's row is one point: from the lowest passed bin's upper edge, a price floor,
+      the largest of the passed bounds and of the veto cells' lower limits, rounded up (not a loss
+      estimate). At any one retry the row says Short only where the walk and the veto at that
+      retry's edge would both pass.
+    - The error is a nominal 5 % per code at a fixed edge, provided the component tests stay valid
+      conditional on the support map (a frame-3 loss in `fs` can thin a frame-4 cell). Nothing
+      holds over every retry at once, or above the measured readings.
+    - The rows are candidates. The live policy stays Full until the SPEC matrix A/B validates
+      each frozen row on independent seeds: whole calls, both frames Short together. The A/B logs
+      every activation's retry cost and signature reading, since the matrix's highest configured
+      SNR is not the largest reading it observes.
+  - The ordinary study population refuses a forced row (sweep_common's `short_call.py`), and it
+    reads the 40 columns before these as well.
   - Question 5, from the caller's record: its first key-down carrying DATA after its Connected
     (`FrameSent::data_frames` > 0). `burst1_rung` records the rung from Connected, named in
     frame 4 or ConnectAck. The short-call study sets `TransferCell::first_rung` to its default

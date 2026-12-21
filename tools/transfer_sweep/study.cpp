@@ -15,6 +15,7 @@
 #include "sweep_common/outcomes.hpp"
 #include "sweep_common/stations.hpp"
 #include "sweep_common/statistics.hpp"
+#include "transfer_sweep/trace.hpp"
 #include "tx/control_tx.hpp"
 
 namespace ultra::sweep {
@@ -116,21 +117,25 @@ void addShortFrames(const StationRun& caller, const StationRun& callee, StudyCal
     const Event* call = heardBefore(callee, fec::kCallSignatureCode, ControlJob::AnswerSignature);
     if (answer == nullptr || !answer->named || !code3 || call == nullptr) return;
     const Event* heard3 = decodedAt(callee, *code3, true);
-    out.frame3 = NamedFrame{.reading = call->evidence.bit_information,
-                            .named_air_bits = airBitsOf(*answer->named),
-                            .sent_air_bits = code3->air_bits,
-                            .decoded = heard3 != nullptr,
-                            .chirp_reading_db = call->evidence.channel_snr_db,
-                            .heard_chirp = heardChirp(heard3)};
+    out.frame3 = NamedFrame{
+        .reading = call->evidence.bit_information,
+        .named_air_bits = airBitsOf(*answer->named),
+        .sent_air_bits = code3->air_bits,
+        .decoded = heard3 != nullptr,
+        .chirp_reading_db = call->evidence.channel_snr_db,
+        .heard_chirp = heardChirp(heard3),
+        .keyed_at = keyDownStart(caller.events, caller.control_spans, ControlJob::ShortConnect)};
     const std::optional<fec::CodeSpec> code4 = sentCode(callee, ControlJob::ShortConnectAck);
     if (heard3 == nullptr || !heard3->named || !code4) return;
     const Event* heard4 = decodedAt(caller, *code4, false);
-    out.frame4 = NamedFrame{.reading = answer->evidence.bit_information,
-                            .named_air_bits = airBitsOf(*heard3->named),
-                            .sent_air_bits = code4->air_bits,
-                            .decoded = heard4 != nullptr,
-                            .chirp_reading_db = answer->evidence.channel_snr_db,
-                            .heard_chirp = heardChirp(heard4)};
+    out.frame4 = NamedFrame{
+        .reading = answer->evidence.bit_information,
+        .named_air_bits = airBitsOf(*heard3->named),
+        .sent_air_bits = code4->air_bits,
+        .decoded = heard4 != nullptr,
+        .chirp_reading_db = answer->evidence.channel_snr_db,
+        .heard_chirp = heardChirp(heard4),
+        .keyed_at = keyDownStart(callee.events, callee.control_spans, ControlJob::ShortConnectAck)};
 }
 
 // When a frame the station heard started on the air: its sync start in the input stream, less
@@ -327,13 +332,14 @@ std::string frameColumns(const std::optional<NamedFrame>& frame) {
     return text.data();
 }
 
-// The chirp columns at the line's end: the reading it was named from, and F or S when decoded.
+// The chirp columns at the line's end: the reading it was named from, F or S when decoded, and
+// the sender's key-down sample.
 std::string chirpColumns(const std::optional<NamedFrame>& frame) {
-    if (!frame) return ",";
+    if (!frame) return ",,";
     const char* heard = !frame->heard_chirp                               ? ""
                         : *frame->heard_chirp == sync::ChirpLength::Short ? "S"
                                                                           : "F";
-    return exact(frame->chirp_reading_db) + "," + heard;
+    return exact(frame->chirp_reading_db) + "," + heard + "," + std::to_string(frame->keyed_at);
 }
 
 }  // namespace
@@ -352,7 +358,7 @@ void StudyFile::write(const StudyCell& cell, std::uint64_t seed, std::span<const
         const int length = std::snprintf(
             line.data(), line.size(),
             "%s,%zu,%s,%s,%s,%s,%s,%s,%d,%d,%s,%llu,%zu,%d,%s,%d,%d,%d,%d,%d,%d,%d,%d,%zu,%d,%d,%d,"
-            "%.3f,%.3f,%s,%s,%s,%s,%s,%s,%s\n",
+            "%.3f,%.3f,%s,%s,%s,%s,%s,%s,%s,%s\n",
             run_.c_str(), cell.file_bytes, cell.cell.c_str(), cell.channel.c_str(),
             cell.snr_db.c_str(), cell.dial_hz.c_str(), cell.clock_ppm.c_str(),
             cell.vox ? "vox" : "ptt", cell.caller_short, cell.callee_short,
@@ -363,7 +369,7 @@ void StudyFile::write(const StudyCell& cell, std::uint64_t seed, std::span<const
             c.idle_60s ? 1 : 0, c.unintended_bytes, c.false_filesent ? 1 : 0, c.ident_rekeys,
             c.retries, c.airtime_caller_s, c.airtime_callee_s, frameColumns(c.frame3).c_str(),
             frameColumns(c.frame4).c_str(), burst_rung.c_str(), burst.c_str(),
-            cell.named_chirp.c_str(), chirpColumns(c.frame3).c_str(),
+            cell.frame3_chirp.c_str(), cell.frame4_chirp.c_str(), chirpColumns(c.frame3).c_str(),
             chirpColumns(c.frame4).c_str());
         if (length < 0 || static_cast<std::size_t>(length) >= line.size()) {
             failed_ = true;  // a line the buffer cannot hold is refused, never cut

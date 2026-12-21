@@ -1,7 +1,7 @@
 // A short call over the air at the chirps its receivers named (session.md, A short call): the first
 // DATA burst Short from a strong peer on a measured rung, found by the answerer's Short detector at
-// the prior the engine gives it, Full from a weak one; frames 3 and 4 likewise, at their own
-// codes' rows. The signatures, which nobody names, stay Full.
+// the prior the engine gives it, Full from a weak one; frames 3 and 4 Full until rate measures
+// their shapes. The signatures, which nobody names, stay Full.
 
 #include <cmath>
 #include <cstddef>
@@ -23,8 +23,7 @@ namespace {
 using namespace station_pair;  // NOLINT(google-build-using-namespace)
 
 // A weak path: kNoisy (-12 dB) less 4 dB of noise, -8 dB, where the short call still connects
-// and the short chirp pays for no frame: below the DATA rows (rate::kSpreadDataExtraMiss, from
-// -6 dB), and frames 3 and 4's rows lose far more there than a fallback allows.
+// and below every reading rate measured the short chirp at (rate::kShortChirpExtraMiss, -6 dB).
 double weakLevel() {
     return kNoisy * std::pow(10.0, -4.0 / 20.0);
 }
@@ -125,10 +124,9 @@ ULTRA_TEST(theFirstDataBurstFollowsTheNameAndTheRestGoFull) {
         CHECK(chirp == ChirpLength::Full);
 }
 
-// Frames 3 and 4 at their codes' rows (rate::kShortChirpLosses): Short from a quiet path, Full
-// from a weak one, below every reading those rows measured.
-ULTRA_TEST(frames3And4GoShortFromAStrongPeerAndFullFromAWeakOne) {
-    checkCall(kQuiet, sync::ChirpLength::Short);
+// Frames 3 and 4 have no measured row yet (rate::kShortChirpLosses): Full on a quiet path too.
+ULTRA_TEST(frames3And4GoFullAtEveryLevelUntilMeasured) {
+    checkCall(kQuiet, sync::ChirpLength::Full);
     checkCall(weakLevel(), sync::ChirpLength::Full);
 }
 

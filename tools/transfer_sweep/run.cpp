@@ -292,7 +292,7 @@ SceneStations stationsOf(const TransferCell& cell, const Scene& scene,
         settings.receiver_commands = cell.receiver_commands;
         if (i == scene.calls.front().callee) settings.scripted_ofdm_wishes = cell.wishes;
         settings.short_attempts = cell.short_attempts.at(callsIn(scene, i) ? 0 : 1);
-        settings.named_chirp = cell.named_chirp;
+        settings.named_chirp = callsIn(scene, i) ? cell.frame4_chirp : cell.frame3_chirp;
         settings.trace_capacity = kTraceCapacity;
         made.settings.push_back(settings);
         made.stations.push_back(std::make_unique<Station>(settings));
@@ -313,6 +313,7 @@ std::vector<StationRun> stationRuns(SceneStations& scene, std::vector<End>& ends
             .played_s = secondsFromSamples(scene.stations[i]->played_samples),
             .input_latency = stationKeying(configs[i].keying, configs[i].card).input_latency};
         ends[i].scored.finish(scene.stations[i]->core, runs[i]);
+        runs[i].control_spans = controlSpans(ends[i].traces);
     }
     return runs;
 }

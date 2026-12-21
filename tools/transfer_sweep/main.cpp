@@ -9,8 +9,9 @@
 //   caller and a station that only answers try; default 0,0), [--contention none|crossed|
 //   two_callers|two_calls|shared_hash] (scene.hpp), [--cell NAME] and [--outcomes FILE] (one CSV
 //   line per call per seed, study.hpp; exit 4 when it cannot be written), and
-//   [--named-chirp full|short] (frames 3 and 4 behind that chirp at both stations, a paired
-//   measurement's arm; default: rate names it).
+//   [--frame3-chirp full|short] [--frame4-chirp full|short] (that frame behind that chirp: the
+//   callee names frame 3's, the caller frame 4's; a paired measurement's arm, --contention none
+//   only; default: rate names it).
 //   For whole calls add --arm hold|commands --rung N|auto --out DIRECTORY [--geometry wide].
 //   Whole calls accept --short-attempts C,R and require --contention none.
 //   [--slow-fade SIGMA_DB:TAU_S] instead of level scripts, [--wish BURST:RUNG[,...]] at
@@ -58,6 +59,20 @@ namespace ultra::sweep {
 
 namespace {
 
+// --frame3-chirp and --frame4-chirp into the cell; false for a value other than full or short.
+bool readNamedChirps(Plan& plan, const Options& options) {
+    bool ok = true;
+    const auto read = [&](const char* key, std::optional<sync::ChirpLength>& out) {
+        const auto found = options.find(key);
+        if (found == options.end()) return;
+        ok = ok && (found->second == "full" || found->second == "short");
+        out = found->second == "short" ? sync::ChirpLength::Short : sync::ChirpLength::Full;
+    };
+    read("frame3-chirp", plan.cell.frame3_chirp);
+    read("frame4-chirp", plan.cell.frame4_chirp);
+    return ok;
+}
+
 // The radios, the channel and the run's counts; false when a value does not parse or is out of
 // range.
 bool readSettings(Plan& plan, const Options& options) {
@@ -90,11 +105,6 @@ bool readSettings(Plan& plan, const Options& options) {
             plan.cell.short_attempts.at(role) = static_cast<int>(attempts.value_or(0));
         }
     }
-    if (const auto found = options.find("named-chirp"); found != options.end()) {
-        ok = ok && (found->second == "full" || found->second == "short");
-        plan.cell.named_chirp =
-            found->second == "short" ? sync::ChirpLength::Short : sync::ChirpLength::Full;
-    }
     if (const auto found = options.find("contention"); found != options.end()) {
         const auto contention = contentionOf(found->second);
         ok = ok && contention.has_value();
@@ -117,6 +127,13 @@ std::variant<Plan, Refusal> planOf(const Options& options) {
     plan.cell.fading = *fading;
     if (!readSettings(plan, options))
         return Refusal{"a number that does not parse whole, or out of its range (see the source)"};
+    if (!readNamedChirps(plan, options))
+        return Refusal{"--frame3-chirp and --frame4-chirp full|short"};
+    if ((plan.cell.frame3_chirp || plan.cell.frame4_chirp) &&
+        (options.contains("arm") || plan.cell.contention != Contention::None))
+        return Refusal{
+            "--frame3-chirp and --frame4-chirp measure a short call's frames: "
+            "--contention none, no --arm"};
     if (auto refusal = configureCalls(plan, options)) return *refusal;
     if (auto refusal = configureCells(plan, options)) return *refusal;
     if (plan.arm.empty()) return plan;
@@ -284,6 +301,12 @@ std::uint64_t printRow(const Plan& plan, double snr, const std::vector<TransferR
     return tally.goodput.size();
 }
 
+// A forced chirp's column: full or short; empty, rate names it.
+std::string chirpName(const std::optional<sync::ChirpLength>& chirp) {
+    if (!chirp) return "";
+    return *chirp == sync::ChirpLength::Short ? "short" : "full";
+}
+
 // The study's columns for a cell, every input as the command line gave it.
 StudyCell studyCellOf(const Plan& plan, const TransferCell& cell) {
     const auto text = [](double value) {
@@ -301,9 +324,8 @@ StudyCell studyCellOf(const Plan& plan, const TransferCell& cell) {
             .caller_short = cell.short_attempts[0],
             .callee_short = cell.short_attempts[1],
             .contention = cell.contention,
-            .named_chirp = !cell.named_chirp                               ? ""
-                           : *cell.named_chirp == sync::ChirpLength::Short ? "short"
-                                                                           : "full"};
+            .frame3_chirp = chirpName(cell.frame3_chirp),
+            .frame4_chirp = chirpName(cell.frame4_chirp)};
 }
 
 int sweep(const Plan& plan) {
@@ -333,10 +355,11 @@ int sweep(const Plan& plan) {
 
 int run(const std::vector<std::string>& args) {
     static const std::set<std::string> known{
-        "snr-db", "fading",    "dial-hz",   "clock-ppm", "vox",      "file-bytes",     "seeds",
-        "seed",   "jobs",      "timeout-s", "require",   "arm",      "rung",           "geometry",
-        "out",    "snr-ba-db", "direction", "level",     "level-ba", "short-attempts", "contention",
-        "cell",   "outcomes",  "slow-fade", "wish",      "timeline", "named-chirp"};
+        "snr-db",   "fading",         "dial-hz",      "clock-ppm",   "vox",       "file-bytes",
+        "seeds",    "seed",           "jobs",         "timeout-s",   "require",   "arm",
+        "rung",     "geometry",       "out",          "snr-ba-db",   "direction", "level",
+        "level-ba", "short-attempts", "contention",   "cell",        "outcomes",  "slow-fade",
+        "wish",     "timeline",       "frame3-chirp", "frame4-chirp"};
     const std::optional<Options> options = parseOptions(args, known);
     const std::variant<Plan, Refusal> plan =
         options ? planOf(*options)
