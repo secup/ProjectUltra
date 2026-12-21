@@ -37,6 +37,8 @@
 
 namespace ultra::engine {
 
+struct ClosedBurst;  // closed_burst.hpp
+
 // A closed burst's answer: the word and when it may start on the air, sealed with `key`.
 struct AckJob {
     wire::AckWord word;
@@ -176,6 +178,7 @@ class DataReceiver {
     // side hands the call over to that side's controller (rate.md, The crossing and the connect
     // pick).
     void settle(RungCode rung, bool accepted);
+    AckJob answer(const tx::AckShape& shape, SampleTime end, ClosedBurst closed, RungCode own_rung);
     rx::OfdmBurstExpectation ofdmBurstExpectation(RungCode rung, bool mark) const;
 
     wire::StationHash me_;

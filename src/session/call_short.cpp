@@ -133,7 +133,7 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
     peer_free_at_ = peerFreeAfter(heard.start + heard.samples);
     short_ = ShortStep::Requesting;
     callee_ident_until_ = calleeIdentOver(heard.start + heard.samples, peer_deaf_after_);
-    short_code_ = heard.named;                                      // frame 4's
+    short_code_ = heard.named;  // frame 4's
     // Frame 4's chirp.
     awaited_chirp_ = nameChirp(heard.named, {heard.channel_snr_db, heard.prior_bound_hz});
     const wire::ShortConnect request{

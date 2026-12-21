@@ -99,8 +99,8 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     const HeardChirp chirp = heardChirpOf(event);
     noteControlCfo(chirp);
     // Its span from the code rx decoded it at, never assumed from its kind (call_control.hpp).
-    const SampleTime samples = tx::robustFrameSamples(settings.band, event.modulation,
-                                                      event.code.air_bits, event.evidence.chirp_length);
+    const SampleTime samples = tx::robustFrameSamples(
+        settings.band, event.modulation, event.code.air_bits, event.evidence.chirp_length);
     const session::Heard heard{*frame, chirp.start, samples, event.evidence.channel_snr_db,
                                namedPriorBound(chirp, samples)};
     if (closingHeard(heard)) return;
@@ -124,8 +124,8 @@ bool StationCore::Impl::deliverSignature(const rx::RxEvent& event,
     if (!signature) return true;  // a signature's code, but wire refuses its fields
     const HeardChirp chirp = heardChirpOf(event);
     noteControlCfo(chirp);
-    const SampleTime samples = tx::robustFrameSamples(settings.band, event.modulation,
-                                                      event.code.air_bits, event.evidence.chirp_length);
+    const SampleTime samples = tx::robustFrameSamples(
+        settings.band, event.modulation, event.code.air_bits, event.evidence.chirp_length);
     calls->heardSignature({*signature, chirp.start, samples, namedCode(event),
                            event.evidence.channel_snr_db, namedPriorBound(chirp, samples)});
     return true;

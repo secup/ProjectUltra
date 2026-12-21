@@ -203,7 +203,8 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     const std::vector<rx::RxEvent> events = std::exchange(burst_, {});
     reply_window_.reset();  // answered, or not: the window was that burst's
     const std::vector<bool> refused = std::exchange(refused_, {});
-    const ClosedBurst closed{.events = &events, .refused = &refused, .input_latency = input_latency};
+    const ClosedBurst closed{
+        .events = &events, .refused = &refused, .input_latency = input_latency};
     outcome.settled = settlementOf(closed, ++bursts_closed_);
     // An OFDM burst opens with its descriptor's verdict; the rung is its members' (M5 S3).
     const auto first_member = std::find_if(events.begin(), events.end(),
@@ -233,16 +234,23 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     wish(events, refused, *read_at, proven, outcome);
     side_.commanded(commander_.ackRung());
     if (shape == nullptr) return std::nullopt;
+    return answer(*shape, *end, closed, proven.value_or(*read_at));
+}
+
+// The answer to a burst that ends at `end`, from a sender at `own_rung`: its plan, the next
+// burst's acquisition (anchor_optional) and anchor (next_short).
+AckJob DataReceiver::answer(const tx::AckShape& shape, SampleTime end, ClosedBurst closed,
+                            RungCode own_rung) {
     link::AckPlan plan =
-        link::planAck(arq_, *end, timing_, commander_.ackRung(), wire::DriveAdvice::Hold);
+        link::planAck(arq_, end, timing_, commander_.ackRung(), wire::DriveAdvice::Hold);
     if (mustClose()) plan.word.type = wire::AckType::Close;
     // Judged at the latest end the ACK can have (keyed within the answer envelope of its
     // not_before): the tracker's bound only grows, so the bit holds wherever it actually ends.
     const SampleTime latest_ack_end =
-        plan.not_before + wire::kMaxAnswerLateness + shape->rendered_samples;
-    plan.word.anchor_optional = anchorOptional(latest_ack_end, input_latency);
+        plan.not_before + wire::kMaxAnswerLateness + shape.rendered_samples;
+    plan.word.anchor_optional = anchorOptional(latest_ack_end, closed.input_latency);
     // Judged at the rung the ACK commands, or the sender's own without a command.
-    const RungCode next_rung = plan.word.rung != kNoRung ? plan.word.rung : proven.value_or(*read_at);
+    const RungCode next_rung = plan.word.rung != kNoRung ? plan.word.rung : own_rung;
     const std::optional<HeardChirp> named_from =
         plan.word.type == wire::AckType::Ack
             ? nextBurstNamedFrom(band_, timing_, closed, next_rung, latest_ack_end)
@@ -250,7 +258,7 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     plan.word.next_short = named_from.has_value();
     return AckJob{.word = plan.word,
                   .key = ack_key_,
-                  .shape = shape,
+                  .shape = &shape,
                   .not_before = plan.not_before,
                   .rx_burst = bursts_closed_,
                   .named_from = named_from};

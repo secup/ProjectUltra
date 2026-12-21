@@ -134,7 +134,7 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now, SampleTime lateness
     // The anchor the receiver named for this burst (BurstPlan::short_chirp), where the band has
     // a short chirp; every retry and RTO resend goes Full (link left the name clear).
     job.chirp = plan->short_chirp && sync::hasShortChirp(band_) ? sync::ChirpLength::Short
-                                                                 : sync::ChirpLength::Full;
+                                                                : sync::ChirpLength::Full;
     const TraceAnchor anchor =
         ofdm ? anchorOf(*plan, std::max(plan->not_before, now + lateness)) : TraceAnchor::None;
     if (ofdm) {
