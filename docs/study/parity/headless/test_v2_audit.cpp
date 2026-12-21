@@ -66,7 +66,8 @@ engine::CallTrace keyed(TraceKey key, SampleTime begin, SampleTime end, std::uin
 }
 
 void burst(StationAudit& station, TraceAnchor anchor, SampleTime delta = 0,
-           SampleTime cutoff = kLimit, std::uint32_t generation = 1) {
+           SampleTime cutoff = kLimit, std::uint32_t generation = 1,
+           sync::ChirpLength chirp = sync::ChirpLength::Full) {
     engine::CallTrace data{};
     data.kind = TraceKind::DataKeyDown;
     data.rung = anchor == TraceAnchor::None ? kRobustRungCodes.front() : kOfdmRungCodes.front();
@@ -75,9 +76,10 @@ void burst(StationAudit& station, TraceAnchor anchor, SampleTime delta = 0,
     const SampleTime begin = station.last_end + 201;
     data.count = static_cast<std::uint16_t>(engine::dataWindow(Band::Wide, data.rung));
     data.anchor = anchor;
-    data.at =
-        begin + delta +
-        engine::dataBurstSamples(Band::Wide, data.rung, data.count, anchor != TraceAnchor::Omitted);
+    data.chirp = chirp;
+    data.at = begin + delta +
+              engine::dataBurstSamples(Band::Wide, data.rung, data.count,
+                                       anchor != TraceAnchor::Omitted, chirp);
     station.trace(keyed(TraceKey::Data, begin, data.at, generation), cutoff);
     station.trace(data, cutoff);
     station.drained(0, 0, false);
@@ -224,6 +226,16 @@ ULTRA_TEST(completedDataMustCoverEveryPlannedSample) {
         burst(a, anchor);
         CHECK(a.evidence.first_sent_rung != kNoRung);
         CHECK(rejects([&] { burst(a, anchor, -1); }));
+        if (anchor == TraceAnchor::Omitted) continue;
+        // Behind the short chirp the same members end sooner: whole at that length only.
+        constexpr auto kShort = sync::ChirpLength::Short;
+        StationAudit b{true, kPeer, 123};
+        End short_end;
+        transmit(b, short_end, Job::Connect, 10);
+        b.observe(connect(kPeer, false, 90), short_end, kLimit);
+        burst(b, anchor, 0, kLimit, 1, kShort);
+        CHECK(b.evidence.first_sent_rung != kNoRung);
+        CHECK(rejects([&] { burst(b, anchor, -1, kLimit, 1, kShort); }));
     }
 }
 

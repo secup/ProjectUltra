@@ -169,7 +169,7 @@ struct StationAudit {
                 throw std::runtime_error("missing or inconsistent v2 DATA span");
             const bool anchored = row.anchor != engine::TraceAnchor::Omitted;
             if (row.at - span->begin !=
-                engine::dataBurstSamples(Band::Wide, row.rung, row.count, anchored))
+                engine::dataBurstSamples(Band::Wide, row.rung, row.count, anchored, row.chirp))
                 throw std::runtime_error("partial v2 DATA burst");
             countBurst(row, span->begin);
             span.reset();
