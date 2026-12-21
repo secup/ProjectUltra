@@ -20,7 +20,7 @@ bool usable(const CfoReading& r) {
 
 }  // namespace
 
-void CfoTracker::accepted(std::span<const CfoReading> reads, SampleTime at) {
+std::optional<CfoPrior> certifiedBy(std::span<const CfoReading> reads) {
     double weight = 0.0;
     double sum = 0.0;
     for (const CfoReading& r : reads) {
@@ -29,7 +29,7 @@ void CfoTracker::accepted(std::span<const CfoReading> reads, SampleTime at) {
         weight += w;
         sum += w * r.measured_hz;
     }
-    if (!(weight > 0.0)) return;
+    if (!(weight > 0.0)) return std::nullopt;
     const double measured = sum / weight;
     double grid = 0.0;
     double gap = std::numeric_limits<double>::infinity();
@@ -38,7 +38,13 @@ void CfoTracker::accepted(std::span<const CfoReading> reads, SampleTime at) {
             grid = r.read_hz;
             gap = std::abs(r.read_hz - measured);
         }
-    held_ = CfoPrior{.hz = grid, .bound_hz = gap + 3.0 / std::sqrt(weight), .certified = true};
+    return CfoPrior{.hz = grid, .bound_hz = gap + 3.0 / std::sqrt(weight), .certified = true};
+}
+
+void CfoTracker::accepted(std::span<const CfoReading> reads, SampleTime at) {
+    const std::optional<CfoPrior> certified = certifiedBy(reads);
+    if (!certified) return;
+    held_ = certified;
     since_ = at;
 }
 

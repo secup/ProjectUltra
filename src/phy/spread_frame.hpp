@@ -96,6 +96,12 @@ inline constexpr double kPilotSeconds = static_cast<double>(kSpreadPilotPeriod) 
 inline constexpr std::size_t kBlockPilots = static_cast<std::size_t>(
     1.0 / (4.0 * std::numbers::pi * (kItuPoor.spread_hz / 2.0)) / kPilotSeconds);
 static_assert(kBlockPilots == 4);
+// How far a decoded frame's CFO may lie from the search's: half a block's resolution, where a block
+// summed at the wrong CFO has lost 3.9 dB (sinc^2(1/2)) to the same block at the right one, so the
+// search would have taken that one. 3.9 Hz: it holds the design channel's Doppler, which the whole
+// frame's finer resolution does not.
+inline constexpr double kCfoReadBoundHz =
+    1.0 / (2.0 * static_cast<double>(kBlockPilots) * kPilotSeconds);
 
 // The pilots' correlations on `points` delays: pilots x points.
 struct PilotOutputs {

@@ -103,7 +103,8 @@ FrameQuality SpreadDemodulator::State::quality() const {
     return {.noise_per_bin = bin * track.thermal_noise / energy,
             .signal_per_bin = bin * bin * energy * power / static_cast<double>(kSpreadSlotSamples),
             .residual_cfo_hz = paths.cfo_hz,
-            .residual_estimate_hz = paths.cfo_hz};
+            .residual_estimate_hz = paths.cfo_hz,
+            .residual_bound_hz = spread::kCfoReadBoundHz};
 }
 
 SpreadDemodulator::SpreadDemodulator(std::size_t air_bits) : state_(std::make_unique<State>()) {

@@ -36,6 +36,10 @@ struct CfoReading {
     double sigma_hz;
 };
 
+// What frames whose CRC passed certify together: the read grid nearest their measured mean, within
+// its distance from that mean plus three of the mean's sigmas. None when no frame had a reading.
+std::optional<CfoPrior> certifiedBy(std::span<const CfoReading> reads);
+
 class CfoTracker {
    public:
     // A chirp of the peer at `at`: an uncertified prior at its reading, bounded by its phantom
