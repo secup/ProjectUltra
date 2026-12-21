@@ -24,8 +24,6 @@ namespace ultra::tx {
 
 namespace {
 
-constexpr std::uint64_t kSeeds[] = {7, 11, 23, 31, 43};
-
 struct Stopped {
     std::size_t boundary = 0;
     double residue = 0.0;  // |x - Hx| where the residue's fade begins, over the level
@@ -104,23 +102,41 @@ RungStop stopRung(const phy::OfdmGeometry& g, std::uint8_t r, std::uint64_t seed
     return out;
 }
 
-}  // namespace
-
-// Every OFDM rung on both geometries, thirteen members at the reserve's level: stopped at the
-// loudest boundary and at the one leaving the largest residue, the prefix is exact, the cut burst
-// certifies and keeps its neighbours kMaskMarginDb under the mask.
-ULTRA_TEST(aBurstStoppedAtAnyBoundaryCertifiesAndKeepsTheMask) {
+// Every OFDM rung on both geometries, thirteen members at `seed` at the reserve's level: stopped
+// at the loudest boundary and at the one leaving the largest residue, the prefix is exact, the cut
+// burst certifies and keeps its neighbours kMaskMarginDb under the mask.
+void stopsKeepTheMask(std::uint64_t seed) {
     for (const phy::OfdmGeometry* g : {&phy::kWideOfdm, &phy::kNarrowOfdm}) {
         RungStop worst;
-        for (const std::uint64_t seed : kSeeds)
-            for (std::uint8_t r = 1; r <= kMaxRungCode; ++r) {
-                const RungStop rung = stopRung(*g, r, seed);
-                worst.residue = std::max(worst.residue, rung.residue);
-                worst.margin = std::min(worst.margin, rung.margin);
-            }
-        std::printf("%s: worst residue %.2e of the level, worst mask margin %.1f dB\n",
-                    *g == phy::kNarrowOfdm ? "500 Hz" : "wide", worst.residue, worst.margin);
+        for (std::uint8_t r = 1; r <= kMaxRungCode; ++r) {
+            const RungStop rung = stopRung(*g, r, seed);
+            worst.residue = std::max(worst.residue, rung.residue);
+            worst.margin = std::min(worst.margin, rung.margin);
+        }
+        std::printf("%s seed %llu: worst residue %.2e of the level, worst mask margin %.1f dB\n",
+                    *g == phy::kNarrowOfdm ? "500 Hz" : "wide",
+                    static_cast<unsigned long long>(seed), worst.residue, worst.margin);
     }
+}
+
+}  // namespace
+
+// A test per seed: each renders its 13 members on every rung of both geometries through the full
+// per-frame path, so one test for all five held a whole shard in a debug build.
+ULTRA_TEST(aBurstStoppedAtAnyBoundaryCertifiesAndKeepsTheMaskAtSeed7) {
+    stopsKeepTheMask(7);
+}
+ULTRA_TEST(aBurstStoppedAtAnyBoundaryCertifiesAndKeepsTheMaskAtSeed11) {
+    stopsKeepTheMask(11);
+}
+ULTRA_TEST(aBurstStoppedAtAnyBoundaryCertifiesAndKeepsTheMaskAtSeed23) {
+    stopsKeepTheMask(23);
+}
+ULTRA_TEST(aBurstStoppedAtAnyBoundaryCertifiesAndKeepsTheMaskAtSeed31) {
+    stopsKeepTheMask(31);
+}
+ULTRA_TEST(aBurstStoppedAtAnyBoundaryCertifiesAndKeepsTheMaskAtSeed43) {
+    stopsKeepTheMask(43);
 }
 
 }  // namespace ultra::tx
