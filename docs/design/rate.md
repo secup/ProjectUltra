@@ -457,6 +457,12 @@ chirp's cost less in expected retries than the airtime it saves:
   edge would both pass: a nominal 5 % for each cost separately (given valid component tests
   conditional on the support map, and the assumed fall of the loss with the reading; tools.md),
   not over all costs at once.
+  The registered sweep (2026-12-20, #368: 10,800 calls, ff/ss/fs x Good/Moderate/Poor at dial +3
+  and +6 dB) certified neither code, so frames 3 and 4 stay Full. For 224 the walk starts at +9,
+  the highest bin every series supports and the thinnest (63-142 pairs), and fails there (103
+  clean pairs bound at 2.87 %). For 336, Good never supports a bin, because the callee names 224
+  there. Descriptively the net extra loss is 0.35 % (224) and 0.44 % (336), 6-8x under the
+  2.73 % break-even. Certifying it needs more pairs at the top bins, and Good calls at 336.
 - A frame decoded alone was read at the CFO it reports (a CRC or a signature's code accepted it
   there). A joined decode (rx's `copies > 1`) confirms its payload but no copy's CFO, so rx
   reports its span unknown (NaN), and a short chirp named on it is read at its own reading and
