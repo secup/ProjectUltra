@@ -27,6 +27,8 @@ struct ChirpDetection {
 // The uncorrected detection remains the coordinate for the chirp level meter.
 double chirpStartAtRatio(const ChirpDetection& detection, const ChirpGeometry& geometry,
                          double ratio);
+// The furthest that is before the detection's start, at the steepest plausible clock.
+SampleTime furthestClockMove(const ChirpGeometry& geometry);
 
 // The longest spread of one arrival, 5 ms at 48 kHz, beyond ITU Poor's 2 ms.
 inline constexpr SampleTime kChirpMargin = 240;

@@ -126,8 +126,8 @@ SampleTime RobustReceiver::decidedThrough() const {
     SampleTime through = undetectedFrom();
     for (const Candidate& candidate : candidates_)
         through = std::min(through, candidate.chirp.start);
-    // A burst's place can lie before its chirp's (OfdmBurstReader::settlePlace).
-    through -= sync::LtsPlacement::kFurthestMove;
+    // A burst's place can lie before its chirp's: by the clock ratio, then by its first arrival.
+    through -= sync::furthestClockMove(geometry_) + sync::LtsPlacement::kFurthestMove;
     for (const ChirplessBurst& burst : chirpless_)
         through = std::min(through, burst.pendingFrom());
     return through;

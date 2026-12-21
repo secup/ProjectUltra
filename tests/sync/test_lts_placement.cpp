@@ -110,4 +110,18 @@ ULTRA_TEST(aPairNotWhollyHeldGivesNoArrival) {
     CHECK(!read(ready + 1, stream.size()));
 }
 
+// Silence shows no arrival, and a stream's place in the session changes nothing.
+ULTRA_TEST(anArrivalIsTheSameAnywhereInTheSession) {
+    const LtsPlacement placement(kGeometry);
+    const std::vector<dsp::Complex> silence(9000);
+    CHECK(!placement.firstArrival(silence, 0, 3000.0, 0.0));
+    const std::vector<dsp::Complex> stream = heard({{0, 0.7}, {96, 1.0}}, 0.8);
+    const double predicted = static_cast<double>(kFirst) + 96.0;
+    const auto early = placement.firstArrival(stream, 0, predicted, 0.0);
+    constexpr SampleTime kLater = 1'000'000;
+    const auto late = placement.firstArrival(stream, kLater, predicted + 1e6, 0.0);
+    CHECK(early && late);
+    if (early && late) CHECK(*late == *early + kLater);
+}
+
 }  // namespace ultra::sync

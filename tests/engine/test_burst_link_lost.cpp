@@ -33,7 +33,9 @@ void checkExpiry(const Station& station, SampleTime last, SampleTime reported,
     const SampleTime lag = sync::ChirpDetector(sync::kWideChirp, 1.0).reportLag();
     // rx's decidedThrough: the undetected air, less how far a burst's place can lie before its
     // chirp's.
-    const SampleTime delay = station.keying.input_latency + lag + sync::LtsPlacement::kFurthestMove;
+    const SampleTime delay = station.keying.input_latency + lag +
+                             sync::furthestClockMove(sync::kWideChirp) +
+                             sync::LtsPlacement::kFurthestMove;
     const SampleTime deadline = last + kLinkLost;
     const SampleTime step = ((deadline + delay) / kReceiverStep + 1) * kReceiverStep;
     CHECK(station.timeOf(Event::TransferFailed) == step - delay);
