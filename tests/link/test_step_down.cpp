@@ -164,7 +164,7 @@ ULTRA_TEST(spentSendsFailTheTransferOnlyAtTheSlowestRung) {
     ArqReceiver rx;
     arq.push(payloadOf(0));
     link::SenderTurns turns(arq, kA, {kRung2}, windowOf, 0);
-    const auto emptyAnswers = [&](RungCode rung) {
+    const auto empty_answers = [&](RungCode rung) {
         for (int n = 0; n < kMaxSends; ++n) {
             const std::optional<link::BurstPlan> plan = turns.next(0);
             CHECK(plan && plan->rung == rung);
@@ -173,8 +173,8 @@ ULTRA_TEST(spentSendsFailTheTransferOnlyAtTheSlowestRung) {
             CHECK(turns.acked(rx.ack(kNoRung, wire::DriveAdvice::Hold), 0));
         }
     };
-    emptyAnswers(kRung2);
-    emptyAnswers(kRung1);
+    empty_answers(kRung2);
+    empty_answers(kRung1);
     CHECK(turns.rung() == kRung1 && !arq.failed());
     CHECK(!turns.next(0) && arq.failed());
 }
