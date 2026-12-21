@@ -179,6 +179,13 @@ bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
     probation_.reset();
     // The peer heard us and moved the call (a fade at an up step ends in a command back).
     if (word.rung != kNoRung) (void)changeRung(word.rung);
+    if (arq_.sendsSpent()) {
+        // Answered, yet a frame never arrived: the rung does not carry, and bursts that bring a
+        // frame or two never make two unheard turns. The answer named the next burst's
+        // acquisition for a rung this one leaves.
+        anchor_optional_ = false;
+        stepDown();
+    }
     return true;
 }
 
@@ -213,7 +220,11 @@ void SenderTurns::unheard() {
         (void)changeRung(*probation_);
         return;
     }
-    if (unheard_ < kUnheardTurnsToStepDown || rung_ == kRungs.front().code) return;
+    if (unheard_ >= kUnheardTurnsToStepDown || arq_.sendsSpent()) stepDown();
+}
+
+void SenderTurns::stepDown() {
+    if (rung_ == kRungs.front().code) return;
     (void)changeRung(RungCode{static_cast<std::uint8_t>(rung_.value - 1)});
 }
 

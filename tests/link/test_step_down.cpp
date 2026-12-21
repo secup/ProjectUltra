@@ -127,6 +127,58 @@ ULTRA_TEST(aHeardWordBetweenMissesKeepsTheRung) {
     CHECK(plan && plan->rung == kRung1 && plan->mark);
 }
 
+// Every burst is answered and brings one new frame, never the oldest: no two unheard turns, so
+// the oldest frame's sends run out at rung 4. The sender then crosses to rung 3 by itself, and
+// the transfer fails only once they run out at rung 1 too.
+ULTRA_TEST(spentSendsStepTheSenderDownThoughEveryBurstIsAnswered) {
+    constexpr RungCode kRung4{4};
+    ArqSender arq(13);
+    queueFile(arq, kRung4);
+    link::SenderTurns turns(arq, kA, {kRung4, &capacityOf}, fixedWindow(13), 0);
+    const auto answered = [&](std::uint32_t mask) {
+        const std::optional<link::BurstPlan> plan = turns.next(0);
+        if (!plan) return kNoRung;
+        turns.sent(lengthOf(plan->rung));
+        const wire::AckWord word{.type = wire::AckType::Ack,
+                                 .group = 0,
+                                 .frame_mask = static_cast<std::uint16_t>(mask),
+                                 .rung = kNoRung,
+                                 .drive = wire::DriveAdvice::Hold,
+                                 .move_epoch = 0,
+                                 .anchor_optional = true};
+        CHECK(turns.acked(word, 0) && turns.lastFate() == link::AckFate::Applied);
+        return plan->rung;
+    };
+    for (int n = 1; n <= kMaxSends; ++n)
+        CHECK(answered((2U << n) - 2U) == kRung4);
+    CHECK(!arq.failed() && turns.rung() == kRung3 && turns.mark());
+    const std::optional<link::RungMove> move = turns.takeMove();
+    CHECK(move && move->accepted && move->requested == kRung3);
+    // The answer spoke for the rung it left.
+    const std::optional<link::BurstPlan> crossed = turns.next(0);
+    CHECK(crossed && !crossed->anchor_optional);
+}
+
+ULTRA_TEST(spentSendsFailTheTransferOnlyAtTheSlowestRung) {
+    ArqSender arq(3);
+    ArqReceiver rx;
+    arq.push(payloadOf(0));
+    link::SenderTurns turns(arq, kA, {kRung2}, windowOf, 0);
+    const auto emptyAnswers = [&](RungCode rung) {
+        for (int n = 0; n < kMaxSends; ++n) {
+            const std::optional<link::BurstPlan> plan = turns.next(0);
+            CHECK(plan && plan->rung == rung);
+            if (!plan) return;
+            turns.sent(lengthOf(rung));
+            CHECK(turns.acked(rx.ack(kNoRung, wire::DriveAdvice::Hold), 0));
+        }
+    };
+    emptyAnswers(kRung2);
+    emptyAnswers(kRung1);
+    CHECK(turns.rung() == kRung1 && !arq.failed());
+    CHECK(!turns.next(0) && arq.failed());
+}
+
 ULTRA_TEST(aStepDownRestartsTheSends) {
     // Eight sends heard at rung 2, then two unheard: the frame's sends at rung 2 say nothing about
     // rung 1, so it gets a fresh budget there instead of failing on its 11th send.

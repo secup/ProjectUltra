@@ -176,7 +176,8 @@ class SenderTurns {
     // sender down one rung on its own, to the slowest rung at the lowest (kUnheardTurnsToStepDown):
     // only a fault no command can reach. An up-crossing is on probation (link.md, The crossing):
     // until a usable word answers a burst at the new waveform, one window with none steps the
-    // sender back to the rung it left. `missed`: none decoded
+    // sender back to the rung it left. A frame's sends spent at the rung, whatever the answers,
+    // step it down too, and fail the transfer only at the slowest. `missed`: none decoded
     // (`ack_samples`: an ACK's length, which one sent at the window's latest start would have).
     // `acked` returns whether the word answered the burst (ArqSender took it): the only ACK that
     // shows the peer is in this call and heard it (the link-lost timer's evidence; Codex on #141).
@@ -191,6 +192,8 @@ class SenderTurns {
     // False (nothing changes) if the re-cut it needs is refused.
     bool changeRung(RungCode rung);
     void unheard();
+    // One rung down on the sender's own; at the slowest, nothing.
+    void stepDown();
     // The next burst's slots: W, or the tail's (tailSlots).
     std::size_t slotsOfNext() const;
     // The answered burst's members whose air outcome `word` settles, and of them those the
