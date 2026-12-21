@@ -62,12 +62,11 @@ endfunction()
 # run their OFDM key-downs through the full limiter and band filter, too long for one job in a debug
 # or sanitizer build.
 set(ULTRA_TEST_SHARDS_rx 8)
-# Sixteen, not eight: at eight the hosted Windows Debug job's engine shards ran 2,370-3,800 s and
-# three passed the timeout below; the job's run-to-run spread is 30-40 %. Timed test by test
-# (Release, 267 tests, 951 s), the slowest shard is 159 s at eight and 82 s at sixteen, so 0.52.
+# Sixteen, not eight: at eight, hosted Windows Debug engine shards that finished took 2,370-3,800 s
+# and some passed the 3,900 s timeout below. Sixteen splits each of those shards in two. Timed test
+# by test (Release, the 267 regular tests of 933500dc, 951 s), the slowest shard is 159 s at eight
+# and 82 s at sixteen, 0.52: a shorter tail, which the hosted Debug job is to confirm.
 set(ULTRA_TEST_SHARDS_engine 16)
-# The hosted Windows Debug job's slowest shard, about 4,000 s at eight, is about 2,060 s at
-# sixteen: 3,900 s is 1.9 times it, past the job's spread.
 set(ULTRA_SHARD_TIMEOUT_engine 3900)
 set(ULTRA_TEST_SHARDS_phy 8)
 set(ULTRA_TEST_SHARDS_tx 8)
