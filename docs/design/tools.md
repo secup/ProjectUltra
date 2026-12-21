@@ -1904,7 +1904,10 @@ sync_cost --rung 13 --geometry wide --order down-up --fading good --snr-db 22,27
   hold, the true dial off by E (|E| <= 10 Hz, inside the LTS pair's unambiguous range at 500 Hz),
   reading the candidates in airtime order until one is accepted, as rx does. No candidate is a
   miss; only candidates away from the frame, a wrong lock. Companions are a structure candidate's
-  ghosts, a symbol off. The outcomes columns `acquire` and `prior_error_hz` name the arm.
+  ghosts, a symbol off. `--acquire short-chirp [--prior-error-hz E]` (wideband) anchors the frame
+  on the short chirp and reads it at that prior, as rx reads one inside a call: on the seeds of a
+  `chirp` run it prices the short lock's timing error. `--place lts` then moves a chirp's
+  frame as rx does (`sync::LtsPlacement`; default `chirp`). The outcomes columns `acquire` and `prior_error_hz` name the arm.
   The default dial is +7.3 Hz (range ±100), clock offset 0 ppm (±200), first seed 1
   and count 200. Use `--dial-hz`, `--clock-ppm`, `--seed` and `--frames` to vary them.
 - Give the clip ratio and integer passes with `--tx-clip ratio,passes` for unit data

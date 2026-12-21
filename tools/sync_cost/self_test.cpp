@@ -314,6 +314,15 @@ void pairedFloor() {
           "a fourth loss at seed index 400 must not change the registered verdict");
 }
 
+// The short chirp's frame, read at the prior 1 Hz off: a clean channel loses nothing to its lock.
+void shortChirpOnACleanChannel(Setup setup) {
+    setup.fading = std::nullopt;
+    setup.acquire = Acquire::ShortChirp;
+    setup.prior_error_hz = 1.0;
+    check(Runner(setup).run(1, 30.0).acquired.result == Result::Success,
+          "a short-chirp frame on a clean channel");
+}
+
 // S7 Poor, exact prior, station waveform (#357). At 20 dB these eight of the 200 transmissions
 // starting at seed 78321 were missed with a resolved first path and the maximum one sample past D.
 void poorAtTheWindowEnd() {
@@ -327,6 +336,7 @@ void poorAtTheWindowEnd() {
                       .clock_ppm = 0.0,
                       .acquire = Acquire::Structure,
                       .station = true};
+    shortChirpOnACleanChannel(setup);
     Runner runner(setup);
     for (const auto seed : {78339U, 78351U, 78433U, 78436U, 78442U, 78466U, 78489U, 78492U}) {
         const Trial trial = runner.run(seed, 20.0);

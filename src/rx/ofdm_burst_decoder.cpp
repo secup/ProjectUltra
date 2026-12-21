@@ -66,6 +66,7 @@ OfdmBurstDecoder::OfdmBurstDecoder(const phy::OfdmShape& settled, const OfdmBurs
       descriptor(formats.get(kNoRung, burst.descriptor_shape, burst.descriptor_code)),
       head(descriptorHead(burst)),
       pool(std::move(path_pool)) {
+    if (sync::LtsPlacement::resolves(settled.geometry)) placement.emplace(settled.geometry);
     if (burst.reply_window)
         search.emplace(settled.geometry, static_cast<std::size_t>(burst.reply_window->to -
                                                                   burst.reply_window->from + 1));

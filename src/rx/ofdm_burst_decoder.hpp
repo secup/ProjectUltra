@@ -14,6 +14,7 @@
 #include "phy/ofdm_rx.hpp"
 #include "rx/ofdm_burst_reader.hpp"
 #include "sync/burst_places.hpp"
+#include "sync/lts_placement.hpp"
 #include "sync/lts_search.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/known_block.hpp"
@@ -55,6 +56,9 @@ struct OfdmBurstDecoder {
     wire::KnownBits head;
     std::vector<std::shared_ptr<Format>> data;
     std::shared_ptr<PriorPool> pool;
+    // An anchored burst's place from its first LTS pair; none where the pair cannot tell the design
+    // channel's paths apart (500 Hz).
+    std::optional<sync::LtsPlacement> placement;
     std::optional<sync::LtsSearch> search;  // over the reply window, when there is one
 
     OfdmBurstDecoder(const phy::OfdmShape& settled, const OfdmBurstExpectation& burst,

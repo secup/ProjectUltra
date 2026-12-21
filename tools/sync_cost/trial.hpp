@@ -16,8 +16,9 @@
 namespace ultra::synccost {
 
 // How the acquired arm finds the frame: its dual chirp, or (S7) its LTS pair after a reply
-// window of noise, at the CFO prior the call's tracker would hold (sync::LtsSearch).
-enum class Acquire : std::uint8_t { Chirp, Structure };
+// window of noise, at the CFO prior the call's tracker would hold (sync::LtsSearch). ShortChirp:
+// its short dual chirp (sync::ChirpLength::Short), the frame read at that prior, as rx reads one.
+enum class Acquire : std::uint8_t { Chirp, Structure, ShortChirp };
 
 struct Setup {
     Rung rung;
@@ -28,10 +29,13 @@ struct Setup {
     double dial_hz;
     double clock_ppm;
     Acquire acquire = Acquire::Chirp;
-    double prior_error_hz = 0.0;  // structure: the prior's error against the true dial
+    double prior_error_hz =
+        0.0;  // structure and short chirp: the prior's error against the true dial
     // --tx-clip station: the rung as the station sends it (tx::ofdmAirSettings at unit peak:
     // `control` its held clip, and its final limit), in place of `control` with no limit.
     bool station = false;
+    // --place lts: a chirp's frame starts at its LTS pair's first arrival (sync::LtsPlacement).
+    bool lts_place = false;
 };
 
 // One outcome per transmission, including a CRC pass on incorrect bits.

@@ -924,6 +924,33 @@ At full band the CFO error grows with the sweep rate, as `phantomBoundHz` says (
   names it when it sends the frame that names it, before any reply. Every frame's evidence says
   which chirp headed it (`FrameEvidence::chirp_length`): a request for Short may be answered by a
   Full retry.
+- **The burst's place** (`LtsPlacement`, wideband). A chirp locks anywhere between the channel's
+  paths: on Poor half the design delay late when its sweeps take different paths, 96 samples late
+  when both take the second. The FFT window absorbs its advance, 24 samples. So an anchored burst
+  waits for its descriptor's LTS pair and reads `LtsSearch`'s statistic around the chirp's place.
+  The strongest path is the first arrival unless more stands out before it than after, each start
+  weighed over what the strongest path's sidelobe there and the noise can make together. Only a
+  burst more than the advance late is moved, to that arrival; every other keeps the chirp's place.
+  At 500 Hz the pair does not separate paths 2 ms apart (its lobe is 98 samples) and the prefix
+  holds twice the delay: no placement. Unlike the withdrawn fit (rx.md, Held-out wideband LTS
+  timing experiment) it subtracts no fitted path, so a close pair's sidelobes cannot pass for an
+  arrival. Measured on held-out seeds 80401-80600 (`sync_cost --acquire chirp|short-chirp --place
+  chirp|lts --tx-clip station`, the short prior exact), correct frames of 200 with the true place /
+  the chirp's / the pair's:
+
+  | Channel, rung, PEP dB | Full chirp | Short chirp |
+  | --- | --- | --- |
+  | Poor 6 at 15 | 182 / 180 / 179 | 180 / 174 / 180 |
+  | Poor 9 at 25 | 198 / 196 / 197 | 198 / 182 / 198 |
+  | Poor 9 at 30 | 200 / 199 / 200 | 200 / 185 / 200 |
+  | Poor 12 at 30 | 197 / 182 / 194 | 195 / 155 / 195 |
+  | Moderate 9 at 20 | 145 / 145 / 145 | 152 / 149 / 150 |
+  | Moderate 12 at 30 | 195 / 193 / 195 | 195 / 191 / 195 |
+  | Good 9 at 20 | 157 / 156 / 156 | 158 / 156 / 156 |
+  | Good 12 at 30 | 189 / 189 / 189 | 189 / 189 / 189 |
+  | AWGN 9 at 18 | 200 / 200 / 200 | 200 / 200 / 200 |
+
+  One frame a trial: a burst's later members share its place, so a late lock costs them together.
 - **Measured at 64 ms gaps** (chirp_probe, the same 200 seeds): found 173 / 193 / 195 / 199 on
   Good at -6 / -3 / 0 / +3 dB, 169 / 187 / 196 / 200 on Moderate, 156 / 187 / 195 / 197 on Poor
   (25 ms: 174 / 194 / 196 / 199 and 158 / 188 / 194 / 197); Poor at +3: lock mean 18.2, spread
