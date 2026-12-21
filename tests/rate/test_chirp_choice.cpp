@@ -22,18 +22,32 @@ constexpr double kReadableBoundHz = 1.0;
 
 }  // namespace
 
-// The rows are the shapes measured: the robust DATA rungs' frames as rx reads them, spread's two
-// on one table and DQPSK's on its own.
-ULTRA_TEST(theMeasuredShapesAreTheRobustDataRungs) {
-    CHECK(kShortChirpLosses.size() == 3);
+// One row per DATA rung, its frame's shape as rx reads it: spread's two on one table, DQPSK's on
+// its own, every OFDM rung on the anchor's.
+ULTRA_TEST(everyDataRungHasItsRow) {
+    CHECK(kShortChirpLosses.size() == kRungs.size());
     for (std::size_t k = 0; k < kShortChirpLosses.size(); ++k) {
-        const Rung* rung = rungOfCode(RungCode{static_cast<std::uint8_t>(k + 1)});
-        CHECK(rung != nullptr && !isOfdm(*rung));
-        if (rung == nullptr) continue;
-        CHECK(rx::sameShape(kShortChirpLosses[k].shape, rx::robustDataShape(*rung)));
-        const bool spread = rung->modulation == Modulation::Spread;
-        CHECK(kShortChirpLosses[k].table.data() ==
-              (spread ? kSpreadDataExtraMiss.data() : kDqpskDataExtraMiss.data()));
+        const Rung& rung = kRungs[k];
+        CHECK(rx::sameShape(kShortChirpLosses[k].shape, rx::dataShapeOf(rung)));
+        const ExtraMiss* table = isOfdm(rung) ? kOfdmAnchorExtraMiss.data()
+                                 : rung.modulation == Modulation::Spread
+                                     ? kSpreadDataExtraMiss.data()
+                                     : kDqpskDataExtraMiss.data();
+        CHECK(kShortChirpLosses[k].table.data() == table);
+    }
+}
+
+// An OFDM burst goes Short only from a 10 dB reading (the user's rule: a good link), where the
+// anchor's miss (1.5 %) pays against a lost burst's retry; below it, Full however cheap a retry.
+ULTRA_TEST(anOfdmBurstIsShortFromTenDb) {
+    for (const Rung& rung : kRungs) {
+        if (!isOfdm(rung)) continue;
+        const rx::RobustShape shape = rx::dataShapeOf(rung);
+        CHECK(shortChirpExtraMiss(shape, 9.9) == 1.0);
+        CHECK(!shortChirpPays(shape, 9.9, kReadableBoundHz, 0.1, 0.82));
+        CHECK(shortChirpExtraMiss(shape, 10.0) == 0.015);
+        CHECK(shortChirpPays(shape, 10.0, kReadableBoundHz, 20.0, 0.82));
+        CHECK(!shortChirpPays(shape, 30.0, kReadableBoundHz, 60.0, 0.82));
     }
 }
 
@@ -48,8 +62,10 @@ ULTRA_TEST(theShortChirpsExtraMissFollowsItsMeasurement) {
         };
         for (const ExtraMiss& point : table)
             CHECK_NEAR(miss(point.reading_db), point.share, 1e-12);
-        const double middle = (table[0].reading_db + table[1].reading_db) / 2.0;
-        CHECK_NEAR(miss(middle), (table[0].share + table[1].share) / 2.0, 1e-12);
+        if (table.size() >= 2) {  // linear between its first two points
+            const double middle = (table[0].reading_db + table[1].reading_db) / 2.0;
+            CHECK_NEAR(miss(middle), (table[0].share + table[1].share) / 2.0, 1e-12);
+        }
         CHECK(miss(table.front().reading_db - 0.01) == 1.0);
         CHECK(miss(std::numeric_limits<double>::quiet_NaN()) == 1.0);
         CHECK(miss(30.0) == table.back().share);
@@ -104,16 +120,13 @@ ULTRA_TEST(aTableHoldsAtThePriorsRxReadsAt) {
 }
 
 // A frame of a shape never measured behind the short chirp takes the full one, at any reading and
-// however cheap a retry (Codex on cut23): every OFDM rung's, and spread frames of the short call's
-// lengths (frames 3 and 4: 160 bits at 224 and 336, tx::kShortCallCodes; 16 and 24 blocks against
-// the DATA frames' 80 and 160).
+// however cheap a retry (Codex on cut23): spread frames of the short call's lengths (frames 3 and
+// 4: 160 bits at 224 and 336, tx::kShortCallCodes; 16 and 24 blocks against the DATA frames' 80
+// and 160).
 ULTRA_TEST(anUnmeasuredShapeTakesTheFullChirp) {
-    std::vector<rx::RobustShape> unmeasured{
+    const std::vector<rx::RobustShape> unmeasured{
         {.modulation = Modulation::Spread, .code = {.info_bits = 160, .air_bits = 224}},
         {.modulation = Modulation::Spread, .code = {.info_bits = 160, .air_bits = 336}}};
-    for (const Rung& rung : kRungs) {
-        if (isOfdm(rung)) unmeasured.push_back({rung.modulation, rx::ofdmDataCode(rung)});
-    }
     for (const rx::RobustShape& next : unmeasured) {
         CHECK(shortChirpExtraMiss(next, 30.0) == 1.0);
         CHECK(!shortChirpPays(next, 30.0, kReadableBoundHz, 0.1, 0.82));

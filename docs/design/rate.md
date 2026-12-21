@@ -447,8 +447,17 @@ chirp's cost less in expected retries than the airtime it saves:
   6.05 and 3.79 %. Net of the frames only the short chirp delivers, each channel's pooled
   difference is +0.0 to +0.9 points, inside its interval: the real prior costs DQPSK nothing the
   noise shows. At a 10 s retry against 0.82 s saved (8.2 %) the short chirp pays from about
-  -0.6 dB; at a 30 s retry (2.73 %) never, the held 3.79 % above it. OFDM's frames were not
-  measured.
+  -0.6 dB; at a 30 s retry (2.73 %) never, the held 3.79 % above it.
+- OFDM's bursts (`kOfdmAnchorExtraMiss`, every OFDM rung's row; one row per DATA rung through
+  `rx::dataShapeOf`) go Short from a 10 dB reading, the user's rule (2026-12-20: the short chirp
+  speeds up a good link), Full below. What the short anchor loses beyond the full one is the
+  anchor: a missed chirp loses the burst. Its members are read at the anchor's places and at the
+  station's prior from the frame before, the LTS correcting within the bound, as behind the full
+  anchor, and a fade is the same either way in expectation; the lock spreads 32 samples on Poor at
+  +3 dB (the full chirp's 14-26) against the 128-sample prefix. So the share is the short chirp's
+  own measured miss (chirp_probe, sync.md: 3 of 200 the worst at +3 dB, on Poor), held from 10 dB;
+  against a lost burst's retry (some 20 s, 4.1 % to break even) it pays at once. Whole calls with
+  the row in check it before it lands (transfer_sweep, OFDM at 15 and 20 dB on Good and Poor).
 - A table holds only at the priors rx reads its frames at (`shortChirpReadable`;
   `shortChirpPays` takes the bound of the prior the station's receiver would read the named frame
   at). rx reads a short chirp's frame at its prior while the prior's bound is under the short
