@@ -3,10 +3,12 @@
 // applied, and every burst after a missed or unusable answer goes Full. Over the air, with the
 // call trace: each key-down's chirp against the verdict on the answer before it.
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -51,19 +53,67 @@ struct Traced {
     std::vector<CallTrace> verdicts;  // A's AckDisposition, by turn
     std::vector<CallTrace> acks;      // B's AckSent
     bool received = false;
-    // B's DATA frames decoded behind a Short chirp as a joined pair (rx reports a joined decode's
-    // CFO span unknown): a resend after a naming, joined with its copy from before it.
-    std::size_t joined_behind_short = 0;
+    // B's DATA frames that decoded joined across a naming (joinedAcrossANaming).
+    std::size_t joined_across_naming = 0;
 };
 
-std::size_t joinedBehindShort(const Station& station) {
-    return static_cast<std::size_t>(
-        std::ranges::count_if(station.frames_heard, [](const StationEvent& heard) {
-            return heard.frame_kind == rx::RxEventKind::FrameDecoded &&
-                   rx::isDataCode(heard.code) &&
-                   heard.evidence.chirp_length == sync::ChirpLength::Short &&
-                   std::isnan(heard.evidence.cfo_span_hz);
-        }));
+bool isDataFrame(const StationEvent& heard) {
+    return rx::isDataCode(heard.code) && (heard.frame_kind == rx::RxEventKind::FrameDecoded ||
+                                          heard.frame_kind == rx::RxEventKind::FrameFailed);
+}
+
+// The bursts B heard: each one's chirp start (stream) and its members' places (each one's end),
+// in slot order: rx reports one event per place, decoded or not.
+std::map<SampleTime, std::vector<SampleTime>> placesOf(const Station& b) {
+    std::map<SampleTime, std::vector<SampleTime>> places;
+    for (const StationEvent& heard : b.frames_heard)
+        if (isDataFrame(heard)) places[heard.evidence.start].push_back(heard.evidence.end);
+    for (auto& [start, ends] : places) {
+        std::ranges::sort(ends);
+        ends.erase(std::unique(ends.begin(), ends.end()), ends.end());
+    }
+    return places;
+}
+
+// B's DATA frames decoded as a joined pair (rx reports a joined decode's CFO span unknown) behind
+// a Short chirp, at the first slot of that burst that carried their seq, a seq A sent in an
+// earlier burst: the other copy can only be one held from before the ACK that named this burst.
+// A's burst is the one keyed where B heard the chirp (one air clock; seconds apart).
+std::size_t joinedAcrossANaming(const Station& b, const std::vector<CallTrace>& at_a) {
+    const std::vector<CallTrace> keyed = ofKind(at_a, TraceKind::DataKeyDown);
+    const std::vector<CallTrace> members = ofKind(at_a, TraceKind::Member);
+    const auto places = placesOf(b);
+    const SampleTime tolerance = samplesFromMs(500);
+    std::size_t joined = 0;
+    for (const StationEvent& heard : b.frames_heard) {
+        if (!isDataFrame(heard) || heard.frame_kind != rx::RxEventKind::FrameDecoded ||
+            heard.evidence.chirp_length != sync::ChirpLength::Short ||
+            !std::isnan(heard.evidence.cfo_span_hz))
+            continue;
+        const SampleTime air = heard.evidence.start - b.keying.input_latency;
+        const auto burst = std::ranges::find_if(keyed, [&](const CallTrace& k) {
+            return std::abs(k.chirp_at - air) <= tolerance;
+        });
+        const std::vector<SampleTime>& ends = places.at(heard.evidence.start);
+        const auto slot = static_cast<std::uint16_t>(
+            std::ranges::lower_bound(ends, heard.evidence.end) - ends.begin());
+        if (burst == keyed.end()) continue;
+        const auto in_turn = [&](std::uint32_t turn, std::uint16_t at) {
+            return std::ranges::find_if(members, [&](const CallTrace& m) {
+                return m.turn == turn && m.slot == at;
+            });
+        };
+        const auto member = in_turn(burst->turn, slot);
+        if (member == members.end()) continue;
+        const bool earlier_slot = std::ranges::any_of(members, [&](const CallTrace& m) {
+            return m.turn == burst->turn && m.slot < slot && m.seq == member->seq;
+        });
+        const bool earlier_turn = std::ranges::any_of(members, [&](const CallTrace& m) {
+            return m.turn < burst->turn && m.seq == member->seq;
+        });
+        if (!earlier_slot && earlier_turn) ++joined;
+    }
+    return joined;
 }
 
 // A call from VE2ABC to W1AW carrying `bytes` at noise `level`. `cut` is called each step with
@@ -93,7 +143,7 @@ Traced callOf(StationSettings caller, StationSettings callee, std::size_t bytes,
             .verdicts = ofKind(at_a, TraceKind::AckDisposition),
             .acks = ofKind(at_b, TraceKind::AckSent),
             .received = b.saw(StationEventKind::FileReceived),
-            .joined_behind_short = joinedBehindShort(b)};
+            .joined_across_naming = joinedAcrossANaming(b, at_a)};
 }
 
 // A rung rate measured the short chirp ahead of: Short on a strong reading at a narrow prior when
@@ -197,8 +247,8 @@ ULTRA_TEST(anRtoResendGoesFull) {
 
 // A DQPSK call at about 0 dB (kNoisy, -12 dB, with 12 dB less noise), where some members fail and
 // leave their soft copies, and its later bursts go Short: a resend behind a Short chirp joins the
-// copy held from before the ACK that named it (rx's nameShortChirp opens no epoch), so some frame
-// decodes as a joined pair behind a Short chirp, and the file arrives.
+// copy held from before the ACK that named it (rx's nameShortChirp opens no epoch; a new
+// expectation would), at its first slot in that burst, and the file arrives.
 ULTRA_TEST(aResendAfterANamingJoinsItsFirstCopy) {
     const double level = kNoisy * std::pow(10.0, -12.0 / 20.0);
     const Traced call =
@@ -206,7 +256,7 @@ ULTRA_TEST(aResendAfterANamingJoinsItsFirstCopy) {
     CHECK(call.received);
     checkRule(call);
     CHECK(shortBursts(call) >= 1);
-    CHECK(call.joined_behind_short >= 1);
+    CHECK(call.joined_across_naming >= 1);
 }
 
 // No measured row for an OFDM rung's frame: every burst goes Full on a quiet path.
