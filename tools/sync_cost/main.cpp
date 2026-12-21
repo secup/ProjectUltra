@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "rx/short_read.hpp"
 #include "sweep_common/options.hpp"
 #include "sync/lts_placement.hpp"
 #include "sync_cost/report.hpp"
@@ -68,15 +69,16 @@ struct Acquisition {
 };
 
 // S7: the chirpless arm, its prior within the LTS pair's unambiguous range at 500 Hz; the short
-// chirp's frame is read at such a prior too, the full chirp's takes none.
+// chirp's frame, at any prior rx reads one at; the full chirp's takes none.
 std::optional<Acquisition> acquisition(const std::string& name, const std::string& error) {
     const auto prior_error = sweep::parseNumber(error);
     const std::map<std::string, Acquire> names{{"chirp", Acquire::Chirp},
                                                {"structure", Acquire::Structure},
                                                {"short-chirp", Acquire::ShortChirp}};
-    if (!names.contains(name) || !prior_error || std::abs(*prior_error) > 10.0 ||
-        (name == "chirp" && *prior_error != 0.0))
-        return std::nullopt;
+    if (!names.contains(name) || !prior_error) return std::nullopt;
+    const std::map<std::string, double> furthest{
+        {"chirp", 0.0}, {"structure", 10.0}, {"short-chirp", rx::kWideShortPriorLimitHz}};
+    if (std::abs(*prior_error) > furthest.at(name)) return std::nullopt;
     return Acquisition{names.at(name), *prior_error};
 }
 

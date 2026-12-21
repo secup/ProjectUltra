@@ -84,11 +84,11 @@ void eventClasses() {
     std::vector<Lock> locks(5, placed);
     locks[0].order = sync::ChirpOrder::DownUp;
     locks[1].origin.first = -truth.spacing - truth.cp - 8.0;
-    locks[1].origin.chirp_cfo_hz = -33.0;
+    locks[1].heard_cfo_hz = -33.0;
     locks[2].origin.first = truth.spacing + truth.cp - 8.0;
-    locks[2].origin.chirp_cfo_hz = 43.0;
+    locks[2].heard_cfo_hz = 43.0;
     locks[3].origin.first = locks[2].origin.first + 1.0;
-    locks[3].origin.chirp_cfo_hz = 38.0;
+    locks[3].heard_cfo_hz = 38.0;
     Events counts;
     counts.add(extras(truth, locks));
     check(counts.total() == 4 && counts.companions == 3 && counts.other == 1 &&

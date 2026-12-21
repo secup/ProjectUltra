@@ -24,19 +24,13 @@ SampleTime latest(const phy::OfdmGeometry& g, double predicted) {
 }
 
 std::size_t windowStarts(const phy::OfdmGeometry& g) {
-    return phy::kDesignDelaySamples + 2 * phy::defaultOfdmAdvance(g) + 1;
+    return phy::kDesignDelaySamples + 2 * phy::defaultOfdmAdvance(g) + 2;  // floor to ceil
 }
 
-// The start of the largest statistic in [first, last], `pair` starting at stream sample `from`.
-SampleTime strongestOf(std::span<const double> pair, SampleTime from, SampleTime first,
-                       SampleTime last) {
-    const SampleTime low = std::max(first, from);
-    const SampleTime high = std::min(last, from + static_cast<SampleTime>(pair.size()) - 1);
-    SampleTime best = low;
-    for (SampleTime t = low; t <= high; ++t)
-        if (pair[static_cast<std::size_t>(t - from)] > pair[static_cast<std::size_t>(best - from)])
-            best = t;
-    return best;
+// The start of the largest statistic up to `last`, `pair` starting at stream sample `from`.
+SampleTime strongestOf(std::span<const double> pair, SampleTime from, SampleTime last) {
+    const auto starts = std::min(pair.size(), static_cast<std::size_t>(last - from + 1));
+    return from + std::ranges::max_element(pair.first(starts)) - pair.begin();
 }
 
 // The largest a lone path's response can be `lag` samples off its peak, relative to it: the
@@ -75,39 +69,34 @@ LtsPlacement::LtsPlacement(const phy::OfdmGeometry& geometry)
 }
 
 SampleTime LtsPlacement::needFrom(double predicted) const {
-    return earliest(geometry_, predicted) - static_cast<SampleTime>(phy::kDesignDelaySamples);
+    return earliest(geometry_, predicted);
 }
 
-// The search decides a peak once it has seen the pair a symbol and the design delay past it (a
-// ghost's place) and the peak's own lobe; the last peak lies the design delay past the last start.
+// The strongest path may lie the design delay past the last first arrival, and the starts it is
+// compared with as far past it again.
 SampleTime LtsPlacement::readyAt(double predicted) const {
-    const std::size_t past = search_.pairSamples() + phy::symbolSamples(geometry_) +
-                             2 * phy::kDesignDelaySamples + ltsMainLobe(geometry_);
+    const std::size_t past = search_.pairSamples() + 2 * phy::kDesignDelaySamples;
     return latest(geometry_, predicted) + static_cast<SampleTime>(past);
 }
 
 std::optional<SampleTime> LtsPlacement::firstArrival(std::span<const dsp::Complex> stream,
                                                      SampleTime offset, double predicted,
                                                      double cfo_hz) const {
-    const SampleTime from = std::max(needFrom(predicted), offset);
+    const SampleTime from = needFrom(predicted);
     const SampleTime to = readyAt(predicted);
-    if (to > offset + static_cast<SampleTime>(stream.size())) return std::nullopt;
+    if (offset > from || to > offset + static_cast<SampleTime>(stream.size())) return std::nullopt;
     const auto span = stream.subspan(static_cast<std::size_t>(from - offset),
                                      static_cast<std::size_t>(to - from));
     const std::vector<double> pair = search_.statistic(span, from, cfo_hz);
-    const SampleTime low = std::max(earliest(geometry_, predicted), from);
     const auto delay = static_cast<SampleTime>(phy::kDesignDelaySamples);
-    const SampleTime strongest = strongestOf(pair, from, low, latest(geometry_, predicted) + delay);
+    const SampleTime strongest = strongestOf(pair, from, latest(geometry_, predicted) + delay);
     const auto at = [&](SampleTime t) { return pair[static_cast<std::size_t>(t - from)]; };
     if (at(strongest) < search_.threshold()) return std::nullopt;
     // One path's sidelobes are the same either side of it; an earlier path is not. The strongest
     // is the first arrival unless more stands out before it than after, beyond its own lobe.
     const Beside before = largestBeside(pair, from, strongest, -1);
     const Beside after = largestBeside(pair, from, strongest, 1);
-    const SampleTime arrival = before.excess > after.excess ? before.at : strongest;
-    const double late = predicted - static_cast<double>(arrival);
-    if (late <= static_cast<double>(phy::defaultOfdmAdvance(geometry_))) return std::nullopt;
-    return arrival;
+    return before.excess > after.excess ? before.at : strongest;
 }
 
 }  // namespace ultra::sync

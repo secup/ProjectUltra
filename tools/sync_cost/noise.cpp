@@ -77,9 +77,12 @@ void reportNoise(const sync::ChirpGeometry& geometry, std::uint64_t seed, std::u
         return std::format("{} ({:.5f}/h)", n, static_cast<double>(n) / hours);
     };
     std::cout << std::format(
-        "Noise only: {} s, pairs {}, up clusters {}, down clusters {}, nominal sweep setting {}/h. "
+        "Noise only, a {:.3f} s chirp: {} s, pairs {}, up clusters {}, down clusters {}, nominal "
+        "sweep "
+        "setting {}/h. "
         "False pair budget 1/h.\n",
-        seconds, rate(counts.pairs), rate(counts.up), rate(counts.down), kNominalSweepsPerHour);
+        2.0 * (geometry.sweep_s + geometry.gap_s), seconds, rate(counts.pairs), rate(counts.up),
+        rate(counts.down), kNominalSweepsPerHour);
     if (counts.pairs == 0)
         std::cout << std::format("Zero pairs, Poisson one-sided 95% upper {:.5f}/h.\n",
                                  -std::log(0.05) / hours);

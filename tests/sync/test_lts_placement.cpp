@@ -50,7 +50,7 @@ std::vector<dsp::Complex> heard(const std::vector<PathGain>& paths, double sigma
     return stream;
 }
 
-// How far from the true first arrival the pair moves a chirp placed `late` samples after it.
+// How far from the true first arrival the pair puts it, for a chirp placed `late` samples after it.
 std::optional<double> movedTo(const std::vector<PathGain>& paths, double late, double sigma = 0.8) {
     const LtsPlacement placement(kGeometry);
     const double truth = static_cast<double>(kFirst);
@@ -61,43 +61,53 @@ std::optional<double> movedTo(const std::vector<PathGain>& paths, double late, d
 
 }  // namespace
 
-// A chirp that locked on the last path, or between the two, is moved to the first, whichever is
-// the stronger, down to one 9 dB under the path the chirp took.
-ULTRA_TEST(aLateLockMovesToTheFirstArrival) {
+// Wherever the chirp locked, the pair shows the first path, whichever is the stronger, down to one
+// 9 dB under the other.
+ULTRA_TEST(thePairShowsTheFirstArrivalWhereverTheChirpLocked) {
     for (const double first : {1.0, 0.7, 0.35})
-        for (const double late : {48.0, 96.0}) {
+        for (const double late : {0.0, 48.0, 96.0}) {
             const auto moved = movedTo({{0, first}, {96, 1.0}}, late);
             CHECK(moved.has_value());
             if (moved) CHECK(std::abs(*moved) <= 2.0);
         }
-}
-
-// The chirp's place stands where the window's advance absorbs its error, where the later path is
-// the weaker one, and where no pair stands out of the noise.
-ULTRA_TEST(aPlaceTheWindowAbsorbsStands) {
+    // A lone path, or a weaker one after it, is its own first arrival.
     for (const double late : {-8.0, 0.0, 20.0}) {
-        CHECK(!movedTo({{0, 1.0}}, late));
-        CHECK(!movedTo({{0, 1.0}, {96, 0.7}}, late));
-        CHECK(!movedTo({{0, 1.0}, {24, 1.0}}, late));
+        for (const auto& paths : {std::vector<PathGain>{{0, 1.0}}, {{0, 1.0}, {96, 0.7}}}) {
+            const auto moved = movedTo(paths, late);
+            CHECK(moved.has_value());
+            if (moved) CHECK(std::abs(*moved) <= 2.0);
+        }
     }
-    CHECK(!movedTo({{0, 0.0}}, 96.0));
+    CHECK(!movedTo({{0, 0.0}}, 96.0));  // no pair
 }
 
-// Short of the samples the search needs, the chirp's place stands; with them, it reads the same
-// whatever else the stream holds.
-ULTRA_TEST(aPairNotYetHeardLeavesThePlace) {
+// The arrival is never further before the chirp's place than kFurthestMove, a fraction included:
+// a path before that is not the channel's.
+ULTRA_TEST(noArrivalLiesBeyondTheFurthestMove) {
+    for (const double late : {118.0, 120.5, 140.0, 200.0}) {
+        const auto moved = movedTo({{0, 0.7}, {96, 1.0}}, late);
+        if (moved) CHECK(late - *moved <= static_cast<double>(LtsPlacement::kFurthestMove));
+    }
+}
+
+// A span short of the samples the search needs, at either end, gives no arrival; with them, it
+// reads the same whatever else the stream holds.
+ULTRA_TEST(aPairNotWhollyHeldGivesNoArrival) {
     const LtsPlacement placement(kGeometry);
     const std::vector<dsp::Complex> stream = heard({{0, 1.0}, {96, 1.0}}, 0.8);
     const double predicted = static_cast<double>(kFirst) + 96.0;
     const auto ready = static_cast<std::size_t>(placement.readyAt(predicted));
-    CHECK(ready <= stream.size());
-    CHECK(!placement.firstArrival(std::span(stream).first(ready - 1), 0, predicted, 0.0));
-    const auto whole = placement.firstArrival(stream, 0, predicted, 0.0);
-    CHECK(whole.has_value());
-    CHECK(placement.firstArrival(std::span(stream).first(ready), 0, predicted, 0.0) == whole);
     const auto from = static_cast<std::size_t>(placement.needFrom(predicted));
-    CHECK(placement.firstArrival(std::span(stream).subspan(from), static_cast<SampleTime>(from),
-                                 predicted, 0.0) == whole);
+    const auto read = [&](std::size_t first, std::size_t last) {
+        return placement.firstArrival(std::span(stream).subspan(first, last - first),
+                                      static_cast<SampleTime>(first), predicted, 0.0);
+    };
+    const auto whole = read(0, stream.size());
+    CHECK(whole.has_value());
+    CHECK(read(from, ready) == whole);
+    CHECK(!read(from, ready - 1));
+    CHECK(!read(from + 1, ready));
+    CHECK(!read(ready + 1, stream.size()));
 }
 
 }  // namespace ultra::sync

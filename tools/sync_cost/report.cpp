@@ -22,7 +22,7 @@ namespace ultra::synccost {
 namespace {
 
 constexpr std::string_view kHeader =
-    "rung,geometry,advance,channel,order,dial_hz,clock_ppm,acquire,prior_error_hz,clip_ratio,"
+    "rung,geometry,advance,channel,order,dial_hz,clock_ppm,acquire,place,prior_error_hz,clip_ratio,"
     "passes,final_limit,snr_db,seed,data_es_n0_db,"
     "false_events,acquired,acquired_wrong_order,acquired_attempts,acquired_alternate,"
     "handed,handed_wrong_order,handed_attempts,handed_alternate,companions,other_events,"
@@ -68,6 +68,12 @@ std::string_view acquireName(Acquire acquire) {
             return "short-chirp";
     }
     throw std::logic_error("unknown acquisition");
+}
+
+// Who places the frame; a structure frame has no chirp to place it.
+std::string_view placeName(const Setup& setup) {
+    if (setup.acquire == Acquire::Structure) return "none";
+    return setup.lts_place ? "lts" : "chirp";
 }
 
 struct Counts {
@@ -182,12 +188,12 @@ std::string setupText(const Plan& plan) {
     const Setup& s = plan.setup;
     const double limit =
         s.station ? tx::ofdmAirSettings(s.geometry, s.rung.code, 1.0).final_limit : 0.0;
-    return std::format("{},{}/cp{},{},{},{},{},{},{},{},{},{},{}", s.rung.code.value,
+    return std::format("{},{}/cp{},{},{},{},{},{},{},{},{},{},{},{}", s.rung.code.value,
                        s.geometry == phy::kWideOfdm ? "wide" : "narrow", s.geometry.cp_samples,
                        phy::defaultOfdmAdvance(s.geometry), plan.fading,
                        s.order == sync::ChirpOrder::DownUp ? "down-up" : "up-down", s.dial_hz,
-                       s.clock_ppm, acquireName(s.acquire), s.prior_error_hz, s.control.clip_ratio,
-                       s.control.iterations, limit);
+                       s.clock_ppm, acquireName(s.acquire), placeName(s), s.prior_error_hz,
+                       s.control.clip_ratio, s.control.iterations, limit);
 }
 
 Point measure(Runner& runner, const Plan& plan, double db, std::ofstream& file) {
@@ -239,7 +245,8 @@ void report(const Plan& plan) {
     auto file = openCsv(plan.outcomes);
     Runner runner(plan.setup);
     std::cout << std::format(
-        "rung,geometry,advance,channel,order,dial_hz,clock_ppm,acquire,prior_error_hz,clip_ratio,"
+        "rung,geometry,advance,channel,order,dial_hz,clock_ppm,acquire,place,prior_error_hz,clip_"
+        "ratio,"
         "passes,final_limit = {}"
         " starting at seed {}\n\n",
         setupText(plan), plan.seed);
@@ -257,7 +264,7 @@ void report(const Plan& plan) {
     if (file.is_open()) file.close();
     summary(plan, estimate(points));
     reportFloor(plan, points);
-    reportNoise(sync::ofdmChirp(plan.setup.geometry), plan.seed, plan.noise_seconds);
+    reportNoise(anchorOf(plan.setup), plan.seed, plan.noise_seconds);
 }
 
 }  // namespace ultra::synccost
