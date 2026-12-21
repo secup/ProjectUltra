@@ -16,12 +16,16 @@ concurrency:
 
 jobs:
   test:
-    name: test (${{ matrix.os }}, ${{ matrix.build }})
+    name: test (${{ matrix.os }}, ${{ matrix.build }}${{ matrix.part && format(', part {0} of 2', matrix.part) || '' }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2022]
         build: [Debug]
+        # Debug runs its tests in two jobs, each the alternate test numbers (ctest -I 1,,2 and
+        # -I 2,,2), so every test runs in exactly one, and a fixture's setup test in each that
+        # needs it: in one job, Windows Debug reached GitHub's 6 h job limit (cut24's run).
+        part: [1, 2]
         include:
           # Release drops asserts and optimises: what ships, and what an assert-only variable or
           # an optimiser-exposed bug breaks.
@@ -38,7 +42,9 @@ jobs:
       - name: Build
         run: cmake --build build --config ${{ matrix.build }} --parallel 4
       - name: Test
-        run: ctest --test-dir build -C ${{ matrix.build }} --output-on-failure --parallel 3
+        run: >-
+          ctest --test-dir build -C ${{ matrix.build }} --output-on-failure --parallel 3
+          ${{ matrix.part && format('-I "{0},,2"', matrix.part) || '' }}
 
   sanitize:
     name: sanitize (${{ matrix.kind }})
