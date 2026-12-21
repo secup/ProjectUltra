@@ -21,6 +21,7 @@
 #include "rx/prior_pool.hpp"
 #include "rx/read_budget.hpp"
 #include "rx/rx_event.hpp"
+#include "sync/burst_line.hpp"
 #include "sync/burst_places.hpp"
 #include "sync/cfo_tracker.hpp"
 #include "sync/chirp.hpp"
@@ -158,11 +159,16 @@ class OfdmBurstReader {
 
    private:
     void startFrame();
-    // Moves an anchored burst to its descriptor's first arrival once the stream holds its LTS pair
-    // (sync::LtsPlacement), then starts the descriptor. False: more samples are needed.
+    // Reads the frame's first arrival once the stream holds its LTS pair (sync::LtsPlacement):
+    // the descriptor's moves the burst, and on an unmeasured clock every frame's joins the
+    // burst's line. Then starts the frame. False: more samples are needed.
     bool settlePlace(const sync::LtsPlacement& placement, std::span<const dsp::Complex> stream,
                      std::size_t offset, bool finish);
     double place(std::size_t samples) const;
+    // The frame being read, in sender samples after the burst's first, and where its first LTS
+    // symbol lies in the stream: its place, moved by the burst's line.
+    std::size_t frameFirst() const;
+    double heardFirst() const;
     SampleTime frameEnd() const;
     std::optional<SampleTime> readBudget() const;
     Reservation primariesFrom(std::size_t frame) const;
@@ -190,7 +196,10 @@ class OfdmBurstReader {
     std::size_t members_ = layout_->members;
     double frame_start_ = 0.0;  // the frame being read's first sample, for the pool
     double channel_snr_db_ = kOfdmNaN;
-    bool placed_ = true;  // false: the descriptor waits for settlePlace
+    bool placed_ = true;  // false: the frame waits for settlePlace
+    // The burst's drift while the call's clock is unmeasured. It moves only where frames are read:
+    // the events' starts, ends and ratio stay the burst's nominal ones, the answer's reference.
+    std::optional<sync::BurstLine> line_;
     std::optional<OfdmFrameReader> reader_;
     std::optional<OfdmDecision> decision_;
     std::shared_ptr<ReadLedger> ledger_;

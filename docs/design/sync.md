@@ -566,6 +566,33 @@ they decoded 60 of 60; DQPSK at -2 dB, 46 of 60 against 55.
   by the eighth in 98.7 % of sessions under 8-sample misreadings (10 samples, ITU Good's: 87.9 %;
   200 ppm: 91.6 % by the fifth).
 
+### Drift inside a burst (`BurstLine`)
+
+An OFDM burst teaches the session's tracker nothing (only robust members are timed), so an OFDM
+call's clock stays unmeasured. A wideband burst spans 14 frames, some 850k samples: 100 ppm moves
+its last member 80 samples, where Poor's window has 8 to spare early and 24 late.
+
+- Each frame's own LTS pair is heard before the frame is read. On an unmeasured clock rx takes its
+  first arrival (`LtsPlacement`) and adds it to one line for the burst, offset = c + s * nominal,
+  and reads the frame at the line. The line is a Gaussian posterior: s starts at 0 +- 100 ppm
+  (`kSlopeSigma`), c at the window's advance, each arrival strays 6 samples (`kArrivalSigma`).
+- No frame is re-timed on its own arrival, which lost about half the bursts on fading (SPEC). An
+  arrival further than 3 sigma from the line, a frame that heard only the later path, moves nothing.
+- Only where frames are read moves. The events' start, ends and clock ratio stay nominal: they are
+  the answer's time reference. A slow sender's last member ends later than its
+  nominal end by the drift, and its event with it: the answer's guard covers it (engine.md).
+- A significant tracker (a call that ran robust bursts) sets the ratio itself; no line then.
+- **Measured** on whole calls, 24 KB at 20 dB PEP, 7.3 Hz (`transfer_sweep --arm commands --rung
+  auto`), the same calls with and without the line, all delivered:
+
+  | Channel | Clock, ppm | Seeds | File bytes/s, nominal places / the line | Call time |
+  | --- | --- | --- | --- | --- |
+  | Poor | 100 | 120201-120220 | 200 / 246 | -18.5 % (se 2.6) |
+  | Poor | -100 | 80691-80700 | 234 / 265 | -11.6 % (se 4.4) |
+  | Poor | -200 | 80681-80690 | 184 / 238 | -23.2 % (se 4.5) |
+  | Poor | 0 | 120201-120220 | 252 / 254 | -0.7 % (se 0.6) |
+  | Good | 100 | 120221-120230 | 261 / 262 | -0.6 % (se 0.8) |
+
 ### Clock bias in chirp CFO and timing
 
 Let the receiver take `1 + ε` samples per sender sample. Let `fc` be the sweep's centre

@@ -359,7 +359,10 @@ progress never decides it. Both receivers' events are published before the progr
    knows a burst was found and which geometry it settled on (on rung 1 the one member's event is
    the only one), so every found burst of the call ends in exactly one `last` event, all members
    failed included, within `RobustReceiver::closureLag(expectation)` past the burst's last place,
-   plus the engine's push cadence; that bound is counted in `answerLateness`. A chirp inside a
+   plus the engine's push cadence; that bound is counted in `answerLateness`. An OFDM
+   burst's end is its nominal one: while the call's clock is unmeasured a slow sender's last member
+   ends up to 500 ppm of the burst later (about 400 samples), inside the 480-sample reply guard
+   (`wire::kReplyGuard`), which no term of `answerLateness` spends. A chirp inside a
    decoded frame ends with no event: no burst, no ACK. The engine never infers a
    burst from elapsed time; late evidence for a closed burst makes no second ACK or rate reading. A
    lone control frame is no burst.
