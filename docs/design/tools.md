@@ -613,8 +613,8 @@ the failed seeds and `--require`. A run ends when both are connected, when A giv
 attempts, or at the timeout; the air never runs past the timeout.
 
 ```
-connect_sweep --snr-db -12[,-10,...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
-              [--clock-ppm 100] [--vox 0|1] [--seeds 5] [--seed 1] [--timeout-s 300] [--require N]
+connect_sweep --snr-db -12[,-10,...] [--fading awgn|good|moderate|poor] [--dial-hz 0]
+              [--clock-ppm 0] [--vox 0|1] [--seeds 5] [--seed 1] [--timeout-s 300] [--require N]
               [--require-judged 0|1]
 connect_sweep --self-test
 ```
@@ -714,8 +714,8 @@ bounded by the timeout. The verdicts' times, not the run's end, make every repor
 `sendFile`, `takeFile`, `call`, `period` (through `sim::Air`) and `poll`.
 
 ```
-transfer_sweep --snr-db -10[,-8,...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
-               [--clock-ppm 100] [--vox 0|1] [--file-bytes 1024] [--seeds 5] [--seed 1]
+transfer_sweep --snr-db -10[,-8,...] [--fading awgn|good|moderate|poor] [--dial-hz 0]
+               [--clock-ppm 0] [--vox 0|1] [--file-bytes 1024] [--seeds 5] [--seed 1]
                [--timeout-s 1800] [--jobs 1] [--require N]
 ```
 
@@ -724,6 +724,9 @@ value that does not parse whole, zero bytes, seeds or jobs, or over 64 jobs exit
 naming what it refuses above the usage. Every mode rejects an original file larger than
 `link::kMaxFileBytes` before allocating it.
 
+- **The radios.** Each run first names its dial offset, clock offset and keying on stderr. Both
+  offsets default to 0, which no pair of radios has: a run standing for one sets them
+  (`--dial-hz 7.3 --clock-ppm 100`).
 - **Goodput** is the original file's bits over A's Connected to its FileSent, on the air: the sender's
   whole transfer, every burst, resend, ACK and turnaround in it. v1's gate reported the same span
   (the sender's transfer timer, start to done; the receiver's first-to-last decode over-reports).

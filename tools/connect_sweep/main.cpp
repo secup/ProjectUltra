@@ -2,8 +2,8 @@
 // B, for every SNR given and every seed; a call counts only when both ends are Connected, each
 // once, by the timeout.
 //
-//   connect_sweep --snr-db -12[,-10,...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
-//                 [--clock-ppm 100] [--vox 0|1] [--seeds 5] [--seed 1] [--timeout-s 300]
+//   connect_sweep --snr-db -12[,-10,...] [--fading awgn|good|moderate|poor] [--dial-hz 0]
+//                 [--clock-ppm 0] [--vox 0|1] [--seeds 5] [--seed 1] [--timeout-s 300]
 //                 [--require N] [--require-judged 0|1]
 //   connect_sweep --self-test
 //
