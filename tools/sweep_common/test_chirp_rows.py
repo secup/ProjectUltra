@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """chirp_rows on constructed cells and outcomes (Codex on cut25, f134f2ec and d36cf9aa)."""
+import contextlib
 import csv
+import io
 import math
 import os
 import sys
@@ -128,6 +130,20 @@ class Certify(unittest.TestCase):
         self.assertFalse(reducer.pays(row, 30.0))
         self.assertTrue(reducer.pays(row, 29.0))
         self.assertFalse(reducer.pays(None, 1.0))
+
+    def test_a_retry_or_edge_that_is_not_finite_and_positive_is_refused(self):
+        # Codex: with NaN every comparison fails, so the walk passed 100 clean pairs it refuses
+        # at 30 s.
+        cells = every_series(b3=cell(both=100))
+        self.assertIsNone(reducer.certify(cells, "224", EDGE)[0])
+        for bad in (math.nan, math.inf, -math.inf, 0.0, -30.0):
+            with self.assertRaises(ValueError, msg=bad):
+                reducer.certify(cells, "224", bad)
+            with self.assertRaises(ValueError, msg=bad):
+                reducer.pays((4.5, 0.01), bad)
+            with self.assertRaises(SystemExit, msg=bad), contextlib.redirect_stderr(io.StringIO()):
+                reducer.main(["--ff", "x", "--ss", "x", "--fs", "x", "--block", "3", "1", "1",
+                              "--retry-s", str(bad)])
 
     def test_a_hundred_clean_pairs_do_not_pay_at_30_s(self):
         # The exact zero-event bound, 1 - 0.05^(1/100) = 2.951 %, is above 0.82 / 30 = 2.733 %.

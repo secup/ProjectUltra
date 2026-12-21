@@ -195,8 +195,24 @@ def rounded_up(share):
     return math.ceil(share / SHARE_STEP - 1e-9) * SHARE_STEP
 
 
+def positive(value, what):
+    """A finite positive edge or retry: NaN fails every comparison and would pass every bin."""
+    if not (math.isfinite(value) and value > 0.0):
+        raise ValueError(f"{what} must be finite and positive: {value}")
+    return value
+
+
+def retry_seconds(text):
+    """--retry-s, refused before any input is read."""
+    try:
+        return positive(float(text), "a retry")
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
 def certify(all_cells, code, edge, channels=CHANNELS):
     """A code's row (reading from, share), or None and why: the fixed-sequence test."""
+    positive(edge, "an edge")
     series = [(frame, ch) for frame in FRAMES for ch in channels]
     mine = {(k[0], k[2], k[3]): c for k, c in all_cells.items() if k[1] == code and pairs_of(c)}
     supported = {s: {b for (f, ch, b), c in mine.items() if (f, ch) == s
@@ -228,10 +244,11 @@ def certify(all_cells, code, edge, channels=CHANNELS):
     return (passed[-1] + BIN_DB / 2, share), ""
 
 
-def pays(row, retry_s):
-    """Whether a row says Short at `retry_s`: rate's own test (shortChirpPays), on the rounded
-    price floor, so a raw limit under the edge whose floor rounds over it is Full."""
-    return row is not None and row[1] * retry_s < SAVED_S
+def pays(row, retry):
+    """Whether a row says Short at a `retry` of that many seconds: rate's own test
+    (shortChirpPays), on the rounded price floor, so a raw limit under the edge whose floor rounds
+    over it is Full."""
+    return row is not None and row[1] * positive(retry, "a retry") < SAVED_S
 
 
 def report(args):
@@ -261,15 +278,15 @@ def report(args):
               f"{args.retry_s:g} s: {verdict}")
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     for arm in ARMS:
         parser.add_argument(f"--{arm}", nargs="+", required=True)
     parser.add_argument("--block", nargs=3, action="append", required=True,
                         metavar=("SNR", "FIRST_SEED", "COUNT"))
     parser.add_argument("--channels", nargs="+", default=list(CHANNELS))
-    parser.add_argument("--retry-s", type=float, default=30.0)
-    report(parser.parse_args())
+    parser.add_argument("--retry-s", type=retry_seconds, default=30.0)
+    report(parser.parse_args(argv))
 
 
 if __name__ == "__main__":
