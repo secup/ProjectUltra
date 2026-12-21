@@ -14,8 +14,8 @@ settings, each trial (channel, seed, call) once.
 A cell is a frame, sent code, channel and 3 dB bin of the chirp's reading (bin b holds readings
 in [b - 1.5, b + 1.5)). Its bound is the exact one-sided 95 % Clopper-Pearson upper limit on the
 share of pairs the full chirp decoded and the short one lost: P(Full) - P(Short) is at most that
-share. The extra loss falls as the reading rises (the short chirp is found ever more surely), so
-a bin's bound holds for every reading above the bin.
+share. Assumed, not tested: the extra loss does not rise with the reading (the short chirp is
+found ever more surely), so a bin's bound holds for every reading above the bin.
 
 Each code is tested by a fixed-sequence walk: from the highest bin where every registered series
 (frame x channel) has MIN_PAIRS pairs, bins are taken downward while every series' cell has
@@ -228,6 +228,12 @@ def certify(all_cells, code, edge, channels=CHANNELS):
     return (passed[-1] + BIN_DB / 2, share), ""
 
 
+def pays(row, retry_s):
+    """Whether a row says Short at `retry_s`: rate's own test (shortChirpPays), on the rounded
+    price floor, so a raw limit under the edge whose floor rounds over it is Full."""
+    return row is not None and row[1] * retry_s < SAVED_S
+
+
 def report(args):
     channels = tuple(args.channels)
     arms = {arm: load(getattr(args, arm), arm, channels) for arm in ARMS}
@@ -247,8 +253,12 @@ def report(args):
     edge = SAVED_S / args.retry_s
     for code in CODES:
         row, why = certify(all_cells, code, edge, channels)
-        print(f"{code}: " + (f"short from {row[0]:+.1f} dB, share {row[1]:.4f} (edge {edge:.4f})"
-                             if row else f"full ({why})"))
+        if row is None:
+            print(f"{code}: full ({why})")
+            continue
+        verdict = "short" if pays(row, args.retry_s) else "full: its floor rounds to the edge"
+        print(f"{code}: from {row[0]:+.1f} dB, price floor {row[1]:.4f}, edge {edge:.9f} at "
+              f"{args.retry_s:g} s: {verdict}")
 
 
 def main():

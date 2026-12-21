@@ -118,6 +118,17 @@ class Certify(unittest.TestCase):
         self.assertGreaterEqual(row[1] * 40.0, reducer.SAVED_S)  # Full at 40 s, as the veto says
         self.assertEqual(reducer.certify(cells, "224", reducer.SAVED_S / 40.0)[0], None)
 
+    def test_a_floor_rounded_over_the_edge_says_full(self):
+        # Codex: 14 lost of 312 at +6 in one series bounds below at 2.73286 %, under 0.82 / 30,
+        # so the raw veto passes; the floor rounds to 2.74 %, which does not pay at 30 s.
+        cells = every_series(b3=cell(both=300))
+        cells[("4", "224", "poor", 6)] = cell(both=298, full_only=14)
+        row, _ = reducer.certify(cells, "224", EDGE)
+        self.assertEqual(row, (4.5, 0.0274))
+        self.assertFalse(reducer.pays(row, 30.0))
+        self.assertTrue(reducer.pays(row, 29.0))
+        self.assertFalse(reducer.pays(None, 1.0))
+
     def test_a_hundred_clean_pairs_do_not_pay_at_30_s(self):
         # The exact zero-event bound, 1 - 0.05^(1/100) = 2.951 %, is above 0.82 / 30 = 2.733 %.
         self.assertAlmostEqual(reducer.bound(cell(both=100)), 1 - 0.05 ** (1 / 100))

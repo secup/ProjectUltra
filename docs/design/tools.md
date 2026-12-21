@@ -822,8 +822,8 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
       binary value.
     - A cell (frame, code, channel, 3 dB bin of the chirp reading, [b - 1.5, b + 1.5)) is bounded
       by the exact one-sided 95 % Clopper-Pearson upper limit on its Full-only share. P(Full) -
-      P(Short) is at most P(Full only), so the bound is conservative. The extra loss falls as the
-      reading rises, so a bin's bound holds above the bin.
+      P(Short) is at most P(Full only), so the bound is conservative. Assumed, not tested: the
+      extra loss does not rise with the reading, so a bin's bound holds above the bin.
     - Each code is tested by a fixed-sequence walk. It starts from the highest bin where every
       registered series (both frames x every channel) has 40 pairs and goes down while every
       series' cell there has 40 pairs and a bound, rounded up to 1e-4, under the edge (0.82 s /
