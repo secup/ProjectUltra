@@ -3,6 +3,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -16,6 +18,17 @@
 #include "sync/cfo_tracker.hpp"
 
 namespace ultra::rx {
+
+namespace {
+
+// A candidate whose chirp starts at or after `from` and whose frame has had no read yet: what an
+// expectation set at `from` takes over (RobustReceiver's private Candidate).
+template <typename Candidate>
+bool unreadSince(const Candidate& candidate, SampleTime from) {
+    return candidate.chirp.start >= from && candidate.next_shape == 0 && !candidate.first_decided;
+}
+
+}  // namespace
 
 void RobustReceiver::noteAck(const AckEvent& event) {
     if (event.decoded) occupied_.push_back({.start = event.start, .end = event.end});
@@ -41,10 +54,7 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
     std::erase_if(expected.known, [](const KnownBlock& known) {
         return std::ranges::all_of(known.mask, [](std::uint8_t byte) { return byte == 0xFF; });
     });
-    const auto unread = [from](const Candidate& candidate) {
-        return candidate.chirp.start >= from && candidate.next_shape == 0 &&
-               !candidate.first_decided;
-    };
+    const auto unread = [from](const Candidate& candidate) { return unreadSince(candidate, from); };
     // A short chirp the new expectation no longer names goes, as one found unnamed would.
     if (!expected.short_chirp)
         std::erase_if(candidates_, [&unread](const Candidate& candidate) {
@@ -69,6 +79,36 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
     std::erase_if(acceptances_, [&](const ScheduledAcceptance& s) { return s.from >= from; });
     acceptances_.push_back(
         {.from = from, .expected = std::move(expected), .epoch = epoch, .ofdm = ofdm});
+}
+
+void RobustReceiver::nameShortChirp(std::optional<sync::CfoPrior> prior, SampleTime from) {
+    // The first acceptance is in force from the stream's start, so one is in force at `from`.
+    const auto next = std::ranges::find_if(
+        acceptances_, [from](const ScheduledAcceptance& s) { return s.from > from; });
+    const auto in_force = std::prev(next);
+    ScheduledAcceptance named = *in_force;  // its epoch and OFDM decoder: the same exchange
+    named.from = from;
+    named.expected.short_chirp = prior;
+    const SampleTime until =
+        next == acceptances_.end() ? std::numeric_limits<SampleTime>::max() : next->from;
+    const auto taken = [from, until](const Candidate& candidate) {
+        return unreadSince(candidate, from) && candidate.chirp.start < until;
+    };
+    if (!prior)
+        std::erase_if(candidates_, [&taken](const Candidate& candidate) {
+            return taken(candidate) && candidate.length == sync::ChirpLength::Short;
+        });
+    for (Candidate& candidate : candidates_) {
+        if (!taken(candidate)) continue;
+        candidate.expected.short_chirp = prior;
+        if (candidate.length != sync::ChirpLength::Short) continue;
+        (void)readShortAt(candidate, named.expected);
+        armBurst(candidate, named.ofdm);  // its anchor at the new reading
+    }
+    if (in_force->from == from)
+        *in_force = std::move(named);
+    else
+        acceptances_.insert(next, std::move(named));
 }
 
 bool chirplessEligible(const Expectation& expected, const sync::CfoTracker& path_cfo) {
