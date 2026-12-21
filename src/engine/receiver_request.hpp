@@ -52,12 +52,15 @@ struct AcceptanceRequest {
 };
 
 // Anything else control asks of the receiver side, applied in order before its next push: a call's
-// data expectation (from a stream sample) or an ACK window.
+// data expectation (from a stream sample), the short chirp its ACK named for the peer's next burst
+// (from a stream sample, under the expectation in force: rx::RobustReceiver::nameShortChirp, no
+// new epoch) or an ACK window.
 struct ReceiverRequest {
-    enum class Kind : std::uint8_t { Acceptance, Expectation, AckWindow };
+    enum class Kind : std::uint8_t { Acceptance, Expectation, ShortChirp, AckWindow };
     Kind kind = Kind::Acceptance;
     AcceptanceRequest acceptance{};
     rx::Expectation expectation{};
+    std::optional<sync::CfoPrior> short_chirp = std::nullopt;  // ShortChirp's (none: Full alone)
     SampleTime from = 0;
     rx::AckWindow window{};
     std::uint32_t turn = 0;  // the window's: its one event answers this turn alone

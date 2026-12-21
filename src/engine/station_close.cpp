@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <variant>
 
+#include "engine/closed_burst.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/station_impl.hpp"
 #include "link/turn_timing.hpp"

@@ -8,12 +8,14 @@
 #include <optional>
 #include <vector>
 
+#include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/rx_event.hpp"
+#include "session/call_types.hpp"
 #include "sync/chirp.hpp"
 
 namespace ultra::engine {
@@ -92,10 +94,13 @@ std::vector<sync::ChirpLength> dataChirpsOf(const Station& station) {
     return chirps;
 }
 
-// A short call that carries a file at `level`: the chirps of the DATA the answerer decoded.
-std::vector<sync::ChirpLength> firstBurstsAt(double level) {
+// A short call that carries a file at `level` from `rung`: the chirps of the DATA the answerer
+// decoded.
+std::vector<sync::ChirpLength> firstBurstsAt(double level, RungCode rung) {
     auto caller = settingsFor("VE2ABC", 1);
     auto callee = settingsFor("W1AW", 2);
+    caller.data_rung = rung;
+    callee.data_rung = rung;
     caller.short_attempts = 1;
     callee.short_attempts = 1;
     Station a{caller};
@@ -109,14 +114,15 @@ std::vector<sync::ChirpLength> firstBurstsAt(double level) {
 
 }  // namespace
 
-// The first DATA burst goes behind the chirp the answerer named on frame 3's reading (each later
-// burst's is its ACK's: test_short_chirp_bursts).
+// The first DATA burst goes behind the chirp the answerer named on frame 3's reading and the prior
+// frame 3 gives it (each later burst's is its ACK's: test_short_chirp_bursts): Short at DQPSK on
+// a quiet path, whose row holds at that prior; Full on a weak path.
 ULTRA_TEST(theFirstDataBurstFollowsTheName) {
     using sync::ChirpLength;
-    const std::vector<ChirpLength> strong = firstBurstsAt(kQuiet);
+    const std::vector<ChirpLength> strong = firstBurstsAt(kQuiet, RungCode{3});
     CHECK(strong.size() >= 2);
     CHECK(!strong.empty() && strong.front() == ChirpLength::Short);
-    const std::vector<ChirpLength> weak = firstBurstsAt(weakLevel());
+    const std::vector<ChirpLength> weak = firstBurstsAt(weakLevel(), session::kFirstDataRung);
     CHECK(!weak.empty());
     for (const ChirpLength chirp : weak)
         CHECK(chirp == ChirpLength::Full);

@@ -10,11 +10,16 @@
 #include <optional>
 #include <vector>
 
+#include "base/band.hpp"
+#include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/call_trace.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
+#include "rx/data_shape.hpp"
+#include "rx/rx_event.hpp"
+#include "session/chirp_naming.hpp"
 #include "sync/chirp.hpp"
 
 namespace ultra::engine {
@@ -46,7 +51,20 @@ struct Traced {
     std::vector<CallTrace> verdicts;  // A's AckDisposition, by turn
     std::vector<CallTrace> acks;      // B's AckSent
     bool received = false;
+    // B's DATA frames decoded behind a Short chirp as a joined pair (rx reports a joined decode's
+    // CFO span unknown): a resend after a naming, joined with its copy from before it.
+    std::size_t joined_behind_short = 0;
 };
+
+std::size_t joinedBehindShort(const Station& station) {
+    return static_cast<std::size_t>(
+        std::ranges::count_if(station.frames_heard, [](const StationEvent& heard) {
+            return heard.frame_kind == rx::RxEventKind::FrameDecoded &&
+                   rx::isDataCode(heard.code) &&
+                   heard.evidence.chirp_length == sync::ChirpLength::Short &&
+                   std::isnan(heard.evidence.cfo_span_hz);
+        }));
+}
 
 // A call from VE2ABC to W1AW carrying `bytes` at noise `level`. `cut` is called each step with
 // both stations and the records so far, to cut a path for a while.
@@ -74,7 +92,16 @@ Traced callOf(StationSettings caller, StationSettings callee, std::size_t bytes,
     return {.keyed = ofKind(at_a, TraceKind::DataKeyDown),
             .verdicts = ofKind(at_a, TraceKind::AckDisposition),
             .acks = ofKind(at_b, TraceKind::AckSent),
-            .received = b.saw(StationEventKind::FileReceived)};
+            .received = b.saw(StationEventKind::FileReceived),
+            .joined_behind_short = joinedBehindShort(b)};
+}
+
+// A rung rate measured the short chirp ahead of: Short on a strong reading at a narrow prior when
+// a retry costs almost nothing (a one-second turn), so only a missing row names Full.
+bool measuredRung(RungCode rung) {
+    return session::dataChirpFor(Band::Wide, rung, {.channel_snr_db = 40.0, .prior_bound_hz = 1.0},
+                                 samplesFromMs(1'000)) ==
+           sync::ChirpLength::Short;
 }
 
 std::size_t shortBursts(const Traced& call) {
@@ -105,10 +132,13 @@ std::size_t checkRule(const Traced& call) {
 
 void noCut(Station&, Station&, const std::vector<CallTrace>&, const std::vector<CallTrace>&) {}
 
-// A station that holds the call's first rung, the measured spread rung 1
-// (rate::kShortChirpLosses): no receiver commands, so no climb to an unmeasured rung.
-StationSettings heldAtRung1(const char* callsign, std::uint64_t seed) {
+// A station that holds DQPSK (rung 3), whose short-chirp row holds at every prior the receiver
+// reads a Short chirp at (rate::ShortChirpLoss): no receiver commands, so no climb to a rung
+// without a row. Spread's row holds only at the prior its measurement used, under the drift a
+// burst's turn adds, so its bursts name Full until the row widens.
+StationSettings heldAtDqpsk(const char* callsign, std::uint64_t seed) {
     StationSettings settings = settingsFor(callsign, seed);
+    settings.data_rung = RungCode{3};
     settings.receiver_commands = false;
     return settings;
 }
@@ -117,16 +147,16 @@ StationSettings heldAtRung1(const char* callsign, std::uint64_t seed) {
 
 // A clean call on a measured rung at a quiet path: the answerer names Short on its ACKs and the
 // later bursts go Short, each found by its receiver at the prior it named it at (the file
-// arrives). A climbing call names Short only at the measured rungs (rung 2, then Full above).
+// arrives). A climbing call names Short only at the rungs rate measured (Full above them).
 ULTRA_TEST(aCleanCallKeysItsLaterBurstsShort) {
     const Traced climbing =
         callOf(settingsFor("VE2ABC", 1), settingsFor("W1AW", 2), 3000, kQuiet, noCut);
     CHECK(climbing.received);
     checkRule(climbing);
     for (const CallTrace& burst : climbing.keyed)
-        CHECK(burst.chirp == sync::ChirpLength::Full || burst.rung.value <= 2);
+        CHECK(burst.chirp == sync::ChirpLength::Full || measuredRung(burst.rung));
     const Traced call =
-        callOf(heldAtRung1("VE2ABC", 1), heldAtRung1("W1AW", 2), 600, kQuiet, noCut);
+        callOf(heldAtDqpsk("VE2ABC", 1), heldAtDqpsk("W1AW", 2), 3000, kQuiet, noCut);
     CHECK(call.received);
     CHECK(call.keyed.size() >= 3);
     CHECK(shortBursts(call) >= 2);
@@ -145,7 +175,7 @@ ULTRA_TEST(aBurstAfterAMissedAckGoesFull) {
         a.deaf_to_peer = acks_at_cut && acks <= *acks_at_cut;
     };
     const Traced call =
-        callOf(heldAtRung1("VE2ABC", 1), heldAtRung1("W1AW", 2), 600, kQuiet, deafen);
+        callOf(heldAtDqpsk("VE2ABC", 1), heldAtDqpsk("W1AW", 2), 3000, kQuiet, deafen);
     CHECK(call.received);
     CHECK(checkRule(call) >= 1);
     CHECK(shortBursts(call) >= 2);
@@ -160,9 +190,23 @@ ULTRA_TEST(anRtoResendGoesFull) {
         b.deaf_to_peer = !ofKind(at_a, TraceKind::DataKeyDown).empty() && verdicts < 2;
     };
     const Traced call =
-        callOf(heldAtRung1("VE2ABC", 1), heldAtRung1("W1AW", 2), 600, kQuiet, deafen);
+        callOf(heldAtDqpsk("VE2ABC", 1), heldAtDqpsk("W1AW", 2), 3000, kQuiet, deafen);
     CHECK(call.received);
     CHECK(checkRule(call) >= 1);
+}
+
+// A DQPSK call at about 0 dB (kNoisy, -12 dB, with 12 dB less noise), where some members fail and
+// leave their soft copies, and its later bursts go Short: a resend behind a Short chirp joins the
+// copy held from before the ACK that named it (rx's nameShortChirp opens no epoch), so some frame
+// decodes as a joined pair behind a Short chirp, and the file arrives.
+ULTRA_TEST(aResendAfterANamingJoinsItsFirstCopy) {
+    const double level = kNoisy * std::pow(10.0, -12.0 / 20.0);
+    const Traced call =
+        callOf(heldAtDqpsk("VE2ABC", 1), heldAtDqpsk("W1AW", 2), 3000, level, noCut);
+    CHECK(call.received);
+    checkRule(call);
+    CHECK(shortBursts(call) >= 1);
+    CHECK(call.joined_behind_short >= 1);
 }
 
 // No measured row for an OFDM rung's frame: every burst goes Full on a quiet path.

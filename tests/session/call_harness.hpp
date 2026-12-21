@@ -202,11 +202,17 @@ inline bool hearSignature(CallControl& control, const OnAir& air, wire::Signatur
     return heard.has_value();
 }
 
-// The same signature, its chirp read at `snr_db` (rx's FrameEvidence::channel_snr_db).
+// A prior every row rate measured the short chirp at holds (rate::ShortChirpLoss): the bound a
+// frame heard at a reading names its next chirp at (Heard::prior_bound_hz).
+inline constexpr double kHeldPriorBoundHz = 1.0;
+
+// The same signature, its chirp read at `snr_db` (rx's FrameEvidence::channel_snr_db) and a prior
+// rate's rows hold at.
 inline bool hearSignatureAt(CallControl& control, std::optional<HeardSignature> heard,
                             double snr_db) {
     if (!heard) return false;
     heard->channel_snr_db = snr_db;
+    heard->prior_bound_hz = kHeldPriorBoundHz;
     control.heardSignature(*heard);
     return true;
 }

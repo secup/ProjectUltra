@@ -97,6 +97,9 @@ bool applyRequest(rx::RobustReceiver& receiver, rx::AckReceiver& acks,
         case ReceiverRequest::Kind::Expectation:
             receiver.setExpectation(request.expectation, request.from);
             break;
+        case ReceiverRequest::Kind::ShortChirp:
+            receiver.nameShortChirp(request.short_chirp, request.from);
+            break;
         case ReceiverRequest::Kind::AckWindow:
             if (consumed > request.window.from + rx::AckReceiver::kIdleHistory) return false;
             acks.expect(request.window);

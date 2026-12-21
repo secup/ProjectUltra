@@ -28,6 +28,9 @@ struct Heard {
     // Both call lengths use the request's chirp SNR for the first DATA rung. A nonfinite
     // reading leaves the fallback to connectRung.
     double channel_snr_db = -std::numeric_limits<double>::infinity();
+    // The bound of the CFO prior this station's receiver reads a Short chirp it names from this
+    // frame at (the engine's namedChirpPrior; PeerReading). +inf: none, the Full chirp.
+    double prior_bound_hz = std::numeric_limits<double>::infinity();
 };
 
 // A short call's signature the station accepted (rx's event at a signature code, parsed by wire),
@@ -38,9 +41,11 @@ struct HeardSignature {
     SampleTime start;
     SampleTime samples;
     wire::ControlCode named;
-    // Its chirp's channel SNR (rx's FrameEvidence::channel_snr_db): what this station names the
-    // peer's next chirp by (rate::shortChirpPays). Without one, the Full chirp.
+    // Its chirp's channel SNR (rx's FrameEvidence::channel_snr_db) and the bound of the prior a
+    // chirp named from it is read at (Heard's): what this station names the peer's next chirp by
+    // (PeerReading). Without them, the Full chirp.
     double channel_snr_db = -std::numeric_limits<double>::infinity();
+    double prior_bound_hz = std::numeric_limits<double>::infinity();
 };
 
 // Where a short caller expects the answer signature: its chirp starting in [from, to], from the

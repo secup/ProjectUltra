@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "engine/closed_burst.hpp"
 #include "engine/station_impl.hpp"
 #include "rate/short_answer.hpp"
 #include "sync/chirp.hpp"
@@ -95,14 +96,13 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     if (deliverSignature(event, heard_event.signature)) return;
     const auto frame = decodedControl(event);
     if (!frame) return;
-    noteControlCfo(
-        {airOf(event.evidence.start), event.evidence.cfo_hz, event.evidence.cfo_span_hz});
+    const HeardChirp chirp = heardChirpOf(event);
+    noteControlCfo(chirp);
     // Its span from the code rx decoded it at, never assumed from its kind (call_control.hpp).
-    const session::Heard heard{
-        *frame, airOf(event.evidence.start),
-        tx::robustFrameSamples(settings.band, event.modulation, event.code.air_bits,
-                               event.evidence.chirp_length),
-        event.evidence.channel_snr_db};
+    const SampleTime samples = tx::robustFrameSamples(settings.band, event.modulation,
+                                                      event.code.air_bits, event.evidence.chirp_length);
+    const session::Heard heard{*frame, chirp.start, samples, event.evidence.channel_snr_db,
+                               namedPriorBound(chirp, samples)};
     if (closingHeard(heard)) return;
     const std::uint32_t identified = calls->identifications();
     calls->heard(heard);
@@ -122,13 +122,25 @@ bool StationCore::Impl::deliverSignature(const rx::RxEvent& event,
                                          const std::optional<wire::Signature>& signature) {
     if (!signatureKindOf(event)) return false;
     if (!signature) return true;  // a signature's code, but wire refuses its fields
-    noteControlCfo(
-        {airOf(event.evidence.start), event.evidence.cfo_hz, event.evidence.cfo_span_hz});
-    calls->heardSignature({*signature, airOf(event.evidence.start),
-                           tx::robustFrameSamples(settings.band, event.modulation,
-                                                  event.code.air_bits, event.evidence.chirp_length),
-                           namedCode(event), event.evidence.channel_snr_db});
+    const HeardChirp chirp = heardChirpOf(event);
+    noteControlCfo(chirp);
+    const SampleTime samples = tx::robustFrameSamples(settings.band, event.modulation,
+                                                      event.code.air_bits, event.evidence.chirp_length);
+    calls->heardSignature({*signature, chirp.start, samples, namedCode(event),
+                           event.evidence.channel_snr_db, namedPriorBound(chirp, samples)});
     return true;
+}
+
+HeardChirp StationCore::Impl::heardChirpOf(const rx::RxEvent& event) const {
+    return {airOf(event.evidence.start), event.evidence.cfo_hz, event.evidence.cfo_span_hz};
+}
+
+// The bound of the prior a Short chirp named from this frame is read at (session's
+// Heard::prior_bound_hz): namedChirpPrior from the frame's end, `samples` after its start, which
+// counts this station's own frame and deaf-after before the named one, as shortChirpPrior reads
+// it.
+double StationCore::Impl::namedPriorBound(const HeardChirp& frame, SampleTime samples) const {
+    return namedChirpPrior(settings.band, frame, frame.start + samples).bound_hz;
 }
 
 // A Short chirp this station named is read at the CFO of the peer frame it named it from (rx's

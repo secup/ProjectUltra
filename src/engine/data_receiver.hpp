@@ -49,10 +49,6 @@ struct AckJob {
     std::optional<HeardChirp> named_from = std::nullopt;
 };
 
-// The ACK turned into a Close (the transfer ends: a hang-up, a caller that is not the call's): it
-// names no next burst, neither its anchor as optional nor its chirp.
-void closeAck(AckJob& ack);
-
 // A burst the receiver closed, answered or not (the call trace's Settled): its descriptor lost
 // or not, its members read at `read_rung` (none when only a descriptor came).
 struct BurstSettled {
@@ -180,8 +176,6 @@ class DataReceiver {
     // side hands the call over to that side's controller (rate.md, The crossing and the connect
     // pick).
     void settle(RungCode rung, bool accepted);
-    // The anchor this station names for the sender's next burst at `rung` (data_receiver.cpp).
-    sync::ChirpLength nameNext(RungCode rung, double reading_db) const;
     rx::OfdmBurstExpectation ofdmBurstExpectation(RungCode rung, bool mark) const;
 
     wire::StationHash me_;

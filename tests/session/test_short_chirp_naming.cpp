@@ -40,6 +40,7 @@ ShortExchange shortCallAt(Station& a, Station& b, double snr_db) {
     ShortExchange x = sendShortRequest(a, b, snr_db);
     Heard request = heardOf(x.request);
     request.channel_snr_db = snr_db;  // frame 3's chirp, read as the signatures were
+    request.prior_bound_hz = kHeldPriorBoundHz;
     b.control.heard(request);
     x.accept = b.transmit(x.request.end, a.hash).value_or(OnAir{});
     a.control.heard(heardOf(x.accept));
@@ -100,6 +101,7 @@ ULTRA_TEST(aFullConnectsFirstAnchorIsFull) {
     const OnAir request = sendShortRequest(a, b, kStrongDb).request;
     Heard frame3 = heardOf(request);
     frame3.channel_snr_db = kStrongDb;
+    frame3.prior_bound_hz = kHeldPriorBoundHz;
     b.control.heard(frame3);
     const OnAir lost = b.transmit(request.end, a.hash).value_or(OnAir{});  // never heard by A
     const auto* ack = std::get_if<wire::ShortConnectAck>(&lost.frame.body);

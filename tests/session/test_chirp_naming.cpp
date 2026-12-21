@@ -1,5 +1,6 @@
 // The one naming rule (session/chirp_naming.hpp): Short where the band has a short chirp and
-// rate's verdict pays at the frame's shape, the reading and a lost frame's cost; Full otherwise.
+// rate's verdict pays at the frame's shape, the reading, the prior and a lost frame's cost; Full
+// otherwise.
 
 #include <limits>
 
@@ -14,29 +15,37 @@ namespace ultra::session {
 
 namespace {
 
-constexpr double kStrongDb = 20.0;
-constexpr double kWeakDb = -9.0;  // below every reading rate measured the short chirp at
+// A strong reading at a narrow prior, which every measured row holds at; the same prior below
+// every reading rate measured the short chirp at.
+constexpr PeerReading kStrong{.channel_snr_db = 20.0, .prior_bound_hz = 1.0};
+constexpr PeerReading kWeak{.channel_snr_db = -9.0, .prior_bound_hz = 1.0};
 constexpr SampleTime kTurn = 480'000;
 
 }  // namespace
 
-// A measured spread rung on a strong reading goes Short on the wideband, Full below the table, on
-// the 500 Hz band (no short chirp) and on an OFDM rung or no rung (no measured row).
+// A measured robust rung (spread 1 and 2, DQPSK 3) on a strong reading goes Short on the
+// wideband, Full below the table, on the 500 Hz band (no short chirp) and on an OFDM rung or no
+// rung (no measured row).
 ULTRA_TEST(aDataAnchorIsShortOnlyWhereTheBandAndTheMeasurementAllowIt) {
     using sync::ChirpLength;
-    for (const RungCode spread : {RungCode{1}, RungCode{2}}) {
-        CHECK(dataChirpFor(Band::Wide, spread, kStrongDb, kTurn) == ChirpLength::Short);
-        CHECK(dataChirpFor(Band::Wide, spread, kWeakDb, kTurn) == ChirpLength::Full);
-        CHECK(dataChirpFor(Band::Narrow, spread, kStrongDb, kTurn) == ChirpLength::Full);
+    for (const RungCode spread : {RungCode{1}, RungCode{2}, RungCode{3}}) {
+        CHECK(dataChirpFor(Band::Wide, spread, kStrong, kTurn) == ChirpLength::Short);
+        CHECK(dataChirpFor(Band::Wide, spread, kWeak, kTurn) == ChirpLength::Full);
+        CHECK(dataChirpFor(Band::Narrow, spread, kStrong, kTurn) == ChirpLength::Full);
     }
-    CHECK(dataChirpFor(Band::Wide, RungCode{5}, kStrongDb, kTurn) == ChirpLength::Full);
-    CHECK(dataChirpFor(Band::Wide, kNoRung, kStrongDb, kTurn) == ChirpLength::Full);
+    CHECK(dataChirpFor(Band::Wide, RungCode{5}, kStrong, kTurn) == ChirpLength::Full);
+    CHECK(dataChirpFor(Band::Wide, kNoRung, kStrong, kTurn) == ChirpLength::Full);
 }
 
-// A reading rx did not make (NaN: a structure-acquired burst has no chirp) names Full.
-ULTRA_TEST(anUnreadBurstNamesTheFullChirp) {
-    CHECK(dataChirpFor(Band::Wide, RungCode{1}, std::numeric_limits<double>::quiet_NaN(),
-                       kTurn) == sync::ChirpLength::Full);
+// A reading rx did not make (NaN: a structure-acquired burst has no chirp) names Full; so does a
+// prior wider than rate measured the short chirp at (a joined decode's, which reports no span, is
+// the full acquisition range: namedChirpPrior), or none at all.
+ULTRA_TEST(anUnreadBurstOrAWidePriorNamesTheFullChirp) {
+    constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+    using sync::ChirpLength;
+    CHECK(dataChirpFor(Band::Wide, RungCode{1}, {kNaN, 1.0}, kTurn) == ChirpLength::Full);
+    for (const double bound : {100.0, std::numeric_limits<double>::infinity(), kNaN})
+        CHECK(dataChirpFor(Band::Wide, RungCode{1}, {20.0, bound}, kTurn) == ChirpLength::Full);
 }
 
 }  // namespace ultra::session

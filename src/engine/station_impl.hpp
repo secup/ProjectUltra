@@ -159,6 +159,10 @@ struct StationCore::Impl {
     bool jobsLeft() const;
     void takeCommands();
     void noteControlCfo(const HeardChirp& frame);
+    // A peer frame's chirp as rx measured it, in air time; and the bound of the prior a Short
+    // chirp named from it is read at (station_receive.cpp).
+    HeardChirp heardChirpOf(const rx::RxEvent& event) const;
+    double namedPriorBound(const HeardChirp& frame, SampleTime samples) const;
     void submitJobs(SampleTime take_until);
     bool keysNow(SampleTime not_before, SampleTime end) const;
     audio::KeyDown keyDownAt(SampleTime not_before, SampleTime take_until,

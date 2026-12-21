@@ -211,8 +211,10 @@ then). Every period has the first one's size. One `period()`:
   keys the anchor its plan carries (`link::BurstPlan::short_chirp`, set only by an applied ACK);
   the answerer reads it at the CFO of the peer frame it was named from (the setup's frame 3, or
   the acknowledged burst's last decoded frame, `AckJob::named_from`), bounded the same way
-  (`namedChirpPrior`) from the naming ACK's end. That prior rides the data receiver's expectation
-  (`requestDataExpectation`) until an ACK names Full;
+  (`namedChirpPrior`) from the naming ACK's end. Each ACK's name reaches the receiver as its own
+  request (`ReceiverRequest::Kind::ShortChirp`, rx's `nameShortChirp`), under the expectation in
+  force and without a new epoch, so a resend after it still joins its first copy; a later data
+  expectation (`requestDataExpectation`) carries the name in force;
 - the caller waiting for the short answer has both `FromPeer` and the code it named
   in frame 3. At that code only, `callExpectation` uses the current sequence, both
   addresses and the known zero padding to constrain one decode. Frame 4 has no other

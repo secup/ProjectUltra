@@ -17,6 +17,7 @@
 #include "base/sample_time.hpp"
 #include "session/call_settings.hpp"
 #include "session/call_types.hpp"
+#include "session/chirp_naming.hpp"
 #include "session/control_check.hpp"
 #include "sync/chirp.hpp"
 #include "tx/tx_job.hpp"
@@ -191,10 +192,10 @@ class CallControl {
     // The chirp this station names for the peer's next short-call frame from its reading of the
     // peer (call_short.cpp): Short where the band has one and rate's verdict pays at what a missed
     // frame costs the call.
-    sync::ChirpLength nameChirp(wire::ControlCode code, double reading_db) const;
+    sync::ChirpLength nameChirp(wire::ControlCode code, PeerReading reading) const;
     // The same verdict for the first DATA burst's anchor, at its rung's modulation and what a lost
     // first burst costs (CallSettings::first_burst_retry).
-    sync::ChirpLength nameDataChirp(double reading_db) const;
+    sync::ChirpLength nameDataChirp(PeerReading reading) const;
     sync::ChirpLength requested(bool named_short) const;
     // The call ended: this station identifies, no earlier than `not_before`, if it keyed since
     // its callsign was last on the air and no Ident is already queued to do it.
