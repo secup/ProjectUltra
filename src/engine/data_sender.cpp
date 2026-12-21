@@ -117,24 +117,36 @@ void DataSender::trackItems(std::span<const std::uint32_t> unprefixed_ends) {
     receipts_ = link::ReceiptTracker::make(ends);
 }
 
-std::optional<tx::TxJob> DataSender::nextJob(SampleTime now, SampleTime lateness) {
+// The anchor the receiver named for this burst (BurstPlan::short_chirp), where the band has a
+// short chirp; every retry and RTO resend goes Full (link left the name clear), and so does an
+// OFDM burst this station cannot render behind the Short one in time.
+sync::ChirpLength DataSender::chirpOf(const link::BurstPlan& plan,
+                                      const std::optional<phy::OfdmShape>& shape,
+                                      const std::optional<RenderRoom>& room) const {
+    using enum sync::ChirpLength;
+    if (!plan.short_chirp || !sync::hasShortChirp(band_)) return Full;
+    if (shape && room && !rendersInTime(*shape, plan.seqs.size(), Short, *room)) return Full;
+    return Short;
+}
+
+std::optional<tx::TxJob> DataSender::nextJob(SampleTime now, SampleTime lateness,
+                                             const std::optional<RenderRoom>& room) {
     if (done()) return std::nullopt;
     const std::optional<link::BurstPlan> plan = turns_->next(now);
     if (!plan) return std::nullopt;
     newly_received_ = {};
     const Rung& rung = *rungOfCode(plan->rung);
     const bool ofdm = isOfdm(rung);
-    const fec::CodeSpec code = ofdm ? rx::ofdmDataCode(rung) : rx::robustDataShape(rung).code;
+    const fec::CodeSpec code = rx::dataShapeOf(rung).code;
     const fec::Codec codec(code);
     tx::TxJob job;
     job.not_before = plan->not_before;
     job.shape = ofdm ? tx::TxShape::OfdmBurst : tx::TxShape::RobustBurst;
     job.rung = rung.code;
     job.band = band_;
-    // The anchor the receiver named for this burst (BurstPlan::short_chirp), where the band has
-    // a short chirp; every retry and RTO resend goes Full (link left the name clear).
-    job.chirp = plan->short_chirp && sync::hasShortChirp(band_) ? sync::ChirpLength::Short
-                                                                : sync::ChirpLength::Full;
+    const std::optional<phy::OfdmShape> shape =
+        ofdm ? phy::ofdmShape(phy::ofdmOf(band_), rung.code, code.air_bits) : std::nullopt;
+    job.chirp = chirpOf(*plan, shape, room);
     const TraceAnchor anchor =
         ofdm ? anchorOf(*plan, std::max(plan->not_before, now + lateness)) : TraceAnchor::None;
     if (ofdm) {
@@ -145,9 +157,7 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now, SampleTime lateness
     job.order = orderOf(plan->mark);
     for (const std::uint16_t seq : plan->seqs)
         job.frames.push_back(frameOf(seq, rung, codec));
-    noteBurst(*plan,
-              ofdm ? phy::ofdmShape(phy::ofdmOf(band_), rung.code, code.air_bits) : std::nullopt,
-              anchor, job.chirp);
+    noteBurst(*plan, shape, anchor, job.chirp);
     return job;
 }
 

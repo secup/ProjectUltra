@@ -155,4 +155,12 @@ SampleTime streamedFramesReady(SampleTime decision, std::span<const std::size_t>
     return ready;
 }
 
+bool rendersInTime(const phy::OfdmShape& member, std::size_t members, sync::ChirpLength anchor,
+                   const RenderRoom& room) {
+    const tx::OfdmBurstLayout layout = tx::ofdmBurstLayout(member, members, true, true, anchor);
+    const std::size_t lookahead = tx::streamLookahead(tx::ofdmBurstTaps(member.geometry).size());
+    return streamedFramesReady(0, tx::ofdmFrameEnds(layout, members, true), lookahead,
+                               room.frame_bound, room.margin) <= room.allowance;
+}
+
 }  // namespace ultra::engine

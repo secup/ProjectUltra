@@ -18,6 +18,7 @@
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
 #include "rx/rx_event.hpp"
+#include "sync/chirp.hpp"
 
 namespace ultra::engine {
 
@@ -70,9 +71,11 @@ struct Transfer {
     std::vector<SampleTime> bounds;
     std::uint64_t underruns = 0;
     std::ptrdiff_t render_late = 0;
+    std::vector<sync::ChirpLength> chirps;  // A's bursts', in order
 };
 
-Transfer transfer(const StationSettings& settings) {
+Transfer transfer(StationSettings settings) {
+    settings.trace_capacity = 4096;
     Station a(settings);
     Station b(ofdmSettingsFor("W1AW", 43, kRung));
     const std::vector<std::uint8_t> file = fileOf(kFileBytes, 42);
@@ -93,6 +96,7 @@ Transfer transfer(const StationSettings& settings) {
     out.announced = announcedPerBurst(b);
     out.underruns = a.core.underruns() + b.core.underruns();
     out.render_late = a.count(StationEventKind::RenderLate);
+    out.chirps = takeDataChirps(a);
     return out;
 }
 
@@ -100,7 +104,8 @@ Transfer transfer(const StationSettings& settings) {
 
 // Twice its declared bound: the schedule learns it from the first burst and every burst still
 // goes whole. Three times: the first burst stops after its head (B hears none of it), and every
-// later one goes whole at the learned bound. Both deliver, no sample ever missing.
+// later one goes whole at the learned bound, behind the Full anchor whatever its ACK named: the
+// Short one leaves such a render no time (rendersInTime). Both deliver, no sample ever missing.
 ULTRA_TEST(aSteadilySlowStationLearnsItsRenderAndDelivers) {
     const SampleTime declared = sender(0).frame_render_bound;
     // Every burst B heard decoded every member its descriptor announced: W, the last a tail's.
@@ -108,6 +113,7 @@ ULTRA_TEST(aSteadilySlowStationLearnsItsRenderAndDelivers) {
     CHECK(on_time.announced.size() == kFileBytes / 3000);
     CHECK(on_time.delivered && on_time.members == on_time.announced && on_time.underruns == 0);
     CHECK(on_time.bounds == std::vector<SampleTime>{declared});
+    CHECK(std::ranges::count(on_time.chirps, sync::ChirpLength::Short) >= 1);
     for (const SampleTime slowdown : {SampleTime{2}, SampleTime{3}}) {
         const Transfer slow = transfer(sender(slowdown * declared));
         CHECK(slow.delivered && slow.underruns == 0 && slow.render_late == 0);
@@ -115,6 +121,7 @@ ULTRA_TEST(aSteadilySlowStationLearnsItsRenderAndDelivers) {
         CHECK((slow.bounds == std::vector<SampleTime>{declared, slowdown * declared}));
         // One stopped burst more at three times; none at two.
         CHECK(slow.key_downs == on_time.key_downs + (slowdown == 3 ? 1 : 0));
+        if (slowdown == 3) CHECK(std::ranges::count(slow.chirps, sync::ChirpLength::Short) == 0);
     }
 }
 

@@ -26,6 +26,7 @@
 #include "rx/data_shape.hpp"
 #include "rx/robust_receiver.hpp"
 #include "session/call_control.hpp"
+#include "sync/cfo_tracker.hpp"
 #include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/ofdm_burst.hpp"
@@ -49,6 +50,7 @@ constexpr SampleTime kSecond = samplesFromMs(1000);
 StationSettings slowCaller() {
     StationSettings settings = slowToHear("VE2ABC", 1001);
     settings.data_rung = kFirst;
+    settings.trace_capacity = 4096;
     return settings;
 }
 
@@ -110,7 +112,8 @@ struct Call {
 };
 
 // Read A's unaltered audio independently, including bursts that B will lose.
-std::vector<rx::RxEvent> readBurst(const Call& call, std::span<const float> audio) {
+std::vector<rx::RxEvent> readBurst(const Call& call, std::span<const float> audio,
+                                   sync::ChirpLength chirp) {
     session::DataSetup setup{};
     setup.role = session::CallRole::Answerer;
     setup.first_rung = kFirst;
@@ -119,8 +122,12 @@ std::vector<rx::RxEvent> readBurst(const Call& call, std::span<const float> audi
     setup.keys = {call.keys.callee, call.keys.callee};  // W1AW answering its own call
     const DataReceiver data(setup, call.to);
     const auto shapes = stationShapes();
-    rx::RobustReceiver reader(sync::kWideChirp, shapes, data.expectation().accepts);
-    reader.setExpectation(data.expectation(), 0);
+    rx::RobustReceiver reader(sync::kWideChirp, shapes, data.expectation().accepts, std::nullopt,
+                              sync::chirpOf(Band::Wide, sync::ChirpLength::Short));
+    auto expected = data.expectation();
+    if (chirp == sync::ChirpLength::Short)  // A's own audio, no offset
+        expected.short_chirp = sync::CfoPrior{.hz = 0.0, .bound_hz = 1.0, .certified = true};
+    reader.setExpectation(expected, 0);
     std::vector<rx::RxEvent> heard;
     reader.push(audio, heard);
     reader.finish(heard);
@@ -198,8 +205,11 @@ struct Transfer {
         if (!nextKey(a, b, air.noise_a)) return false;
         const auto shape = rx::ofdmDataShape(phy::kWideOfdm, turn.sent);
         if (!shape) return false;
-        const auto layout =
-            tx::ofdmBurstLayout(shape->shape, dataWindow(Band::Wide, turn.sent), true);
+        const auto chirps = takeDataChirps(a);
+        CHECK(!chirps.empty());
+        if (chirps.empty()) return false;
+        const auto layout = tx::ofdmBurstLayout(shape->shape, dataWindow(Band::Wide, turn.sent),
+                                                true, true, chirps.back());
         const SampleTime end = a.sent_at.back();
         const SampleTime start = end - static_cast<SampleTime>(layout.total);
         if (start < kSecond || end > static_cast<SampleTime>(a.air.size())) return false;
@@ -207,7 +217,7 @@ struct Transfer {
         const auto audio =
             std::span(a.air).subspan(static_cast<std::size_t>(start - kSecond),
                                      static_cast<std::size_t>(kSecond) + layout.total);
-        if (!stream.inspect(turn, readBurst(call, audio))) return false;
+        if (!stream.inspect(turn, readBurst(call, audio, chirps.back()))) return false;
         if (turn.lose_members) {
             const auto from =
                 start + static_cast<SampleTime>(layout.lead + layout.places.memberStart(0));
@@ -223,7 +233,8 @@ struct Transfer {
         constexpr SampleTime kTenMs = kSecond / 100;
         const SampleTime announced = (bound + kTenMs - 1) / kTenMs * kTenMs;
         const SampleTime chirp = head.evidence.start - b.keying.input_latency;
-        const double span = static_cast<double>(chirpToEndSamples(Band::Wide, rung));
+        const double span = static_cast<double>(chirpToEndSamples(
+            Band::Wide, rung, dataWindow(Band::Wide, rung), head.evidence.chirp_length));
         const SampleTime end = chirp + std::llround(span * head.evidence.clock_ratio);
         CHECK(start == link::replyNotBefore(end, announced));
         CHECK(start >= a.core.now() - a.keying.input_latency);

@@ -17,12 +17,19 @@
 #include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/call_trace.hpp"
+#include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
+#include "link/file_stream.hpp"
+#include "phy/ofdm.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/rx_event.hpp"
 #include "session/chirp_naming.hpp"
+#include "sync/burst_places.hpp"
 #include "sync/chirp.hpp"
+#include "tx/ofdm_burst.hpp"
+#include "wire/data_frame.hpp"
+#include "wire/info_block.hpp"
 
 namespace ultra::engine {
 
@@ -59,6 +66,7 @@ struct Traced {
     bool received = false;
     // B's DATA frames that decoded joined across a naming (joinedAcrossANaming).
     std::size_t joined_across_naming = 0;
+    std::ptrdiff_t lost_descriptors = 0;  // B's
 };
 
 bool isDataFrame(const StationEvent& heard) {
@@ -162,7 +170,8 @@ Traced callOf(StationSettings caller, StationSettings callee, std::size_t bytes,
     std::vector<CallTrace> at_a;
     std::vector<CallTrace> at_b;
     const SampleTime limit = samplesFromMs(600'000);
-    while (air.at < limit && !b.saw(StationEventKind::FileReceived)) {
+    while (air.at < limit &&
+           !(a.saw(StationEventKind::FileSent) && b.saw(StationEventKind::FileReceived))) {
         stepWithMembersAt(a, b, air, path.members_level);
         drainInto(a, at_a);
         drainInto(b, at_b);
@@ -172,7 +181,9 @@ Traced callOf(StationSettings caller, StationSettings callee, std::size_t bytes,
             .verdicts = ofKind(at_a, TraceKind::AckDisposition),
             .acks = ofKind(at_b, TraceKind::AckSent),
             .received = b.saw(StationEventKind::FileReceived),
-            .joined_across_naming = joinedAcrossANaming(b, at_a)};
+            .joined_across_naming = joinedAcrossANaming(b, at_a),
+            .lost_descriptors = std::ranges::count(b.frames_heard, rx::RxEventKind::DescriptorLost,
+                                                   &StationEvent::frame_kind)};
 }
 
 // A rung rate measured the short chirp ahead of: Short on a strong reading at a narrow prior when
@@ -305,15 +316,61 @@ ULTRA_TEST(aHeldSpreadCallNamesItsLaterBurstsShort) {
     }
 }
 
-// No measured row for an OFDM rung's frame: every burst goes Full on a quiet path.
-ULTRA_TEST(anUnmeasuredRungKeepsTheFullChirp) {
-    const Traced call = callOf(ofdmSettingsFor("VE2ABC", 1, RungCode{5}),
-                               ofdmSettingsFor("W1AW", 2, RungCode{5}), 8000, {kQuiet}, noCut);
-    CHECK(call.received);
-    CHECK(call.keyed.size() >= 2);
-    CHECK(shortBursts(call) == 0);
-    for (const CallTrace& ack : call.acks)
+// An OFDM call on a quiet path names its later bursts Short; one whose chirps read 8 dB, below
+// OFDM's 10 dB row, keeps every burst Full.
+ULTRA_TEST(anOfdmCallGoesShortOnlyFromATenDbReading) {
+    constexpr RungCode kOfdm{4};
+    const auto call = [&](double level) {
+        return callOf(heldAt("VE2ABC", 1, kOfdm), heldAt("W1AW", 2, kOfdm), 4000, {level}, noCut);
+    };
+    const Traced quiet = call(kQuiet);
+    CHECK(quiet.received && quiet.keyed.size() >= 2);
+    checkRule(quiet);
+    CHECK(shortBursts(quiet) >= 1);
+    const Traced below = call(kNoisy * std::pow(10.0, -20.0 / 20.0));  // kNoisy is -12 dB
+    CHECK(below.received && below.keyed.size() >= 2);
+    CHECK(shortBursts(below) == 0);
+    for (const CallTrace& ack : below.acks)
         CHECK(!ack.word.next_short);
+}
+
+// B loses the descriptor of a five-slot tail behind a Short anchor and reads all W places: its
+// answer comes the missing slots late, inside A's window, and applies. With that answer lost too,
+// A's window times out once and the resend goes Full (Codex on the OFDM anchor row).
+ULTRA_TEST(aShortTailWithoutItsDescriptorIsAnsweredLateOrResentFull) {
+    constexpr RungCode kOfdm{5};
+    const std::size_t bytes =
+        (dataWindow(Band::Wide, kOfdm) + 1) *
+            wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kOfdm))) -
+        link::kFileHeaderBytes;
+    const SampleTime anchor = static_cast<SampleTime>(
+        sync::anchorSamples(sync::chirpOf(Band::Wide, sync::ChirpLength::Short)));
+    const auto descriptor =
+        static_cast<SampleTime>(phy::frameSamples(tx::ofdmDescriptorShape(phy::kWideOfdm).shape));
+    for (const bool answer_lost : {false, true}) {
+        std::size_t scanned = 0;  // A's air, up to the tail's first sample
+        const auto cut = [&](Station& a, Station& b, const std::vector<CallTrace>& at_a,
+                             const std::vector<CallTrace>&) {
+            const std::size_t keyed = ofKind(at_a, TraceKind::DataKeyDown).size();
+            const bool open = ofKind(at_a, TraceKind::AckDisposition).size() < 2;
+            a.deaf_to_peer = answer_lost && keyed == 2 && open;
+            if (keyed == 0) scanned = a.air.size();
+            if (keyed != 1) return;
+            while (scanned < a.air.size() && a.air[scanned] == 0.0F)
+                ++scanned;
+            const SampleTime from = static_cast<SampleTime>(scanned) + anchor;
+            const SampleTime next = b.core.now() - b.keying.input_latency;
+            b.deaf_to_peer = scanned < a.air.size() && next >= from && next < from + descriptor;
+        };
+        const Traced call =
+            callOf(heldAt("VE2ABC", 1, kOfdm), heldAt("W1AW", 2, kOfdm), bytes, {kQuiet}, cut);
+        CHECK(call.received);
+        CHECK(checkRule(call) == (answer_lost ? 1U : 0U));
+        CHECK(call.keyed.size() == (answer_lost ? 3U : 2U));
+        if (call.keyed.size() < 2) continue;
+        CHECK(call.keyed[1].chirp == sync::ChirpLength::Short && call.keyed[1].count == 5);
+        CHECK(call.lost_descriptors == 1);
+    }
 }
 
 }  // namespace ultra::engine

@@ -592,6 +592,12 @@ control step until the burst is out or stopped.
   protocol's envelope leaves an answer (72,000 samples less the path's other terms). A learned
   bound that would pass it is a configuration fault: the burst starts at the latest legal time and
   stops where it falls behind, `RenderLate` is emitted and `underruns()` counts it.
+- **The Short anchor needs the render to fit** (`rendersInTime`, `DataSender::chirpOf`). It plays
+  0.82 s less while the first members render. A station whose learned bound cannot start such a
+  burst within the allowance keys the Full anchor instead, whatever the ACK named: the receiver
+  searches Full under every expectation. Otherwise each named burst would stop, its resend go Full,
+  and the next ACK name Short again. At rung 5 a frame at three times the declared bound (0.75 s)
+  does not fit behind Short and does behind Full (`aSteadilySlowStationLearnsItsRenderAndDelivers`).
 - **Inline's model** (`StationSettings::render_costs`): `RenderCosts::frame`, what one frame's
   render takes this machine (only `>= 0` checked: a slower machine than declared is the fault being
   modelled), and a harness's `RenderStall` (one frame of one burst). Threads ignores both.

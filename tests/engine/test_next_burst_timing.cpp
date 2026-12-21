@@ -93,7 +93,7 @@ struct AckTiming {
     SampleTime at;
 };
 
-void checkTiming(const Station& a, const Station& b, AckTiming ack, const StationSettings& caller,
+void checkTiming(Station& a, const Station& b, AckTiming ack, const StationSettings& caller,
                  Decision decision_path) {
     const auto sync = ack.start - a.keying.input_latency;
     const auto end = sync + tx::ackShapeFor(kNoRung).sync_to_end;
@@ -112,12 +112,17 @@ void checkTiming(const Station& a, const Station& b, AckTiming ack, const Statio
     const auto end_of_burst = a.sent_at[2];
     const std::size_t slots = a.data_frames_sent[2];
     CHECK(slots >= 7 && slots <= dataWindow(Band::Wide, kRung));
-    const auto start = end_of_burst - dataBurstSamples(Band::Wide, kRung, slots);
+    const auto chirps = takeDataChirps(a);
+    CHECK(chirps.size() == 2);
+    if (chirps.size() != 2) return;
+    const auto start =
+        end_of_burst - dataBurstSamples(Band::Wide, kRung, slots, true, chirps.back());
     const auto keyed = transmissions(a);
     CHECK(keyed.size() >= 3);
     if (keyed.size() >= 3) {
         CHECK(keyed[2].first >= start);
-        CHECK(keyed[2].first <= end_of_burst - chirpToEndSamples(Band::Wide, kRung, slots));
+        CHECK(keyed[2].first <=
+              end_of_burst - chirpToEndSamples(Band::Wide, kRung, slots, chirps.back()));
         CHECK(keyed[2].second < end_of_burst);
     }
     CHECK(start >= due);
@@ -141,8 +146,14 @@ std::size_t payloadBytes() {
     return wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kRung)));
 }
 
+// With the call trace on: its key-downs name their chirps (takeDataChirps).
+StationSettings traced(StationSettings settings) {
+    settings.trace_capacity = 4096;
+    return settings;
+}
+
 void checkTurn(const StationSettings& caller, Decision decision_path) {
-    Station a(caller);
+    Station a(traced(caller));
     const StationSettings answerer = slowDecoder();
     Station b(answerer);
     std::vector<float> foreign;

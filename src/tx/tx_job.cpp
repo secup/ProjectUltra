@@ -88,10 +88,7 @@ OfdmJobFeed::OfdmJobFeed(const TxJob& job, OfdmRenderCache& cache, OfdmJobFrames
     const bool descriptor = !descriptor_.empty();
     const OfdmBurstLayout layout =
         ofdmBurstLayout(tables_.shape, airs_.size(), descriptor, anchored_, anchor_);
-    // The head carries member 0 when there is no descriptor; the last frame ends at the whole.
-    for (std::size_t k = descriptor ? 0 : 1; k <= airs_.size(); ++k)
-        frame_ends_.push_back(layout.lead + layout.places.memberStart(k));
-    frame_ends_.back() = layout.total;
+    frame_ends_ = ofdmFrameEnds(layout, airs_.size(), descriptor);
     cache_->beginBurst();
 }
 

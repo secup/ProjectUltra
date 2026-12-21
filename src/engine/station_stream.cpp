@@ -68,13 +68,13 @@ audio::KeyDown StationCore::Impl::keyDownAt(SampleTime not_before, SampleTime ta
 StationCore::Impl::StreamPlan StationCore::Impl::streamPlan(const tx::TxJob& job,
                                                             const tx::OfdmJobFeed& feed,
                                                             SampleTime take_until, SampleTime from,
-                                                            SampleTime bound) {
+                                                            const RenderRoom& room) {
     const SampleTime decision = take_until - period_size;
     const SampleTime ready = streamedFramesReady(
         from, feed.frameEnds(), tx::streamLookahead(tx::ofdmBurstTaps(feed.geometry()).size()),
-        bound, 2 * period_size);
+        room.frame_bound, room.margin);
     StreamPlan plan{};
-    plan.late = ready > decision + renderAllowance(settings, period_size);
+    plan.late = ready > decision + room.allowance;
     plan.key_down = keyDownAt(job.not_before, take_until, streamedStart(decision, ready));
     plan.key_down.audio =
         std::make_unique<audio::KeyDownAudio>(plan.key_down.lead_in + feed.samples());
@@ -107,15 +107,14 @@ audio::KeyDown StationCore::Impl::dataKeyDown(const tx::TxJob& job, SampleTime t
     assert(static_cast<SampleTime>(feed.samples()) ==
            dataBurstSamples(job.band, job.rung, job.frames.size(), job.anchored, job.chirp));
     const SampleTime decision = take_until - period_size;
-    const SampleTime bound =
-        std::max(settings.frame_render_bound, measured_render.load(std::memory_order_relaxed));
-    StreamPlan plan = streamPlan(job, feed, take_until, decision, bound);
+    const RenderRoom room = renderRoom();
+    StreamPlan plan = streamPlan(job, feed, take_until, decision, room);
     const PumpTiming timing{.audio_start = plan.audio_start,
                             .lead_in = plan.key_down.lead_in,
-                            .frame_bound = bound,
+                            .frame_bound = room.frame_bound,
                             .frame_cost = settings.render_costs.frame,
                             .stall = stallOf(settings.render_costs, streamed_bursts++),
-                            .margin = 2 * period_size,
+                            .margin = room.margin,
                             .period = period_size};
     const bool threads = settings.threading == Threading::Threads;
     BurstPump& pump = burst_pump.emplace(std::move(feed), plan.key_down.audio.get(), timing,
@@ -123,7 +122,7 @@ audio::KeyDown StationCore::Impl::dataKeyDown(const tx::TxJob& job, SampleTime t
     pump.pump(decision);
     while (const std::optional<SampleTime> missed = pump.missedStart()) {
         if (plan.late) break;
-        plan = streamPlan(job, pump.feed(), take_until, *missed, bound);
+        plan = streamPlan(job, pump.feed(), take_until, *missed, room);
         pump.replan(plan.key_down.audio.get(), plan.audio_start);
         pump.pump(decision);
     }
@@ -147,9 +146,15 @@ SampleTime StationCore::Impl::streamedStart(SampleTime decision, SampleTime read
     return latest;
 }
 
+RenderRoom StationCore::Impl::renderRoom() const {
+    return {.frame_bound = std::max(settings.frame_render_bound,
+                                    measured_render.load(std::memory_order_relaxed)),
+            .margin = 2 * period_size,
+            .allowance = renderAllowance(settings, period_size)};
+}
+
 SampleTime StationCore::streamedFrameBound() const {
-    return std::max(impl_->settings.frame_render_bound,
-                    impl_->measured_render.load(std::memory_order_relaxed));
+    return impl_->renderRoom().frame_bound;
 }
 
 std::uint64_t StationCore::underruns() const {

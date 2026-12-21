@@ -18,9 +18,11 @@
 #include "base/splitmix64.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
+#include "engine/call_trace.hpp"
 #include "engine/station_core.hpp"
 #include "session/call_control.hpp"
 #include "sim/keying.hpp"
+#include "sync/chirp.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::engine::station_pair {
@@ -177,6 +179,17 @@ inline StationSettings ofdmSettingsFor(const char* callsign, std::uint64_t seed,
     StationSettings settings = settingsFor(callsign, seed);
     settings.data_rung = rung;
     return settings;
+}
+
+// The chirp ahead of each DATA burst the station keyed since the last take, in order, from its call
+// trace (StationSettings::trace_capacity), which it empties.
+inline std::vector<sync::ChirpLength> takeDataChirps(Station& station) {
+    std::vector<sync::ChirpLength> chirps;
+    std::vector<CallTrace> buffer(256);
+    while (const std::size_t n = station.core.takeTraces(buffer))
+        for (const CallTrace& row : std::span(buffer).first(n))
+            if (row.kind == TraceKind::DataKeyDown) chirps.push_back(row.chirp);
+    return chirps;
 }
 
 // The keyed transmissions in a station's air: [first, last] audible samples of each.

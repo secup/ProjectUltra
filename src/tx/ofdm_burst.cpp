@@ -72,6 +72,15 @@ OfdmBurstLayout ofdmBurstLayout(const phy::OfdmShape& member, std::size_t member
     return {.places = places, .lead = half, .total = half + places.end() + half};
 }
 
+std::vector<std::size_t> ofdmFrameEnds(const OfdmBurstLayout& layout, std::size_t members,
+                                       bool descriptor) {
+    std::vector<std::size_t> ends;
+    for (std::size_t k = descriptor ? 0 : 1; k <= members; ++k)
+        ends.push_back(layout.lead + layout.places.memberStart(k));
+    ends.back() = layout.total;
+    return ends;
+}
+
 double holdPeak(std::vector<float>& audio, double peak) {
     assert(std::isfinite(peak) && peak > 0.0);
     const double measured = envelopePeak(audio);

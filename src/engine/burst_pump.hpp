@@ -17,6 +17,8 @@
 
 #include "audio/playout.hpp"
 #include "base/sample_time.hpp"
+#include "phy/ofdm.hpp"
+#include "sync/chirp.hpp"
 #include "tx/burst_stream.hpp"
 #include "tx/tx_job.hpp"
 
@@ -120,5 +122,18 @@ class BurstPump {
 // them. `frame_ends`: where each frame ends in the burst (OfdmJobFeed::frameEnds).
 SampleTime streamedFramesReady(SampleTime decision, std::span<const std::size_t> frame_ends,
                                std::size_t lookahead, SampleTime frame_bound, SampleTime margin);
+
+// What a streamed burst's render may take: a frame's bound, the margin above, and the longest its
+// frames' start may wait from the decision (renderAllowance).
+struct RenderRoom {
+    SampleTime frame_bound = 0;
+    SampleTime margin = 0;
+    SampleTime allowance = 0;
+};
+// Whether an OFDM burst of `members` behind `anchor` can start within `room`, no frame rendered
+// ahead. The Short anchor plays 0.82 s less while the first members render, so a station whose
+// render the Full one covers may not fit it.
+bool rendersInTime(const phy::OfdmShape& member, std::size_t members, sync::ChirpLength anchor,
+                   const RenderRoom& room);
 
 }  // namespace ultra::engine
