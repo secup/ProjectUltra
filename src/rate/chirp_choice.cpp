@@ -33,9 +33,7 @@ double shortChirpExtraMiss(const rx::RobustShape& next, double reading_db) {
 }
 
 bool shortChirpReadable(const rx::RobustShape& next, double prior_bound_hz) {
-    const ShortChirpLoss* loss = measured(next);
-    return loss != nullptr && prior_bound_hz < rx::kWideShortPriorLimitHz &&
-           prior_bound_hz <= loss->max_prior_bound_hz;  // NaN: false
+    return measured(next) != nullptr && prior_bound_hz < rx::kWideShortPriorLimitHz;  // NaN: false
 }
 
 bool shortChirpPays(const rx::RobustShape& next, double reading_db, double prior_bound_hz,

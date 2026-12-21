@@ -27,10 +27,12 @@ struct ExtraMiss {
 // worst of the two rungs (whose frames the full chirp always delivers, so the loss is the chirp's)
 // and of ITU Good, Moderate and Poor at each SNR (Good at -6 and -3 dB, Moderate at 0, Poor at +3;
 // docs/design/rate.md, Short chirps). The prior off the truth by 0.9 or 5.3 Hz (its bound) loses
-// the same frames: spread searches its CFO across the prior's span.
+// the same frames: spread searches its CFO across the prior's span. Read over a 19 Hz bound (the
+// widest rx reads at, from 92001 again) it loses no more but at -3 dB, 11 of 200 on Good's rung
+// 2, which -3 dB's share takes; over 10 and 19 Hz at -6 dB, the same frames.
 inline constexpr std::array<ExtraMiss, 4> kSpreadDataExtraMiss{{
     {.reading_db = -6.0, .share = 0.175},
-    {.reading_db = -3.0, .share = 0.05},
+    {.reading_db = -3.0, .share = 0.055},
     {.reading_db = 0.0, .share = 0.01},
     {.reading_db = 3.0, .share = 0.005},
 }};
@@ -47,34 +49,21 @@ inline constexpr std::array<ExtraMiss, 3> kDqpskDataExtraMiss{{
     {.reading_db = 3.0, .share = 0.0379},
 }};
 
-// The priors the tables hold at. rx reads a short chirp's frame at the prior's centre and bound
-// only while the bound is under rx::kWideShortPriorLimitHz; past it, at the chirp's own estimate,
-// which no table measured. Below it, spread searches its CFO across the bound
-// (phy/spread_search.cpp), so its table holds up to the bound it was measured at: a frame read at
-// its own full chirp (4.8 Hz) grown by the dial's drift over 10 s (0.5 Hz), robust_fer's
-// kShortPriorBoundHz. DQPSK reads at the prior's centre and takes its residual from its own
-// symbols, the bound sizing nothing it reads, so its table holds at any bound rx reads at.
-inline constexpr double kSpreadMeasuredPriorBoundHz = 5.3;
-
-// The frame shapes measured behind the short chirp, each with its table and the widest prior its
-// table holds at. A shape without a row was not measured and takes the full chirp: every OFDM
-// rung's, and the short call's frames 3 and 4 (16 and 24 spread blocks: their lock, drift and CFO
-// grids are not the DATA frames', Codex on cut23).
+// The frame shapes measured behind the short chirp, each with its table. A shape without a row was
+// not measured and takes the full chirp: every OFDM rung's, and the short call's frames 3 and 4 (16
+// and 24 spread blocks: their lock, drift and CFO grids are not the DATA frames', Codex on cut23).
+// Every table holds at any prior rx reads a short chirp's frame at (bound under
+// rx::kWideShortPriorLimitHz; past it rx reads at the chirp's own estimate, which none measured):
+// spread searches its CFO across the bound and was measured up to 19 Hz, DQPSK reads at the
+// prior's centre, the bound sizing nothing it reads.
 struct ShortChirpLoss {
     rx::RobustShape shape;
     std::span<const ExtraMiss> table;
-    double max_prior_bound_hz;  // and up to this one (under rx::kWideShortPriorLimitHz too)
 };
 inline constexpr std::array<ShortChirpLoss, 3> kShortChirpLosses{{
-    {.shape = rx::robustDataShape(*rungOfCode(RungCode{1})),
-     .table = kSpreadDataExtraMiss,
-     .max_prior_bound_hz = kSpreadMeasuredPriorBoundHz},
-    {.shape = rx::robustDataShape(*rungOfCode(RungCode{2})),
-     .table = kSpreadDataExtraMiss,
-     .max_prior_bound_hz = kSpreadMeasuredPriorBoundHz},
-    {.shape = rx::robustDataShape(*rungOfCode(RungCode{3})),
-     .table = kDqpskDataExtraMiss,
-     .max_prior_bound_hz = rx::kWideShortPriorLimitHz},
+    {.shape = rx::robustDataShape(*rungOfCode(RungCode{1})), .table = kSpreadDataExtraMiss},
+    {.shape = rx::robustDataShape(*rungOfCode(RungCode{2})), .table = kSpreadDataExtraMiss},
+    {.shape = rx::robustDataShape(*rungOfCode(RungCode{3})), .table = kDqpskDataExtraMiss},
 }};
 
 // The measured extra misses of `next`'s frames at `reading_db`: linear between its table's points,
@@ -83,8 +72,8 @@ inline constexpr std::array<ShortChirpLoss, 3> kShortChirpLosses{{
 double shortChirpExtraMiss(const rx::RobustShape& next, double reading_db);
 
 // Whether `next`'s table holds at the prior the station's receiver would read the named frame at,
-// by its bound (engine::namedChirpPrior's): up to the row's max_prior_bound_hz and read at the
-// prior (rx::kWideShortPriorLimitHz). NaN, or a shape without a row: no.
+// by its bound (engine::namedChirpPrior's): the shape has a row and rx reads at that prior (under
+// rx::kWideShortPriorLimitHz). NaN: no.
 bool shortChirpReadable(const rx::RobustShape& next, double prior_bound_hz);
 
 // Whether the short chirp pays for the peer's next frame, of shape `next` (its modulation and code;

@@ -421,7 +421,8 @@ chirp's cost less in expected retries than the airtime it saves:
   of drift). Spread's DATA frames (`kSpreadDataExtraMiss`, the rows of rungs 1 and 2): rungs 1
   and 2, whose frames the full chirp delivers at every point, give
   the chirp's own loss; the worst channel at each SNR: 17.5 % at -6 dB (Good; Moderate 13 %, Poor
-  14 %), 5 % at -3, 1 % at 0, 0.5 % at +3. Linear between points, the last share held above them;
+  14 %), 5.5 % at -3 (Good's rung 2 read over a 19 Hz prior; 5 % over 5.3 Hz), 1 % at 0, 0.5 %
+  at +3. Linear between points, the last share held above them;
   below -6 dB (not measured), without a reading, or for a shape with no row, the full chirp
   whatever a retry costs.
 - Spread's table holds across the prior's bound. The station centres the prior on its peer's
@@ -448,17 +449,20 @@ chirp's cost less in expected retries than the airtime it saves:
   noise shows. At a 10 s retry against 0.82 s saved (8.2 %) the short chirp pays from about
   -0.6 dB; at a 30 s retry (2.73 %) never, the held 3.79 % above it. OFDM's frames were not
   measured.
-- A table holds only at the priors its frames were read at (`shortChirpReadable`, each row's
-  `max_prior_bound_hz`; a station names Short where that and `shortChirpPays` both say so). rx
-  reads a short chirp's frame at its prior only while the prior's bound is under the short
-  chirp's own phantom bound (19.2 Hz), and at the chirp's own estimate from there, which no table
-  measured. Below it, spread searches its CFO across the whole bound, so its table holds up to the
-  5.3 Hz it was measured at. A station's prior passes that on the first named burst
-  (`namedChirpPrior` grows the decoded frame's span by the dial's drift to the named frame's
-  latest start), so spread names Full until its table is measured at a wider bound (robust_fer
-  `--prior-bound-hz`). DQPSK reads at the prior's centre, the bound sizing nothing it reads, so its
-  table, measured at the station's own priors, holds at any bound rx reads at. A joined decode
-  reports no span: its prior is the full CFO range, and the next frame goes Full.
+- A table holds only at the priors rx reads its frames at (`shortChirpReadable`;
+  `shortChirpPays` takes the bound of the prior the station's receiver would read the named frame
+  at). rx reads a short chirp's frame at its prior while the prior's bound is under the short
+  chirp's own phantom bound (19.2 Hz, `rx::kWideShortPriorLimitHz`), and at the chirp's own
+  estimate from there, which no table measured. A station's prior grows past its first 5.3 Hz on
+  every named frame (`namedChirpPrior` adds the dial's drift to the named frame's latest start), and
+  spread searches its CFO across the whole bound, so spread was measured there too: registered on
+  #368 (2026-12-21), robust_fer `--prior-bound-hz 19` on the table's seeds, rungs 1 and 2 at -6 to
+  +3 dB on Good, Moderate and Poor (and 10 Hz at -6 dB). It loses the frames the 5.3 Hz prior loses
+  but at -3 dB, 11 of 200 on Good's rung 2 against the table's 5 %, which the table now takes;
+  over 10 and 19 Hz at -6 dB the same frames, seed for seed: what the short chirp loses is its
+  detection, not the search's width. DQPSK reads at the prior's centre, the bound sizing nothing it
+  reads, so its table, measured at the station's own priors, holds at any bound rx reads at. A
+  joined decode reports no span: its prior is the full CFO range, and the next frame goes Full.
 - The short call's frames 3 and 4 have no row (Codex on cut23): 16 and 24 spread blocks (160 bits
   at 224 and 336) against the DATA frames' 80 and 160, so their lock, drift and fine-CFO grids
   are not the measured frames', and frame 4 has known bits. A lost frame there costs the fallback
@@ -505,7 +509,7 @@ chirp's cost less in expected retries than the airtime it saves:
 - The caller supplies the costs: `retry_s` what a missed frame costs the call (the sender's wait
   and the full resend, session's timing), `saved_s` the full chirp's airtime less the short
   one's (0.82 s wideband, sync's geometries). At 10 s a retry the short chirp pays from
-  -3.8 dB.
+  about -3.7 dB.
 - A reading's age does not enter: the table's readings are mean SNRs over fading, and every
   naming site reads a frame of the same call. A reading from an earlier call is no reading.
 
