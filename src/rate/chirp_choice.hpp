@@ -9,6 +9,7 @@
 #include "base/rung.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/robust_receiver.hpp"
+#include "rx/short_read.hpp"
 
 namespace ultra::rate {
 
@@ -46,17 +47,34 @@ inline constexpr std::array<ExtraMiss, 3> kDqpskDataExtraMiss{{
     {.reading_db = 3.0, .share = 0.0379},
 }};
 
-// The frame shapes measured behind the short chirp, each with its table. A shape without a row was
-// not measured and takes the full chirp: every OFDM rung's, and the short call's frames 3 and 4 (16
-// and 24 spread blocks: their lock, drift and CFO grids are not the DATA frames', Codex on cut23).
+// The priors the tables hold at. rx reads a short chirp's frame at the prior's centre and bound
+// only while the bound is under rx::kWideShortPriorLimitHz; past it, at the chirp's own estimate,
+// which no table measured. Below it, spread searches its CFO across the bound
+// (phy/spread_search.cpp), so its table holds up to the bound it was measured at: a frame read at
+// its own full chirp (4.8 Hz) grown by the dial's drift over 10 s (0.5 Hz), robust_fer's
+// kShortPriorBoundHz. DQPSK reads at the prior's centre and takes its residual from its own
+// symbols, the bound sizing nothing it reads, so its table holds at any bound rx reads at.
+inline constexpr double kSpreadMeasuredPriorBoundHz = 5.3;
+
+// The frame shapes measured behind the short chirp, each with its table and the widest prior its
+// table holds at. A shape without a row was not measured and takes the full chirp: every OFDM
+// rung's, and the short call's frames 3 and 4 (16 and 24 spread blocks: their lock, drift and CFO
+// grids are not the DATA frames', Codex on cut23).
 struct ShortChirpLoss {
     rx::RobustShape shape;
     std::span<const ExtraMiss> table;
+    double max_prior_bound_hz;  // and up to this one (under rx::kWideShortPriorLimitHz too)
 };
 inline constexpr std::array<ShortChirpLoss, 3> kShortChirpLosses{{
-    {.shape = rx::robustDataShape(*rungOfCode(RungCode{1})), .table = kSpreadDataExtraMiss},
-    {.shape = rx::robustDataShape(*rungOfCode(RungCode{2})), .table = kSpreadDataExtraMiss},
-    {.shape = rx::robustDataShape(*rungOfCode(RungCode{3})), .table = kDqpskDataExtraMiss},
+    {.shape = rx::robustDataShape(*rungOfCode(RungCode{1})),
+     .table = kSpreadDataExtraMiss,
+     .max_prior_bound_hz = kSpreadMeasuredPriorBoundHz},
+    {.shape = rx::robustDataShape(*rungOfCode(RungCode{2})),
+     .table = kSpreadDataExtraMiss,
+     .max_prior_bound_hz = kSpreadMeasuredPriorBoundHz},
+    {.shape = rx::robustDataShape(*rungOfCode(RungCode{3})),
+     .table = kDqpskDataExtraMiss,
+     .max_prior_bound_hz = rx::kWideShortPriorLimitHz},
 }};
 
 // The measured extra misses of `next`'s frames at `reading_db`: linear between its table's points,
@@ -64,14 +82,22 @@ inline constexpr std::array<ShortChirpLoss, 3> kShortChirpLosses{{
 // a shape kShortChirpLosses has no row for.
 double shortChirpExtraMiss(const rx::RobustShape& next, double reading_db);
 
+// Whether `next`'s table holds at the prior the station's receiver would read the named frame at,
+// by its bound (engine::namedChirpPrior's): up to the row's max_prior_bound_hz and read at the
+// prior (rx::kWideShortPriorLimitHz). NaN, or a shape without a row: no.
+bool shortChirpReadable(const rx::RobustShape& next, double prior_bound_hz);
+
 // Whether the short chirp pays for the peer's next frame, of shape `next` (its modulation and code;
-// an OFDM frame's are its rung's modulation and rx::ofdmDataCode): the frames it loses beyond the
-// full chirp's, at the station's reading of that peer, cost less in expected retries than the
-// airtime it saves. reading_db: the peer's last frame's chirp (rx's FrameEvidence::channel_snr_db),
-// NaN without one; retry_s: what a missed frame costs the call (the sender's wait and the full
-// resend); saved_s: the full chirp's airtime less the short one's. Without a measurement (the
-// shape's, or at a reading below it, or no reading), never. A band without a short chirp is the
-// caller's (sync::hasShortChirp).
-bool shortChirpPays(const rx::RobustShape& next, double reading_db, double retry_s, double saved_s);
+// an OFDM frame's are its rung's modulation and rx::ofdmDataCode): read as its table was measured
+// (shortChirpReadable), the frames it loses beyond the full chirp's, at the station's reading of
+// that peer, cost less in expected retries than the airtime it saves. reading_db: the peer's last
+// frame's chirp (rx's FrameEvidence::channel_snr_db), NaN without one; prior_bound_hz: the bound
+// of the prior the station's receiver would read the named frame at, +inf without one; retry_s:
+// what a missed frame costs the call (the sender's wait and the full resend); saved_s: the full
+// chirp's airtime less the short one's. Without a measurement (the shape's, at that prior, at a
+// reading below it, or no reading), never. A band without a short chirp is the caller's
+// (sync::hasShortChirp).
+bool shortChirpPays(const rx::RobustShape& next, double reading_db, double prior_bound_hz,
+                    double retry_s, double saved_s);
 
 }  // namespace ultra::rate

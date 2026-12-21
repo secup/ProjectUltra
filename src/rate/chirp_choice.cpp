@@ -32,12 +32,18 @@ double shortChirpExtraMiss(const rx::RobustShape& next, double reading_db) {
     return low.share + t * (high.share - low.share);
 }
 
-bool shortChirpPays(const rx::RobustShape& next, double reading_db, double retry_s,
-                    double saved_s) {
-    // Not measured (the shape, a reading below its table, or none): the full chirp, whatever a
-    // retry costs.
+bool shortChirpReadable(const rx::RobustShape& next, double prior_bound_hz) {
     const ShortChirpLoss* loss = measured(next);
-    if (!loss || !(reading_db >= loss->table.front().reading_db)) return false;
+    return loss != nullptr && prior_bound_hz < rx::kWideShortPriorLimitHz &&
+           prior_bound_hz <= loss->max_prior_bound_hz;  // NaN: false
+}
+
+bool shortChirpPays(const rx::RobustShape& next, double reading_db, double prior_bound_hz,
+                    double retry_s, double saved_s) {
+    // Not measured (the shape, at that prior, a reading below its table, or none): the full
+    // chirp, whatever a retry costs.
+    if (!shortChirpReadable(next, prior_bound_hz)) return false;
+    if (!(reading_db >= measured(next)->table.front().reading_db)) return false;
     return shortChirpExtraMiss(next, reading_db) * retry_s < saved_s;
 }
 

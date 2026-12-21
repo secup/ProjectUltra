@@ -268,18 +268,9 @@ void checkIfFilter() {
     check(FrameRunner(setup).run(1).decoded, "a frame decodes through the 2.4 kHz filter");
 }
 
-// --chirp short: a frame behind the short chirp, named at the receiver's prior, decodes at 0 dB
-// AWGN as its full-chirp twin does, its chirp found.
-void checkShortChirp() {
-    const FrameSetup setup{.rung = RungCode{3},
-                           .fading = std::nullopt,
-                           .snr_db = 0.0,
-                           .dial_hz = 7.3,
-                           .clock_ppm = 0.0,
-                           .chirp = sync::ChirpLength::Short};
-    const FrameResult short_frame = FrameRunner(setup).run(1);
-    check(short_frame.decoded && short_frame.found && short_frame.wrong_accepts == 0,
-          "a frame behind the short chirp decodes at 0 dB");
+// The short chirp's prior options: a centre off the truth, a wider bound and the prior from the
+// frame before are arms of their own, on a short arm only, inside their bounds.
+void checkShortChirpPlans() {
     // The prior's centre: only on a short arm, inside its bound, its arm named by its sign.
     const auto plan = [](std::vector<std::string> args) {
         for (const char* base : {"--rung", "3", "--snr-db", "0"})
@@ -304,6 +295,38 @@ void checkShortChirp() {
     check(!plan({"--chirp", "short", "--prior", "previous", "--prior-error-hz", "1"}) &&
               !plan({"--prior", "nearby"}),
           "a prior from the frame before takes no error of its own; centred or previous only");
+    // The centred prior's bound: an arm of its own on the short chirp, under the short chirp's own
+    // phantom bound (19.2 Hz), a prior error inside it; the frame is read over it.
+    const auto wide = plan({"--chirp", "short", "--prior-bound-hz", "19", "--prior-error-hz", "8"});
+    check(wide && wide->tx_label == "station.short.priorp8.bound19" &&
+              setupOf(*wide, RungCode{3}).prior_bound_hz == 19.0 && centred &&
+              setupOf(*centred, RungCode{3}).prior_bound_hz == kShortPriorBoundHz,
+          "a prior's bound is an arm of its own, its error inside it");
+    check(!plan({"--prior-bound-hz", "10"}) &&
+              !plan({"--chirp", "short", "--prior-bound-hz", "19.2"}) &&
+              !plan({"--chirp", "short", "--prior-bound-hz", "0"}) &&
+              !plan({"--chirp", "short", "--prior-bound-hz", "10", "--prior-error-hz", "10.5"}) &&
+              !plan({"--chirp", "short", "--prior", "previous", "--prior-bound-hz", "10"}),
+          "a bound needs the short chirp's centred prior and stays under its own phantom bound");
+}
+
+// --chirp short: a frame behind the short chirp, named at the receiver's prior, decodes at 0 dB
+// AWGN as its full-chirp twin does, its chirp found.
+void checkShortChirp() {
+    const FrameSetup setup{.rung = RungCode{3},
+                           .fading = std::nullopt,
+                           .snr_db = 0.0,
+                           .dial_hz = 7.3,
+                           .clock_ppm = 0.0,
+                           .chirp = sync::ChirpLength::Short};
+    const FrameResult short_frame = FrameRunner(setup).run(1);
+    check(short_frame.decoded && short_frame.found && short_frame.wrong_accepts == 0,
+          "a frame behind the short chirp decodes at 0 dB");
+    FrameSetup wide_setup = setup;
+    wide_setup.prior_bound_hz = 19.0;
+    const FrameResult wide_frame = FrameRunner(wide_setup).run(1);
+    check(wide_frame.decoded && wide_frame.heard && wide_frame.heard->span_hz == 19.0,
+          "a short frame is read over its prior's bound");
     // The frame before decodes at 0 dB: the short frame is read at the station's prior from it,
     // the frame before's span grown by the dial's drift to the named frame's latest start, wider
     // than the centred arm's bound. At -40 dB nothing before decodes and no prior is kept.
@@ -329,6 +352,7 @@ int selfTest() {
     checkFrames();
     checkReadBudget();
     checkIfFilter();
+    checkShortChirpPlans();
     checkShortChirp();
     std::printf("self-test passed\n");
     return 0;

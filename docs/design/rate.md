@@ -448,6 +448,17 @@ chirp's cost less in expected retries than the airtime it saves:
   noise shows. At a 10 s retry against 0.82 s saved (8.2 %) the short chirp pays from about
   -0.6 dB; at a 30 s retry (2.73 %) never, the held 3.79 % above it. OFDM's frames were not
   measured.
+- A table holds only at the priors its frames were read at (`shortChirpReadable`, each row's
+  `max_prior_bound_hz`; a station names Short where that and `shortChirpPays` both say so). rx
+  reads a short chirp's frame at its prior only while the prior's bound is under the short
+  chirp's own phantom bound (19.2 Hz), and at the chirp's own estimate from there, which no table
+  measured. Below it, spread searches its CFO across the whole bound, so its table holds up to the
+  5.3 Hz it was measured at. A station's prior passes that on the first named burst
+  (`namedChirpPrior` grows the decoded frame's span by the dial's drift to the named frame's
+  latest start), so spread names Full until its table is measured at a wider bound (robust_fer
+  `--prior-bound-hz`). DQPSK reads at the prior's centre, the bound sizing nothing it reads, so its
+  table, measured at the station's own priors, holds at any bound rx reads at. A joined decode
+  reports no span: its prior is the full CFO range, and the next frame goes Full.
 - The short call's frames 3 and 4 have no row (Codex on cut23): 16 and 24 spread blocks (160 bits
   at 224 and 336) against the DATA frames' 80 and 160, so their lock, drift and fine-CFO grids
   are not the measured frames', and frame 4 has known bits. A lost frame there costs the fallback

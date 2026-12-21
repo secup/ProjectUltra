@@ -47,7 +47,7 @@ struct Plan {
     // the label station.short unless --tx-label names them.
     sync::ChirpLength chirp = sync::ChirpLength::Full;
     // --prior-error-hz E (with --chirp short): the short chirp's prior centred E Hz above the
-    // offset the receiver hears, |E| at most kShortPriorBoundHz (FrameSetup::prior_error_hz). A
+    // offset the receiver hears, |E| at most the prior's bound (FrameSetup::prior_error_hz). A
     // nonzero E names its arm station.short.priorpE or .priormE unless --tx-label names it: the
     // prior's centre is the arm, so its frames pair with the full and centred arms' seeds.
     double prior_error_hz = 0.0;
@@ -57,6 +57,11 @@ struct Plan {
     // unless --tx-label names it; every frame's prior column says "previous" or "unheard", the
     // same in both arms, so they pair on the frames whose frame before decoded.
     bool prior_previous = false;
+    // --prior-bound-hz B (with --chirp short, not --prior previous): the centred prior's bound,
+    // 0 < B < the short chirp's own phantom bound (from it rx reads at the chirp's own estimate);
+    // none: kShortPriorBoundHz (FrameSetup::prior_bound_hz). A given B names its arm
+    // station.short.boundB (after the prior's error, if one) unless --tx-label names it.
+    std::optional<double> prior_bound_hz;
 };
 
 // The plan of `args` (argv after the program name); none when an option is unknown or repeated, a

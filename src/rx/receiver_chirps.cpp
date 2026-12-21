@@ -8,6 +8,7 @@
 
 #include "base/sample_time.hpp"
 #include "rx/robust_receiver.hpp"
+#include "rx/short_read.hpp"
 #include "sync/cfo_tracker.hpp"
 #include "sync/chirp.hpp"
 
@@ -53,8 +54,9 @@ void RobustReceiver::takeChirp(const sync::ChirpDetection& chirp, sync::ChirpLen
 bool RobustReceiver::readShortAt(Candidate& candidate, const Expectation& expected) const {
     const std::optional<sync::CfoPrior>& prior = expected.short_chirp;
     if (!prior) return false;
-    const double own = sync::phantomBoundHz(geometryOf(sync::ChirpLength::Short));
-    const bool at_prior = prior->bound_hz < own;
+    const sync::ChirpGeometry& geometry = geometryOf(sync::ChirpLength::Short);
+    const double own = sync::phantomBoundHz(geometry);
+    const bool at_prior = readsShortAtPrior(prior->bound_hz, geometry);
     candidate.chirp.cfo_hz = at_prior ? prior->hz : candidate.own_cfo_hz;
     candidate.cfo_span_hz = at_prior ? prior->bound_hz : own;
     return true;

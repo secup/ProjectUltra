@@ -1374,6 +1374,14 @@ arm `station.short.priorpE` (or `.priormE`) on the same seeds, so each pairs wit
 the centred arms: the table holds for any prior in its bound when its edges (E = -5.3, +5.3) and
 half a spread grid step (about 0.9 Hz) lose no more than the centred arm.
 
+`--prior-bound-hz B` widens (or narrows) that prior's bound, 0 < B below the short chirp's own
+phantom bound (19.2 Hz): from that bound rx reads the frame at the chirp's own estimate instead
+(`readShortAt`). A station's prior grows past 5.3 Hz on every named frame (`namedChirpPrior` adds
+the dial's drift over each turn), and spread searches its CFO across the whole bound, so its table
+holds only up to the bound it was measured at (rate's `max_prior_bound_hz`). A given B is the arm
+`station.short.boundB` on the same seeds (after the prior's error, `station.short.priorpE.boundB`),
+paired with the full and centred arms.
+
 `--prior previous` gives the prior a station actually holds, for a shape whose read leans on the
 prior's centre (DQPSK; rate.md, Short chirps). Before each frame the receiver hears the sender's
 frame before it: the same rung behind the full chirp, on its own draw (the seed with its top bit
