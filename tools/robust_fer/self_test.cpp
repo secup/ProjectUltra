@@ -322,19 +322,22 @@ void checkShortChirp() {
     const FrameResult short_frame = FrameRunner(setup).run(1);
     check(short_frame.decoded && short_frame.found && short_frame.wrong_accepts == 0,
           "a frame behind the short chirp decodes at 0 dB");
-    FrameSetup wide_setup = setup;
-    wide_setup.prior_bound_hz = 19.0;
-    const FrameResult wide_frame = FrameRunner(wide_setup).run(1);
-    check(wide_frame.decoded && wide_frame.heard && wide_frame.heard->span_hz == 19.0,
-          "a short frame is read over its prior's bound");
+    // A spread frame 15 Hz off its prior is found only by a search over the 19 Hz bound given.
+    FrameSetup far = setup;
+    far.rung = RungCode{2};
+    far.prior_error_hz = 15.0;
+    check(!FrameRunner(far).run(1).decoded, "a frame past its prior's bound is not read");
+    far.prior_bound_hz = 19.0;
+    check(FrameRunner(far).run(1).decoded, "a short frame is read over its prior's bound");
     // The frame before decodes at 0 dB: the short frame is read at the station's prior from it,
-    // the frame before's span grown by the dial's drift to the named frame's latest start, wider
-    // than the centred arm's bound. At -40 dB nothing before decodes and no prior is kept.
+    // the frame before's own bound grown by the dial's drift to the named frame's latest start. The
+    // short frame measures the sender anew, so what it reports is no wider than what a full chirp
+    // leaves. At -40 dB nothing before decodes and no prior is kept.
     FrameSetup kept = setup;
     kept.prior_previous = true;
     const FrameResult after = FrameRunner(kept).run(1);
     check(after.heard_previous && after.decoded && after.heard &&
-              after.heard->span_hz > kShortPriorBoundHz,
+              after.heard->span_hz < sync::phantomBoundHz(sync::kWideChirp),
           "a short frame after a decoded one is read at the prior kept from it");
     kept.snr_db = -40.0;
     check(!FrameRunner(kept).run(1).heard_previous, "no prior after a frame that failed");
