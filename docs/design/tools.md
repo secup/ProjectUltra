@@ -1004,9 +1004,11 @@ effect must come from the call trace.
 
   The final column `later_short_bursts` counts the file sender's DATA key-downs behind the
   short chirp after its first, from its call trace (`CallTrace::chirp`). The first burst's
-  chirp comes from the handshake; each later one from the ACK before it (session.md). A
-  wideband call whose rung has a short-chirp row and whose ACKs are heard reports more than
-  zero.
+  chirp comes from the handshake; each later one from the applied ACK before it (session.md).
+  It is evidence that later Short key-downs happened, not a pass criterion for one call: a
+  one-burst transfer reports zero, and so does a call whose ACKs all name Full because rate
+  prices the short chirp above its saving at that reading and rung. A check that Short is used
+  counts over a cell, at readings and rungs where rate names Short.
 
   The window and automatic-start readers match sender reports to DATA on
   the air timeline. Their two cards have zero clock offset. After the sender
