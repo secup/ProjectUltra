@@ -1,5 +1,6 @@
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 #include "base/sample_time.hpp"
@@ -107,6 +108,19 @@ ULTRA_TEST(aLaterChirpReplacesACertifiedValue) {
     const auto now = tracker.prior(2000);
     CHECK(now.has_value());
     if (now) CHECK(now->hz == 19.0 && !now->certified);
+}
+
+// A frame read off its prior's centre: the prior's bound is about the centre, so about the read's
+// grid it is wider by the move, and never leaves out a sender both bounds hold (prior 0 +- 1, a
+// read moved to 1.5 measuring +- 2.25: a sender at -0.5 is 2.0 away). The tighter bound stands.
+ULTRA_TEST(aBoundIsCarriedToTheGridAFrameWasReadAt) {
+    constexpr double kNone = std::numeric_limits<double>::infinity();
+    CHECK(boundAtGrid(1.5, 2.25, 0.0, 1.0) == 2.25);
+    CHECK(boundAtGrid(-1.5, 2.25, 0.0, 1.0) == 2.25);
+    CHECK(boundAtGrid(1.5, kNone, 0.0, 1.0) == 2.5);
+    CHECK(boundAtGrid(7.0, 2.25, 7.0, 1.0) == 1.0);
+    CHECK(boundAtGrid(7.0, kNone, 7.0, 1.0) == 1.0);
+    CHECK(boundAtGrid(1.5, 0.25, 0.0, 1.0) == 0.25);
 }
 
 }  // namespace ultra::sync

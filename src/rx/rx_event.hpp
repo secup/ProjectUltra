@@ -59,7 +59,8 @@ struct FrameEvidence {
     sync::ChirpLength chirp_length = sync::ChirpLength::Full;
     // How far the CFO the frame was read at may lie from the sender's, for a decoded frame: what
     // its own symbols measured (phy::FrameQuality::residual_bound_hz, an OFDM frame's LTS by
-    // sync::certifiedBy), never past the span its read searched (its chirp's phantom bound, a
+    // sync::certifiedBy), within the span its read searched, carried to
+    // the CFO it ended at (its chirp's phantom bound, a
     // short chirp's prior bound, an OFDM burst's prior bound). A frame read at a prior measures
     // the sender anew, so a run of short chirps does not widen it. A failed frame's says nothing. A
     // station naming a short chirp reads the next one at cfo_hz within this, grown by the dial's
