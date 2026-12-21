@@ -2,9 +2,9 @@
 
 // Where a burst's frames lie while the call's clock is unmeasured (docs/design/sync.md, Drift
 // inside a burst): the frames' own first arrivals, each heard before its frame is read, on one
-// line. All of them are weighed again at every frame, each misfit's cost capped: an arrival off
-// the line the others make, a path switch, costs a constant and cannot pull it, nor can an early
-// one keep the later ones out.
+// line: the lowest capped cost a bounded search finds, all of them weighed again at every frame: an
+// arrival off the line the others make, a path switch, costs a constant and cannot pull it, nor can
+// an early one keep the later ones out.
 
 #include <span>
 #include <vector>
@@ -35,6 +35,7 @@ class BurstLine {
     struct Arrival {
         double nominal;
         double offset;
+        friend bool operator==(const Arrival&, const Arrival&) = default;
     };
     struct Line {
         double offset = 0.0;

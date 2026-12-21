@@ -172,6 +172,8 @@ class OfdmBurstReader {
     // When the stream holds the burst's first `samples` sender samples: their nominal place's end,
     // later by the line where the sender is slow. When a read there can start.
     SampleTime heardBy(std::size_t samples) const;
+    // That for the frame being read: its reads' ready time, and what their budget counts from.
+    SampleTime frameHeard() const;
     SampleTime frameEnd() const;
     std::optional<SampleTime> readBudget() const;
     Reservation primariesFrom(std::size_t frame) const;

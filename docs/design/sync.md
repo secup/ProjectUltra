@@ -575,7 +575,7 @@ its last member 80 samples, where Poor's window has 8 to spare early and 24 late
 - Each frame's own LTS pair is heard before the frame is read. On an unmeasured clock rx takes its
   first arrival (`LtsPlacement`) and adds it to one line for the burst, offset = c + s * nominal,
   and reads the frame at the line. Every arrival so far, the frame's own included, is weighed again
-  at each frame: the line of least cost, each arrival's squared misfit over 6 samples
+  at each frame: the least cost a bounded search finds, each arrival's squared misfit over 6 samples
   (`kArrivalSigma`) capped at 3 sigmas, s from 0 +- 100 ppm (`kSlopeSigma`), c from 0 +- the
   window's advance.
 - No frame is re-timed on its own arrival alone, which lost about half the bursts on fading (SPEC).
@@ -588,7 +588,8 @@ its last member 80 samples, where Poor's window has 8 to spare early and 24 late
   nominal end by the drift, and its event with it: the answer's guard covers it (engine.md).
 - A significant tracker (a call that ran robust bursts) sets the ratio itself; no line then.
 - **Measured** on whole calls, 24 KB at 20 dB PEP, 7.3 Hz (`transfer_sweep --arm commands --rung
-  auto`), the same calls with and without the line, all delivered:
+  auto`) at f808f3b6, the line's first version (the present one gave 50 paired calls the same,
+  call for call), the same calls with and without the line, all delivered:
 
   | Channel | Clock, ppm | Seeds | File bytes/s, nominal places / the line | Call time |
   | --- | --- | --- | --- | --- |
@@ -597,6 +598,11 @@ its last member 80 samples, where Poor's window has 8 to spare early and 24 late
   | Poor | -200 | 80681-80690 | 184 / 238 | -23.2 % (se 4.5) |
   | Poor | 0 | 120201-120220 | 252 / 254 | -0.7 % (se 0.6) |
   | Good | 100 | 120221-120230 | 261 / 262 | -0.6 % (se 0.8) |
+
+- **Known limit.** A descriptor whose first arrival is false and early moves the whole burst. The
+  members outvote it from the third on, the fourth when the first member errs with it, but a
+  sender 200 ppm slow has by then drifted out of the arrival search and the burst is lost. Left to
+  do: search again around the chirp's own place after misses in a row.
 
 ### Clock bias in chirp CFO and timing
 

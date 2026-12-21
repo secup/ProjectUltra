@@ -937,8 +937,8 @@ sequence wrap before changing rate in a station.
   bursts at rung 4 lost their descriptor, so the window holds the ones the fade spared and a dead
   call got no command. Counting them, with a drop across the boundary on two looks, saved those
   calls, but link's step down after a frame's last send saves them too, and over 40 paired calls
-  each the change took 1.0 % (se 1.8) more time there and 2.3 % (se 1.5) on Poor at 3 dB: rung 4
-  carries as many bytes at 12 % of its members as rung 3 at 79 %.
+  each the change shows no gain, 1.0 % (se 1.8) more time there and 2.3 % (se 1.5) on Poor at
+  3 dB: rung 4 carries as many bytes at 12 % of its members as rung 3 at 79 %.
 - **A failed climb.** The first decoded descriptor naming a climbed-to rung, on a burst with no
   accepted member (no usable evidence included), is a failed climb: the window restarts from that
   burst, and the next climb to that rung needs a full fresh eligibility and pays `retry_up_s`, the
