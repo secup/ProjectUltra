@@ -1,5 +1,6 @@
 // An OFDM burst behind the short chirp (docs/design/sync.md, Short chirps): tx's short anchor, its
 // descriptor and members at the short anchor's places, read only where the receiver named it.
+#include <cmath>
 #include <cstddef>
 #include <optional>
 #include <vector>
@@ -37,9 +38,23 @@ std::vector<RxEvent> heardBurst(sync::ChirpLength anchor, std::optional<sync::Cf
 
 }  // namespace
 
-// Named, the short anchor's descriptor and every member decode, read at the prior's span, each
-// event saying the short chirp headed it; unnamed, the short chirp heads nothing. A full anchor
-// under the same named expectation reads as before (its own phantom bound).
+// A member read at a wide prior measures the sender anew: the CFO it reports holds the dial within
+// a bound far under the prior's, so the next burst can be named Short on it.
+ULTRA_TEST(aMemberReadAtAWidePriorReportsItsOwnBound) {
+    const sync::CfoPrior wide{.hz = kDialHz + 1.5, .bound_hz = 18.0, .certified = false};
+    Burst sent;
+    const std::vector<RxEvent> events = heardBurst(sync::ChirpLength::Short, wide, sent);
+    CHECK(events.size() == kMembers + 1);
+    for (const RxEvent& event : events) {
+        CHECK(event.kind != RxEventKind::FrameFailed);
+        CHECK(event.evidence.cfo_span_hz < 4.0);
+        CHECK(std::abs(event.evidence.cfo_hz - kDialHz) <= event.evidence.cfo_span_hz);
+    }
+}
+
+// Named, the short anchor's descriptor and every member decode, its CFO within the prior's bound,
+// each event saying the short chirp headed it; unnamed, the short chirp heads nothing. A full
+// anchor under the same named expectation reads as before (within its own phantom bound).
 ULTRA_TEST(anOfdmBurstBehindAShortChirpReadsAtItsPlacesWhereNamed) {
     const sync::CfoPrior prior{.hz = kDialHz, .bound_hz = 1.0, .certified = true};
     Burst sent;
@@ -51,7 +66,7 @@ ULTRA_TEST(anOfdmBurstBehindAShortChirpReadsAtItsPlacesWhereNamed) {
             const RxEvent& member = named[k + 1];
             CHECK(member.kind == RxEventKind::FrameDecoded && member.info == sent.blocks[k]);
             CHECK(member.evidence.chirp_length == sync::ChirpLength::Short);
-            CHECK(member.evidence.cfo_span_hz == 1.0);
+            CHECK(member.evidence.cfo_span_hz <= 1.0);
         }
     }
     CHECK(heardBurst(sync::ChirpLength::Short, std::nullopt, sent).empty());
@@ -60,7 +75,7 @@ ULTRA_TEST(anOfdmBurstBehindAShortChirpReadsAtItsPlacesWhereNamed) {
     if (full.size() == kMembers + 1) {
         CHECK(full[1].kind == RxEventKind::FrameDecoded && full[1].info == sent.blocks[0]);
         CHECK(full[1].evidence.chirp_length == sync::ChirpLength::Full);
-        CHECK(full[1].evidence.cfo_span_hz == sync::phantomBoundHz(sync::ofdmChirp(kGeometry)));
+        CHECK(full[1].evidence.cfo_span_hz <= sync::phantomBoundHz(sync::ofdmChirp(kGeometry)));
     }
 }
 

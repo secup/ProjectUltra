@@ -99,6 +99,9 @@ struct FrameQuality {
     double signal_per_bin;        // mean signal energy on a used bin (W or E_c)
     double residual_cfo_hz;       // what the demodulator removed beyond the CFO it was given
     double residual_estimate_hz;  // what the symbols show, removed or not (0: none, 16-FSK)
+    // How far the sender's CFO may lie from the one this read ended at (the given CFO plus
+    // residual_cfo_hz), once the frame's CRC has passed: +inf where the symbols measured none.
+    double residual_bound_hz;
 };
 
 // A frame's signal over its noise per bin, in dB: -inf when it shows no signal (nothing heard, or

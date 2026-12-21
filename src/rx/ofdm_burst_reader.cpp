@@ -1,5 +1,6 @@
 #include "rx/ofdm_burst_reader.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
@@ -35,6 +36,26 @@ sync::CfoPrior anchorPrior(const OfdmAnchor& anchor, const sync::ChirpGeometry& 
     return {.hz = anchor.chirp.cfo_hz,
             .bound_hz = anchor.cfo_span_hz.value_or(sync::phantomBoundHz(chirp)),
             .certified = false};
+}
+
+// The grid a decoded frame's CRC passed on and what its own LTS measured: a code tolerates some
+// offset, so a CRC at a grid does not measure it (sync.md, CfoTracker). None without a reading.
+std::optional<sync::CfoReading> cfoReading(const OfdmDecision& decision) {
+    if (!decision.accepted || !std::isfinite(decision.read_cfo_hz) ||
+        !std::isfinite(decision.lts_residual_sigma_hz))
+        return std::nullopt;
+    return sync::CfoReading{.read_hz = decision.read_cfo_hz,
+                            .measured_hz = decision.chirp_cfo_hz + decision.lts_residual_hz,
+                            .sigma_hz = decision.lts_residual_sigma_hz};
+}
+
+// How far a frame's read CFO may lie from the sender's: what its own LTS certified, never past the
+// bound of the prior it was read at.
+double cfoSpanHz(const OfdmDecision& decision, double prior_bound_hz) {
+    const std::optional<sync::CfoReading> reading = cfoReading(decision);
+    if (!reading) return prior_bound_hz;
+    const std::optional<sync::CfoPrior> own = sync::certifiedBy(std::span(&*reading, 1));
+    return own ? std::min(own->bound_hz, prior_bound_hz) : prior_bound_hz;
 }
 
 }  // namespace
@@ -227,14 +248,8 @@ SampleTime OfdmBurstReader::burstEnd() const {
 void OfdmBurstReader::noteCfo(const OfdmDecision& decision) {
     decided_any_ = decided_any_ || decision.accepted.has_value();
     last_attempts_ = decision.fec_attempts;
-    if (!decision.accepted || !std::isfinite(decision.read_cfo_hz) ||
-        !std::isfinite(decision.lts_residual_sigma_hz))
-        return;
-    // The grid its CRC passed on and what its own LTS measured: a code tolerates some offset, so a
-    // CRC at a grid does not measure it (sync.md, CfoTracker).
-    cfo_reads_.push_back({.read_hz = decision.read_cfo_hz,
-                          .measured_hz = decision.chirp_cfo_hz + decision.lts_residual_hz,
-                          .sigma_hz = decision.lts_residual_sigma_hz});
+    if (const std::optional<sync::CfoReading> reading = cfoReading(decision))
+        cfo_reads_.push_back(*reading);
 }
 
 std::optional<sync::CfoTracker> OfdmBurstReader::pathCfo() const {
@@ -280,7 +295,7 @@ RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
                                  .reread_accepted = rung_ && decision.reread_accepted,
                                  .acquired = anchor_ ? Acquired::Chirp : Acquired::Structure,
                                  .chirp_length = anchor_length_,
-                                 .cfo_span_hz = prior_.bound_hz};
+                                 .cfo_span_hz = cfoSpanHz(decision, prior_.bound_hz)};
     RxEvent event{.kind = decision.accepted ? RxEventKind::FrameDecoded : RxEventKind::FrameFailed,
                   .modulation = format.tables.shape.modulation,
                   .code = format.codec.spec(),

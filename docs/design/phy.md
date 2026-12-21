@@ -228,10 +228,12 @@ symbol, is one candidate.
 
 ### Frame measurements
 
-A demodulator reports its frame's noise per FFT bin, its signal per used bin (the carrier SNR)
-and the residual CFO it removed (`FrameQuality`). The channel SNR on the one scale is not read
-from the frame: the chirp before it leaves at the sender's PEP with a constant envelope, so rx
-reads the chirp's power (`sync::chirpPower`) over this noise, whatever modulation follows
+A demodulator reports its frame's noise per FFT bin, its signal per used bin (the carrier SNR),
+the residual CFO it removed and how far the sender's may lie from there once the CRC has passed
+(`FrameQuality`; `residual_bound_hz` is +inf from 16-FSK, which reads none). The channel SNR on the
+one scale is not read from the frame: the chirp before it leaves at the sender's PEP with a
+constant envelope, so rx reads the chirp's power (`sync::chirpPower`) over this noise, whatever
+modulation follows
 (docs/design/rx.md).
 
 ### When to remove the residual CFO

@@ -145,7 +145,8 @@ FrameQuality DpskDemodulator::demodulate(std::span<const dsp::Complex> analytic,
         return {.noise_per_bin = 0.0,
                 .signal_per_bin = 0.0,
                 .residual_cfo_hz = 0.0,
-                .residual_estimate_hz = 0.0};
+                .residual_estimate_hz = 0.0,
+                .residual_bound_hz = std::numeric_limits<double>::infinity()};
     std::array<RicianLaw, kDpskCarriers> laws{};
     ricianLaws(*moments, noise_, laws);
     double signal = 0.0;
@@ -167,7 +168,9 @@ FrameQuality DpskDemodulator::demodulate(std::span<const dsp::Complex> analytic,
     return {.noise_per_bin = noise_,
             .signal_per_bin = signal,
             .residual_cfo_hz = residual_hz,
-            .residual_estimate_hz = reading.hz};
+            .residual_estimate_hz = reading.hz,
+            // A reading left in place (not significant, or kept) is an offset the read still has.
+            .residual_bound_hz = std::abs(reading.hz - residual_hz) + 3.0 * reading.sigma_hz};
 }
 
 // A symbol the span does not hold leaves its bins at 0: no evidence either way. Mixing runs on the
@@ -232,7 +235,9 @@ DpskDemodulator::ResidualReading DpskDemodulator::residualCfo(const SymbolGrid& 
     const std::optional<RotationFit::Reading> fitted = fit.read();
     if (!fitted) return {};
     const double hz_per_radian = kSampleRateHz / (2.0 * kPi * grid.stride) / order;
-    return {.hz = fitted->angle * hz_per_radian, .significant = fitted->significant};
+    return {.hz = fitted->angle * hz_per_radian,
+            .significant = fitted->significant,
+            .sigma_hz = fitted->sigma * hz_per_radian};
 }
 
 }  // namespace ultra::phy

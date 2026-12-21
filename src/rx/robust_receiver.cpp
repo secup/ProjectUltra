@@ -351,7 +351,7 @@ FrameEvidence RobustReceiver::measure(const Candidate& candidate, const phy::Fra
             .bit_information = information,
             .clock_ratio = candidate.clock_ratio,
             .chirp_length = candidate.length,
-            .cfo_span_hz = candidate.cfo_span_hz};
+            .cfo_span_hz = std::min(candidate.cfo_span_hz, quality.residual_bound_hz)};
 }
 
 // The frame's first symbol in history_: where the dual chirp ends, two sweep spacings after its

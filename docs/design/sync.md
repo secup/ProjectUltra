@@ -896,7 +896,12 @@ At full band the CFO error grows with the sweep rate, as `phantomBoundHz` says (
   the length that found it, and every placement, read span and closure lag takes that length's.
 - **CFO in a call.** The expectation that names Short carries the CFO prior the station reads it
   at (`sync::CfoPrior`: the engine's, from the peer's last decoded frame, `FrameEvidence::cfo_hz`
-  within `cfo_span_hz` grown by `kDialDriftHzPerS`). The candidate is read at that prior and its
+  within `cfo_span_hz` grown by `kDialDriftHzPerS`). That span is the decoded frame's own, never
+  past the prior's bound: spread's half a coherent block's resolution (3.9 Hz,
+  `phy::spread::kCfoReadBoundHz`), DQPSK's z^4 reading and an OFDM frame's LTS each the offset left
+  in the read plus three standard errors (`certifiedBy`, the tracker's rule for one frame). So each
+  frame of a run of Short bursts measures the sender anew, and the bound does not grow from burst
+  to burst until rx would refuse the prior. The candidate is read at that prior and its
   bound, or at its own reading and 19.2 Hz phantom bound when that is tighter. A Short anchor
   teaches the path's tracker no chirp (it was read at the prior); its frames' CRCs still certify.
   A Short chirp found outside a naming expectation is dropped as it is found, so an idle

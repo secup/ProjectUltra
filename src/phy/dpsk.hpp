@@ -6,6 +6,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -58,6 +59,7 @@ class DpskDemodulator {
     struct ResidualReading {
         double hz = 0.0;           // the phasor's angle as a CFO (0: no symbols to read)
         bool significant = false;  // out of noise's reach (Rayleigh, then 3 standard errors)
+        double sigma_hz = std::numeric_limits<double>::infinity();  // hz's standard error
     };
     ResidualReading residualCfo(const SymbolGrid& grid) const;
 
