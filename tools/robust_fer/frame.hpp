@@ -8,12 +8,15 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
 
 #include "base/rung.hpp"
+#include "engine/receiver_request.hpp"
 #include "fec/codec.hpp"
+#include "robust_fer/reception.hpp"
 #include "rx/acceptance.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/read_budget.hpp"
@@ -23,6 +26,7 @@
 #include "sim/if_filter.hpp"
 #include "sim/path.hpp"
 #include "sweep_common/outcomes.hpp"
+#include "sync/cfo_tracker.hpp"
 #include "sync/chirp.hpp"
 #include "wire/station.hpp"
 
@@ -64,6 +68,12 @@ struct FrameSetup {
     // Short only (--prior-error-hz): the prior's centre this far above the offset the receiver
     // hears, at most its bound either way (kShortPriorBoundHz): where a station's prior may stand.
     double prior_error_hz = 0.0;
+    // --prior previous: before each frame the receiver hears the sender's frame before it, this
+    // rung's frame behind the full chirp on its own draw. A station names the short chirp only
+    // after a frame it decoded, at the prior it keeps from that frame (engine::namedChirpPrior),
+    // so a Short frame is read at that prior and, when the frame before failed, goes Full. Both
+    // arms hear the frame before, so they pair on the same frames.
+    bool prior_previous = false;
 };
 
 // How old the receiver's reading of the sender is when it names a short chirp: a short call's
@@ -91,6 +101,11 @@ struct FrameResult {
     // frame's decision: a push that ends a shape's span demodulates and decodes it).
     double rx_s = 0.0;
     double longest_push_s = 0.0;
+    // Its event's chirp as a station keeps it from a decoded frame (engine::HeardChirp): what
+    // the short chirp's prior is formed from. None unless decoded.
+    std::optional<engine::HeardChirp> heard{};
+    // --prior previous: the frame before decoded, so a Short arm's frame went Short at its prior.
+    bool heard_previous = false;
 };
 
 // An event belongs to the frame when its chirp starts within this of the frame's on the
@@ -118,7 +133,14 @@ class FrameRunner {
     std::vector<float> dataAudio(std::uint64_t seed, std::uint32_t key) const;
 
    private:
-    std::vector<float> burstAudio(std::span<const std::uint8_t> block) const;
+    std::vector<float> burstAudio(std::span<const std::uint8_t> block,
+                                  sync::ChirpLength chirp) const;
+    // `block` behind `chirp` on the draw `draw`, through the station's receiver; a Short chirp
+    // read at prior(the link's truth).
+    Reception hear(std::uint64_t draw, std::span<const std::uint8_t> block, sync::ChirpLength chirp,
+                   const std::function<sync::CfoPrior(const sim::LinkTruth&)>& prior) const;
+    // --prior previous: the prior a station keeps from the frame before `seed`'s, when it decoded.
+    std::optional<sync::CfoPrior> previousPrior(std::uint64_t seed) const;
 
     FrameSetup setup_;
     DataCall call_;
