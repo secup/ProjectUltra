@@ -128,6 +128,12 @@ class RobustReceiver {
     // path's CFO (rx.md, OFDM bursts without the anchor); a window it replaces whose burst no frame
     // has placed is dropped. With no CFO on the path yet (no chirp), there is no search.
     void setExpectation(Expectation expected, SampleTime from);
+    // The peer's next frame named Short at `prior` from stream sample `from`, or no longer named
+    // (none), under the acceptance in force there until the next one. Naming ends no exchange: no
+    // new epoch, so receptions refused before it still join their copies (a resend after an ACK
+    // naming Short combines with its first). A short chirp found from `from` and not yet read is
+    // read at the new prior, or dropped without one, as under setExpectation.
+    void nameShortChirp(std::optional<sync::CfoPrior> prior, SampleTime from);
     // chirplessEligible (below) at this receiver's tracker for `expected`'s path; false when it
     // has none. Only for the thread that owns the receiver: another thread judges the snapshot
     // on the burst's last event (RxEvent::path_cfo).

@@ -696,6 +696,11 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
   count against the 3 per shape, only within that epoch: frames refused while the station expected
   something else (an ended call) only dilute the next exchange's. A frame refused late, after the
   acceptance changed, still holds under its own epoch (Codex found the call-time cut missed it).
+  Naming the peer's next chirp Short (`nameShortChirp(prior, from)`, after an ACK that named the
+  next burst's) opens none: it changes only the short chirp's prior in the acceptance in force from
+  `from` to the next one scheduled, so a resend after it still joins its first copy. A short
+  chirp found there and not yet read is read at the new prior, or dropped without one, as under a
+  new expectation.
   An epoch no pending or future frame can belong to is forgotten, and a new session
   (`newSession`) opens one at its start whatever the acceptance: a call renewed by the same peer
   under an unchanged acceptance joins nothing of the call before (Codex on #133). A station that

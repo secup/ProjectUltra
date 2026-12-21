@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <utility>
 #include <vector>
@@ -14,6 +15,7 @@
 #include "phy/robust.hpp"
 #include "rx/frame_span.hpp"
 #include "rx/robust_receiver.hpp"
+#include "sync/cfo_tracker.hpp"
 #include "sync/chirp.hpp"
 
 namespace ultra::rx {
@@ -103,8 +105,12 @@ ULTRA_TEST(closeCopiesJoinWhateverShapesAreExpected) {
 
 namespace {
 
+// What happens at the retry: nothing, a new expectation (a new epoch), or the next frame's chirp
+// named Short (the same exchange).
+enum class AtRetry : std::uint8_t { Nothing, NewExpectation, ShortNamed };
+
 void checkControlRetry(const test::Transmission& sent, const test::Heard& heard,
-                       std::size_t members, bool change_epoch) {
+                       std::size_t members, AtRetry at_retry) {
     const auto accepts = test::sentBlocks(sent.infos);
     const auto audio = std::span(heard.audio);
     const auto split = sent.frame_starts.back();
@@ -121,7 +127,12 @@ void checkControlRetry(const test::Transmission& sent, const test::Heard& heard,
     // Three slots end before the retry. A full window is still open.
     CHECK(!events.empty() && events.back().last == (members != 13));
     CHECK(receiver.heldReceptions() > 0);
-    if (change_epoch) receiver.setExpectation(expected, static_cast<SampleTime>(split));
+    if (at_retry == AtRetry::NewExpectation)
+        receiver.setExpectation(expected, static_cast<SampleTime>(split));
+    if (at_retry == AtRetry::ShortNamed)
+        receiver.nameShortChirp(sync::CfoPrior{.hz = 0.0, .bound_hz = 1.0, .certified = false},
+                                static_cast<SampleTime>(split));
+    const bool change_epoch = at_retry == AtRetry::NewExpectation;
     receiver.push(audio.subspan(split), events);
     receiver.finish(events);
     const auto score = test::score(sent, heard.delay, events);
@@ -136,7 +147,8 @@ void checkControlRetry(const test::Transmission& sent, const test::Heard& heard,
 }  // namespace
 
 // Neither copy decodes alone. A shared chirp permits DATA, but only a decoded member
-// rules out a control retry. Exercise both sides of the burst boundary at each gain.
+// rules out a control retry. Exercise both sides of the burst boundary at each gain. A new
+// expectation at the retry keeps the copies apart; naming the next chirp Short does not.
 ULTRA_TEST(weakControlCopiesJoinAcrossAnUnprovenBurst) {
     for (const double gain_db : {-40.0, 0.0, 10.0}) {
         auto sent = test::controlRetries(test::kShortControl, 2);
@@ -150,8 +162,9 @@ ULTRA_TEST(weakControlCopiesJoinAcrossAnUnprovenBurst) {
         heard.audio.insert(heard.audio.begin() + static_cast<std::ptrdiff_t>(middle), pause, 0.0F);
         sent.frame_starts.back() += pause;
         for (const std::size_t members : {0U, 3U, 13U}) {
-            checkControlRetry(sent, heard, members, false);
-            checkControlRetry(sent, heard, members, true);
+            for (const AtRetry at_retry :
+                 {AtRetry::Nothing, AtRetry::NewExpectation, AtRetry::ShortNamed})
+                checkControlRetry(sent, heard, members, at_retry);
         }
     }
 }
