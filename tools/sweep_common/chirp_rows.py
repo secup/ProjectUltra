@@ -20,15 +20,22 @@ a bin's bound holds for every reading above the bin.
 Each code is tested by a fixed-sequence walk: from the highest bin where every registered series
 (frame x channel) has MIN_PAIRS pairs, bins are taken downward while every series' cell has
 MIN_PAIRS pairs and a bound (rounded up to SHARE_STEP) under the edge, saved / retry; the first
-that fails ends it. Per code and at the registered retry this holds the error at 5 % given the
-support map, which is counted from the same calls (a frame-3 loss in fs can thin a frame-4 cell).
-A code stays Full if a series has no supported bin, no bin is common to all, nothing passes, or
-any populated cell at or above the lowest passed bin (thin ones too) has its exact lower limit at
-or above the edge. A passing code's row is one point: from the lowest passed bin's upper edge,
-the largest bound it passed. Nothing is claimed above the measured readings.
+that fails ends it. A code stays Full if a series has no supported bin, no bin is common to all,
+nothing passes, or any populated cell at or above the lowest passed bin (thin ones too) has its
+exact lower limit at or above the edge. That the extra loss does not rise with the reading is an
+ASSUMPTION (a bin's bound is taken to hold above it), not something the walk tests.
+
+A passing code's row is one point: from the lowest passed bin's upper edge, a price floor, the
+largest of the passed bounds and of the veto cells' lower limits, rounded up. It is not a loss
+estimate. At any one retry R the row says Short only where the walk and the veto at R's edge
+would both pass. The error is a nominal 5 % per code at a fixed edge, provided the component
+tests stay valid conditional on the support map: a frame-3 loss in fs can thin a frame-4 cell.
+Nothing holds over every retry at once, or above the measured readings.
 
 The rows are CANDIDATES. The live policy stays Full until the SPEC matrix A/B validates each
-frozen row on independent seeds (whole calls, both frames Short together).
+frozen row on independent seeds (whole calls, both frames Short together), logging every
+activation's retry cost and signature reading: the matrix's highest configured SNR is not the
+largest reading it observes.
 Usage: chirp_rows.py --ff FILE [...] --ss FILE [...] --fs FILE [...] --block SNR FIRST_SEED COUNT
        [--block ...] [--channels good moderate poor] [--retry-s 30]"""
 import argparse
@@ -209,11 +216,15 @@ def certify(all_cells, code, edge, channels=CHANNELS):
         b -= BIN_DB
     if not passed:
         return None, f"bin {b:+d} fails"
-    contrary = sorted(k for k, c in mine.items() if k[2] >= passed[-1]
-                      and stats.clopper_pearson_lower(c["full_only"], pairs_of(c)) >= edge)
+    lows = {k: stats.clopper_pearson_lower(c["full_only"], pairs_of(c))
+            for k, c in mine.items() if k[2] >= passed[-1]}
+    contrary = sorted(k for k, low in lows.items() if low >= edge)
     if contrary:
         return None, f"contrary {contrary}"
-    share = max(rounded_up(bound(mine[(*s, b)])) for s in series for b in passed)
+    # The price floor: the passed bounds and the veto's lower limits, so that at any retry the
+    # row says Short only where the walk and the veto at that retry's edge would both pass.
+    share = rounded_up(max([bound(mine[(*s, b)]) for s in series for b in passed]
+                           + list(lows.values())))
     return (passed[-1] + BIN_DB / 2, share), ""
 
 

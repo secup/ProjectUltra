@@ -451,8 +451,10 @@ chirp's cost less in expected retries than the airtime it saves:
   The sweep yields candidate rows, one point per code from `chirp_rows.py`'s fixed-sequence test
   at the 30 s retry. They stay out of the live policy until the SPEC matrix A/B (Proof rules)
   validates each frozen row on independent seeds: whole calls, both frames Short together, up
-  to the matrix's highest SNR. A one-point row says Short at another retry only where its share
-  (the largest bound passed) clears that retry's edge, so every bin it rests on clears it too.
+  to the matrix's highest SNR. A one-point row's share is a price floor, not a loss estimate: the
+  largest of its passed bounds and of the veto cells' lower limits. So at any one retry cost
+  (the session prices each call's) it says Short only where the walk and its veto at that cost's
+  edge would both pass: 5 % for each cost separately, not over all costs at once.
 - A frame decoded alone was read at the CFO it reports (a CRC or a signature's code accepted it
   there). A joined decode (rx's `copies > 1`) confirms its payload but no copy's CFO, so rx
   reports its span unknown (NaN), and a short chirp named on it is read at its own reading and

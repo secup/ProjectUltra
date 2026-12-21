@@ -827,17 +827,22 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
     - Each code is tested by a fixed-sequence walk. It starts from the highest bin where every
       registered series (both frames x every channel) has 40 pairs and goes down while every
       series' cell there has 40 pairs and a bound, rounded up to 1e-4, under the edge (0.82 s /
-      30 s). The first bin that fails ends it. Per code at the registered retry, the error is 5 %
-      given the support map, which comes from the same calls: a frame-3 loss in `fs` can thin a
-      frame-4 cell.
+      30 s). The first bin that fails ends it. That the extra loss does not rise with the reading
+      is an assumption, not something the walk tests.
     - The code stays Full if a series has no supported bin, no bin is common to every series,
       nothing passes, or any populated cell at or above the lowest passed bin (thin ones too) has
       its exact lower limit at or above the edge.
-    - A passing code's row is one point: from the lowest passed bin's upper edge, the largest
-      bound passed. Nothing is claimed above the measured readings.
+    - A passing code's row is one point: from the lowest passed bin's upper edge, a price floor,
+      the largest of the passed bounds and of the veto cells' lower limits, rounded up (not a loss
+      estimate). At any one retry the row says Short only where the walk and the veto at that
+      retry's edge would both pass.
+    - The error is a nominal 5 % per code at a fixed edge, provided the component tests stay valid
+      conditional on the support map (a frame-3 loss in `fs` can thin a frame-4 cell). Nothing
+      holds over every retry at once, or above the measured readings.
     - The rows are candidates. The live policy stays Full until the SPEC matrix A/B validates
-      each frozen row on independent seeds: whole calls, both frames Short together, up to the
-      matrix's highest SNR.
+      each frozen row on independent seeds: whole calls, both frames Short together. The A/B logs
+      every activation's retry cost and signature reading, since the matrix's highest configured
+      SNR is not the largest reading it observes.
   - The ordinary study population refuses a forced row (sweep_common's `short_call.py`), and it
     reads the 40 columns before these as well.
   - Question 5, from the caller's record: its first key-down carrying DATA after its Connected

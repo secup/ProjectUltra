@@ -104,6 +104,20 @@ class Certify(unittest.TestCase):
         self.assertIsNone(row)
         self.assertIn("contrary [('3', 'good', 6)]", why)
 
+    def test_the_share_is_a_price_floor_that_keeps_the_veto_at_any_retry(self):
+        # Codex: 36 both and 3 lost at +6 in one series (thin, lower limit 2.13 %) passes the 30 s
+        # veto, and the bounds alone (1.0 %) would still pay at 40 s, where the veto (0.82 / 40 =
+        # 2.05 %) stops the code. The row's share carries that lower limit.
+        cells = every_series(b3=cell(both=300))
+        thin = cell(both=36, full_only=3)
+        cells[("4", "224", "poor", 6)] = thin
+        low = reducer.stats.clopper_pearson_lower(3, 39)
+        self.assertAlmostEqual(low, 0.021294, places=6)
+        row, _ = reducer.certify(cells, "224", EDGE)
+        self.assertEqual(row, (4.5, reducer.rounded_up(low)))
+        self.assertGreaterEqual(row[1] * 40.0, reducer.SAVED_S)  # Full at 40 s, as the veto says
+        self.assertEqual(reducer.certify(cells, "224", reducer.SAVED_S / 40.0)[0], None)
+
     def test_a_hundred_clean_pairs_do_not_pay_at_30_s(self):
         # The exact zero-event bound, 1 - 0.05^(1/100) = 2.951 %, is above 0.82 / 30 = 2.733 %.
         self.assertAlmostEqual(reducer.bound(cell(both=100)), 1 - 0.05 ** (1 / 100))
