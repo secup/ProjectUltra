@@ -51,6 +51,12 @@ struct Plan {
     // nonzero E names its arm station.short.priorpE or .priormE unless --tx-label names it: the
     // prior's centre is the arm, so its frames pair with the full and centred arms' seeds.
     double prior_error_hz = 0.0;
+    // --prior previous (either chirp, never with --prior-error-hz): each frame after the sender's
+    // frame before it, a Short frame read at the prior a station keeps from that one when it
+    // decoded, else Full (FrameSetup::prior_previous). The short arm is station.short.previous
+    // unless --tx-label names it; every frame's prior column says "previous" or "unheard", the
+    // same in both arms, so they pair on the frames whose frame before decoded.
+    bool prior_previous = false;
 };
 
 // The plan of `args` (argv after the program name); none when an option is unknown or repeated, a

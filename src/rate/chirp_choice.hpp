@@ -34,17 +34,29 @@ inline constexpr std::array<ExtraMiss, 4> kSpreadDataExtraMiss{{
     {.reading_db = 3.0, .share = 0.005},
 }};
 
+// DQPSK's DATA frame (rung 3), which reads at the prior's centre: robust_fer's paired --chirp arms
+// at the prior a station keeps from the frame before (--prior previous, engine::namedChirpPrior),
+// 200 seeds a point from 99001, dial 7.3 Hz, only the frames whose frame before decoded (a station
+// names Short only then); the worst of ITU Good, Moderate and Poor at each SNR (Moderate at -3 and
+// 0 dB, Good at +3), rounded up: 15 of 91, 11 of 182 and 7 of 185 (rate.md, Short chirps). Net
+// of the frames only the short chirp delivers, each channel is within +0.9 points of zero.
+inline constexpr std::array<ExtraMiss, 3> kDqpskDataExtraMiss{{
+    {.reading_db = -3.0, .share = 0.165},
+    {.reading_db = 0.0, .share = 0.0605},
+    {.reading_db = 3.0, .share = 0.0379},
+}};
+
 // The frame shapes measured behind the short chirp, each with its table. A shape without a row was
-// not measured and takes the full chirp: DQPSK's (it reads at the prior's centre and loses
-// 6-15.5 % more 5.3 Hz off it), every OFDM rung's, and the short call's frames 3 and 4 (16 and 24
-// spread blocks: their lock, drift and CFO grids are not the DATA frames', Codex on cut23).
+// not measured and takes the full chirp: every OFDM rung's, and the short call's frames 3 and 4 (16
+// and 24 spread blocks: their lock, drift and CFO grids are not the DATA frames', Codex on cut23).
 struct ShortChirpLoss {
     rx::RobustShape shape;
     std::span<const ExtraMiss> table;
 };
-inline constexpr std::array<ShortChirpLoss, 2> kShortChirpLosses{{
+inline constexpr std::array<ShortChirpLoss, 3> kShortChirpLosses{{
     {.shape = rx::robustDataShape(*rungOfCode(RungCode{1})), .table = kSpreadDataExtraMiss},
     {.shape = rx::robustDataShape(*rungOfCode(RungCode{2})), .table = kSpreadDataExtraMiss},
+    {.shape = rx::robustDataShape(*rungOfCode(RungCode{3})), .table = kDqpskDataExtraMiss},
 }};
 
 // The measured extra misses of `next`'s frames at `reading_db`: linear between its table's points,

@@ -432,14 +432,22 @@ chirp's cost less in expected retries than the airtime it saves:
   robust_fer's `--prior-error-hz` arms (the same seeds, the prior 0.9 and 5.3 Hz off the truth
   either way, at -3 and 0 dB) lose on rungs 1 and 2 exactly the centred arm's frames (one frame in
   1200 differs, a gain): spread searches its CFO over the whole span.
-- DQPSK has no table. Rung 3 reads at the prior's centre and takes the residual from its own
-  symbols, unambiguous within pi/4 a symbol (5.9 Hz, phy.md): at a centred prior its differences
-  from the full chirp are inside their paired noise (-5 to +3.5 %), 0.9 Hz off it reads as
-  centred, 5.3 Hz off it loses 6-15.5 % of its frames beyond the full chirp's, on every channel at
-  both SNRs: above the 8.2 % that a 10 s retry against 0.82 s saved allows. The prior's bound is
-  the span its source was searched over, not that frame's error, so it does not keep the centre
-  within 0.9 Hz (Codex on cut23): DQPSK takes the full chirp until a real prior's error is
-  measured. OFDM's frames were not measured either.
+- DQPSK's table (`kDqpskDataExtraMiss`) is measured at the prior a station holds. Rung 3 reads
+  at the prior's centre and takes the residual from its own symbols, unambiguous within pi/4 a
+  symbol (5.9 Hz, phy.md): at a centred prior its differences from the full chirp are inside their
+  paired noise (-5 to +3.5 %), 0.9 Hz off it reads as centred, 5.3 Hz off it loses 6-15.5 % beyond
+  the full chirp's. The prior's bound is the span its source was searched over, not that frame's
+  error (Codex on cut23), so the table comes from robust_fer's `--prior previous` arms (tools.md):
+  each frame after the sender's frame before it, read at `engine::namedChirpPrior` from that frame
+  when it decoded, and paired only on those frames (a station names Short only then). Registered on
+  #368 (2026-12-21), 200 seeds a point from 99001 at -3, 0 and +3 dB on Good, Moderate and Poor:
+  the worst channel's frames the short chirp loses that the full one delivers are 15 of 91
+  (Moderate, -3 dB), 11 of 182 (Moderate, 0 dB) and 7 of 185 (Good, +3 dB), rounded up to 16.5,
+  6.05 and 3.79 %. Net of the frames only the short chirp delivers, each channel's pooled
+  difference is +0.0 to +0.9 points, inside its interval: the real prior costs DQPSK nothing the
+  noise shows. At a 10 s retry against 0.82 s saved (8.2 %) the short chirp pays from about
+  -0.6 dB; at a 30 s retry (2.73 %) never, the held 3.79 % above it. OFDM's frames were not
+  measured.
 - The short call's frames 3 and 4 have no row (Codex on cut23): 16 and 24 spread blocks (160 bits
   at 224 and 336) against the DATA frames' 80 and 160, so their lock, drift and fine-CFO grids
   are not the measured frames', and frame 4 has known bits. A lost frame there costs the fallback

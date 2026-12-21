@@ -197,6 +197,10 @@ FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint
     }
     if (own == nullptr) return result;
     result.found = true;
+    if (result.decoded)
+        result.heard = engine::HeardChirp{.start = own->evidence.start,
+                                          .cfo_hz = own->evidence.cfo_hz,
+                                          .span_hz = own->evidence.cfo_span_hz};
     result.iterations = own->outcome.iterations;
     result.snr_read_db = own->evidence.channel_snr_db;
     if (rx::sameShape({.modulation = own->modulation, .code = own->code}, shape))
@@ -214,12 +218,13 @@ FrameRunner::FrameRunner(const FrameSetup& setup)
       shapes_(engine::stationShapes()) {}
 
 std::vector<float> FrameRunner::dataAudio(std::uint64_t seed, std::uint32_t key) const {
-    return burstAudio(drawBlock(seed, key));
+    return burstAudio(drawBlock(seed, key), setup_.chirp);
 }
 
 // The burst a station keys for one DATA frame (tx::renderJob, a RobustBurst under PTT: no lead-in),
 // its chirp UpDown (link's mark before any rung change), at the stations' peak.
-std::vector<float> FrameRunner::burstAudio(std::span<const std::uint8_t> block) const {
+std::vector<float> FrameRunner::burstAudio(std::span<const std::uint8_t> block,
+                                           sync::ChirpLength chirp) const {
     tx::TxFrame frame{.modulation = shape_.modulation,
                       .air = std::vector<std::uint8_t>(shape_.code.air_bits / 8),
                       .air_bits = shape_.code.air_bits};
@@ -228,7 +233,7 @@ std::vector<float> FrameRunner::burstAudio(std::span<const std::uint8_t> block) 
     job.frames.push_back(std::move(frame));
     job.shape = tx::TxShape::RobustBurst;
     job.order = sync::ChirpOrder::UpDown;
-    job.chirp = setup_.chirp;
+    job.chirp = chirp;
     return tx::renderJob(job, sweep::kPeak, 0);
 }
 
@@ -262,9 +267,10 @@ Reception throughAir(const FrameSetup& setup, std::uint64_t seed, std::span<cons
     return std::move(listener.result);
 }
 
-FrameResult FrameRunner::run(std::uint64_t seed) const {
-    const std::vector<std::uint8_t> block = drawBlock(seed, call_.data);
-    const std::vector<float> audio = burstAudio(block);
+Reception FrameRunner::hear(
+    std::uint64_t draw, std::span<const std::uint8_t> block, sync::ChirpLength chirp,
+    const std::function<sync::CfoPrior(const sim::LinkTruth&)>& prior) const {
+    const std::vector<float> audio = burstAudio(block, chirp);
     // The sweep sends one member. Keep its window and read budget independent of the code
     // rx tries on the chirp, including the shorter control candidates.
     rx::Expectation expected;
@@ -275,16 +281,42 @@ FrameResult FrameRunner::run(std::uint64_t seed) const {
     rx::RobustReceiver receiver(sync::kWideChirp, shapes_, expected.accepts, std::nullopt,
                                 sync::chirpOf(Band::Wide, sync::ChirpLength::Short));
     receiver.setExpectation(expected, 0);
-    const auto name_short = [&](const sim::LinkTruth& link) {
-        expected.short_chirp = sync::CfoPrior{.hz = link.dial_offset_hz + setup_.prior_error_hz,
-                                              .bound_hz = kShortPriorBoundHz,
-                                              .certified = false};
+    if (chirp == sync::ChirpLength::Full) return throughAir(setup_, draw, audio, receiver);
+    return throughAir(setup_, draw, audio, receiver, [&](const sim::LinkTruth& link) {
+        expected.short_chirp = prior(link);
         receiver.setExpectation(expected, 0);
-    };
-    const Reception heard = setup_.chirp == sync::ChirpLength::Short
-                                ? throughAir(setup_, seed, audio, receiver, name_short)
-                                : throughAir(setup_, seed, audio, receiver);
+    });
+}
+
+// The frame before is the same rung's on its own draw (the seed with its top bit set: no sweep's
+// seeds reach it), its chirp Full. The station names the next frame kShortPriorAgeS after that
+// frame's chirp, and keeps the prior engine::namedChirpPrior forms from it, its bound grown to the
+// latest the named frame may start.
+std::optional<sync::CfoPrior> FrameRunner::previousPrior(std::uint64_t seed) const {
+    const std::uint64_t draw = seed ^ (std::uint64_t{1} << 63);
+    const std::vector<std::uint8_t> block = drawBlock(draw, call_.data);
+    const Reception heard = hear(draw, block, sync::ChirpLength::Full, {});
+    const FrameResult before = judge(heard.events, block, heard.chirp_start, call_, shape_);
+    if (!before.heard) return std::nullopt;
+    return engine::namedChirpPrior(Band::Wide, *before.heard,
+                                   before.heard->start + samplesFromSeconds(kShortPriorAgeS));
+}
+
+FrameResult FrameRunner::run(std::uint64_t seed) const {
+    const std::optional<sync::CfoPrior> previous =
+        setup_.prior_previous ? previousPrior(seed) : std::nullopt;
+    // Without a decoded frame before, a station names the full chirp.
+    const sync::ChirpLength chirp =
+        setup_.prior_previous && !previous ? sync::ChirpLength::Full : setup_.chirp;
+    const std::vector<std::uint8_t> block = drawBlock(seed, call_.data);
+    const Reception heard = hear(seed, block, chirp, [&](const sim::LinkTruth& link) {
+        return previous ? *previous
+                        : sync::CfoPrior{.hz = link.dial_offset_hz + setup_.prior_error_hz,
+                                         .bound_hz = kShortPriorBoundHz,
+                                         .certified = false};
+    });
     FrameResult result = judge(heard.events, block, heard.chirp_start, call_, shape_);
+    result.heard_previous = previous.has_value();
     result.rx_s = heard.rx_s;
     result.longest_push_s = std::max(heard.longest_push_s, heard.finish_s);
     return result;

@@ -8,7 +8,7 @@
 //              [--dial-hz 7.3] [--clock-ppm 0] [--frames 200]
 //              [--seed 1] [--jobs 1] [--require-fer F] [--outcomes FILE [--tx-label NAME]]
 //              [--read-budget BOUND:READ:PASS] [--if-filter LOW,HIGH[,SKIRT[,TILT]]]
-//              [--chirp full|short [--prior-error-hz E]]
+//              [--chirp full|short [--prior-error-hz E]] [--prior centred|previous]
 //   robust_fer --self-test
 //
 // Rungs: 1 spread R3/14, 2 spread R3/7, 3 DQPSK R1/4 (base/rung.hpp), each its own DATA frame to a
@@ -40,6 +40,12 @@
 // them, so the two arms on the same seeds pair frame by frame. --prior-error-hz E: that prior
 // centred E Hz above the offset heard, |E| up to its bound (5.3 Hz: the full chirp's phantom
 // bound and 10 s of drift); a nonzero E is the arm station.short.priorpE (or .priormE).
+// --prior previous (either chirp, not with --prior-error-hz): each frame comes after the sender's
+// frame before it, the same rung behind the full chirp on its own draw. A station names the short
+// chirp only after a frame it decoded, at the prior it keeps from it (engine::namedChirpPrior), so
+// a short frame is read at that prior and goes Full when the frame before failed. The short arm is
+// station.short.previous; each frame's prior column is "previous" or "unheard", the same in both
+// arms, so they pair on the frames whose frame before decoded.
 
 #include <algorithm>
 #include <array>
@@ -185,19 +191,26 @@ bool runPoints(const Plan& plan, sweep::OutcomeFile& outcomes) {
             setup.snr_db = snr;
             const Point point = measure(setup, plan.frames, plan.seed, plan.jobs);
             const std::string snr_text = sweep::exact(snr);
-            outcomes.write({.rung = rung.value,
-                            .geometry = geometry.c_str(),
-                            .channel = channel,
-                            .if_filter = filter,
-                            .dial_hz = dial,
-                            .pilot_spacing = 0,
-                            .advance = zero,
-                            .lock_error = zero,
-                            .prior = "none",
-                            .noise = "sim",
-                            .tx = plan.tx_label,
-                            .snr_db = snr_text},
-                           point.frame_bits, plan.seed, point.readings);
+            sweep::OutcomePoint outcome{.rung = rung.value,
+                                        .geometry = geometry.c_str(),
+                                        .channel = channel,
+                                        .if_filter = filter,
+                                        .dial_hz = dial,
+                                        .pilot_spacing = 0,
+                                        .advance = zero,
+                                        .lock_error = zero,
+                                        .prior = "none",
+                                        .noise = "sim",
+                                        .tx = plan.tx_label,
+                                        .snr_db = snr_text};
+            if (!plan.prior_previous)
+                outcomes.write(outcome, point.frame_bits, plan.seed, point.readings);
+            // Each frame's prior: whether the frame before it decoded (Plan::prior_previous).
+            for (std::size_t f = 0; plan.prior_previous && f < point.frames; ++f) {
+                outcome.prior = point.heard_previous[f] != 0 ? "previous" : "unheard";
+                outcomes.write(outcome, std::span(point.frame_bits).subspan(f, 1), plan.seed + f,
+                               std::span(point.readings).subspan(f, 1));
+            }
             failed = printRow(plan, rung, snr, point) >= plan.require_fer ||
                      point.wrong_accepts != 0 || failed;
             curve.points.push_back(

@@ -1374,6 +1374,19 @@ arm `station.short.priorpE` (or `.priormE`) on the same seeds, so each pairs wit
 the centred arms: the table holds for any prior in its bound when its edges (E = -5.3, +5.3) and
 half a spread grid step (about 0.9 Hz) lose no more than the centred arm.
 
+`--prior previous` gives the prior a station actually holds, for a shape whose read leans on the
+prior's centre (DQPSK; rate.md, Short chirps). Before each frame the receiver hears the sender's
+frame before it: the same rung behind the full chirp, on its own draw (the seed with its top bit
+set). A station names the short chirp only after a frame it decoded, at the prior it keeps from
+that frame (`engine::namedChirpPrior`: its CFO reading, its span grown by the dial's drift to the
+latest the named frame may start, 10 s after its chirp). So the short frame is read at that
+prior, and it goes Full when the frame before failed. Both arms hear the frame before, `--chirp
+full --prior previous` (tx `station`) and `--chirp short --prior previous` (tx
+`station.short.previous`), so each frame's prior column, "previous" or "unheard", is the same in
+both, and the pairs on "previous" are the frames a station would name Short. The prior's error is
+the CFO reading's own on that channel and SNR, and on fading the frame before's fade is not the
+frame's, as in a call.
+
 ### Short-call paired trials
 
 For each point the command takes one SNR and one range of seeds.

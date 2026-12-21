@@ -295,6 +295,26 @@ void checkShortChirp() {
     check(
         !plan({"--prior-error-hz", "1"}) && !plan({"--chirp", "short", "--prior-error-hz", "5.4"}),
         "a prior error needs the short chirp and stays inside the bound");
+    const auto previous = plan({"--chirp", "short", "--prior", "previous"});
+    const auto previous_full = plan({"--prior", "previous"});
+    check(previous && previous->tx_label == "station.short.previous" &&
+              setupOf(*previous, RungCode{3}).prior_previous && previous_full &&
+              previous_full->tx_label == "station" && previous_full->prior_previous,
+          "the prior from the frame before is an arm on either chirp");
+    check(!plan({"--chirp", "short", "--prior", "previous", "--prior-error-hz", "1"}) &&
+              !plan({"--prior", "nearby"}),
+          "a prior from the frame before takes no error of its own; centred or previous only");
+    // The frame before decodes at 0 dB: the short frame is read at the station's prior from it,
+    // the frame before's span grown by the dial's drift to the named frame's latest start, wider
+    // than the centred arm's bound. At -40 dB nothing before decodes and no prior is kept.
+    FrameSetup kept = setup;
+    kept.prior_previous = true;
+    const FrameResult after = FrameRunner(kept).run(1);
+    check(after.heard_previous && after.decoded && after.heard &&
+              after.heard->span_hz > kShortPriorBoundHz,
+          "a short frame after a decoded one is read at the prior kept from it");
+    kept.snr_db = -40.0;
+    check(!FrameRunner(kept).run(1).heard_previous, "no prior after a frame that failed");
 }
 
 }  // namespace

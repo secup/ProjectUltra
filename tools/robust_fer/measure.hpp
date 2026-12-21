@@ -31,6 +31,8 @@ struct Point {
     // writes.
     std::vector<std::uint8_t> frame_bits;
     std::vector<std::optional<sweep::FrameReading>> readings;
+    // Frame f's frame before decoded (FrameResult::heard_previous; --prior previous).
+    std::vector<std::uint8_t> heard_previous;
 };
 
 // The point's totals over `frames` frames on `jobs` threads; a frame that throws stops the others

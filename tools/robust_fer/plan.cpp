@@ -146,14 +146,15 @@ FrameSetup setupOf(const Plan& plan, RungCode rung) {
             .read_budget = plan.read_budget,
             .if_filter = plan.if_filter,
             .chirp = plan.chirp,
-            .prior_error_hz = plan.prior_error_hz};
+            .prior_error_hz = plan.prior_error_hz,
+            .prior_previous = plan.prior_previous};
 }
 
 std::optional<Plan> planOf(std::span<const std::string> args) {
     const std::optional<sweep::Options> options =
         sweep::parseOptions(args, {"rung", "snr-db", "fading", "dial-hz", "clock-ppm", "frames",
                                    "seed", "jobs", "require-fer", "outcomes", "tx-label",
-                                   "read-budget", "if-filter", "chirp", "prior-error-hz"});
+                                   "read-budget", "if-filter", "chirp", "prior-error-hz", "prior"});
     if (!options || !options->contains("rung") || !options->contains("snr-db")) return std::nullopt;
     Plan plan;
     const std::optional<std::vector<RungCode>> rungs = rungsOf(options->at("rung"));
@@ -175,6 +176,13 @@ std::optional<Plan> planOf(std::span<const std::string> args) {
         if (*error != 0.0)
             plan.tx_label = std::string("station.short.prior") + (*error < 0.0 ? "m" : "p") +
                             sweep::exact(std::abs(*error));
+    }
+    if (const auto found = options->find("prior"); found != options->end()) {
+        if (found->second != "centred" && found->second != "previous") return std::nullopt;
+        plan.prior_previous = found->second == "previous";
+        if (plan.prior_previous && options->contains("prior-error-hz")) return std::nullopt;
+        if (plan.prior_previous && plan.chirp == sync::ChirpLength::Short)
+            plan.tx_label = "station.short.previous";
     }
     if (const auto found = options->find("tx-label"); found != options->end()) {
         // A CSV field and a paired_outcomes arm: letters, digits and dots, never empty.
