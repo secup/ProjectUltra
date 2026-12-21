@@ -959,7 +959,8 @@ At full band the CFO error grows with the sweep rate, as `phantomBoundHz` says (
   weighed over what the strongest path's sidelobe there and the noise can make together. The
   reader moves a burst later than the advance it reads with (24 samples, 16 on a tracked clock) to
   that arrival; every other keeps the chirp's place. A place moves at most the design delay and the
-  advance (`kFurthestMove`), and rx's `decidedThrough()` stays that far behind every chirp. The
+  advance (`kFurthestMove`), and rx's `decidedThrough()` stays that far behind every chirp, and as
+  far again as the steepest clock moves the chirp's own start (`furthestClockMove`). The
   comparison with what stands after keeps a close pair of opposite paths, whose response is as large
   on both sides, from passing for an arrival; its price is a third path: with one 48 samples either
   side of the strongest and the later the stronger, the burst starts at the strongest, 48 late.

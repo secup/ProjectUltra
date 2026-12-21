@@ -36,6 +36,14 @@ SampleTime pairingDelay(const ChirpGeometry& geometry) {
     return 2 * (sweepSpacingSamples(geometry) + pairWindow(geometry) + kChirpMargin) + 1;
 }
 
+// How far a detection's start moves per unit of clock slope.
+double clockLever(const ChirpGeometry& geometry) {
+    // A matched sweep follows its centre: stretching T by epsilon shifts both peaks
+    // by epsilon T/2 to first order. The second also moves by epsilon D, D the
+    // spacing. The detection's midpoint removes only nominal D/2 (docs/design/rx.md).
+    return static_cast<double>(sweepSamples(geometry) + sweepSpacingSamples(geometry)) / 2.0;
+}
+
 }  // namespace
 
 ChirpDetector::ChirpDetector(const ChirpGeometry& geometry, double false_alarms_per_hour,
@@ -199,12 +207,13 @@ void ChirpDetector::decide(SampleTime now, std::vector<ChirpDetection>& found) {
 
 double chirpStartAtRatio(const ChirpDetection& detection, const ChirpGeometry& geometry,
                          double ratio) {
-    // A matched sweep follows its centre: stretching T by epsilon shifts both peaks
-    // by epsilon T/2 to first order. The second also moves by epsilon D, D the
-    // spacing. The midpoint below removes only nominal D/2 (docs/design/rx.md).
-    const auto span = sweepSamples(geometry) + sweepSpacingSamples(geometry);
     const double raw = static_cast<double>(detection.start) + detection.start_fraction;
-    return raw - (ratio - 1.0) * static_cast<double>(span) / 2.0;
+    return raw - (ratio - 1.0) * clockLever(geometry);
+}
+
+SampleTime furthestClockMove(const ChirpGeometry& geometry) {
+    return static_cast<SampleTime>(
+        std::ceil(ClockTracker::kMaxPlausibleSlope * clockLever(geometry)));
 }
 
 // The chirp two sweeps make. A CFO of df moves the up sweep's peak by -df fs / k and the down

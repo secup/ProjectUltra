@@ -30,7 +30,8 @@ std::size_t windowStarts(const phy::OfdmGeometry& g) {
 // The start of the largest statistic up to `last`, `pair` starting at stream sample `from`.
 SampleTime strongestOf(std::span<const double> pair, SampleTime from, SampleTime last) {
     const auto starts = std::min(pair.size(), static_cast<std::size_t>(last - from + 1));
-    return from + std::ranges::max_element(pair.first(starts)) - pair.begin();
+    const std::span<const double> held = pair.first(starts);
+    return from + static_cast<SampleTime>(std::ranges::max_element(held) - held.begin());
 }
 
 // The largest a lone path's response can be `lag` samples off its peak, relative to it: the
