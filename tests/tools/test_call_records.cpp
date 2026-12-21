@@ -29,14 +29,36 @@ ULTRA_TEST(thePickAndTheFirstTransmissionAreIndependentCallerObservations) {
     events[2].data_rung = RungCode{4};  // even a disagreement must survive
     events[3] = events[2];
     events[3].data_rung = RungCode{3};
-    const auto lost = callStart(kNoRung, std::span(events).first(1));
+    const auto lost = callStart(kNoRung, std::span(events).first(1), {});
     CHECK(lost.picked_rung == kNoRung && lost.first_sent_rung == kNoRung);
-    const auto waiting = callStart(kNoRung, std::span(events).first(2));
+    const auto waiting = callStart(kNoRung, std::span(events).first(2), {});
     CHECK(waiting.picked_rung == RungCode{5} && waiting.first_sent_rung == kNoRung);
-    const auto picked = callStart(kNoRung, events);
+    const auto picked = callStart(kNoRung, events, {});
     CHECK(picked.picked_rung == RungCode{5} && picked.first_sent_rung == RungCode{4});
-    const auto fixed = callStart(RungCode{4}, events);
+    const auto fixed = callStart(RungCode{4}, events, {});
     CHECK(fixed.picked_rung == kNoRung && fixed.first_sent_rung == RungCode{4});
+}
+
+// calls.csv's later_short_bursts: the caller's DATA key-downs behind the short chirp, after its
+// first (named by the handshake), from its call trace; no other record counts.
+ULTRA_TEST(laterShortBurstsCountsTheShortKeyDownsAfterTheFirst) {
+    using engine::TraceKind;
+    using sync::ChirpLength;
+    const auto row = [](TraceKind kind, ChirpLength chirp) {
+        engine::CallTrace trace{};
+        trace.kind = kind;
+        trace.chirp = chirp;
+        return trace;
+    };
+    const std::vector<engine::CallTrace> trace{
+        row(TraceKind::DataKeyDown, ChirpLength::Short),     // the first: not counted
+        row(TraceKind::AckDisposition, ChirpLength::Short),  // not a key-down
+        row(TraceKind::DataKeyDown, ChirpLength::Full),
+        row(TraceKind::DataKeyDown, ChirpLength::Short),
+        row(TraceKind::DataKeyDown, ChirpLength::Short)};
+    CHECK(callStart(kNoRung, {}, trace).later_short_bursts == 2);
+    CHECK(callStart(kNoRung, {}, std::span(trace).first(1)).later_short_bursts == 0);
+    CHECK(callStart(kNoRung, {}, {}).later_short_bursts == 0);
 }
 
 ULTRA_TEST(theTraceKeepsLostTurnsAndUniqueByteTimes) {
@@ -288,12 +310,12 @@ ULTRA_TEST(bothArmsAcceptTheSameFixedRobustStart) {
             engine::StationEvent events[2]{};
             events[0].kind = engine::StationEventKind::Connected;
             events[0].data_rung = rung;
-            const auto waiting = callStart(cell.first_rung, std::span(events).first(1));
+            const auto waiting = callStart(cell.first_rung, std::span(events).first(1), {});
             CHECK(waiting.picked_rung == kNoRung && waiting.first_sent_rung == kNoRung);
             events[1].kind = engine::StationEventKind::FrameSent;
             events[1].data_frames = 1;
             events[1].data_rung = rung;
-            const auto sent = callStart(cell.first_rung, events);
+            const auto sent = callStart(cell.first_rung, events, {});
             CHECK(sent.picked_rung == kNoRung && sent.first_sent_rung == rung);
         }
     }

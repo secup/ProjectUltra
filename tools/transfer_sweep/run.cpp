@@ -370,7 +370,7 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::ve
     const bool matches = std::ranges::any_of(
         runs[receiver].taken, [&files](const auto& taken) { return taken == files.front(); });
     auto result = resultOf(ends[sender], ends[receiver], ppm, matches);
-    result.start = callStart(cell.first_rung, runs[sender].events);
+    result.start = callStart(cell.first_rung, runs[sender].events, ends[sender].traces);
     result.receiver_trace = std::move(ends[receiver].traces);
     result.elapsed_s = elapsedS(result, ends[sender], ends[receiver], ppm[1], limit);
     for (std::size_t k = 0; k < scene.calls.size(); ++k)

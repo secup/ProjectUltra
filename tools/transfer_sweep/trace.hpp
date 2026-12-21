@@ -18,13 +18,16 @@
 namespace ultra::sweep {
 
 // The caller's effective selection when the answerer picks, and the first DATA
-// key-down it actually reported. Either can be absent at the timeout.
+// key-down it actually reported. Either can be absent at the timeout. Then how many of its
+// DATA key-downs after the first went behind the short chirp, from its call trace.
 struct CallStart {
     RungCode picked_rung = kNoRung;
     RungCode first_sent_rung = kNoRung;
+    std::size_t later_short_bursts = 0;
 };
 
-CallStart callStart(RungCode initial, std::span<const engine::StationEvent> caller);
+CallStart callStart(RungCode initial, std::span<const engine::StationEvent> caller,
+                    std::span<const engine::CallTrace> caller_trace);
 
 // A station's control key-downs from its call trace (KeyedSpan, Control), in order.
 std::vector<engine::CallTrace> controlSpans(std::span<const engine::CallTrace> traces);

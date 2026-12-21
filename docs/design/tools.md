@@ -985,7 +985,7 @@ effect must come from the call trace.
   must agree with its own setup. Reports pair only within one layout. Older tables
   give the file item as `stream_bytes` even on setup failure, or omit all lengths.
 
-  The final column `sent_path` records DATA reports in order. For example,
+  The column `sent_path` records DATA reports in order. For example,
   `3x2 command 4x1 local 3x1` means two robust bursts, one OFDM burst after
   a command, then a return to robust after an unheard answer. Each count
   describes one run of consecutive reports on a rung. No DATA leaves it blank.
@@ -1001,6 +1001,12 @@ effect must come from the call trace.
   own rung can cause a `local` drop. On probation this can undo the entire
   climb. An ignored request or a final ACK with no following transmission
   adds no change. Receiver settlements remain in `settled_rungs`.
+
+  The final column `later_short_bursts` counts the file sender's DATA key-downs behind the
+  short chirp after its first, from its call trace (`CallTrace::chirp`). The first burst's
+  chirp comes from the handshake; each later one from the ACK before it (session.md). A
+  wideband call whose rung has a short-chirp row and whose ACKs are heard reports more than
+  zero.
 
   The window and automatic-start readers match sender reports to DATA on
   the air timeline. Their two cards have zero clock offset. After the sender
@@ -1252,7 +1258,8 @@ The optional timeline has one CSV row per charged slice, in air sample order.
 `start,end` are half-open. `station` names the physical A or B, AB for both,
 or is blank during silence. `category` matches the corresponding sample total.
 `kind,rung` identify the reported key and actual DATA rung where known.
-`detail` names a member's turn, epoch, slot, unwrapped sequence, half-open stream
+`detail` names a DATA key-down's turn, epoch and chirp (`chirp=short|full`, as keyed), and a
+member's slot, unwrapped sequence, half-open stream
 byte range including the header, and acceptance. ACKs carry the group, mask,
 commanded rung and claim validity. A Close or an unverified reply has no implied
 byte claim. The deaf and clipped flags identify the affected radios even outside
