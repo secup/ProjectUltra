@@ -54,7 +54,8 @@ OfdmFrameReader::OfdmFrameReader(phy::OfdmFrontEnd& front_end,
       primary_bits_(candidates.size(), kOfdmNaN),
       pooled_(std::move(options.pooled).value_or(phy::PriorEvidence{})),
       allowance_(options.budget, std::move(options.ledger)),
-      costs_(options.costs) {
+      costs_(options.costs),
+      copies_(options.copies) {
     const std::optional<std::size_t> named = options.named;
     if (named && *named < candidates.size())
         named_ = static_cast<std::size_t>(std::find(index_.begin(), index_.end(), *named) -
@@ -256,18 +257,44 @@ bool OfdmFrameReader::reread() {
         CheckedDecoder{*frame.codec, accepts_}.decode(llrs, info, frame.known);
     if (outcome.stop != fec::DecodeStop::Accepted) return false;
     decision_.reread_accepted = true;
+    acceptAsPrimary(OfdmDecode::Reread, std::move(info), outcome);
+    return true;
+}
+
+// A further decode of the named member's primary reading accepted: conclude keeps the primary's
+// measurements.
+void OfdmFrameReader::acceptAsPrimary(OfdmDecode decode, std::vector<std::uint8_t> info,
+                                      const fec::DecodeOutcome& outcome) {
     decision_.accepted = index_[named_];
     decision_.info = std::move(info);
-    decision_.decode = OfdmDecode::Reread;
+    decision_.decode = decode;
     decision_.outcome = outcome;
+}
+
+// rx.md, An OFDM member's copies: the named DATA member's refused primary, decoded once more with
+// the soft bits of its earlier sends.
+bool OfdmFrameReader::joinCopies() {
+    if (copies_ == nullptr || named_llrs_.empty()) return false;
+    const OfdmCandidate& frame = candidates_[named_];
+    const std::optional<std::vector<float>> llrs = copies_->join(frame.data_rung, named_llrs_);
+    if (!llrs || !allowance_.trySpend(costs_.read)) return false;
+    std::vector<std::uint8_t> info(fec::infoBytes(frame.codec->spec()));
+    ++decision_.fec_attempts;
+    const fec::DecodeOutcome outcome =
+        CheckedDecoder{*frame.codec, accepts_}.decode(*llrs, info, frame.known);
+    if (outcome.stop != fec::DecodeStop::Accepted) return false;
+    acceptAsPrimary(OfdmDecode::Joined, std::move(info), outcome);
     return true;
 }
 
 OfdmDecision OfdmFrameReader::conclude(bool accepted) {
     phase_ = Phase::Done;
     decision_.ffts = front_end_->transforms() - transforms_at_start_;
-    // A re-read's block is accepted on the primary's reading: its prior and measurements.
-    const bool ordinary = accepted && decision_.decode != OfdmDecode::Reread;
+    // A re-read's or a join's block is accepted on the primary's reading: its prior and
+    // measurements.
+    const bool ordinary = accepted && decision_.decode != OfdmDecode::Reread &&
+                          decision_.decode != OfdmDecode::Joined;
+    decision_.member_llrs = std::move(named_llrs_);
     decision_.prior = ordinary ? last_prior_ : primary_prior_;
     if (!ordinary && !candidates_.empty()) {
         // The named candidate's primary decode, if it had one.
@@ -309,6 +336,7 @@ std::optional<OfdmDecision> OfdmFrameReader::step(std::span<const dsp::Complex> 
         phase_ = Phase::Alternate;
         next_ = 0;
         allowance_.charge(pass());  // rx.md, Read budget: the primary always runs
+        if (joinCopies()) return conclude(true);
         alternate_ = alternate_ && allowance_.trySpend(pass());
     }
     if (!alternate_) return conclude(reread());

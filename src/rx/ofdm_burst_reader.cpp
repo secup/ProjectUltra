@@ -39,10 +39,11 @@ sync::CfoPrior anchorPrior(const OfdmAnchor& anchor, const sync::ChirpGeometry& 
 }
 
 // The grid a decoded frame's CRC passed on and what its own LTS measured: a code tolerates some
-// offset, so a CRC at a grid does not measure it (sync.md, CfoTracker). None without a reading.
+// offset, so a CRC at a grid does not measure it (sync.md, CfoTracker). None without a reading, nor
+// from a join: its earlier copies may have carried the CRC.
 std::optional<sync::CfoReading> cfoReading(const OfdmDecision& decision) {
-    if (!decision.accepted || !std::isfinite(decision.read_cfo_hz) ||
-        !std::isfinite(decision.lts_residual_sigma_hz))
+    if (!decision.accepted || decision.decode == OfdmDecode::Joined ||
+        !std::isfinite(decision.read_cfo_hz) || !std::isfinite(decision.lts_residual_sigma_hz))
         return std::nullopt;
     return sync::CfoReading{.read_hz = decision.read_cfo_hz,
                             .measured_hz = decision.chirp_cfo_hz + decision.lts_residual_hz,
@@ -211,8 +212,11 @@ void OfdmBurstReader::startFrame() {
     if (rung_) {
         reader_.emplace(
             decoder_->front, std::span(&candidate, 1), origin, decoder_->expected.accepts,
-            OfdmReaderOptions{
-                .pooled = pooled, .budget = readBudget(), .costs = costs, .ledger = entry});
+            OfdmReaderOptions{.pooled = pooled,
+                              .budget = readBudget(),
+                              .costs = costs,
+                              .copies = decoder_->pool ? &decoder_->pool->copies() : nullptr,
+                              .ledger = entry});
     } else {
         candidate.known = {.values = decoder_->head.values, .mask = decoder_->head.mask};
         const auto accepts = [burst = decoder_.get(), anchored = anchor_.has_value()](
@@ -336,6 +340,17 @@ void OfdmBurstReader::commitPrior(const OfdmDecision& decision, bool accepted) c
     decoder_->pool->add(frame_start_, decision.prior->evidence);
 }
 
+// A failed member waits for its resend; a decoded one's earlier copies are done. A slot past an
+// announced burst's end held no frame.
+void OfdmBurstReader::keepCopy(OfdmDecision& decision) const {
+    if (!decoder_->pool || !rung_ || decision.member_llrs.empty()) return;
+    MemberCopies& copies = decoder_->pool->copies();
+    if (decision.accepted)
+        copies.release(*rung_, decision.member_llrs);
+    else if (sent_ == 0 || member_ < sent_)
+        copies.hold(*rung_, std::move(decision.member_llrs));
+}
+
 RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
     const auto& format = decoder_->format(rung_);
     noteCfo(decision);
@@ -363,6 +378,7 @@ RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
                   .member = member_};
     if (rung_) {
         commitPrior(decision, decision.accepted.has_value());
+        keepCopy(decision);
         ++member_;
     } else {
         if (decision.accepted) event.descriptor = decoder_->parse(event.info, anchor_.has_value());

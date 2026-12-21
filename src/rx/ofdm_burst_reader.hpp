@@ -179,6 +179,7 @@ class OfdmBurstReader {
     Reservation primariesFrom(std::size_t frame) const;
     RxEvent takeDecision(OfdmDecision decision);
     void commitPrior(const OfdmDecision& decision, bool accepted) const;
+    void keepCopy(OfdmDecision& decision) const;
     void noteCfo(const OfdmDecision& decision);
     const sync::ChirpGeometry& anchorChirp() const;  // the anchor's chirp at its length
 

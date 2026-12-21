@@ -1837,6 +1837,27 @@ five passes, wall time was 0.73 ms median in both geometries, 1.78 and
 allocations. A successful retry can incur two calls. These measurements
 exclude decoding and cannot guarantee a scheduling deadline.
 
+### An OFDM member's copies (`rx::MemberCopies`)
+
+While the rung stays, a DATA frame sent again is the same codeword: seq, bytes, header and seal
+stay, and nothing in it depends on its slot. A member that failed keeps its primary's soft bits
+with the call's path state (`PriorPool`), and a later refused member is decoded once more with
+every held copy added.
+
+- **Which copy.** No wire field says it. A copy is one whose soft bits agree with the member's as
+  two receptions of one codeword do (`sameCodeword`, the robust combiner's test), at the same rung.
+  The CRC judges the join. A frame re-cut by a rung change is another codeword and matches nothing.
+- **When.** After the primary, before the alternate CFO and the soft re-read, at a read's cost under
+  the frame's budget: a station at its deadline skips it.
+- **What it reports.** `OfdmDecode::Joined`, with the primary's measurements. It gives the CFO
+  tracker no reading, since the earlier copy may have carried the CRC.
+- **What is held.** Failed members of an announced burst, and of one whose descriptor was lost, at
+  most three windows, the oldest dropped first. A decoded member releases its copies.
+- **Not yet.** Rate does not count held copies, so a rung change still throws them away.
+
+`tests/rx/test_member_copies.cpp`: at 4 dB AWGN no member of eight sends decodes alone, and the
+second send decodes with the first.
+
 ### Soft re-read (M5, agreed 2026-12-15)
 
 The channel estimator's ceiling (phy.md, Data-aided estimate) left one buildable candidate: a
