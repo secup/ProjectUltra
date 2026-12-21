@@ -10,8 +10,18 @@
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
 #include "rx/robust_receiver.hpp"
+#include "rx/short_read.hpp"
+#include "sync/cfo_tracker.hpp"
+#include "sync/chirp.hpp"
 
 namespace ultra::rate {
+
+namespace {
+
+// A prior every row's table holds at: a frame just read at its own chirp, in a call's turn.
+constexpr double kReadableBoundHz = 1.0;
+
+}  // namespace
 
 // The rows are the shapes measured: the robust DATA rungs' frames as rx reads them, spread's two
 // on one table and DQPSK's on its own.
@@ -56,7 +66,7 @@ ULTRA_TEST(aShortChirpPaysWhereItsMissesCostLessThanItSaves) {
     constexpr double kSaved = 0.82;
     for (const ShortChirpLoss& row : kShortChirpLosses) {
         const auto pays = [&row](double reading_db, double retry_s) {
-            return shortChirpPays(row.shape, reading_db, retry_s, kSaved);
+            return shortChirpPays(row.shape, reading_db, kReadableBoundHz, retry_s, kSaved);
         };
         for (const ExtraMiss& point : row.table) {
             const double edge = kSaved / point.share;
@@ -67,6 +77,35 @@ ULTRA_TEST(aShortChirpPaysWhereItsMissesCostLessThanItSaves) {
         CHECK(!pays(std::numeric_limits<double>::quiet_NaN(), 0.1));
         CHECK(!pays(row.table.front().reading_db - 6.0, 0.1));
     }
+}
+
+// A table holds at the priors rx reads its frames at as measured: spread up to its measured bound
+// (a full chirp's frame and 10 s of drift: 5.3 Hz), DQPSK under the short chirp's own phantom
+// bound, where rx turns to the chirp's own estimate; no bound (NaN) and no row, never.
+ULTRA_TEST(aTableHoldsAtThePriorsItWasMeasuredAt) {
+    const rx::RobustShape spread = kShortChirpLosses[0].shape;
+    const rx::RobustShape dqpsk = kShortChirpLosses[2].shape;
+    CHECK_NEAR(kSpreadMeasuredPriorBoundHz,
+               sync::phantomBoundHz(sync::kWideChirp) + sync::kDialDriftHzPerS * 10.0, 1e-12);
+    CHECK(kSpreadMeasuredPriorBoundHz < rx::kWideShortPriorLimitHz);
+    CHECK(shortChirpReadable(spread, kSpreadMeasuredPriorBoundHz));
+    CHECK(!shortChirpReadable(spread, kSpreadMeasuredPriorBoundHz + 0.01));
+    CHECK(shortChirpReadable(dqpsk, rx::kWideShortPriorLimitHz - 0.01));
+    CHECK(!shortChirpReadable(dqpsk, rx::kWideShortPriorLimitHz));
+    // Where the price pays, a prior the table was not read at still takes the full chirp.
+    for (const ShortChirpLoss& row : kShortChirpLosses) {
+        CHECK(shortChirpReadable(row.shape, kReadableBoundHz));
+        CHECK(shortChirpPays(row.shape, 30.0, kReadableBoundHz, 0.1, 0.82));
+        for (const double unread :
+             {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+              rx::kWideShortPriorLimitHz}) {
+            CHECK(!shortChirpReadable(row.shape, unread));
+            CHECK(!shortChirpPays(row.shape, 30.0, unread, 0.1, 0.82));
+        }
+    }
+    const rx::RobustShape frame3{.modulation = Modulation::Spread,
+                                 .code = {.info_bits = 160, .air_bits = 224}};
+    CHECK(!shortChirpReadable(frame3, kReadableBoundHz));
 }
 
 // A frame of a shape never measured behind the short chirp takes the full one, at any reading and
@@ -82,7 +121,7 @@ ULTRA_TEST(anUnmeasuredShapeTakesTheFullChirp) {
     }
     for (const rx::RobustShape& next : unmeasured) {
         CHECK(shortChirpExtraMiss(next, 30.0) == 1.0);
-        CHECK(!shortChirpPays(next, 30.0, 0.1, 0.82));
+        CHECK(!shortChirpPays(next, 30.0, kReadableBoundHz, 0.1, 0.82));
     }
 }
 

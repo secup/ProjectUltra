@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <limits>
 #include <optional>
 #include <variant>
 
@@ -77,7 +78,10 @@ sync::ChirpLength CallControl::chirpFor(const rx::RobustShape& next, double read
     const SampleTime saved = static_cast<SampleTime>(
         sync::anchorSamples(sync::chirpOf(settings_.band, sync::ChirpLength::Full)) -
         sync::anchorSamples(sync::chirpOf(settings_.band, sync::ChirpLength::Short)));
-    return rate::shortChirpPays(next, reading_db, secondsFromSamples(retry),
+    // The prior the peer's receiver reads the named frame at is engine's (namedChirpPrior); none
+    // reaches session, so no table is read at it and the frame goes Full.
+    constexpr double kPriorBoundHz = std::numeric_limits<double>::infinity();
+    return rate::shortChirpPays(next, reading_db, kPriorBoundHz, secondsFromSamples(retry),
                                 secondsFromSamples(saved))
                ? sync::ChirpLength::Short
                : sync::ChirpLength::Full;

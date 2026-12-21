@@ -312,7 +312,7 @@ FrameResult FrameRunner::run(std::uint64_t seed) const {
     const Reception heard = hear(seed, block, chirp, [&](const sim::LinkTruth& link) {
         return previous ? *previous
                         : sync::CfoPrior{.hz = link.dial_offset_hz + setup_.prior_error_hz,
-                                         .bound_hz = kShortPriorBoundHz,
+                                         .bound_hz = setup_.prior_bound_hz,
                                          .certified = false};
     });
     FrameResult result = judge(heard.events, block, heard.chirp_start, call_, shape_);
