@@ -448,7 +448,9 @@ chirp's cost less in expected retries than the airtime it saves:
   `--frame4-chirp` arms over the same seeds, reduced by `sweep_common/chirp_rows.py`
   (tools.md). A first sweep that forced both frames together was set aside (Codex on cut25):
   its frame 4 went 0.82 s earlier in the Short arm, and its zero-loss bound pooled channels.
-  The rows are a behaviour change, so they land with the SPEC matrix A/B (Proof rules).
+  Each code's row is one point, certified by `chirp_rows.py`'s fixed-sequence test for the 30 s
+  retry. The rows are a behaviour change, so they land with the SPEC matrix A/B (Proof rules),
+  both frames Short together included.
 - A frame decoded alone was read at the CFO it reports (a CRC or a signature's code accepted it
   there). A joined decode (rx's `copies > 1`) confirms its payload but no copy's CFO, so rx
   reports its span unknown (NaN), and a short chirp named on it is read at its own reading and

@@ -1,25 +1,32 @@
 #!/usr/bin/env python3
 """Rate's short-chirp rows for the short call's frames 3 and 4 (docs/design/rate.md, Short
-chirps) from transfer_sweep outcomes of three arms over the same calls (docs/design/tools.md):
-ff (--frame3-chirp full --frame4-chirp full), ss (both short) and fs (frame 3 full, frame 4 short).
+chirps) from transfer_sweep outcomes of three arms over one registered set of calls
+(docs/design/tools.md): ff (--frame3-chirp full --frame4-chirp full), ss (both short) and fs
+(frame 3 full, frame 4 short).
 
-Frame 3 pairs fs with ss: both request frame 4 Short, so frame 3 differs only in its chirp. Frame
-4 pairs ff with fs: frame 3 went behind the full chirp in both. A pair counts where both arms sent
-the frame at the same code, keyed it on the same sample and named its chirp from the same
-signature reading. Every arm holds the same calls at the same radio settings, and each physical
-trial (channel, seed, call) once: a seed reused at another SNR or label is refused.
+A paired station comparison. Frame 3 pairs fs with ss (frame 4 asked Short in both); frame 4
+pairs ff with fs (frame 3 behind the full chirp in both). The arms differ in the chirps named and
+in the request bits that name them, which is the policy measured. A pair counts where both arms
+sent the frame at one code, keyed it on one sample and read the same readings (the code's and the
+chirp's). Every arm holds exactly the registered calls (--block, --channels) at one set of radio
+settings, each trial (channel, seed, call) once.
 
-A cell is a frame, sent code, channel and 3 dB bin of the reading the chirp was named from (bin
-b holds readings in [b - 1.5, b + 1.5)). Its bound is the exact one-sided 95 % Clopper-Pearson
-upper limit on the share of pairs the full chirp decoded and the short one lost, which bounds the
-short chirp's extra loss. Within one frame and channel (a series) the loss does not rise with the
-reading, so a series' bound at a bin is the lowest of its qualifying cells (MIN_PAIRS pairs) at
-or below it; a series whose cells contradict that (a higher bin's exact lower limit above a lower
-bin's upper one) certifies nothing. A code's share at a bin is the worst series', counted once
-every series of that code has a qualifying cell at or below the bin (a series with none leaves
-its code Full). Each share holds from its bin's upper edge; a plateau keeps its right end just
-before the next drop, so rate's linear lookup never cuts under it.
-Usage: chirp_rows.py --ff FILE [FILE ...] --ss FILE [...] --fs FILE [...] [--retry-s 30]"""
+A cell is a frame, sent code, channel and 3 dB bin of the chirp's reading (bin b holds readings
+in [b - 1.5, b + 1.5)). Its bound is the exact one-sided 95 % Clopper-Pearson upper limit on the
+share of pairs the full chirp decoded and the short one lost: P(Full) - P(Short) is at most that
+share. The extra loss falls as the reading rises (the short chirp is found ever more surely), so
+a bin's bound holds for every reading above the bin.
+
+Each code is certified by a fixed-sequence test, which holds the family's error at 5 % with no
+split: from the highest bin where every registered series (frame x channel) has MIN_PAIRS pairs,
+bins are taken downward while every series' cell has MIN_PAIRS pairs and a bound (rounded up to
+SHARE_STEP) under the edge, saved / retry; the first that fails ends it. A code stays Full if a
+series has no supported bin, nothing passes, or any populated cell at or above the lowest passed
+bin (thin ones too) has its exact lower limit at or above the edge: the fall it rests on does not
+hold there. A certified code's row is one point: from the lowest passed bin's upper edge, the
+largest bound it passed. The row decides the registered retry only.
+Usage: chirp_rows.py --ff FILE [...] --ss FILE [...] --fs FILE [...] --block SNR FIRST_SEED COUNT
+       [--block ...] [--channels good moderate poor] [--retry-s 30]"""
 import argparse
 import csv
 import math
@@ -35,55 +42,89 @@ import sweep_statistics as stats  # noqa: E402
 ARMS = {"ff": ("full", "full"), "ss": ("short", "short"), "fs": ("full", "short")}
 PAIRS = {"3": ("fs", "ss"), "4": ("ff", "fs")}  # frame: (full arm, short arm)
 HEARD = {"full": "F", "short": "S"}
+CODES = ("224", "336")  # tx::kShortCallCodes' air bits
+FRAMES = ("3", "4")
+CHANNELS = ("good", "moderate", "poor")
 MIN_PAIRS = 40
 BIN_DB = 3
-PLATEAU_END_DB = 1e-6  # a plateau's right end, this far before the next bin's edge: the
-# ramp rate's linear lookup draws to the next share is narrower than any reading's resolution
+SHARE_STEP = 1e-4
 SAVED_S = 0.82  # the wideband full chirp's airtime less the short one's (sync.md)
-KEY = ("cell", "channel", "snr_db", "seed", "call")
-TRIAL = ("channel", "seed", "call")
 RADIO = ("file_bytes", "dial_hz", "clock_ppm", "keying", "caller_short", "callee_short",
          "contention")
+EMPTY_UNSENT = ("decoded", "chirp", "chirp_reading", "keyed_at")
 
 
-def checked(r, path, arm):
+def finite(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"a reading not finite: {text}")
+    return value
+
+
+def checked_frame(r, frame, chirp):
+    """A frame's columns are one of the outcomes the study writes, or the row is refused."""
+    f = f"f{frame}_"
+    if not r[f + "sent"]:
+        if any(r[f + c] for c in EMPTY_UNSENT):
+            raise ValueError(f"frame {frame} unsent with an outcome")
+        return
+    if r[f + "sent"] not in CODES or r[f + "decoded"] not in ("0", "1"):
+        raise ValueError(f"frame {frame}: code {r[f + 'sent']!r}, decoded {r[f + 'decoded']!r}")
+    finite(r[f + "reading"])
+    finite(r[f + "chirp_reading"])
+    if not int(r[f + "keyed_at"] or 0) > 0:
+        raise ValueError(f"frame {frame} sent with no key-down start")
+    heard = HEARD[chirp] if r[f + "decoded"] == "1" else ""
+    if r[f + "chirp"] != heard:
+        raise ValueError(f"frame {frame} heard behind {r[f + 'chirp']!r}, expected {heard!r}")
+
+
+def trial(r, path, arm, channels):
+    """A row's trial (channel, snr, seed, call), the row checked against its arm and the study."""
+    if None in r or None in r.values():
+        raise ValueError(f"{path}: wrong column count")
     forced = r["forced_f3_chirp"], r["forced_f4_chirp"]
     if forced != ARMS[arm]:
         raise ValueError(f"{path}: a row of arm {forced}, expected {arm}")
-    for frame, chirp in zip("34", forced):
-        f = f"f{frame}_"
-        if r[f + "sent"] and not int(r[f + "keyed_at"] or 0) > 0:
-            raise ValueError(f"{path}: frame {frame} sent with no key-down start")
-        if r[f + "decoded"] == "1" and r[f + "chirp"] != HEARD[chirp]:
-            raise ValueError(f"{path}: frame {frame} heard behind the other chirp")
+    if r["channel"] not in channels:
+        raise ValueError(f"{path}: channel {r['channel']!r} not registered")
+    for frame, chirp in zip(FRAMES, forced):
+        checked_frame(r, frame, chirp)
+    return r["channel"], finite(r["snr_db"]), int(r["seed"]), int(r["call"])
 
 
-def load(paths, arm):
-    """{pair key: row} for one arm. A row of another arm, a frame heard behind the other chirp, a
-    sent frame without its start, a repeated call or a reused trial voids the input."""
-    rows, trials = {}, set()
+def load(paths, arm, channels=CHANNELS):
+    """{trial: row} for one arm; a row of another arm or one the study cannot write, or a trial
+    (channel, seed, call) seen twice, whatever its SNR or label, voids the input."""
+    rows, seen = {}, set()
     for path in paths:
         with open(path, newline="", encoding="utf-8") as file:
             reader = csv.DictReader(file, strict=True)
             if reader.fieldnames != study.HEADER + study.CHIRP_COLUMNS:
                 raise ValueError(f"{path}: wrong header")
             for r in reader:
-                checked(r, path, arm)
-                key, trial = tuple(r[k] for k in KEY), tuple(r[k] for k in TRIAL)
-                if key in rows or trial in trials:
+                key = trial(r, path, arm, channels)
+                physical = key[0], key[2], key[3]
+                if physical in seen:
                     raise ValueError(f"{path}: a repeated call or trial {key}")
+                seen.add(physical)
                 rows[key] = r
-                trials.add(trial)
     return rows
 
 
-def matched(arms):
-    """The arms hold the same calls at the same radio settings, or nothing is reduced."""
-    keys = {name: frozenset(rows) for name, rows in arms.items()}
-    if len(set(keys.values())) != 1:
-        sizes = {name: len(k) for name, k in keys.items()}
-        raise ValueError(f"the arms hold different calls: {sizes}")
-    for key in keys["ff"]:
+def manifest(blocks, channels=CHANNELS):
+    """The registered trials: per block (snr, first seed, count) every channel's seeds, call 0."""
+    return {(ch, float(snr), seed, 0) for snr, first, count in blocks for ch in channels
+            for seed in range(int(first), int(first) + int(count))}
+
+
+def matched(arms, registered):
+    """Every arm holds exactly the registered trials at one set of radio settings."""
+    for name, rows in arms.items():
+        if set(rows) != registered:
+            raise ValueError(f"arm {name}: {len(set(rows) - registered)} trials not registered, "
+                             f"{len(registered - set(rows))} registered ones missing")
+    for key in registered:
         if len({tuple(rows[key][c] for c in RADIO) for rows in arms.values()}) != 1:
             raise ValueError(f"{key}: the arms' radio settings differ")
 
@@ -94,121 +135,101 @@ def reading_bin(reading_db):
 
 def cells(full, short, frame, counts):
     """Each aligned pair into its cell's counts (both, full only, short only, neither); `counts`
-    gathers the pairs left out and why."""
+    gathers per (frame, channel) the pairs and those left out, and why."""
     out = defaultdict(Counter)
     f = f"f{frame}_"
     for key in sorted(full):
         a, b = full[key], short[key]
+        stratum = counts[frame, key[0]]
         if not a[f + "sent"] or not b[f + "sent"]:
-            counts["unsent"] += 1
+            stratum["unsent"] += 1
             continue
         if any(a[f + c] != b[f + c] for c in ("sent", "keyed_at", "reading", "chirp_reading")):
-            counts["unaligned"] += 1
+            stratum["unaligned"] += 1
             continue
-        counts["pairs"] += 1
-        cell = (frame, a[f + "sent"], key[1], reading_bin(float(a[f + "chirp_reading"])))
+        stratum["pairs"] += 1
+        cell = (frame, a[f + "sent"], key[0], reading_bin(float(a[f + "chirp_reading"])))
         got = a[f + "decoded"] == "1", b[f + "decoded"] == "1"
         out[cell][{(True, True): "both", (True, False): "full_only",
                    (False, True): "short_only", (False, False): "neither"}[got]] += 1
     return out
 
 
-def bound(c):
-    return stats.clopper_pearson_upper(c["full_only"], sum(c.values()))
-
-
-def monotone(bins):
-    """Whether a series' qualifying cells agree that the short chirp's extra loss does not rise
-    with the reading: no higher bin's exact lower limit above a lower bin's upper one."""
-    lows = {b: stats.clopper_pearson_lower(c["full_only"], sum(c.values()))
-            for b, c in bins.items()}
-    return all(lows[j] <= bound(bins[i]) for i in bins for j in bins if j > i)
-
-
-def shares(all_cells):
-    """{code: (rows, why)}: rows [(bin, share)], per bin the worst series' bound, a series' bound
-    at a bin the lowest of its qualifying cells at or below it, from the first bin every series of
-    the code covers. No rows (and why) when a series has no qualifying cell, or its cells say its
-    loss rises with the reading."""
-    series = {}
-    for (frame, code, channel, b), c in all_cells.items():
-        bins = series.setdefault((code, frame, channel), {})
-        if sum(c.values()) >= MIN_PAIRS:
-            bins[b] = c
-    out = {}
-    for code in sorted({s[0] for s in series}):
-        mine = {s[1:]: bins for s, bins in series.items() if s[0] == code}
-        unmeasured = [s for s, bins in mine.items() if not bins]
-        rising = [s for s, bins in mine.items() if bins and not monotone(bins)]
-        if unmeasured or rising:
-            out[code] = [], f"unmeasured {unmeasured}, rising {rising}"
-            continue
-        first = max(min(bins) for bins in mine.values())
-        last = max(max(bins) for bins in mine.values())
-        out[code] = [(b, max(min(bound(c) for k, c in bins.items() if k <= b)
-                             for bins in mine.values()))
-                     for b in range(first, last + 1, BIN_DB)], ""
-    return out
-
-
-def table(rows):
-    """Rate's table from a code's (bin, share) rows: each share rounded up to 0.001 from its bin's
-    upper edge, a plateau's right end kept before each drop."""
-    out = []
-    for b, share in rows:
-        up = math.ceil(share * 1000 - 1e-9) / 1000
-        edge = b + BIN_DB / 2
-        if out and up >= out[-1][1]:
-            continue
-        if out:
-            out.append((edge - PLATEAU_END_DB, out[-1][1]))
-        out.append((edge, up))
-    return out
-
-
-def pays_from(points, retry_s, saved_s=SAVED_S):
-    """The lowest reading the short chirp pays from, linear between points; None if never."""
-    edge = saved_s / retry_s
-    if points and points[0][1] < edge:
-        return points[0][0]
-    for (r0, s0), (r1, s1) in zip(points, points[1:]):
-        if s0 >= edge > s1:
-            return r0 + (r1 - r0) * (s0 - edge) / (s0 - s1)
-    return None
-
-
 def paired(arms):
-    """Every frame's cells from its pair of arms (PAIRS), and per frame the pairs left out."""
-    matched(arms)
-    all_cells, counts = {}, {}
+    """Every frame's cells from its pair of arms (PAIRS), and the per-stratum counts."""
+    all_cells, counts = {}, defaultdict(Counter)
     for frame, (full, short) in PAIRS.items():
-        counts[frame] = Counter()
-        all_cells.update(cells(arms[full], arms[short], frame, counts[frame]))
+        all_cells.update(cells(arms[full], arms[short], frame, counts))
     return all_cells, counts
 
 
+def pairs_of(c):
+    return sum(c.values())
+
+
+def bound(c):
+    return stats.clopper_pearson_upper(c["full_only"], pairs_of(c))
+
+
+def rounded_up(share):
+    return math.ceil(share / SHARE_STEP - 1e-9) * SHARE_STEP
+
+
+def certify(all_cells, code, edge, channels=CHANNELS):
+    """A code's row (reading from, share), or None and why: the fixed-sequence test."""
+    series = [(frame, ch) for frame in FRAMES for ch in channels]
+    mine = {(k[0], k[2], k[3]): c for k, c in all_cells.items() if k[1] == code and pairs_of(c)}
+    supported = {s: [b for (f, ch, b), c in mine.items() if (f, ch) == s
+                     and pairs_of(c) >= MIN_PAIRS] for s in series}
+    unsupported = [s for s in series if not supported[s]]
+    if unsupported:
+        return None, f"unsupported {unsupported}"
+    passed, b = [], min(max(bins) for bins in supported.values())
+    while True:
+        here = [mine.get((*s, b), Counter()) for s in series]
+        if any(pairs_of(c) < MIN_PAIRS or rounded_up(bound(c)) >= edge for c in here):
+            break
+        passed.append(b)
+        b -= BIN_DB
+    if not passed:
+        return None, f"bin {b:+d} fails"
+    contrary = sorted(k for k, c in mine.items() if k[2] >= passed[-1]
+                      and stats.clopper_pearson_lower(c["full_only"], pairs_of(c)) >= edge)
+    if contrary:
+        return None, f"contrary {contrary}"
+    share = max(rounded_up(bound(mine[(*s, b)])) for s in series for b in passed)
+    return (passed[-1] + BIN_DB / 2, share), ""
+
+
 def report(args):
-    all_cells, counts = paired({arm: load(getattr(args, arm), arm) for arm in ARMS})
-    for frame, c in counts.items():
-        print(f"frame {frame} ({'/'.join(PAIRS[frame])}): {dict(c)}")
-    print("frame code channel bin | pairs both full_only short_only neither | upper 95 %")
+    channels = tuple(args.channels)
+    arms = {arm: load(getattr(args, arm), arm, channels) for arm in ARMS}
+    matched(arms, manifest(args.block, channels))
+    all_cells, counts = paired(arms)
+    for (frame, ch), c in sorted(counts.items()):
+        print(f"frame {frame} ({'/'.join(PAIRS[frame])}) {ch}: {dict(c)}")
+    print("frame code channel bin | pairs both full_only short_only neither | full decoded | "
+          "upper 95 %")
     for cell in sorted(all_cells, key=lambda k: (k[1], k[0], k[2], k[3])):
         c = all_cells[cell]
-        print(f"f{cell[0]} {cell[1]} {cell[2]:8s} {cell[3]:+3d} | {sum(c.values()):4d} "
-              f"{c['both']} {c['full_only']} {c['short_only']} {c['neither']} | "
-              f"{100 * bound(c):.2f} %")
-    for code, (rows, why) in sorted(shares(all_cells).items()):
-        points = table(rows)
-        print(f"{code}: " + (", ".join(f"{r:+.6f} dB {s:.3f}" for r, s in points) or why))
-        start = pays_from(points, args.retry_s)
-        print(f"  short pays at {args.retry_s:g} s from "
-              + (f"{start:.2f} dB" if start is not None else "no reading measured"))
+        n = pairs_of(c)
+        print(f"f{cell[0]} {cell[1]} {cell[2]:8s} {cell[3]:+3d} | {n:4d} {c['both']} "
+              f"{c['full_only']} {c['short_only']} {c['neither']} | "
+              f"{100 * (c['both'] + c['full_only']) / n:.1f} % | {100 * bound(c):.2f} %")
+    edge = SAVED_S / args.retry_s
+    for code in CODES:
+        row, why = certify(all_cells, code, edge, channels)
+        print(f"{code}: " + (f"short from {row[0]:+.1f} dB, share {row[1]:.4f} (edge {edge:.4f})"
+                             if row else f"full ({why})"))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     for arm in ARMS:
         parser.add_argument(f"--{arm}", nargs="+", required=True)
+    parser.add_argument("--block", nargs=3, action="append", required=True,
+                        metavar=("SNR", "FIRST_SEED", "COUNT"))
+    parser.add_argument("--channels", nargs="+", default=list(CHANNELS))
     parser.add_argument("--retry-s", type=float, default=30.0)
     report(parser.parse_args())
 
