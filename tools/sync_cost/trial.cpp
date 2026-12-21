@@ -16,6 +16,7 @@
 #include "sim/random.hpp"
 #include "sim/receiver.hpp"
 #include "sync/burst_places.hpp"
+#include "sync/lts_placement.hpp"
 #include "sync/lts_search.hpp"
 #include "sync/lts_window_scan.hpp"
 #include "sync_cost/cpu.hpp"
@@ -184,8 +185,22 @@ rx::OfdmOrigin originOf(const phy::OfdmGeometry& g, double start, double ratio, 
 
 namespace {
 
-std::vector<Lock> acquire(const Recording& recording, const phy::OfdmGeometry& g) {
-    const auto& chirp = sync::ofdmChirp(g);
+const sync::ChirpGeometry& anchorOf(const Setup& setup) {
+    return sync::ofdmChirp(setup.geometry, setup.acquire == Acquire::ShortChirp
+                                               ? sync::ChirpLength::Short
+                                               : sync::ChirpLength::Full);
+}
+
+// The prior a call's tracker would hold, on the receiver's clock.
+double priorHz(const Setup& setup) {
+    return setup.dial_hz / (1.0 + fractionFromPpm(setup.clock_ppm)) + setup.prior_error_hz;
+}
+
+// Every chirp found, the strongest first. A short chirp's frame is read at the prior, not at the
+// chirp's own reading (rx::readsShortAtPrior).
+std::vector<Lock> acquire(const Recording& recording, const Setup& setup) {
+    const phy::OfdmGeometry& g = setup.geometry;
+    const auto& chirp = anchorOf(setup);
     sync::ChirpDetector detector(chirp, kNominalSweepsPerHour);
     std::vector<sync::ChirpDetection> found;
     detector.push(recording.real, found);
@@ -200,7 +215,15 @@ std::vector<Lock> acquire(const Recording& recording, const phy::OfdmGeometry& g
         const double first =
             static_cast<double>(detection.start + 2 * sync::sweepSpacingSamples(chirp)) +
             detection.start_fraction + recording.filter_delay;
-        locks.push_back({originOf(g, first, 1.0, detection.cfo_hz), detection.order});
+        const double cfo_hz =
+            setup.acquire == Acquire::ShortChirp ? priorHz(setup) : detection.cfo_hz;
+        locks.push_back({originOf(g, first, 1.0, cfo_hz), detection.order});
+    }
+    if (setup.lts_place && !locks.empty()) {
+        rx::OfdmOrigin& origin = locks.front().origin;
+        const auto arrival = sync::LtsPlacement(g).firstArrival(recording.analytic, 0, origin.first,
+                                                                origin.chirp_cfo_hz);
+        if (arrival) origin.first = static_cast<double>(*arrival);
     }
     return locks;
 }
@@ -214,8 +237,7 @@ std::vector<Lock> acquire(const Recording& recording, const phy::OfdmGeometry& g
 std::vector<Lock> acquireStructure(const Recording& recording, const Setup& setup) {
     const sync::LtsSearch search(setup.geometry,
                                  static_cast<std::size_t>(link::replyWindowStarts()));
-    const double rho = 1.0 + fractionFromPpm(setup.clock_ppm);
-    const double prior = setup.dial_hz / rho + setup.prior_error_hz;
+    const double prior = priorHz(setup);
     const auto to = static_cast<SampleTime>(std::lround(recording.frame));
     sync::LtsWindowScan scan(search, to - link::replyWindowStarts() + 1, to);
     if (scan.keepFrom() < 0) throw std::logic_error("sync_cost: the window's context is cut");
@@ -236,7 +258,10 @@ tx::OfdmKeyDown keyDown(const Setup& setup, const phy::OfdmTables& tables,
     const tx::OfdmAirSettings settings =
         setup.station ? tx::ofdmAirSettings(setup.geometry, setup.rung.code, 1.0)
                       : tx::OfdmAirSettings{.peak = 1.0, .control = setup.control, .taps = taps};
-    if (setup.acquire == Acquire::Chirp) return tx::ofdmKeyDown(tables, air, setup.order, settings);
+    if (setup.acquire == Acquire::Chirp || setup.acquire == Acquire::ShortChirp)
+        return tx::ofdmKeyDown(tables, air, setup.order, settings,
+                               setup.acquire == Acquire::ShortChirp ? sync::ChirpLength::Short
+                                                                    : sync::ChirpLength::Full);
     tx::OfdmFrameOnAir frame = tx::ofdmFrameOnAir(tables, air, settings);
     return {.samples = std::move(frame.samples),
             .chirp_start = frame.frame_start,
@@ -296,18 +321,16 @@ Trial Runner::run(std::uint64_t seed, double snr_db) {
     // A chirp's companions sit a sweep spacing off; a structure candidate's ghosts a symbol off,
     // with no chirp spacing to undo.
     const bool structure = setup_.acquire == Acquire::Structure;
-    const double spacing =
-        structure
-            ? static_cast<double>(phy::symbolSamples(setup_.geometry))
-            : static_cast<double>(sync::sweepSpacingSamples(sync::ofdmChirp(setup_.geometry)));
+    const double spacing = structure
+                               ? static_cast<double>(phy::symbolSamples(setup_.geometry))
+                               : static_cast<double>(sync::sweepSpacingSamples(anchorOf(setup_)));
     const Truth truth{{known, setup_.order},
                       block,
                       static_cast<double>(setup_.geometry.cp_samples) * rho,
                       spacing * rho,
                       structure ? 0.0 : spacing * (rho - 1.0)};
     const double start = cpuSeconds();
-    const auto locks =
-        structure ? acquireStructure(recording, setup_) : acquire(recording, setup_.geometry);
+    const auto locks = structure ? acquireStructure(recording, setup_) : acquire(recording, setup_);
     const double search = cpuSeconds() - start;
     Arm acquired = structure ? readInOrder(recording.analytic, truth, locks)
                              : read(recording.analytic, truth, locks);

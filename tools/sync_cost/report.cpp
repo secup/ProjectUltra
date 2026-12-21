@@ -58,6 +58,18 @@ std::string row(const Events& e) {
                        e.offset, e.wrong_order_in_cp);
 }
 
+std::string_view acquireName(Acquire acquire) {
+    switch (acquire) {
+        case Acquire::Chirp:
+            return "chirp";
+        case Acquire::Structure:
+            return "structure";
+        case Acquire::ShortChirp:
+            return "short-chirp";
+    }
+    throw std::logic_error("unknown acquisition");
+}
+
 struct Counts {
     std::size_t success = 0, missed = 0, wrong_lock = 0, failed = 0, wrong_accept = 0;
     std::size_t wrong_order = 0, attempts = 0, retries = 0, wins = 0, retry_wrong = 0;
@@ -174,8 +186,8 @@ std::string setupText(const Plan& plan) {
                        s.geometry == phy::kWideOfdm ? "wide" : "narrow", s.geometry.cp_samples,
                        phy::defaultOfdmAdvance(s.geometry), plan.fading,
                        s.order == sync::ChirpOrder::DownUp ? "down-up" : "up-down", s.dial_hz,
-                       s.clock_ppm, s.acquire == Acquire::Structure ? "structure" : "chirp",
-                       s.prior_error_hz, s.control.clip_ratio, s.control.iterations, limit);
+                       s.clock_ppm, acquireName(s.acquire), s.prior_error_hz, s.control.clip_ratio,
+                       s.control.iterations, limit);
 }
 
 Point measure(Runner& runner, const Plan& plan, double db, std::ofstream& file) {

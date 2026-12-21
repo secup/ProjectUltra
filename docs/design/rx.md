@@ -1142,6 +1142,9 @@ retry. Recheck the burst's ACK deadline. CRC-reference work runs offline.
 
 ### Held-out wideband LTS timing experiment
 
+Superseded for the anchored burst's place by sync.md, The burst's place: a rule that fits no path
+and moves only a chirp locked later than the window absorbs.
+
 **Keep the chirp-based opening.** Using the two long training symbols (LTS)
 to reposition the FFT window failed both the original and amended tests. Good
 lost two frames net. Four high-SNR cells also lacked a perfect reference.

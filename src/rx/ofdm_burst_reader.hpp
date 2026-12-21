@@ -25,6 +25,7 @@
 #include "sync/cfo_tracker.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_detector.hpp"
+#include "sync/lts_placement.hpp"
 #include "sync/lts_search.hpp"
 #include "wire/station.hpp"
 
@@ -157,6 +158,10 @@ class OfdmBurstReader {
 
    private:
     void startFrame();
+    // Moves an anchored burst to its descriptor's first arrival once the stream holds its LTS pair
+    // (sync::LtsPlacement), then starts the descriptor. False: more samples are needed.
+    bool settlePlace(const sync::LtsPlacement& placement, std::span<const dsp::Complex> stream,
+                     std::size_t offset, bool finish);
     double place(std::size_t samples) const;
     SampleTime frameEnd() const;
     std::optional<SampleTime> readBudget() const;
@@ -185,6 +190,7 @@ class OfdmBurstReader {
     std::size_t members_ = layout_->members;
     double frame_start_ = 0.0;  // the frame being read's first sample, for the pool
     double channel_snr_db_ = kOfdmNaN;
+    bool placed_ = true;  // false: the descriptor waits for settlePlace
     std::optional<OfdmFrameReader> reader_;
     std::optional<OfdmDecision> decision_;
     std::shared_ptr<ReadLedger> ledger_;

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -11,6 +12,7 @@
 #include <vector>
 
 #include "sweep_common/options.hpp"
+#include "sync/lts_placement.hpp"
 #include "sync_cost/report.hpp"
 #include "tx/clip_rule.hpp"
 #include "tx/ofdm_burst.hpp"
@@ -65,14 +67,17 @@ struct Acquisition {
     double prior_error_hz;
 };
 
-// S7: the chirpless arm, its prior within the LTS pair's unambiguous range at 500 Hz; the chirp
-// arm takes no prior error.
+// S7: the chirpless arm, its prior within the LTS pair's unambiguous range at 500 Hz; the short
+// chirp's frame is read at such a prior too, the full chirp's takes none.
 std::optional<Acquisition> acquisition(const std::string& name, const std::string& error) {
     const auto prior_error = sweep::parseNumber(error);
-    if ((name != "chirp" && name != "structure") || !prior_error || std::abs(*prior_error) > 10.0 ||
+    const std::map<std::string, Acquire> names{{"chirp", Acquire::Chirp},
+                                               {"structure", Acquire::Structure},
+                                               {"short-chirp", Acquire::ShortChirp}};
+    if (!names.contains(name) || !prior_error || std::abs(*prior_error) > 10.0 ||
         (name == "chirp" && *prior_error != 0.0))
         return std::nullopt;
-    return Acquisition{name == "structure" ? Acquire::Structure : Acquire::Chirp, *prior_error};
+    return Acquisition{names.at(name), *prior_error};
 }
 
 // The levels ascending. Same numerical range as ofdm_fer; repeated levels would double-count the
@@ -88,9 +93,10 @@ std::optional<std::vector<double>> levels(const std::string& text) {
 }
 
 std::optional<Plan> parse(std::span<const std::string> args) {
-    const auto options = sweep::parseOptions(
-        args, {"rung", "snr-db", "frames", "seed", "fading", "geometry", "dial-hz", "clock-ppm",
-               "order", "tx-clip", "outcomes", "noise-seconds", "acquire", "prior-error-hz"});
+    const auto options =
+        sweep::parseOptions(args, {"rung", "snr-db", "frames", "seed", "fading", "geometry",
+                                   "dial-hz", "clock-ppm", "order", "tx-clip", "outcomes",
+                                   "noise-seconds", "acquire", "prior-error-hz", "place"});
     if (!options) return std::nullopt;
     const auto get = [&](const std::string& key, const std::string& fallback = "") {
         return options->contains(key) ? options->at(key) : fallback;
@@ -118,6 +124,7 @@ std::optional<Plan> parse(std::span<const std::string> args) {
         return std::nullopt;
     const auto snrs = levels(get("snr-db"));
     if (!snrs || !acquired) return std::nullopt;
+    if (acquired->acquire == Acquire::ShortChirp && geometry != "wide") return std::nullopt;
     Plan plan{{*rung, shape, std::nullopt, tx_clip->control,
                order == "down-up" ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown, *dial,
                *clock, acquired->acquire, acquired->prior_error_hz, tx_clip->station},
@@ -127,6 +134,12 @@ std::optional<Plan> parse(std::span<const std::string> args) {
               *seed,
               *noise,
               get("outcomes")};
+    const auto place = get("place", "chirp");
+    if (place != "chirp" && place != "lts") return std::nullopt;
+    plan.setup.lts_place = place == "lts";
+    if (plan.setup.lts_place &&
+        (acquired->acquire == Acquire::Structure || !sync::LtsPlacement::resolves(shape)))
+        return std::nullopt;
     if (!channel(plan)) return std::nullopt;
     return plan;
 }
@@ -146,8 +159,8 @@ int main(int argc, char** argv) {
                    "[--geometry wide|narrow] [--order up-down|down-up] "
                    "[--fading awgn|good|moderate|poor] [--frames 200] [--seed 1] "
                    "[--dial-hz 7.3] [--clock-ppm 0] [--outcomes FILE] "
-                   "[--noise-seconds 0..108000] [--acquire chirp|structure] "
-                   "[--prior-error-hz E] or --self-test\n";
+                   "[--noise-seconds 0..108000] [--acquire chirp|structure|short-chirp] "
+                   "[--prior-error-hz E] [--place chirp|lts] or --self-test\n";
             return 2;
         }
         ultra::synccost::report(*plan);

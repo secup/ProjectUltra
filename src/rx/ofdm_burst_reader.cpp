@@ -77,7 +77,10 @@ OfdmBurstReader::OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder,
                                  : phy::defaultOfdmAdvance(decoder_->front.geometry())),
       delay_(filter_delay),
       ledger_(decoder_->budget ? std::move(ledger) : nullptr) {
-    startFrame();
+    if (decoder_->placement)
+        placed_ = false;
+    else
+        startFrame();
 }
 
 // The candidate's origin is in analytic samples; the places count from the burst's first sample,
@@ -140,7 +143,22 @@ Reservation OfdmBurstReader::primariesFrom(std::size_t frame) const {
 Reservation OfdmBurstReader::pending() const {
     if (!ledger_ || done()) return {};
     const std::size_t frame = rung_ ? member_ + 1 : 0;
-    return primariesFrom(reader_ && reader_->awaitingPrimary() ? frame : frame + 1);
+    const bool waiting = !placed_ || (reader_ && reader_->awaitingPrimary());
+    return primariesFrom(waiting ? frame : frame + 1);
+}
+
+bool OfdmBurstReader::settlePlace(const sync::LtsPlacement& placement,
+                                  std::span<const dsp::Complex> stream, std::size_t offset,
+                                  bool finish) {
+    const double predicted = place(layout_->anchor_samples) + static_cast<double>(delay_);
+    const auto from = static_cast<SampleTime>(offset);
+    if (!finish && from + static_cast<SampleTime>(stream.size()) < placement.readyAt(predicted))
+        return false;
+    if (const auto arrival = placement.firstArrival(stream, from, predicted, prior_.hz))
+        start_ += static_cast<double>(*arrival) - predicted;
+    placed_ = true;
+    startFrame();
+    return true;
 }
 
 void OfdmBurstReader::startFrame() {
@@ -196,6 +214,9 @@ SampleTime OfdmBurstReader::keepFrom() const {
 std::optional<RxEvent> OfdmBurstReader::next(std::span<const dsp::Complex> stream,
                                              std::size_t offset, bool finish) {
     if (done()) return std::nullopt;
+    if (!placed_ && decoder_->placement &&
+        !settlePlace(*decoder_->placement, stream, offset, finish))
+        return std::nullopt;
     // A late chirp report can leave a whole descriptor in the buffer. Its
     // samples are already here, but no work could start before placement.
     // Keep the frame ends and reservations on their original input clock.
