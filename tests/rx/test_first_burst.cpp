@@ -128,7 +128,8 @@ ULTRA_TEST(aLostFirstDescriptorClosesAtItsOwnEnd) {
     if (events.size() != 1) return;
     const RxEvent& lost = events.front();
     CHECK(lost.kind == RxEventKind::DescriptorLost && lost.last);
-    const auto end = static_cast<SampleTime>(sent.boundaries.front() + heard.delay);
+    const auto end =
+        static_cast<SampleTime>(sent.boundaries.front()) + static_cast<SampleTime>(heard.delay);
     CHECK(lost.burst_end && std::abs(*lost.burst_end - end) <= 3);
     CHECK(lost.first_burst == kNoFirstBurst && !lost.path_cfo);
     receiver.newSession(0, FirstBurstId{1});
