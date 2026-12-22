@@ -802,7 +802,8 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
     heard behind (`F` or `S`; empty when not decoded). `f3_keyed_at` and `f4_keyed_at` are the
     frame's first sample on the air, on its sender's clock: the engine's trace of that key-down
     (`KeyedSpan`), the span whose frames end at the frame's `ControlSent`.
-  - The rows rate's `kShortChirpLosses` takes for the short call's frames come from three arms
+  - The earlier comparison behind the short call's rows (the live ones are robust_fer's frame 3
+    probe, `rate/chirp_choice.hpp`) took three arms
     over one registered set of calls (`ff`, `ss`, `fs`: frame 3's chirp, then frame 4's),
     reduced by `sweep_common/chirp_rows.py`. It is a paired station comparison: whole stations on
     one path, so the reply gaps, deaf spans, decode holds and codes are the stations' own.
@@ -844,8 +845,9 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
       holds over every retry at once, or above the measured readings.
     - The rows are live (`rate.md`, the short chirp's rows) since whole calls with both frames Short
       together agreed with them on independent seeds. The A/B's records keep every activation's
-      retry cost and signature reading, since the matrix's highest configured SNR is not the
-      largest reading it observes.
+      signature reading and the chirp of the frames that decoded, not a lost frame's keyed chirp nor
+      the retry cost and the bound behind the choice. The reading is
+      kept since the matrix's highest configured SNR is not the largest reading it observes.
   - The ordinary study population refuses a forced row (sweep_common's `short_call.py`), and it
     reads the 40 columns before these as well.
   - Question 5, from the caller's record: its first key-down carrying DATA after its Connected
