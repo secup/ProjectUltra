@@ -51,9 +51,9 @@ what the receiver and the sender know on the air (review on #120):
   OFDM Window below says what it bounds and what it does not).
   v1 capped it at 3; the larger windows are measured against 3. A rung change recomputes it at the
   next burst.
-- **Contents:** the unacknowledged frames among the `W` oldest (holes, then frames whose ACK was
-  missed), then new frames, so every seq in a burst lies within `W` of the oldest. Slots left over
-  repeat the oldest unacknowledged frames, oldest first: bit-identical copies, free diversity. A
+- **Contents:** the frames known missing or whose ACK was missed, oldest first; then new frames
+  within the reach (below); then the frames the last ACK's mask could not report. Slots left over
+  repeat the burst's frames from its first: bit-identical copies, free diversity. A
   burst with nothing due is not sent. One `TxJob{shape = RobustBurst}` (#128), every frame
   `wire::packData`, then `sealInfoBlock` under `dataKey(callPairKey(me, peer, the callee's callsign
   key), the call's seq)`, then
@@ -72,6 +72,25 @@ what the receiver and the sender know on the air (review on #120):
   change (the member shape and `W` live in it), never per burst, so rx's epoch holds across the
   transfer and its copies join. A rung change's new epoch costs nothing: copies join only within
   one shape.
+
+### The reach
+
+The sender runs up to `2 W` seqs past its oldest owed frame (`kReachBursts`, `kMaxReach`), and the
+receiver holds as many. A reach of one burst wasted air: with only the oldest frame lost, every
+other one is held, no new frame fits the reach and the next burst is one frame `W` times.
+
+The mask still reports 15 seqs past next. A frame beyond them is unreported: the sender counts it
+neither held nor lost (`ArqSender::unreported`; the tail's member loss skips it), sends it again
+only when nothing missing or new is left, and learns of it once the holes below it fill. So the
+wire format is unchanged. A model of the loop with bursty losses puts reach `2 W` within 2 % of
+`3 W`, and a mask wide enough for `2 W` would lengthen every ACK.
+
+Measured on whole calls (`transfer_sweep`, 24 KB, 7.3 Hz, 100 ppm, 12 seeds a cell, reach `W`
+against `2 W` on the same channels; speed): Good 10 dB +13.1 % (se 2.4), Good 15 dB +8.1 (2.2),
+Moderate 10 dB +28.4 (2.7), Poor 10 dB +19.4 (1.4), AWGN 15 dB identical. At weak signals, where the
+oldest frame's fewer copies a burst could have cost sends (6,000 bytes, 12 other seeds): Good 0 dB
++19.0 (7.4), Good 5 +12.2 (3.7), Moderate 0 +19.9 (4.5), Moderate 5 +19.9 (2.6), Poor 0 +10.3 (1.1),
+Poor 5 +13.3 (2.6), AWGN 0 and 5 identical; every call delivered in both arms.
 
 ## The tone ACK
 
@@ -120,7 +139,7 @@ what the receiver and the sender know on the air (review on #120):
   engine tags each window with its call generation and turn, and drops an event of an older one
   before it reaches link (Codex on #142).
 - **The sender reads it:** base = the seq in its outstanding span whose low 6 bits are `group`
-  (the span is at most `W` <= 16 seqs); an ACK whose base falls outside the span, whose epoch
+  (the span is at most 63 seqs); an ACK whose base falls outside the span, whose epoch
   differs, or whose mask claims an unsent seq is ignored. Every seq below base and every mask bit
   retires its frame.
 - **Close: the receiver's hang-up** (Codex on v2-engine-data ce5382d8). A receiver is heard only in
@@ -411,7 +430,7 @@ Pure, on seqs, words and sample times: no audio, no waveform.
 
 The robust burst's rules carry over: every burst has `W` slots (but a short transfer's last, The
 tail, below), holes go first, a frame's
-content never depends on its slot, leftover slots repeat the oldest unacknowledged frames, the
+content never depends on its slot, leftover slots repeat the burst's frames, the
 tone ACK is the same word. What differs follows from two facts of the OFDM frame (phy.md, OFDM):
 
 - **Every OFDM rung's frame lasts the same time on a geometry.** One frame is one turbo codeword
@@ -515,8 +534,8 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
 
 ### The tail
 
-- **When.** Once every frame the transfer still owes lies within `W` of the oldest
-  (`ArqSender::tailDue`), the burst carries those m frames and their copies, n slots in all, n
+- **When.** Once one burst carries every frame the transfer still owes
+  (`ArqSender::tailDue`: at most `W` frames, within the reach), the burst carries those m frames and their copies, n slots in all, n
   in [max(m, f), W]. The floor f is `engine::tailFloor`. On the wideband OFDM rungs it is 2 for one
   last frame and 5 for more; elsewhere it is `W` (a robust burst has no descriptor to announce n;
   the 500 Hz floor is not measured, and its `W` is 2). The five were the control wait's (rx.md,

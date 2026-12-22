@@ -116,17 +116,19 @@ void SenderTurns::countLoss(const wire::AckWord& word) {
     std::vector<bool> lost(in_flight_.size());
     for (std::size_t j = 0; j < in_flight_.size(); ++j) {
         const std::uint16_t seq = in_flight_[j];
-        // A copied member's outcome is its pieces', not its own, and a seq with an unsettled
-        // earlier send may have arrived by that one: only a seq sent once, and first heard of
-        // here, is read.
-        known[j] = std::count(in_flight_.begin(), in_flight_.end(), seq) == 1 &&
+        // A copied member's outcome is its pieces', not its own, a seq with an unsettled earlier
+        // send may have arrived by that one, and one past the word's mask may have arrived: only a
+        // seq sent once, and first heard of here, is read.
+        known[j] = !arq_.unreported(seq) &&
+                   std::count(in_flight_.begin(), in_flight_.end(), seq) == 1 &&
                    std::find(unsettled_.begin(), unsettled_.end(), seq) == unsettled_.end();
         lost[j] = known[j] && arq_.owes(seq);
     }
     loss_.count(known, lost);
-    // The word reaches every seq still owed (the window is within its mask): each one owed lost
-    // every send so far, each other one is retired. Every send is settled.
-    unsettled_.clear();
+    // A seq the word reaches and still owed lost every send so far, one it retired is done: only
+    // the sends past its mask stay unsettled.
+    unsettle();
+    std::erase_if(unsettled_, [this](std::uint16_t seq) { return !arq_.unreported(seq); });
 }
 
 void SenderTurns::unsettle() {

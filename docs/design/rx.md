@@ -724,7 +724,7 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
 - **A held reception ages out** (Codex on #135, link's horizon from win dev).
   - **After kMaxSends bursts.** It goes at the `kMaxSends`-th (10, base/arq_limits.hpp) closure
     of a burst of its shape counted from its own burst's, inclusive (a hold is taken before its
-    burst closes; `noteBurst`). While a frame is unacknowledged every burst carries it, holes
+    burst closes; `noteBurst`). While a frame is known missing every burst carries it, holes
     first, so a frame sent kMaxSends times has had them all by then.
   - **Only a burst proven its shape counts** (Codex on #140): one a frame of which decoded at that
     shape. A chirp whose frame decoded as a control frame carried no copy of anything, and one

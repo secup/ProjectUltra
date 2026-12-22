@@ -266,20 +266,20 @@ wire::AckWord ackAt(std::uint8_t next, std::uint16_t mask = 0, RungCode command 
 ULTRA_TEST(anOfdmDescriptorSurvivesPartialAcksAndResends) {
     const std::size_t capacity =
         wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(Band::Wide, kRung5)));
-    // The file header pushes the stream into a 29th frame.
+    // The file header pushes the stream into a 30th frame.
     engine::DataSender sender(setupAt(session::CallRole::Caller, kRung5), kA,
-                              streamOf(28 * capacity));
+                              streamOf(29 * capacity));
     const auto first = sendBurst(sender, {kRung5, 0, 0, windowFrom(0)}, ackAt(13));
-    // Seq 13 and 15 arrive in the second burst. The third skips 15 and repeats 14.
+    // Seq 13 and 15 arrive in the second burst. The third carries the holes, then a new frame.
     CHECK(sendBurst(sender, {kRung5, 0, 0, windowFrom(13)}, ackAt(14, 2)) == first);
-    const ExpectedBurst partial{kRung5, 0, 0, {14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26}};
-    CHECK(sendBurst(sender, partial, ackAt(27)) == first);
+    const ExpectedBurst partial{kRung5, 0, 0, {14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27}};
+    CHECK(sendBurst(sender, partial, ackAt(28)) == first);
     // The last two frames: a tail at the floor of five slots (nothing lost so far), its
     // descriptor the same origin and epoch, naming five frames.
-    const ExpectedBurst last{kRung5, 0, 0, {27, 28}, 5};
+    const ExpectedBurst last{kRung5, 0, 0, {28, 29}, 5};
     const auto tail = sendBurst(sender, last, std::nullopt);
     CHECK(tail != first);
-    CHECK(sendBurst(sender, last, ackAt(29)) == tail);
+    CHECK(sendBurst(sender, last, ackAt(30)) == tail);
     CHECK(sender.done());
 }
 
