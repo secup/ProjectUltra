@@ -1,14 +1,15 @@
 // The full Connect after a short call that failed (session.md, A short call): it starts as soon as
 // the reply it missed is over, while the callee still listens for it.
 
+#include <cstdint>
 #include <optional>
+#include <set>
 #include <variant>
 
 #include "call_harness.hpp"
 #include "check.hpp"
 #include "link/turn_timing.hpp"
 #include "session/call_control.hpp"
-#include "tx/signature_tx.hpp"
 #include "wire/field_widths.hpp"
 
 namespace ultra::session {
@@ -91,6 +92,52 @@ ULTRA_TEST(aSecondConnectWaitsOutTheCalleesIdent) {
     const auto second = nextFrame(a, first.end, b.hash).value_or(OnAir{});
     CHECK(second.decoded && second.air == first.air);
     CHECK(second.start >= ident.end + kDeafAfter);
+}
+
+// Two callers that collided from their signatures on hold for the same possible Ident. Their
+// back-off slots count from its end, so different slots stay a whole exchange apart.
+ULTRA_TEST(theHoldForAnIdentKeepsTheBackOffSlotsApart) {
+    const SampleTime frame = CallControl::longFrameSamples(Band::Wide);
+    std::set<SampleTime> starts;
+    for (std::uint64_t seed = 1; seed <= 16; ++seed) {
+        Station a = deafStation("VE2ABC", seed, kDeafAfter);
+        const wire::StationHash callee = wire::hashCallsign(callsignOf("W1AW"));
+        CHECK(a.control.call(callsignOf("W1AW")));
+        const OnAir call = a.transmit(0, callee).value_or(OnAir{});
+        const auto first = nextFrame(a, call.end, callee).value_or(OnAir{});
+        const auto second = nextFrame(a, first.end, callee).value_or(OnAir{});
+        CHECK(first.decoded && second.decoded && second.air == first.air);
+        starts.insert(second.start);
+    }
+    CHECK(starts.size() == 2);
+    CHECK(*starts.rbegin() - *starts.begin() >= 2 * frame + kReplySlack);
+}
+
+// A callee that offered a first burst listens for it longer than for a full Connect. A caller
+// that declined the offer, its frame 3 lost, keeps its later Connects clear of that Ident too.
+ULTRA_TEST(aDeclinedOffersIdentIsWaitedOutToo) {
+    constexpr SampleTime kRetry = samplesFromMs(20'000);
+    CallSettings settings = settingsFor("W1AW", 2);
+    settings.short_attempts = 1;
+    settings.first_burst_cap = [](double, SampleTime) {
+        return std::optional(wire::kFirstBurstCaps.front());
+    };
+    settings.first_burst_retry = [](RungCode, SampleTime) { return kRetry; };
+    CallSettings caller = settings;
+    caller.me = callsignOf("VE2ABC");
+    Station a{CallControl(caller), wire::hashCallsign(caller.me)};
+    Station b{CallControl(settings), wire::hashCallsign(settings.me)};
+    b.control.takeCalls(true);
+    CHECK(a.control.call(callsignOf("W1AW")));  // no content: it declines
+    const auto lost = sendShortRequest(a, b);
+    CHECK(b.control.offeredBurst().has_value());
+    const auto first = nextFrame(a, lost.request.end, b.hash).value_or(OnAir{});
+    CHECK(first.start - lost.request.end < kRetry);  // the fallback itself stays prompt
+    giveUp(b, lost.request.end);
+    const OnAir ident = b.transmit(lost.request.end, wire::kEveryStation).value_or(OnAir{});
+    CHECK(ident.decoded && std::holds_alternative<wire::Ident>(ident.frame.body));
+    const auto second = nextFrame(a, first.end, b.hash).value_or(OnAir{});
+    CHECK(second.decoded && second.start >= ident.end + kDeafAfter);
 }
 
 }  // namespace ultra::session

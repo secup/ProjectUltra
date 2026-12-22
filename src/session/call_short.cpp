@@ -143,7 +143,8 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
 // order, where the callee reads no OFDM burst.
 void CallControl::requestShort(const HeardSignature& heard) {
     short_ = ShortStep::Requesting;
-    callee_ident_until_ = calleeIdentOver(heard.start + heard.samples, peer_deaf_after_);
+    callee_ident_until_ = calleeIdentOver(heard.start + heard.samples, peer_deaf_after_,
+                                          heard.signature.first_burst_cap);
     short_code_ = heard.named;  // frame 4's
     // Frame 4's chirp.
     awaited_chirp_ = nameChirp(heard.named, {heard.channel_snr_db, heard.prior_bound_hz});
@@ -252,7 +253,7 @@ void CallControl::shortSent(const Taken& taken, const Sent& sent) {
         kind == ControlJob::CallSignature
             ? calleeIdentOver(
                   deadline + tx::signatureSamples(settings_.band, wire::SignatureKind::Answer),
-                  kMaxDeafAfter)
+                  kMaxDeafAfter, std::nullopt)  // its offer, if any, is unknown
             : 0;
     if (taken.exchange != exchange_) {
         if (signature || kind == ControlJob::ShortConnect)
@@ -265,8 +266,8 @@ void CallControl::shortSent(const Taken& taken, const Sent& sent) {
         deadline_ = deadline;
     }
     if (kind == ControlJob::AnswerSignature && short_ == ShortStep::Answering)
-        deadline_ =
-            deadline + std::max(firstBurstPatience(), connectPatience(peer_deaf_after_, announced));
+        deadline_ = deadline + std::max(firstBurstPatience(offered_burst_),
+                                        connectPatience(peer_deaf_after_, announced));
     if (kind == ControlJob::ShortConnect && short_ == ShortStep::Requesting) deadline_ = deadline;
     if (kind == ControlJob::ShortConnectAck && state_ == CallState::Answered) {
         state_ = CallState::Connected;
