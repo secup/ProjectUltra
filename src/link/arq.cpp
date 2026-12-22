@@ -306,14 +306,22 @@ wire::AckWord ArqReceiver::ack(RungCode rung, wire::DriveAdvice drive) const {
                          .move_epoch = epoch_};
 }
 
-ArqReceiver::Ahead ArqReceiver::ahead() const {
-    Ahead ahead;
-    for (std::size_t i = 1; i < kMaxReach; ++i) {
+std::vector<StreamInterval> ArqReceiver::claimed() const {
+    std::vector<StreamInterval> pieces;
+    for (std::size_t i = 1; i < kMaxWindow; ++i) {
         const std::size_t slot = (next_ + i) % kMaxReach;
         if (present_[slot])
-            (i < kMaxWindow ? ahead.claimed : ahead.unreported) += held_[slot].bytes.size();
+            pieces.push_back({.offset = held_[slot].offset,
+                              .length = static_cast<std::uint32_t>(held_[slot].bytes.size())});
     }
-    return ahead;
+    return pieces;
+}
+
+std::size_t ArqReceiver::unreportedBytes() const {
+    std::size_t bytes = 0;
+    for (std::size_t i = kMaxWindow; i < kMaxReach; ++i)
+        bytes += held_[(next_ + i) % kMaxReach].bytes.size();  // an empty slot holds none
+    return bytes;
 }
 
 std::vector<StreamPiece> ArqReceiver::takeDelivered() {

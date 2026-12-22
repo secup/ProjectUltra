@@ -99,9 +99,12 @@ ULTRA_TEST(theReceiverTellsClaimedBytesFromUnreportedOnes) {
     hold(15, 5);
     hold(16, 7);
     hold(31, 11);
-    CHECK(rx.ahead().claimed == 8 && rx.ahead().unreported == 18);
+    const auto claims = [&](std::vector<std::uint32_t> offsets) {
+        return std::ranges::equal(rx.claimed(), offsets, {}, &link::StreamInterval::offset);
+    };
+    CHECK(claims({100, 1500}) && rx.claimed()[1].length == 5 && rx.unreportedBytes() == 18);
     hold(0, 1);  // next is 2: 16 comes within the mask
-    CHECK(rx.ahead().claimed == 12 && rx.ahead().unreported == 11);
+    CHECK(claims({1500, 1600}) && rx.unreportedBytes() == 11);
 }
 
 ULTRA_TEST(theTailWaitsForWhatOneBurstCannotCarry) {
@@ -220,4 +223,34 @@ ULTRA_TEST(aHoleBeforeSilenceLeavesTheSenderItsThreeRecuts) {
     CHECK(tx.onAck(ackOf(rx)));
     CHECK(tx.base() == 63 && tx.openEpochs() == 1);
     CHECK(tx.nextBurst() == span(63, kWindow));
+}
+
+// Pieces of a new cut may lie over bytes the adoption placed: the ACK claims them, but the hole is
+// still there. Counting them as progress again would call the file finished with 152 bytes missing.
+ULTRA_TEST(aClaimedPieceOverPlacedBytesDoesNotShrinkTheHole) {
+    constexpr std::size_t kStream = 7850;
+    ArqSender tx(kWindow);
+    ArqReceiver rx;
+    link::FileAssembler file(wire::kNoStation, kStream);
+    for (link::StreamPiece& piece : link_fixture::piecesOf(
+             link_fixture::noiseFile(kStream - link::kFileHeaderBytes), 314))  // 25 frames
+        tx.push(std::move(piece));
+    (void)turnLosingTheFirst(tx, rx);
+    (void)turnLosingTheFirst(tx, rx);
+    CHECK(tx.recut(152, kWindow));
+    CHECK(rx.adopt(tx.epoch(), tx.origin(), wire::kWindowBaseBits));
+    for (const link::StreamPiece& piece : rx.takeDelivered())
+        file.add(piece.offset, piece.bytes);
+    CHECK(file.missingBytes(rx.claimed()) == 314U);  // the frame lost twice
+    const Seqs burst = turnLosingTheFirst(tx, rx);
+    std::size_t claimed = 0;
+    for (const link::StreamInterval& piece : rx.claimed())
+        claimed += piece.length;
+    CHECK(claimed == 1682);  // of which 162 fill the hole
+    CHECK(file.missingBytes(rx.claimed()) == 152U);
+    rx.receive(burst.front(), tx.piece(burst.front()));
+    for (const link::StreamPiece& piece : rx.takeDelivered())
+        file.add(piece.offset, piece.bytes);
+    CHECK(file.missingBytes(rx.claimed()) == 0U);
+    CHECK(file.status() == link::FileAssembler::Status::Complete);
 }

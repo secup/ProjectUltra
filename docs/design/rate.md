@@ -921,8 +921,10 @@ sequence wrap before changing rate in a station.
   the failed members' copies. One held copy saves E[N] - (E[N] - 1) / F1 sends, each worth one
   member's bytes over E[N]. Both are bytes, taken off the surplus of every change, up or down.
 - **The horizon ends with the file.** H is no longer than the bytes still owed over U_s. The bytes
-  owed are the announced stream's less those placed and those the ACK claims; an announcement that
-  names no end leaves H alone.
+  owed are the announced stream's less those placed and those the ACK claims, a byte in both counted
+  once (after a re-cut a claimed piece may lie over bytes already placed); an announcement that
+  names no end leaves H alone. The sender may owe more: what it cut again without knowing that it
+  had arrived, at most the frames past the mask.
 - **Measured** (`transfer_sweep --arm commands --rung auto`, 7.3 Hz, 100 ppm, 2026-12-22): the
   rules above, the climb to the best rung and the connect pick's same valuation against the rule
   before them (R_r x mean p_r, one rung a climb, C_sr alone, a fixed H), paired on seeds 97001+

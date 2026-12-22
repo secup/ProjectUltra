@@ -127,10 +127,7 @@ class ArqSender {
     std::uint32_t unwrapped(std::uint16_t seq) const;
     // Stream intervals newly acknowledged in the word's epoch, in seq order. Adoption retires
     // earlier epochs without claiming their missing bytes. Empty after any other answer.
-    struct Interval {
-        std::uint32_t offset;
-        std::uint32_t length;
-    };
+    using Interval = StreamInterval;
     const std::vector<Interval>& newlyAcked() const { return newly_acked_; }
     // Acknowledged pieces known to have reached the assembler, in seq order. A
     // masked piece waits until the cumulative point passes it or its epoch closes.
@@ -222,13 +219,10 @@ class ArqReceiver {
     std::vector<Accepted> takeAccepted();
 
     std::uint16_t next() const { return next_; }
-    // The bytes held ahead of next: those ack() claims, and those past its mask, which the sender
-    // sends again after a re-cut.
-    struct Ahead {
-        std::size_t claimed = 0;
-        std::size_t unreported = 0;
-    };
-    Ahead ahead() const;
+    // The pieces held ahead of next that ack()'s mask claims, in seq order.
+    std::vector<StreamInterval> claimed() const;
+    // The bytes held past the mask, which the sender sends again after a re-cut.
+    std::size_t unreportedBytes() const;
     // Nothing of the adopted epoch arrived in order: ack() claims none of its bytes up to the
     // first hole, and the sender's oldest due piece is the epoch's first. False once a repeat of
     // the epoch named another base: one of the two is not this sender's.

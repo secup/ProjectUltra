@@ -309,17 +309,14 @@ void DataReceiver::wish(const std::vector<rx::RxEvent>& events, const std::vecto
     const std::vector<rate::OfdmSlot> slots =
         ofdmSlots(events, refused,
                   descriptor ? std::optional<std::size_t>(descriptor->frames) : std::nullopt);
-    const link::ArqReceiver::Ahead ahead = arq_.ahead();
-    std::optional<double> owed;
-    if (const std::optional<std::size_t> missing = file_.missingBytes())
-        owed = static_cast<double>(*missing - std::min(ahead.claimed, *missing));
+    const std::optional<std::size_t> owed = file_.missingBytes(arq_.claimed());
     const rate::OfdmBurstView view{
         .descriptor = descriptor ? std::optional<RungCode>(descriptor->rung) : std::nullopt,
         .read_rung = read_at,
         .slots = slots,
         .announced = descriptor ? descriptor->frames : std::size_t{0},
-        .owed_bytes = owed,
-        .unreported_bytes = static_cast<double>(ahead.unreported)};
+        .owed_bytes = owed ? std::optional(static_cast<double>(*owed)) : std::nullopt,
+        .unreported_bytes = static_cast<double>(arq_.unreportedBytes())};
     outcome.scripted = wishes_.burst(commander_, view, proven);
 }
 
