@@ -573,7 +573,6 @@ set(sweep_isolated theFileGoesFromBToAWhenBSends aWholeCallTracksTheShortHandsha
                    aScriptedClimbReachesTheReceiverWhenBSends theHoldArmsFirstAckCommandsNothing
                    aStoppedBurstKeepsItsSequenceNumbersAcrossARecut)
 set(whole_calls_py "${CMAKE_SOURCE_DIR}/tests/tools/test_whole_calls.py")
-set(sweep_plan SweepPlan)
 if(ULTRA_SANITIZE OR ULTRA_TSAN OR ULTRA_SANITIZER_SIZED)
   target_compile_definitions(test_transfer_sweep PRIVATE ULTRA_SANITIZER_SIZED=1)
   # Three live cases together took 1,082 s under ASan. Give each the hang bound,
@@ -587,20 +586,19 @@ if(ULTRA_SANITIZE OR ULTRA_TSAN OR ULTRA_SANITIZER_SIZED)
     set_tests_properties(transfer_sweep_swapped_call_${name} PROPERTIES
                          FIXTURES_REQUIRED sweep_registry SKIP_RETURN_CODE 77 TIMEOUT 1200)
   endforeach()
-
-  # SweepPlan exceeds 180 s together, but each method has an independent directory.
-  # Use unittest's own selection so newly added methods get a job too.
-  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${whole_calls_py}"
-               "${CMAKE_SOURCE_DIR}/tests/tools/whole_call_fixtures.py")
-  execute_process(COMMAND "${Python3_EXECUTABLE}" -I -B "${whole_calls_py}" --list-plan
-                  OUTPUT_VARIABLE sweep_plan OUTPUT_STRIP_TRAILING_WHITESPACE
-                  COMMAND_ERROR_IS_FATAL ANY)
-  if(NOT sweep_plan)
-    message(FATAL_ERROR "SweepPlan has no test methods")
-  endif()
 else()
   add_test(NAME transfer_sweep_swapped_call COMMAND test_transfer_sweep --isolated ${sweep_isolated})
   set_tests_properties(transfer_sweep_swapped_call PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+endif()
+# SweepPlan's sweeps together pass 180 s in a debug or sanitizer build, and each method has a
+# directory of its own: a job each, by unittest's own selection, so a new method gets one too.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${whole_calls_py}"
+             "${CMAKE_SOURCE_DIR}/tests/tools/whole_call_fixtures.py")
+execute_process(COMMAND "${Python3_EXECUTABLE}" -I -B "${whole_calls_py}" --list-plan
+                OUTPUT_VARIABLE sweep_plan OUTPUT_STRIP_TRAILING_WHITESPACE
+                COMMAND_ERROR_IS_FATAL ANY)
+if(NOT sweep_plan)
+  message(FATAL_ERROR "SweepPlan has no test methods")
 endif()
 # All comparisons inside WholeCalls share a single pair of real sweeps.
 foreach(suite IN ITEMS ${sweep_plan} SweepPaths SweepAudit WholeCalls)
