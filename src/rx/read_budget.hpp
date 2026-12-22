@@ -144,6 +144,7 @@ class FrameAllowance {
         charge(cost);
         return true;
     }
+    SampleTime spent() const { return spent_; }
 
    private:
     std::optional<SampleTime> budget_;

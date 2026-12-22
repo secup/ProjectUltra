@@ -32,8 +32,9 @@ A calls B. All times are in the sample count of the station that acts.
    the history. The frame ends at `e_B = start + length(shape)` on B's clock, where `start` is
    `FrameEvidence::start`, the chirp's up sweep. B's decision comes at most one receiver step
    (1024 samples), plus the analytic filter's delay (`dsp::AnalyticFilter::delaySamples()`), plus
-   the decode's compute `C`, after that. The simulator holds every event `decode_bound` = `C_max`
-   (`Threading::Inline`), so a margin too tight for the slowest host fails in simulation first.
+   the decode's compute `C`, after that. The simulator holds a robust frame's event for its own
+   reads at the station's declared costs, at most `decode_bound` = `C_max` (`Threading::Inline`,
+   engine.md, Threads), so a margin too tight for the slowest host fails in simulation first.
 3. **B replies.** B submits its ConnectAck with `not_before = e_B + d_A + G`: the frame starts on
    the air no earlier than A hears again. `G` (480 samples) covers B's error on `e_B` and the clock
    offset. `audio::Playout` keys B's radio ahead of `not_before` when it can (PTT lead, VOX

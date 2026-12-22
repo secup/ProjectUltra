@@ -93,8 +93,9 @@ struct StationSettings {
     std::optional<DutyLimit> duty_limit;
     Threading threading = Threading::Inline;
     // The longest the receiver may take to emit a frame's event after the frame's last sample
-    // arrived (C_max). Inline holds every RxEvent this long before control sees it, so a reply
-    // timed too tightly for a real station's threads fails in the simulator too.
+    // arrived (C_max). Inline holds what the receiver reports this long before control sees it, a
+    // robust frame's event for its own declared reads instead (decode_costs), so a reply timed too
+    // tightly for a real station's threads fails in the simulator too.
     SampleTime decode_bound = 0;
     // The longest this station takes to render one OFDM frame alone (a member, or a burst's head),
     // in samples of real time, at worst: what rendering ahead may spend is budgeted from it
