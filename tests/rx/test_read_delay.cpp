@@ -9,9 +9,11 @@
 #include <vector>
 
 #include "air.hpp"
+#include "base/rung.hpp"
 #include "check.hpp"
 #include "ofdm_burst_air.hpp"
 #include "phy/ofdm.hpp"
+#include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
 #include "rx/read_budget.hpp"
 #include "rx/robust_receiver.hpp"
@@ -46,9 +48,9 @@ struct Reception {
 constexpr std::size_t kPeriod = 480;  // one 10 ms card period
 
 // The frame through receiver pushes of `push` samples.
-Reception receive(const test::Transmission& sent, std::span<const RobustShape> shapes,
+Reception receive(const std::vector<float>& sent, std::span<const RobustShape> shapes,
                   const Expectation& expected, std::size_t push = kPeriod) {
-    const test::Heard heard = test::overTheAir(sent.audio, test::Air{.snr_db = 15.0, .seed = 91});
+    const test::Heard heard = test::overTheAir(sent, test::Air{.snr_db = 15.0, .seed = 91});
     RobustReceiver receiver(sync::kWideChirp, shapes, expected.accepts);
     receiver.setExpectation(expected, 0);
     Reception out;
@@ -72,13 +74,13 @@ ULTRA_TEST(aFrameOfTheSecondOfTwoShapesWaitsForBothReads) {
     for (const auto* shapes : {&alone, &second}) {
         const Expectation expected{
             .accepts = test::sentBlocks(sent.infos), .known = {}, .read_budget = budget({})};
-        const Reception got = receive(sent, *shapes, expected);
+        const Reception got = receive(sent.audio, *shapes, expected);
         CHECK(got.events.size() == 1);
         if (got.events.size() != 1) return;
         CHECK(got.events[0].kind == RxEventKind::FrameDecoded);
         CHECK(got.events[0].read_delay == static_cast<SampleTime>(shapes->size()) * kRead);
         // The whole transmission in one push queues the same reads.
-        const Reception whole = receive(sent, *shapes, expected, sent.audio.size() * 2);
+        const Reception whole = receive(sent.audio, *shapes, expected, sent.audio.size() * 2);
         CHECK(whole.events.size() == 1);
         if (whole.events.size() != 1) return;
         CHECK(whole.events[0].read_delay == got.events[0].read_delay);
@@ -87,7 +89,7 @@ ULTRA_TEST(aFrameOfTheSecondOfTwoShapesWaitsForBothReads) {
         refusing.accepts = [](std::span<const std::uint8_t>, const fec::CodeSpec&) {
             return false;
         };
-        const Reception refused = receive(sent, *shapes, refusing);
+        const Reception refused = receive(sent.audio, *shapes, refusing);
         CHECK(refused.events.size() == 1 && refused.reads == shapes->size());
         if (refused.events.size() != 1) return;
         CHECK(refused.events[0].kind == RxEventKind::FrameFailed);
@@ -96,7 +98,8 @@ ULTRA_TEST(aFrameOfTheSecondOfTwoShapesWaitsForBothReads) {
 }
 
 // The burst reader takes the control frame's own samples for the burst's descriptor and members,
-// and the control's read starts only once those reads have ended.
+// and the control's read starts only once those reads have ended. Their further reads leave it the
+// time to end within the decode bound.
 ULTRA_TEST(aControlUnderAnOfdmAnchorWaitsForTheOfdmReadsBeforeIt) {
     const test::Transmission sent = shortControl();
     const std::vector<RobustShape> shapes{test::kShortControl};
@@ -106,7 +109,7 @@ ULTRA_TEST(aControlUnderAnOfdmAnchorWaitsForTheOfdmReadsBeforeIt) {
         Expectation expected = burst_test::expect(phy::kWideOfdm, sync::ChirpOrder::UpDown, 13);
         expected.accepts = test::sentBlocks(sent.infos);
         expected.read_budget = budget(ofdm);
-        const Reception got = receive(sent, shapes, expected);
+        const Reception got = receive(sent.audio, shapes, expected);
         CHECK(got.events.size() == 1);
         if (got.events.size() != 1) return;
         CHECK(got.events[0].kind == RxEventKind::FrameDecoded);
@@ -115,7 +118,57 @@ ULTRA_TEST(aControlUnderAnOfdmAnchorWaitsForTheOfdmReadsBeforeIt) {
     std::printf("read delay: OFDM reads free %lld, the slowest station's %lld\n",
                 static_cast<long long>(delays[0]), static_cast<long long>(delays[1]));
     CHECK(delays[0] == kRead);
-    CHECK(delays[1] > kOfdmRead + kRead);  // several of them
+    // Two primaries end before it: it waits for the second's, and still ends within the bound.
+    CHECK(delays[1] > kRead && delays[1] <= kOfdmRead);
+}
+
+// The reservation ends with the robust hypothesis: once the descriptor has decoded, members cut
+// after a few symbols get every re-read they get at a receiver with no control frame to expect.
+ULTRA_TEST(aDecodedDescriptorsMembersKeepTheirRereads) {
+    constexpr std::size_t kMembers = 4;
+    auto sent = burst_test::render(phy::kWideOfdm, sync::ChirpOrder::UpDown, kMembers);
+    for (std::size_t k = 0; k < kMembers; ++k)
+        std::fill(
+            sent.audio.begin() + static_cast<std::ptrdiff_t>(
+                                     sent.boundaries[k] + 6 * phy::symbolSamples(phy::kWideOfdm)),
+            sent.audio.begin() + static_cast<std::ptrdiff_t>(sent.boundaries[k + 1]), 0.0F);
+    sent.audio.resize(sent.audio.size() + 96'000, 0.0F);
+    Expectation expected = burst_test::expect(phy::kWideOfdm, sync::ChirpOrder::UpDown, kMembers);
+    expected.read_budget = budget({.read = kOfdmRead, .reread = kOfdmReread});
+    const std::vector<RobustShape> control{test::kShortControl};
+    const std::vector<RobustShape> data_only{robustDataShape(*rungOfCode(RungCode{2}))};
+    const Reception with = receive(sent.audio, control, expected);
+    const Reception without = receive(sent.audio, data_only, expected);
+    const auto rereads = [](const Reception& heard) {
+        return std::ranges::count_if(
+            heard.events, [](const RxEvent& event) { return event.evidence.reread_attempted; });
+    };
+    CHECK(with.events.size() == kMembers + 1 && without.events.size() == kMembers + 1);
+    if (with.events.empty()) return;
+    CHECK(with.events.front().kind == RxEventKind::DescriptorDecoded);
+    std::printf("re-reads: %td with a control expected, %td without\n", rereads(with),
+                rereads(without));
+    // The chirp is reported late, so the first member's gives way to the members' own first reads.
+    CHECK(rereads(with) == 3 && rereads(without) == 3);
+    CHECK(with.reads == without.reads);
+}
+
+// Reads that cost nothing delay nothing: the reservation then refuses none.
+ULTRA_TEST(aControlUnderAnOfdmAnchorChangesNoFreeRead) {
+    const test::Transmission sent = shortControl();
+    const std::vector<RobustShape> shapes{test::kShortControl};
+    Expectation expected = burst_test::expect(phy::kWideOfdm, sync::ChirpOrder::UpDown, 13);
+    expected.accepts = [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; };
+    const Reception unbounded = receive(sent.audio, shapes, expected);
+    expected.read_budget = {.decode_bound = kOfdmRead};
+    const Reception free = receive(sent.audio, shapes, expected);
+    CHECK(!free.events.empty() && free.events.size() == unbounded.events.size());
+    if (free.events.size() != unbounded.events.size()) return;
+    for (std::size_t k = 0; k < free.events.size(); ++k) {
+        CHECK(free.events[k].kind == unbounded.events[k].kind);
+        CHECK(free.events[k].evidence.reread_attempted ==
+              unbounded.events[k].evidence.reread_attempted);
+    }
 }
 
 // The same record without a budget does not exist: the event says nothing.
@@ -123,7 +176,7 @@ ULTRA_TEST(aStationWithoutCostsStatesNoDelay) {
     const test::Transmission sent = shortControl();
     const std::vector<RobustShape> shapes{test::kShortControl};
     const Reception got =
-        receive(sent, shapes, {.accepts = test::sentBlocks(sent.infos), .known = {}});
+        receive(sent.audio, shapes, {.accepts = test::sentBlocks(sent.infos), .known = {}});
     CHECK(got.events.size() == 1);
     for (const RxEvent& event : got.events)
         CHECK(event.kind == RxEventKind::FrameDecoded && event.read_delay == 0);

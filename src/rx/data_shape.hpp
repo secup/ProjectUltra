@@ -59,6 +59,11 @@ inline bool isDataShape(Modulation modulation, const fec::CodeSpec& code) {
 // modulation: the question a decoder's acceptance can ask, which sees the code alone.
 bool isDataCode(const fec::CodeSpec& code);
 
+// Whether a frame of `code` can decode under `expected`: a code that cannot decode with nothing
+// known (a signature's, fec/rs16.hpp) only while the expectation knows some of its bits. Outside
+// the short call's windows its shapes are never read, so they cost no decode time.
+bool decodable(const Expectation& expected, const fec::CodeSpec& code);
+
 // An OFDM data member on a geometry: phy's frame shape for ofdmDataCode's air bits, and the code.
 struct OfdmDataShape {
     phy::OfdmShape shape;

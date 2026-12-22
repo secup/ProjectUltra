@@ -29,15 +29,6 @@ constexpr double kFalseSweepsPerHour = 1.0;
 // end; its timing errs by the paths' spread and filter tails, which kGapGuardSamples bounds.
 constexpr auto kNextChirpSlack = static_cast<SampleTime>(sync::kGapGuardSamples);
 
-// Whether a frame of `code` can decode under `expected`: a code that cannot decode with nothing
-// known (a signature's, fec/rs16.hpp) only while the expectation knows some of its bits. Outside
-// the short call's windows its shapes are never read, so they cost no decode time.
-bool decodable(const Expectation& expected, const fec::CodeSpec& code) {
-    return fec::decodesWithoutKnownBits(code) ||
-           std::ranges::any_of(expected.known,
-                               [&code](const KnownBlock& known) { return known.code == code; });
-}
-
 }  // namespace
 
 RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,

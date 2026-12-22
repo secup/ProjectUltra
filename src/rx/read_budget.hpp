@@ -65,24 +65,24 @@ constexpr SampleTime frameBudget(const ReadBudget& budget, SampleTime after) {
     return std::max<SampleTime>(0, after + budget.decode_bound);
 }
 
-// A read that must run: its frame's last sample, absolute, and its cost.
+// A read that must run: its frame's last sample, absolute, its cost, and when it must have ended.
 struct ReservedRead {
     SampleTime ready = 0;
     SampleTime cost = 0;
-};
-
-// An OFDM anchor's primaries not yet run, in airtime order, and when the last must have ended:
-// the burst's last place plus decode_bound.
-struct Reservation {
-    std::vector<ReservedRead> reads{};
     SampleTime deadline = 0;
 };
+
+// Such reads, in the order their frames end. An OFDM anchor's primaries not yet run are all due
+// at the burst's last place plus decode_bound; a control frame's first read, decode_bound after
+// its own end.
+using Reservation = std::vector<ReservedRead>;
 
 // One candidate's reads under an OFDM anchor on the station's one CPU (rx.md, Read budget), in
 // absolute samples of real time: a read starts once its frame has arrived and the reads before it
 // have ended. Alone, a member's reads fit its own airtime (the readers' asserts); beside a second
-// hypothesis's they need not, so a further read runs only if the anchor's reserved primaries
-// still end by the deadline after it, or no later than without it.
+// hypothesis's they need not, so a further read runs only if every reserved read (the anchor's
+// primaries, and the first reads of the control frames its chirp may head instead) still ends by
+// its deadline after it, or no later than without it.
 class ReadLedger {
    public:
     void run(SampleTime ready, SampleTime cost) {
@@ -96,12 +96,23 @@ class ReadLedger {
     SampleTime delay() const { return std::max<SampleTime>(0, ended_ - input_); }
     bool canRun(SampleTime ready, SampleTime cost, SampleTime limit,
                 const Reservation& reserved) const {
-        const SampleTime end = std::max(busy_, ready) + cost;
-        if (end > limit) return false;
-        if (reserved.reads.empty()) return true;
-        const SampleTime with = finish(end, reserved);
-        return with <= reserved.deadline || with <= finish(busy_, reserved);
+        SampleTime with = std::max(busy_, ready) + cost;
+        if (with > limit) return false;
+        SampleTime without = busy_;
+        auto anchor = reserved.begin();
+        auto control = controls_.begin();
+        while (anchor != reserved.end() || control != controls_.end()) {
+            const bool anchors = control == controls_.end() ||
+                                 (anchor != reserved.end() && anchor->ready <= control->ready);
+            const ReservedRead& read = anchors ? *anchor++ : *control++;
+            with = std::max(with, read.ready) + read.cost;
+            without = std::max(without, read.ready) + read.cost;
+            if (with > read.deadline && with > without) return false;
+        }
+        return true;
     }
+    // The control frames' first reads, held beside every read's own reservation from here on.
+    void expectControls(Reservation controls) { controls_ = std::move(controls); }
     bool tryRun(SampleTime ready, SampleTime cost, SampleTime limit, const Reservation& reserved) {
         if (!canRun(ready, cost, limit, reserved)) return false;
         run(ready, cost);
@@ -109,12 +120,7 @@ class ReadLedger {
     }
 
    private:
-    static SampleTime finish(SampleTime from, const Reservation& reserved) {
-        for (const ReservedRead& read : reserved.reads)
-            from = std::max(from, read.ready) + read.cost;
-        return from;
-    }
-
+    Reservation controls_{};
     SampleTime busy_ = 0;
     SampleTime input_ = 0;
     SampleTime ended_ = 0;

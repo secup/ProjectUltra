@@ -113,10 +113,12 @@ Reservation OfdmBurstReader::primariesFrom(std::size_t frame) const {
     const std::optional<ReadBudget>& budget = decoder_->budget;
     if (!budget) return {};
     const auto& layout = *layout_;
-    Reservation reserved{.deadline = burstEnd() + budget->decode_bound};
+    const SampleTime deadline = burstEnd() + budget->decode_bound;
+    Reservation reserved;
     for (std::size_t k = frame; k <= members_; ++k)
-        reserved.reads.push_back(
-            {.ready = heardBy(layout.memberStart(k)), .cost = budget->ofdm.read});
+        reserved.push_back({.ready = heardBy(layout.memberStart(k)),
+                            .cost = budget->ofdm.read,
+                            .deadline = deadline});
     return reserved;
 }
 

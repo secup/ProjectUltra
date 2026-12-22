@@ -1984,7 +1984,14 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   place's end plus decode_bound, `OfdmBurstReader::pending`); a further read (an alternate, a
   re-read, the other CFO's reading, a join, a pass) runs only if it fits its own frame's budget
   and the reserved primaries after it still end by the deadline, or no later than without it (a
-  read in the slack before the next primary's frame arrives delays nothing). The first readings
+  read in the slack before the next primary's frame arrives delays nothing). While the chirp may
+  still head a control frame, the first read of each control shape not yet tried is reserved
+  against the anchor's further reads the same way, due decode_bound after its own frame's end
+  (`RobustReceiver::controlReads`): the peer's reply window is planned on that bound, and without it
+  a control heard under an anchor waited 82,158 samples at the Pi's costs behind a lost
+  descriptor's and two members' eight reads. The first decoded descriptor or member drops that
+  reservation (`decideBurst`), so a burst whose descriptor is heard loses no read, and no robust
+  read is judged by it. The first readings
   stay unconditional: a robust member's first reading beside the anchor can still delay the
   anchor's last primary, by at most that reading. Tests
   (`test_read_ledger.cpp`): the reservation's rule on numbers; Codex's case at seeds 52016 and

@@ -267,6 +267,7 @@ class RobustReceiver {
     void armBurst(Candidate& candidate, const std::shared_ptr<OfdmBurstDecoder>& decoder) const;
     bool readableUnderAnchor(const Candidate& candidate, const RobustShape& shape) const;
     void readOfdm(Candidate& candidate, bool ended);
+    void decideBurst(Candidate& candidate);
     bool advanceOfdm(Candidate& candidate, std::vector<RxEvent>& events);
     void holdRobustHypothesis(Candidate& candidate) const;
     bool weighHypotheses(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
@@ -286,8 +287,7 @@ class RobustReceiver {
     static const std::optional<BurstExpectation>& namedBurst(const Candidate& candidate);
     void expectBurst(Candidate& candidate) const;
     void openBurst(Candidate& candidate, const RxEvent* decoded);
-    // Every burst the expectation names or lists is of a shape this receiver reads (engine #141:
-    // a station built without the data shapes heard every data chirp as a lone failed frame).
+    // Every burst the expectation names or lists is of a shape this receiver reads (engine #141).
     bool burstsAreShapes(const Expectation& expected) const;
     std::optional<BurstExpectation> burstShaped(const Candidate& candidate,
                                                 const RobustShape& shape) const;
@@ -301,8 +301,7 @@ class RobustReceiver {
     std::optional<RxEvent> join(const Candidate& candidate, std::size_t shape,
                                 const phy::SoftSymbols& symbols, std::span<const float> llrs,
                                 const RxEvent& refused);
-    // One hypothesis's decodes (robust_decode.cpp): its known bits (none: free), its first
-    // decode, on llrs_, and the a-posteriori LLRs each decode leaves for the next pass.
+    // One hypothesis's known bits, first decode (on llrs_) and LLRs for the next pass.
     struct DecodeChain {
         fec::KnownBits known{};
         fec::DecodeOutcome first{};
@@ -318,6 +317,8 @@ class RobustReceiver {
     void advanceChirpless(bool ended, std::vector<RxEvent>& events);
     std::size_t passesOf(std::size_t shape) const;
     void startAllowance(const Candidate& candidate, std::size_t shape, std::size_t member);
+    SampleTime readyAt(const Candidate& candidate, std::size_t shape, std::size_t member) const;
+    Reservation controlReads(const Candidate& candidate) const;
     SampleTime worstWork(std::size_t shape) const;
     fec::DecodeOutcome decodeBlock(std::size_t shape, phy::Rereader& rereader,
                                    std::span<std::uint8_t> info);
@@ -375,9 +376,8 @@ class RobustReceiver {
     std::vector<sync::ChirpDetection> short_found_;
     std::vector<dsp::Complex> block_;
     std::vector<float> llrs_;  // the frame's soft bits as read: every decode's first pass
-    // The pass loop's workspace (robust_decode.cpp), air bits each: the a-posteriori LLRs of the
-    // free and the pinned chain, a pass's soft bits and the next's, and the passes on joined
-    // receptions. Reserved at construction (reserveDemapping).
+    // The pass loop's workspace (reserveDemapping), air bits each: the a-posteriori LLRs of the
+    // free and the pinned chain, a pass's soft bits and the next's; the joined receptions' passes.
     std::vector<float> posterior_;
     std::vector<float> pinned_posterior_;
     std::vector<float> input_;

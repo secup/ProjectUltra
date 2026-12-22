@@ -192,21 +192,28 @@ bool RobustReceiver::readableUnderAnchor(const Candidate& candidate,
 // with the stream while a longer control frame is possible.
 void RobustReceiver::readOfdm(Candidate& candidate, bool ended) {
     if (!candidate.ofdm) return;
+    // The control reads are held against the anchor's own further reads alone.
+    if (candidate.ledger) candidate.ledger->expectControls(controlReads(candidate));
     while (auto event =
-               candidate.ofdm->next(history_, static_cast<std::size_t>(history_start_), ended))
+               candidate.ofdm->next(history_, static_cast<std::size_t>(history_start_), ended)) {
         candidate.ahead.push_back(std::move(*event));
-    // A decoded frame of the burst (its descriptor or a member) proves the chirp heads it, so no
-    // control frame or robust burst shares the chirp: its own frame is decided without waiting out
-    // the longest control (rx.md, Control arbitration), as a robust burst's decoded member decides
-    // it (readAhead), and the readings held so far were the burst's.
-    const auto proven = [](const RxEvent& event) {
-        return event.kind == RxEventKind::DescriptorDecoded ||
-               event.kind == RxEventKind::FrameDecoded;
-    };
-    if (candidate.first_decided || !std::ranges::any_of(candidate.ahead, proven)) return;
+        decideBurst(candidate);
+    }
+    if (candidate.ledger) candidate.ledger->expectControls({});
+}
+
+// A decoded frame of the burst (its descriptor or a member) proves the chirp heads it, so no
+// control frame or robust burst shares the chirp: its own frame is decided without waiting out
+// the longest control (rx.md, Control arbitration), as a robust burst's decoded member decides
+// it (readAhead), and the readings held so far were the burst's.
+void RobustReceiver::decideBurst(Candidate& candidate) {
+    const RxEventKind kind = candidate.ahead.back().kind;
+    const bool proven = kind == RxEventKind::DescriptorDecoded || kind == RxEventKind::FrameDecoded;
+    if (candidate.first_decided || !proven) return;
     combiner_.forget(candidate.held);
     candidate.held.clear();
     candidate.first_decided = true;
+    if (candidate.ledger) candidate.ledger->expectControls({});
 }
 
 // The chirp's own frame refused under an anchor whose descriptor was lost: the robust burst the
