@@ -907,19 +907,21 @@ sequence wrap before changing rate in a station.
   lost once is half decoded, not lost. A rung's rate is U_r = R_r / E[N_r], N_r the sends until a
   frame decodes:
 
-      E[N] = 1 + F1 + F2 + F3 + ... <= 1 + F1 + F2 / (1 - F2 / F1),
+      E[N] = 1 + F1 + F2 + F3 + ... ~ 1 + F1 + F2 / (1 - F2 / F1),
 
-  Fk the chance that k joined copies still fail. The bound takes each later term to fall no slower
-  than F2 / F1. F1 is the mean over the window's members and F2 over its pairs: joined copies add
+  Fk the chance that k joined copies still fail. The later terms are an estimate, taken to go on
+  falling by F2 / F1 each (0.2 % low on rung 1's curve at its x50). F1 is the mean over the window's members and F2 over its pairs: joined copies add
   their power ratios (one codeword, sent again), read through the same anchors or, at a robust
   rung, its carrier curve. An announced member never reported fails and leaves no copy (power 0).
   The rule it replaces, R_r x mean p_r, is what U_r would be if copies were never joined, and it
-  held calls one or two rungs low. The pairs of one burst share its fade more than a frame and its
-  resend a turn later do, so on fading F2 errs high and the rate low: the safe side.
+  held calls one or two rungs low. The window's pairs stand for a frame and its resend a turn
+  later; its fade may differ from that pair's either way.
 - **What a change costs.** Besides C_sr, a re-cut throws away what the receiver holds and the
   sender cannot use: the frames past the ACK's mask (link.md, The reach), sent again whole, and
   the failed members' copies. One held copy saves E[N] - (E[N] - 1) / F1 sends, each worth one
-  member's bytes over E[N]. Both are bytes, taken off the surplus of every change, up or down.
+  member's bytes over E[N]. Both are bytes, taken off the surplus of every change, up or down. A
+  failed member whose repeat decoded in the same burst is charged though rx dropped its copy: only
+  a tail repeats, where a change seldom pays.
 - **The horizon ends with the file.** H is no longer than the bytes still owed over U_s. The bytes
   owed are the announced stream's less those placed and those the ACK claims, a byte in both counted
   once (after a re-cut a claimed piece may lie over bytes already placed); an announcement that

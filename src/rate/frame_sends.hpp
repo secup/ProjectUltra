@@ -14,7 +14,7 @@ struct FrameSends {
 };
 
 // From the chance one copy fails and the chance two joined still fail: 1 + F1 + F2 + F3 + ... with
-// each later term falling no slower than F2 / F1, so the geometric tail bounds the mean above.
+// the later terms taken to go on falling by F2 / F1: an estimate (rate.md, Sends a frame takes).
 inline FrameSends frameSends(double one_fails, double two_fail) {
     if (one_fails <= 0.0) return {.mean = 1.0, .saved_by_copy = 0.0};
     if (two_fail >= one_fails)

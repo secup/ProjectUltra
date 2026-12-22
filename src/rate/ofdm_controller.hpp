@@ -163,8 +163,9 @@ class OfdmController {
     OfdmControllerConfig config_;
     OfdmAnchors anchors_;
     RungCode settled_;
-    RungCode failed_ = kNoRung;             // the rung whose last climb failed, until it carries
-    std::deque<std::vector<Copy>> window_;  // each burst's members, oldest first
+    RungCode failed_ =
+        kNoRung;  // the lowest rung a climb failed at, until one from there up carries
+    std::deque<std::vector<Copy>> window_;          // each burst's members, oldest first
     std::array<FrameSends, kLadderRungs> sends_{};  // of the window, by ladderIndex
     double horizon_s_ = 0.0;    // H, or what is left of the file if that is less
     double recut_bytes_ = 0.0;  // recutBytes of the last burst weighed

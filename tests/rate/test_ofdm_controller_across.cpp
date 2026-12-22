@@ -83,4 +83,24 @@ ULTRA_TEST(aBurstWithoutAReadingAddsNoRobustEvidence) {
                rateOf(RungCode{2}, once / 3.0, (joined + 2.0 * once) / 6.0), 1e-9);
 }
 
+// A robust vote lives as long as its burst's place in the window: bursts without a reading after it
+// neither add to it nor dilute it, and once it has left, a blind window never drops.
+ULTRA_TEST(aRobustVoteLivesFourBursts) {
+    const RungCode four = kOfdmRungCodes.front();
+    auto controller = controllerFor(config(four));
+    Burst voted(four, 0.0, true);
+    voted.slots.front().carrier_snr_db = 0.0;
+    (void)controller.burst(voted.view);
+    const double vote = controller.expected(RungCode{2});
+    CHECK(vote > 0.0);
+    const Burst blind(four, -20.0, false);
+    for (std::size_t i = 1; i < kOfdmWindowBursts; ++i) {
+        const RungCode wish = controller.burst(blind.view);
+        CHECK_NEAR(controller.expected(RungCode{2}), vote, 1e-9);
+        if (i >= 2) CHECK(wish.value >= 1 && wish.value <= 2);  // rung 4 is dead: across
+    }
+    CHECK(controller.burst(blind.view) == kNoRung);
+    CHECK(controller.expected(RungCode{2}) == 0.0);
+}
+
 }  // namespace ultra::rate

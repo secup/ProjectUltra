@@ -129,7 +129,9 @@ void OfdmController::settle(RungCode rung, bool accepted) {
     const std::size_t before = ladderIndex(settled_);
     const std::size_t now = ladderIndex(rung);
     if (now > before && !accepted) {
-        failed_ = rung;  // a failed climb: the next attempt starts from fresh evidence
+        // A failed climb: the next attempt starts from fresh evidence. The lowest failed rung
+        // stands until one carries at or above it.
+        if (failed_ == kNoRung || now < ladderIndex(failed_)) failed_ = rung;
         window_.clear();
     } else if (failed_ != kNoRung && now >= ladderIndex(failed_) && accepted) {
         failed_ = kNoRung;  // it carries there, or above it
@@ -163,9 +165,7 @@ std::optional<double> OfdmController::joinedOdds(std::size_t index, const Copy& 
 }
 
 // 1 + F1 + F2 + F3 + ...: Fk, the chance that k joined copies still fail, over the window's
-// members (F2 over its pairs). Two members of one burst share its fade more than a frame and its
-// resend a turn later do, so F2 errs high on fading and the rate low. A longer run falls no slower
-// than F2 / F1 each time, so the geometric tail is an upper bound (rate.md, Sends a frame takes).
+// members (F2 over its pairs), the rest estimated from their ratio (rate.md, Sends a frame takes).
 FrameSends OfdmController::sends(std::size_t index) const {
     Mean once;
     Mean twice;

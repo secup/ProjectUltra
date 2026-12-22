@@ -212,6 +212,18 @@ ULTRA_TEST(aRungAboveAFailedClimbPaysTheRetryCostToo) {
     CHECK(controller.burst(Burst(kSix, 25.0, true).view).value > 7);
 }
 
+// A second failure higher up does not make the first rung ordinary again.
+ULTRA_TEST(theLowestFailedRungStands) {
+    auto c = config(kSix);
+    c.policy.cost.retry_up_s = 1e6;
+    auto controller = controllerFor(c);
+    for (const std::uint8_t failed : {std::uint8_t{7}, std::uint8_t{8}}) {
+        (void)controller.burst(Burst(kSix, kSevenDb, true).view);
+        (void)controller.burst(Burst(RungCode{failed}, -10.0, false).view);
+    }
+    CHECK(controller.burst(Burst(kSix, kSevenDb, true).view) == kNoRung);
+}
+
 // Active again after the robust side (rate.md, The crossing and the connect pick): the entered rung
 // is settled and nothing is weighed until the side's own bursts come.
 ULTRA_TEST(enteringAgainSettlesTheRungWithAnEmptyWindow) {
