@@ -43,7 +43,7 @@ const PriorPool* PathPools::find(const PriorPath& path) const {
 FirstBurstId PathPools::open(std::shared_ptr<PriorPool> first) {
     if (firsts_.size() == kFirstBursts) firsts_.pop_front();
     if (++last_first_ == 0) ++last_first_;  // 0 names none
-    const auto id = static_cast<FirstBurstId>(last_first_);
+    const auto id = FirstBurstId{last_first_};
     firsts_.push_back({.id = id, .pool = std::move(first)});
     return id;
 }

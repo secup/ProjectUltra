@@ -123,7 +123,7 @@ ULTRA_TEST(aNewCallersFailedMemberJoinsItsResend) {
         CHECK(events.size() == 2 && events.back().kind == RxEventKind::FrameFailed);
         if (events.size() != 2) return;
         const FirstBurstId first_burst = events.front().first_burst;
-        CHECK(first_burst != FirstBurstId::None && events.back().first_burst == FirstBurstId::None);
+        CHECK(first_burst != kNoFirstBurst && events.back().first_burst == kNoFirstBurst);
         receiver.setExpectation(expect(phy::kWideOfdm, kOrder, 1), 0);
         receiver.newSession(0, named ? first_burst : FirstBurstId{99});
         CHECK(receiver.channelEvidenceFrames() == (named ? 2 : 0));

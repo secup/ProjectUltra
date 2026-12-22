@@ -74,7 +74,7 @@ class PathPools {
     FirstBurstId open(std::shared_ptr<PriorPool> first);
     // A new call learns its channel anew: every call's pool goes. One made by `first` keeps that
     // burst's, once. Other new callers' wait on.
-    void newCall(FirstBurstId first = FirstBurstId::None);
+    void newCall(FirstBurstId first = kNoFirstBurst);
     // The sender's DATA came on another waveform (MemberCopies::clear).
     void clearCopies();
     // The frames the latest path's pool holds.

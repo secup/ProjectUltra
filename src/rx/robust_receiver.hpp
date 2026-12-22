@@ -183,7 +183,7 @@ class RobustReceiver {
     // under an unchanged acceptance starts clean too.
     // `first`: the new caller's burst that made the call (RxEvent::first_burst), whose failed
     // members then join its resend.
-    void newSession(SampleTime from, FirstBurstId first = FirstBurstId::None);
+    void newSession(SampleTime from, FirstBurstId first = kNoFirstBurst);
     // Receiver samples per sender sample, the session's drift model (sync::ClockTracker) as the
     // decoded burst members taught it: a frame's symbols are read at 1024 times it, and a burst's
     // members are placed by it, never re-timed one by one. 1 until it is significant.

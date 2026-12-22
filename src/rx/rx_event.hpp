@@ -87,7 +87,11 @@ enum class RxEventKind : std::uint8_t {
 };
 
 // A new caller's burst, named once per receiver (rx.md, A burst from a new caller).
-enum class FirstBurstId : std::uint32_t { None = 0 };
+struct FirstBurstId {
+    std::uint32_t value = 0;
+    friend constexpr bool operator==(FirstBurstId, FirstBurstId) = default;
+};
+inline constexpr FirstBurstId kNoFirstBurst{};
 
 struct RxEvent {
     RxEventKind kind;
@@ -112,7 +116,7 @@ struct RxEvent {
     std::optional<SampleTime> burst_end{};
     // A new caller's decoded descriptor: names what the burst leaves for its resend, for the call
     // it makes (RobustReceiver::newSession).
-    FirstBurstId first_burst = FirstBurstId::None;
+    FirstBurstId first_burst = kNoFirstBurst;
     // An OFDM burst's last event: its path's CFO tracker as the burst left it (after it taught
     // it), so a thread that does not own the receiver can judge the next window
     // (chirplessEligible). None on other events and when the expectation has no path pool.
