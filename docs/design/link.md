@@ -224,7 +224,7 @@ Poor 5 +13.3 (2.6), AWGN 0 and 5 identical; every call delivered in both arms.
   rung 4 with the robust rungs untried. At rung 1, or when the re-cut is refused, the transfer
   fails and the call ends with a Disconnect. rx drops a held
   data member once `kMaxSends` later bursts of its shape have passed: each carried a copy of every
-  frame it could have been while that frame was unacknowledged.
+  frame it could have been while that frame was known missing.
 - **No progress** (Codex on #141): 30 bursts in a row with no frame newly acknowledged
   (`kMaxBurstsWithoutProgress`: a frame's 10 sends at each of the 3 robust rungs) fail the
   transfer whatever the rung changes in between. A rung change restarts the sends, so a loss
@@ -244,7 +244,7 @@ Poor 5 +13.3 (2.6), AWGN 0 and 5 identical; every call delivered in both arms.
 
 ## The receiver
 
-- Holds a window of 16 seqs from its next expected seq; delivers in order; a seq already held is
+- Holds 32 seqs from its next expected seq (The reach; the ACK reports the first 16); delivers in order; a seq already held is
   a duplicate and is not stored again; a seq below the base is acknowledged again, not delivered.
 - An epoch change from the sender: deliver what is held in order, then re-anchor on the frame
   marked `epoch_rebase`, acknowledging nothing until it arrives.
@@ -570,7 +570,8 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
 - **p and q are the session's own** (`link::MemberLoss`, counted in `SenderTurns`). Each usable
   answer at the sender's rung counts the burst's slots whose frame went once in it: lost if the
   transfer still owes the frame once the answer is applied; q from neighbouring pairs of such
-  slots. Only the sent span can owe a frame. With more than 65,536 frames queued, a retired
+  slots. A send past the answer's mask is not counted, nor is a later send of that frame: which
+  of them arrived is not known. Only the sent span can owe a frame. With more than 65,536 frames queued, a retired
   sequence number can already name an unsent frame a full wrap ahead. That frame contributes
   no loss. A copied slot says nothing about its own loss. The prior is the operating point's: a
   rung runs where its decode odds are 9 (rate's x50 + width ln 9), so p0 = q0 = 1/10, each
@@ -609,11 +610,12 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
     base stays the receiver's last acknowledged next expected seq; the abandoned seqs stay in
     its span until an ACK passes them. The receiver's next then lies in the sender's span
     (base .. newest sent), and the group names it uniquely while the span is under 64.
-  - **The span stays under 64, and at most four generations are open.** A re-cut that would take
-    the span (newest seq sent minus base, plus one) past 63, or open a fifth unconfirmed epoch
-    (the 2-bit field names four), is not made: the sender keeps its rung and resends until an
-    ACK confirms. With `W` = 13 that allows three unconfirmed re-cuts (13 + 3 x 13 = 52 seqs, a
-    fourth would make 65); reaching the cap by step-downs takes six unheard windows, about two
+  - **The span stays under 64, and at most four generations are open.** A re-cut with the
+    span (newest seq sent minus base, plus one) already at 63, or one that would open a fifth
+    unconfirmed epoch (the 2-bit field names four), is not made: the sender keeps its rung and
+    resends until an ACK confirms. With `W` = 13 the three re-cuts always fit: at most 26 seqs (the
+    reach) were sent before the first and 52 before the third, whose burst carries the 11 left and
+    repeats of them; reaching the cap by step-downs takes six unheard windows, about two
     minutes of wideband bursts, inside the link-lost timer's 180 s.
   - **An ACK is read in its own epoch.** The sender keeps, for each open epoch, the seqs that
     epoch's frames carry; an ACK's lead and mask are applied to the epoch it names, and an ACK
@@ -640,7 +642,7 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
     lost). On adoption every seq below the base is abandoned, its held frames' bytes kept by
     offset: next moves there, nothing below is delivered, the bytes they stood for arrive under
     new seqs, placed by offset. Without the
-    descriptor the receiver holds only seqs within 16 of its next; a frame beyond is lost, never
+    descriptor the receiver holds only seqs within 32 of its next; a frame beyond is lost, never
     misplaced. On the robust rungs the frame marked `epoch_rebase` does the same.
   - **A member of an epoch not yet adopted is staged, never delivered** (Codex, on e8a0113b). Its
     header names its epoch; until that epoch is adopted (its descriptor, or `epoch_rebase`), the
@@ -651,7 +653,7 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
     the epoch 0 ACK says group 14 (past 13, its last legal next), and the retry's descriptor
     (base 13) has no expansion in [14, 77], so the new epoch could never be adopted. Staged, the
     ACK stays at 13 under epoch 0 and the descriptor is adopted at 13. One unadopted epoch is
-    staged at a time, at most `W` frames (a member of another unadopted epoch replaces them: the
+    staged at a time, at most 32 frames (a member of another unadopted epoch replaces them: the
     sender keeps only its newest). On adoption the staged frames whose seqs fall in the new
     window are placed as if just received, a byte already delivered (by offset) is not delivered
     again, and the rest are dropped. A staged member never adopts its epoch by itself: it does
@@ -683,7 +685,7 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   is better is measured on the gate, not assumed.
 - **Built (M5 S3).** `ArqSender::recut` (the span and epoch bounds; abandoned seqs; an ACK read
   in the epoch it names, `ArqSender::onAck`), `ArqReceiver::adopt` and `receiveIn` (adoption
-  once per epoch, one staged epoch of at most `W` frames), and `SenderTurns`' capacity rule: a
+  once per epoch, one staged epoch of at most 32 frames), and `SenderTurns`' capacity rule: a
   command or a step-down between rungs of different capacities re-cuts, a refused re-cut keeps
   the rung, and the mark flips only at a change touching a robust rung. A call has no type
   (M5 S6): any catalog rung may be commanded, and the sender's own step-down goes from the

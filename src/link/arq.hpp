@@ -73,8 +73,9 @@ class ArqSender {
     // after the newest sent, in a new epoch whose first seq is origin(); the old seqs are
     // abandoned (never sent again) and stay in the span until an ACK passes them; acknowledged
     // frames are never resent; `window` applies from the next burst. Refused (false, nothing
-    // changes) between a burst and its answer, when it would open a fifth epoch, or when the next
-    // burst would take the span past kMaxSpan: the sender keeps its rung until an ACK confirms.
+    // changes) between a burst and its answer, when it would open a fifth epoch, or when the span
+    // has no seq left (kMaxSpan): the sender keeps its rung until an ACK confirms. Where fewer than
+    // `window` are left, the next burst fills its slots with repeats.
     // With nothing unacknowledged only the window changes.
     bool recut(std::size_t capacity, std::size_t window);
 

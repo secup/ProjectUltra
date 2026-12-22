@@ -62,7 +62,7 @@ bool ArqSender::recut(std::size_t capacity, std::size_t window) {
         window_ = window;
         return true;
     }
-    if (open_.size() >= kMaxOpenEpochs || sent_ + window > kMaxSpan) return false;
+    if (open_.size() >= kMaxOpenEpochs || sent_ >= kMaxSpan) return false;
     const std::vector<StreamPiece> runs = intervalsOf(unacknowledged);
     // Unsent frames go (their seqs never reached the air); sent ones stay, abandoned unless
     // acknowledged, until an ACK passes them.

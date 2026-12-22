@@ -170,3 +170,28 @@ ULTRA_TEST(aRecutOverFramesHeldPastTheMaskDeliversTheFile) {
         CHECK(std::ranges::equal(file.file(), data));
     }
 }
+
+// The reach spends seqs sooner, but never a step down: a hole, then two unheard bursts at each
+// rung. The third re-cut finds 51 seqs sent and takes the 12 left, and its answer frees the span.
+ULTRA_TEST(aHoleBeforeSilenceLeavesTheSenderItsThreeRecuts) {
+    ArqSender tx = senderOf(200);
+    ArqReceiver rx;
+    (void)turnLosingTheFirst(tx, rx);
+    for (int rung = 0; rung < 3; ++rung) {
+        for (int unheard = 0; unheard < 2; ++unheard) {
+            CHECK(tx.nextBurst().size() == kWindow);
+            tx.onNoAck();
+        }
+        CHECK(tx.recut(1, kWindow));
+    }
+    CHECK(tx.origin() == 51 && tx.openEpochs() == link::kMaxOpenEpochs);
+    Seqs last = span(51, kWindow);
+    last.back() = 51;
+    CHECK(tx.nextBurst() == last);
+    CHECK(rx.adopt(tx.epoch(), tx.origin(), wire::kWindowBaseBits));
+    for (const std::uint16_t seq : last)
+        rx.receive(seq, tx.piece(seq));
+    CHECK(tx.onAck(ackOf(rx)));
+    CHECK(tx.base() == 63 && tx.openEpochs() == 1);
+    CHECK(tx.nextBurst() == span(63, kWindow));
+}
