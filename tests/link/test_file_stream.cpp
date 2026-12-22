@@ -59,8 +59,8 @@ ULTRA_TEST(aFileCrossesTheArqWithLosses) {
     CHECK(std::vector<std::uint8_t>(assembler.file().begin(), assembler.file().end()) == file);
 }
 
-// What is left of an announced stream, whatever order it comes in; an announcement that names no end
-// (none, or saturated) leaves it unknown, never zero.
+// What is left of an announced stream, whatever order it comes in; an announcement that names no
+// end (none, or saturated) leaves it unknown, never zero.
 ULTRA_TEST(theBytesMissingAreKnownOnlyForAnAnnouncedEnd) {
     const std::vector<std::uint8_t> file = noiseFile(100);
     const auto pieces = piecesOf(file, 40);  // 108 bytes: 40, 40, 28
