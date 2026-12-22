@@ -94,9 +94,11 @@ ULTRA_TEST(aFirstBurstOutsideTheOfferMakesNoCall) {
 
 namespace {
 
-// How long B holds its offer when a lost burst at `rung` costs `retry`.
-SampleTime offerHeld(const std::function<SampleTime(RungCode, SampleTime)>& retry) {
+// How long B, deaf for `deaf_after`, holds its offer when a lost burst at `rung` costs `retry`.
+SampleTime offerHeld(const std::function<SampleTime(RungCode, SampleTime)>& retry,
+                     SampleTime deaf_after = samplesFromMs(170)) {
     CallSettings settings = settingsFor("W1AW", 2);
+    settings.deaf_after = deaf_after;
     settings.short_attempts = 1;
     settings.data_rung = kNoRung;
     settings.first_burst_cap = [](double, SampleTime) { return std::optional(kFastCap); };
@@ -129,6 +131,19 @@ ULTRA_TEST(anOfferOutlastsTheSlowestBurstItAllows) {
     CHECK(offerHeld([](RungCode rung, SampleTime) {
               return rung == kOfdmRungCodes.front() ? SampleTime{480'000} : SampleTime{240'000};
           }) == slow);
+}
+
+// The caller waits by the class B's signature gave: two deaf-afters of one class hold the offer
+// alike, though B prices a retry with its own finer value.
+ULTRA_TEST(anOfferCountsTheDeafAfterItsSignatureGave) {
+    const auto held = [](std::uint16_t deaf_ms) {
+        const SampleTime deaf_after = samplesFromMs(deaf_ms);
+        return offerHeld([deaf_after](RungCode, SampleTime) { return 240'000 + deaf_after; },
+                         deaf_after);
+    };
+    CHECK(wire::deafAfterClass(18) == wire::deafAfterClass(34));
+    CHECK(held(180) == held(340));
+    CHECK(held(170) < held(180));
 }
 
 // Two unanswered: the full Connect at the same seq, whose stream still begins with the callsign.
