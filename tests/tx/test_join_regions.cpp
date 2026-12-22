@@ -54,14 +54,13 @@ ULTRA_TEST(intersectingJoinsChargeTheSharedReferenceOnce) {
     auto expected = input;
     const auto once =
         detail::limitStretch({input, mask, htaps, level}, {r, 2 * r, 7 * r, 8 * r}, expected);
-    CHECK(expected != input && once.runs.outcome.reference_samples_cut == 1);
+    CHECK(expected != input && once.outcome.reference_samples_cut == 1);
     auto actual = input;
     const auto result = limitJoins(actual, level, taps, refs, joins);
     CHECK(actual == expected);
     CHECK(result.reference_samples_cut == 1);
-    CHECK(result.runs == once.runs.outcome.runs);
-    CHECK(result.phase_corrections == once.phase.corrections);
-    CHECK(result.peak_over_level == once.phase.peak_over_level);
+    CHECK(result.runs == once.outcome.runs);
+    CHECK(result.peak_over_level == once.outcome.peak_over_level);
 }
 
 }  // namespace ultra::tx

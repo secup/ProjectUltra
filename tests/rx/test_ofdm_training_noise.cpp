@@ -69,7 +69,7 @@ std::optional<tx::OfdmFrameOnAir> send(const phy::OfdmTables& tables,
                               {.peak = kPeak,
                                .control = {.clip_ratio = clip->clip_ratio,
                                            .iterations = tx::kClipPasses,
-                                           .unit_data_gain = true},
+                                           .unit_gain = true},
                                .taps = *taps,
                                .final_limit = clip->limit});
 }

@@ -94,38 +94,32 @@ double dataEnvelopeRms(std::span<const float> filtered, std::size_t data_start,
 inline constexpr double kLimitTolerance = 0.005;
 
 // Limits band-filtered audio's analytic envelope at `level` (positive) and keeps it in its band.
-// Each run scales every sample's analytic value that exceeds the run's level onto it, and puts the
-// result through `taps` again (a limiter alone put a hard-clipped wideband frame's neighbours at
-// -37.7 dBc). The input is in band, so that is exactly the input plus the sparse correction through
-// the filter's analytic taps: only the correction is filtered, directly where it is sparse, by FFT
-// where it is not, and the run's analytic signal comes out of the same convolution (refiltering
-// the whole input would filter it twice, a hidden h^2). The runs start over from the input at a
-// level lowered by level / peak until the envelope peaks within kLimitTolerance of `level`; the
-// peak is read locally (localEnvelopePeak: 1.3e-5 wideband, 3.3e-5 at 500 Hz of the 4 times
-// oversampled transform's). Where the audio never reaches the level its peak stays below it. At
-// most kLimitRuns runs: one that never gets within kLimitTolerance keeps its lowest-PEP run and
-// says so (`reached` false), and the caller's G still puts that PEP at the transmitter's peak, so
-// only P is off, by peak_over_level.
+// Each run finds the envelope's local maxima over the level and adds, at each, one pulse: the
+// filter's analytic taps (in the band by construction) times the complex gain that brings that
+// sample onto the level at its own phase. A run works on the last run's output, so the few peaks
+// that overlapping pulses leave are the next run's; about two runs reach the level. The pulse is
+// the least change in the band that moves one sample that far. Clipping every sample over the level
+// and filtering the cut, started over at a lower level until the regrowth fit, cost about 1 dB of a
+// data cell's signal over noise and distortion at the same PEP. The peak is read locally
+// (localEnvelopePeak: 1.3e-5 wideband, 3.3e-5 at 500 Hz of the 4 times oversampled transform's).
+// Where the audio never reaches the level its peak stays below it. At most kLimitRuns runs: one
+// that never gets within kLimitTolerance keeps its lowest-PEP run and says so (`reached` false),
+// and the caller's G still puts that PEP at the transmitter's peak, so only P is off, by
+// peak_over_level.
 //
-// The references, the chirp and each LTS pair, are never corrected under the level itself, at any
-// run's: the runs' lowered levels exist to pull down the data's filtered regrowth and are the
-// data's alone. rx measures the channel, the noise and the chirp's SNR on the references, so a cut
-// there is miscalibration, not noise the code absorbs, and on their own they need none (the chirp
-// sits at the level, the LTS alone under it by the clip rule's candidate screen). Where the filter
-// mixes the data into a reference (the LTS's last samples, at the junction with the first data
-// symbol) the sum can pass the level: the PEP is the radio's hard limit, whose ALC would cut the
-// sample anyway, so the limiter cuts it (every reference sample found over the level, its own
-// envelope or a run's output), and reports how much it cut. That cut covers a few samples inside
-// the filter's main lobe, so its own level falls by the secant through its last two runs, the
-// ratio step its floor (tx.md). The runs stop once the data and the references both reach the
-// level; the outcome's PEP is the whole signal's.
+// The references, the chirp and each LTS pair, take a pulse only where they are themselves over the
+// level. rx measures the channel, the noise and the chirp's SNR on them, so a cut there is
+// miscalibration, not noise the code absorbs, and on their own they need none (the chirp sits at
+// the level, the LTS alone under it by the clip rule's candidate screen). Where the filter mixes
+// the data into a reference (the LTS's last samples, at the junction with the first data symbol)
+// the sum can pass the level: the PEP is the radio's hard limit, whose ALC would cut the sample
+// anyway, so the limiter cuts it, and reports how much.
 inline constexpr int kLimitRuns = 16;
 struct LimitOutcome {
     int runs;
     bool reached;
     double peak_over_level;  // the kept run's PEP over `level`, the references' included
     std::size_t reference_samples_cut = 0;  // reference samples over the level, cut to it
-    int phase_corrections = 0;  // the join pass's pulses after its runs (limitJoins), all joins
     double reference_cut_db = -std::numeric_limits<double>::infinity();  // their cut's energy
                                                                          // over the references'
 };
@@ -136,12 +130,6 @@ struct SampleSpan {
     std::size_t start;
     std::size_t length;
 };
-// One sample's direct correction toward `target` (before the filter): z's real part times
-// (target / |z| - 1), or 0 where |z| is at or under the target. A reference marked over by a run's
-// spill can sit under its target in the input: it is never pushed out, and a silent one never
-// divides by zero (Codex on cb5a98ca). nullopt: no cut.
-std::optional<float> sampleCorrection(std::complex<float> z, double target);
-
 LimitOutcome limitEnvelope(std::vector<float>& audio, double level, std::span<const float> taps,
                            std::span<const SampleSpan> references = {});
 

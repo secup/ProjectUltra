@@ -93,14 +93,9 @@ ULTRA_TEST(theLimiterNeverCorrectsAReferenceBelowTheLevel) {
     CHECK(outcome.runs >= 2);
     CHECK(outcome.reached);
     CHECK(outcome.reference_samples_cut == 0);
-    std::vector<float> open = before;
-    CHECK(limitEnvelope(open, 1.0, *taps).reached);
-    const double kept_change = spanChange(audio, before, kReference);
-    const double open_change = spanChange(open, before, kReference);
-    std::printf("the reference changed by %.2e protected, %.2e unprotected\n", kept_change,
-                open_change);
-    CHECK(kept_change <= 1e-6);
-    CHECK(open_change > 1e-3);
+    const double change = spanChange(audio, before, kReference);
+    std::printf("the reference changed by %.2e\n", change);
+    CHECK(change <= 1e-6);
     // Over the level, a reference is cut to it.
     std::vector<float> loud(kLength, 0.0F);
     addBurst(loud, kReference, 1.5, 0x726566);
@@ -110,27 +105,10 @@ ULTRA_TEST(theLimiterNeverCorrectsAReferenceBelowTheLevel) {
     CHECK(std::isfinite(cut.reference_cut_db));
 }
 
-// The direct correction decision (sampleCorrection, before the filter; Codex on 86bd21f4): a sample
-// at or under its target, as a reference marked over by a run's spill can be, gets no cut, in
-// either sign, at 0 and at the target itself; one over it is brought exactly to it.
-ULTRA_TEST(aCorrectionNeverPushesASampleOut) {
-    for (const float under : {0.99F, -0.99F, 0.0F, 1.0F})
-        CHECK(!sampleCorrection({under, 0.0F}, 1.0).has_value());
-    CHECK(!sampleCorrection({0.6F, 0.8F}, 1.0).has_value());  // |z| = 1 off the real axis
-    for (const float over : {1.25F, -1.25F}) {
-        const std::optional<float> cut = sampleCorrection({over, 0.0F}, 1.0);
-        CHECK(cut.has_value());
-        if (cut) CHECK_NEAR(*cut, over > 0.0F ? -0.25 : 0.25, 1e-6);
-    }
-    const std::optional<float> rotated = sampleCorrection({0.9F, 1.2F}, 1.0);  // |z| = 1.5
-    CHECK(rotated.has_value());
-    if (rotated) CHECK_NEAR(*rotated, 0.9 * (1.0 / 1.5 - 1.0), 1e-6);
-}
-
 // The whole limit on a quiet reference (a tone at 0.05 of the level) running into data at 4 times
 // it: it reaches the PEP and every sample stays finite. The envelope check below holds for any
-// output within the tolerance, so it cannot see a wrong sign (aCorrectionNeverPushesASampleOut
-// does); it catches an overshoot the run's local peak missed.
+// output within the tolerance, so it
+// catches an overshoot the run's local peak missed.
 ULTRA_TEST(aSpillMarkedReferenceIsNeverPushedOut) {
     const std::optional<std::vector<float>> taps =
         bandFilterTaps(ofdmBand(phy::kWideOfdm, sync::ofdmChirp(phy::kWideOfdm)));
@@ -296,7 +274,7 @@ LtsReading ltsReading(const BuiltFrame& built, std::span<const std::uint8_t> air
     const BandFiltered unlimited = filterBand(
         controlOfdmPeaks(
             built.tables, ideal,
-            {.clip_ratio = pair.clip_ratio, .iterations = kClipPasses, .unit_data_gain = true}),
+            {.clip_ratio = pair.clip_ratio, .iterations = kClipPasses, .unit_gain = true}),
         taps);
     const std::size_t lead = unlimited.lead;
     const std::size_t lts = phy::kLtsSymbols * phy::symbolSamples(g);

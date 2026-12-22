@@ -179,50 +179,10 @@ std::vector<dsp::Complex> analyticTaps(std::span<const float> taps) {
             z.begin() + static_cast<std::ptrdiff_t>(centre + k)};
 }
 
-// d = the analytic taps on the sparse correction c (its nonzero samples at `at`), in c's own
-// time: directly where it is sparse, through the transform where it is not.
-void correctionThrough(std::span<const dsp::Complex> htaps, std::span<const float> c,
-                       std::span<const std::size_t> at, std::vector<dsp::Complex>& d) {
-    const std::size_t n = c.size();
-    d.assign(n, dsp::Complex{});
-    const std::size_t half = (htaps.size() - 1) / 2;
-    const double direct = static_cast<double>(at.size()) * static_cast<double>(htaps.size());
-    const double transform = 6.0 * static_cast<double>(n) * std::log2(static_cast<double>(n) + 2.0);
-    if (direct <= transform) {
-        for (const std::size_t m : at) {
-            const float value = c[m];
-            const std::size_t first = m >= half ? m - half : 0;
-            const std::size_t last = std::min(n, m + half + 1);
-            for (std::size_t j = first; j < last; ++j)
-                d[j] += value * htaps[j + half - m];
-        }
-        return;
-    }
-    const std::size_t length = std::bit_ceil(n + htaps.size());
-    std::vector<dsp::Complex> a(length);
-    std::vector<dsp::Complex> b(length);
-    std::copy(c.begin(), c.end(), a.begin());
-    std::copy(htaps.begin(), htaps.end(), b.begin());
-    const dsp::Fft fft(length);
-    fft.forward(a);
-    fft.forward(b);
-    for (std::size_t k = 0; k < length; ++k)
-        a[k] *= b[k];
-    fft.inverse(a);
-    std::copy(a.begin() + static_cast<std::ptrdiff_t>(half),
-              a.begin() + static_cast<std::ptrdiff_t>(half + n), d.begin());
-}
-
 }  // namespace detail
 
 double localEnvelopePeak(std::span<const float> audio) {
     return detail::localPeak(audio);
-}
-
-std::optional<float> sampleCorrection(std::complex<float> z, double target) {
-    const double magnitude = std::abs(z);
-    if (magnitude <= target) return std::nullopt;
-    return static_cast<float>(static_cast<double>(z.real()) * (target / magnitude - 1.0));
 }
 
 namespace detail {

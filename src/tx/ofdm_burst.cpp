@@ -98,12 +98,11 @@ void holdUncertified(OfdmMembers& joined, const phy::OfdmGeometry& geometry, dou
 OfdmAirSettings ofdmAirSettings(const phy::OfdmGeometry& geometry, RungCode rung, double peak) {
     const std::optional<OfdmClip> clip = ofdmClip(geometry, rung);
     if (!clip) throw std::invalid_argument("tx::ofdmBurst: not an OFDM rung of the geometry");
-    return {.peak = limitLevel(geometry, peak),
-            .control = {.clip_ratio = clip->clip_ratio,
-                        .iterations = kClipPasses,
-                        .unit_data_gain = true},
-            .taps = ofdmBurstTaps(geometry),
-            .final_limit = clip->limit};
+    return {
+        .peak = limitLevel(geometry, peak),
+        .control = {.clip_ratio = clip->clip_ratio, .iterations = kClipPasses, .unit_gain = true},
+        .taps = ofdmBurstTaps(geometry),
+        .final_limit = clip->limit};
 }
 
 OfdmFrameOnAir ofdmBurstHead(const phy::OfdmTables& tables, RungCode rung,

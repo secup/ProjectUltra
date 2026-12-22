@@ -180,18 +180,21 @@ which comes in its own tools PR; not yet on the air.
 - **Built exactly, before the in-band filter** (`controlOfdmPeaks`' output; tested sample for
   sample):
   - The LTS pair is untouched: peak control never processes it.
-  - Peak control is per data symbol and cyclic. Each pass clips the symbol's analytic envelope at
-    `clip_ratio` times its unclipped envelope RMS, then keeps only that symbol's own carriers (an
-    FFT of its body), resets its pilots and spare cells to their exact values, and rebuilds its CP
-    from the processed body: the CP equals the body's end, and nothing reaches across a symbol.
-    The clipping noise stays on the symbol's carriers.
-  - One coherent gain per symbol: after each projection the symbol's data cells are rescaled by
-    1/a, a = sum(conj(X) Y) / sum(|X|^2) over its data cells, so their projection on what was
-    sent is 1, the pilots' and the LTS's gain. It is one fit over the symbol (Codex on 1bf48fd4):
-    each carrier's own gain still scatters around 1 (X = (1, 1), Y = (0.9, 1.1) fits a = 1), and
-    that scatter is part of the distortion, measured, not guaranteed away. Computed at the
-    transmitter and never signalled: a payload-dependent a that rx had to know would be a
-    calibration a remote peer cannot have.
+  - Peak control is per data symbol and cyclic. Each pass pulls the symbol's analytic envelope in
+    where it is over `clip_ratio` times its unclipped envelope RMS, then keeps only that symbol's
+    own carriers (an FFT of its body), the pilots clipped with the data. The pull is (level /
+    magnitude)^s, s rising from 1 on the first pass to 2 on the last: the projection grows part of
+    each peak back, and the later passes aim under the level for it. The CP is rebuilt from the
+    processed body: it equals the body's end, and nothing reaches across a symbol. The clipping
+    noise stays on the symbol's carriers.
+  - One coherent gain per symbol, once, after the last pass: the symbol is rescaled by 1/a,
+    a = sum(conj(X) Y) / sum(|X|^2) over its carriers, so its projection on what was sent is 1, the
+    LTS's gain. It is one fit over the symbol (Codex on 1bf48fd4): each carrier's own gain still
+    scatters around 1, and that scatter is part of the distortion, measured, not guaranteed away.
+    Computed at the transmitter and never signalled: a payload-dependent a that rx had to know
+    would be a calibration a remote peer cannot have.
+  - The pilots used to be put back exactly, and the data rescaled, after every pass. Both rebuilt
+    the peaks the pass had just removed, and the final limit then paid for them.
 - **One in-band filter** over the whole key-down, LTS and chirp included, as a radio's own filter
   treats it (`tx/band_filter.hpp`): linear phase; flat within 10^(-60/20) over the chirp's sweep
   joined to the frame's band (the outer carriers' centres widened by half a spacing: bins 3..61
@@ -307,8 +310,14 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
   FFT when not. The output and its analytic signal come out of one convolution.
   - An earlier form refiltered the whole frame. That is a hidden h^2, and it put the masks at
     -90 to -153 dBc, which no single filter gives.
-  - Runs restart from the input at a level lowered by level / peak, and stop within 0.5 % of L
-    (at most 16 runs; measured 1 to 9).
+  - Each run puts one pulse on every local maximum of the envelope over L: the filter's analytic taps
+    centred on that sample, times the complex gain that brings it onto L at its own phase. The next
+    run reads the last one's output, so it corrects only what overlapping pulses left or overdid.
+    When only a peak between samples is left, the aim drops under L by that peak's excess. It stops
+    within 0.5 % of L (at most 16 runs; 1 to 4 measured, at L 1.0 on every modulation).
+  - The form before it corrected every sample over the level and restarted from the input at a lower
+    level until the regrowth fit. The filter smears such a wide cut back over the peak, so the level
+    ended far under L, and with it the power.
   - The peak is read locally: the analytic signal at the sample rate (one FFT pair), then a
     Kaiser-windowed sinc (16 taps a side, beta 8) at 3 fractions around the samples within 3 % of
     the maximum. It agrees with the 4x transform to 1.3e-5 wideband and 3.3e-5 at 500 Hz.
@@ -405,16 +414,20 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
 
   | rung | wideband C, L | 500 Hz C, L |
   | --- | --- | --- |
-  | 4 QPSK R1/4 | 1.2, 1.6 | 1.2, 1.2 |
-  | 5 QPSK R1/2 | 1.4, 1.6 | 1.4, 1.4 |
-  | 6 QPSK R2/3 | 1.4, 1.6 | 1.6, 1.4 |
-  | 7 QPSK R3/4 | 1.6, 1.8 | 1.6, 1.4 |
-  | 8 8PSK R2/3 | 1.6, 1.8 | 2.2, 1.6 |
-  | 9 16QAM R2/3 | 1.8, 2.0 | 2.0, 1.8 |
-  | 10 16QAM R3/4 | 1.8, 2.0 | 2.2, 1.8 |
-  | 11 32QAM R2/3 | 2.0, 2.2 | 2.5, 2.0 |
-  | 12 64QAM R2/3 | 2.0, 2.2 | 2.5, 2.0 |
-  | 13 64QAM R3/4 | 2.0, 2.2 | 2.5, 2.2 |
+  | 4 QPSK R1/4 | 1.3, 1.6 | 1.0, 1.2 |
+  | 5 QPSK R1/2 | 1.4, 1.6 | 1.1, 1.2 |
+  | 6 QPSK R2/3 | 1.4, 1.6 | 1.2, 1.3 |
+  | 7 QPSK R3/4 | 1.4, 1.6 | 3.0, 1.2 |
+  | 8 8PSK R2/3 | 1.4, 1.6 | 3.0, 1.4 |
+  | 9 16QAM R2/3 | 3.0, 1.6 | 3.0, 1.5 |
+  | 10 16QAM R3/4 | 1.8, 1.7 | 3.0, 1.6 |
+  | 11 32QAM R2/3 | 3.0, 1.8 | 3.0, 1.8 |
+  | 12 64QAM R2/3 | 3.0, 1.9 | 3.0, 1.9 |
+  | 13 64QAM R3/4 | 3.0, 2.0 | 3.0, 2.0 |
+  - At C 3.0 hardly a symbol is clipped: from 16QAM up the final limit makes the peak alone, on the
+    whole key-down, where it sees the filter's regrowth too.
+  - Wideband never goes under L 1.6, which is the LTS pair's own envelope peak over the data's RMS:
+    a pair under it is no candidate. The LTS holds the slow rungs there.
 - **Member joins.** Each member is rendered and limited on its own when queued (M5: a resend reuses
   its audio, `OfdmRenderCache`). After the ACK, `assembleMembers` overlap-adds them at their frame stride and runs the
   join pass, `limitJoins` at the PEP: the final limit's runs on each join alone, with its own run
@@ -444,26 +457,16 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
 - **A reference is never cut below the PEP** (Mac). The order: the PEP (physical: a radio's ALC
   cuts an over-PEP sample anyway), then the references' fidelity (measured, bounded), then the
   data's distortion (priced by the rule). `limitEnvelope` takes the references' spans (the chirp,
-  and every LTS pair: the frame's, each member's in a burst's join pass). The runs' lowered
-  levels are the data's alone; a reference sample is corrected only where its own envelope plus
-  the data's spill exceeds the PEP (the LTS's last samples, where the filter mixes in the first
-  data symbol's head), and the outcome reports how many and their energy. Until 2026-12-14 the
-  runs lowered one level for every sample, under the LTS's peak, and 6 of 40 wideband and 14 of
-  40 500 Hz short frames had their LTS cut (Codex's counterexample on #201: 500 Hz QPSK R1/4,
-  C = L = 1.2, run level 0.786 of the level against an LTS peak at 0.935, 2820 samples cut).
+  and every LTS pair: the frame's, each member's in a burst's join pass), and the outcome reports how
+  many of their samples were over (the LTS's last ones, where the filter mixes in the first data
+  symbol's head) and their energy.
   - The candidate screen reads the LTS alone through the filter (the data zeroed), whose peak is
     the same in every frame, against each measuring frame's own data RMS; the junction is the
     limit's to cut, not the screen's to read.
-  - A reference sample is cut only where its own input exceeds its target: a sample marked over
-    by a run's spill but under the target in the input is left alone (an outward correction
-    otherwise, and 0/0 at a silent sample; Codex on cb5a98ca).
-  - The junction's cut covers a few samples inside the filter's main lobe (~17 samples
-    wideband), which a ratio step lowers only by a fraction of each step (1.016 -> 1.011 over
-    all 16 runs). The references' level takes the secant through its last two runs (the PEP
-    falls monotonically with it), the ratio step its floor, never under 0: at most 7 runs
-    (`theFinalLimitHoldsThePepInsideTheBand`, which fails without the secant).
+  - A reference sample takes a pulse only where it is itself over the PEP, and is brought to the PEP,
+    whatever level the data aims at.
   - Every candidate of the clip tables reaches the PEP (`test_clip_rule.cpp`: 0 of 1687 wideband
-    and 0 of 2160 at 500 Hz over, worst x1.0050); at the held pairs no LTS sample is cut.
+    and 0 of 2160 at 500 Hz over, worst x1.0050).
   - The chirp is placed by its isolated filtered crest: its plateau is set so that its filtered
     envelope peaks at the frame's level (the band filter's ramp overshoot, The chirp's level).
     Under the limit it sits within the limit's tolerance (0.043 dB) of that level. Measured at the
@@ -557,31 +560,17 @@ It caused large peaks elsewhere. This does not reproduce the historical +20 dB f
 whose constraints were not preserved. It is **not** a lower bound for keeping samples
 anywhere inside the circle.
 
-**Built (S4a-2, the join pass):** `limitJoins` reads each join locally (the stretch and 24,576
-samples either side, zero-padded to that guard at the burst's own ends, so the circular transform
-never wraps a loud neighbour onto it) and runs the phase correction below after its runs
-(`detail::correctPhase`, envelope_phase.cpp). The six checks, read by the production transform:
-PEP 1.0043-1.0050 (the limiter stops within kLimitTolerance on its own read), 0-2 pulses a burst,
--51.5 to -53.1 dBc, the LTS-to-data step at most 0.041 dB and the second data symbol untouched
-(`everyJoinReachesThePepWithoutAWholeBurstGain`, `aJoinKeepsTheLtsToDataScale`). A read of a gap
-between joins takes the interpolation's 16 real samples past each end (a slice cut there read
-1.083 for a true 1.0036 at 500 Hz). `holdPeak` stays the fallback for a refused join until the
-stream (below) refuses release instead.
-
-**Phase correction to test.** On wideband the overlap spans 886 samples either side
-of the boundary. The analytic taps reach 1,772 samples. Correct within 886 + 1,772
-samples and reserve a further 1,772 for the correction's response. Read the local
-pass on 24,576 samples to each side, which fits inside each neighbouring member here.
-Then find the largest remaining peak at fourfold resolution in the affected stretch.
-For an over-limit reference use only a centre sample found over the PEP. At that centre
-the two real correction shapes are the real and negative imaginary parts of the band's
-analytic taps. Solve the two real equations for their gains so the complex response
-at the peak removes just the radial excess. Add the real correction, re-read and check
-for regrowth. The six checks needed at most two corrections per join. Bound the extra
-work by the existing `kLimitRuns` (16 projections and one final read per join).
-Budget that full path. Stop earlier on success or no progress. An unavailable centre,
-a singular correction or exhaustion with a failed check refuses release. No independent
-member gain is needed.
+**Built (the join pass):** `limitJoins` reads each join locally (the stretch and 24,576 samples
+either side, zero-padded to that guard at the burst's own ends, so the circular transform never wraps
+a loud neighbour onto it) and limits it with the final limit's own runs. On wideband the overlap spans
+886 samples either side of the boundary and the analytic taps reach 1,772: pulses stand within 886 +
+1,772 samples and a further 1,772 hold their response. The runs leave the stretch's outermost samples
+out of their peak read, since interpolation has no neighbours there and read false peaks; no pulse
+stands on them, and `gapsPeak` reads them on the burst with the 16 real samples past each end. The six
+checks, read by the production transform: PEP 1.0005-1.0038 in one run, -53.0 to -53.9 dBc
+(`everyJoinReachesThePepWithoutAWholeBurstGain`), and every join of 60 wideband bursts reaches the PEP
+(`aStreamWithItsHeadIsTheBatchBurstOnEveryWidebandRung`). A peak no pulse can remove refuses release;
+`holdPeak` is the batch burst's fallback for it.
 
 **What a local read can certify.** The band's finite taps bound where a correction
 writes. The analytic transform also sees distant audio. For the real burst in units
@@ -799,12 +788,8 @@ the data's.
 
 - **Four arrays.** Coherent and distortion power per cell, on the data cells (`clipEffects`'
   `coherent`, `distortion`) and on the pilots (`pilot_coherent`, `pilot_distortion`).
-- **Two domains.** The clip projection restores the pilots each pass, so their distortion is the
-  final limiter's and the filter's residue only. Wideband it sits 8.0-16.6 dB under the data's
-  (rung 4: -26.3 against -9.7 dB D/P). At 500 Hz the gap is 0.3-10.4 dB, under 1.2 dB from rung 8
-  up: there the limiter's residue is most of the data's distortion too, and the pilots carry it.
-  So neither domain stands in for the other; rate reads the meter in the pilots' and prices the
-  decode in the data's.
+- **Two domains.** The pilots are clipped with the data, but the two cells' distortions are
+  measured apart, and neither domain stands in for the other; rate reads the meter in the pilots' and prices the decode in the data's.
 - **Per carrier.** The data distortion spreads 1.06-2.09 dB across the carriers, every rung and
   both geometries (Codex measured the same independently), more than a flat value can carry.
 - **Pilots pooled.** A wideband carrier holds 6-7 pilots a frame; |a|^2 read from so few cells is

@@ -88,7 +88,7 @@ tx::OfdmKeyDown densestKeyDown(const phy::OfdmGeometry& g, ChirpOrder order) {
                            {.peak = 0.5,
                             .control = {.clip_ratio = clip->clip_ratio,
                                         .iterations = tx::kClipPasses,
-                                        .unit_data_gain = true},
+                                        .unit_gain = true},
                             .taps = *taps,
                             .final_limit = clip->limit});
 }
