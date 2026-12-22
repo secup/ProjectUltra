@@ -111,10 +111,13 @@ void crossAfterFourLostAnswers(std::size_t frames) {
     a.deaf_to_peer = false;
     CHECK(b.saw(StationEventKind::FileReceived) == (frames == 2));
     CHECK(!a.saw(StationEventKind::FileSent));
-    const std::size_t first = a.data_frames_sent.size() - 5;
+    std::vector<std::uint32_t> bursts;
+    for (const std::uint32_t slots : a.data_frames_sent)
+        if (slots > 0) bursts.push_back(slots);
+    CHECK(bursts.size() == 5);
     if (frames > 2)
-        for (std::size_t i = first; i < first + 4; ++i)
-            CHECK(a.data_frames_sent[i] == link::kOpeningSlots);
+        CHECK(std::ranges::count(bursts, link::kOpeningSlots) == 4 &&
+              bursts.back() == dataWindow(Band::Wide, RungCode{3}));
     const double took = runUntil(a, b, air, 400.0, [&] {
         const bool a_done =
             a.saw(StationEventKind::FileSent) || a.saw(StationEventKind::TransferFailed);

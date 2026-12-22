@@ -73,6 +73,28 @@ ULTRA_TEST(aStationsSeqsCountUp) {
     }
 }
 
+// A call taken between two of its own does not bring the first one's seq back, whatever seq its
+// caller chose; that one is skipped too.
+ULTRA_TEST(aCallTakenBetweenBringsNoSeqBack) {
+    for (const int ahead : {1, 2, 500}) {
+        Station a = stationOf("VE2ABC", 1);
+        Station c = stationOf("K1JT", 3);
+        a.control.takeCalls(true);
+        CHECK(a.control.call(callsignOf("W1AW")));
+        const std::uint16_t first = a.control.callSeq();
+        a.control.hangUp();
+        CHECK(c.control.call(callsignOf("VE2ABC")));
+        OnAir connect = c.transmit(samplesFromMs(60'000), a.hash).value_or(OnAir{});
+        connect.frame.seq = static_cast<std::uint16_t>(first + ahead);
+        a.control.heard(heardOf(connect));
+        CHECK(a.control.state() == CallState::Answered);
+        CHECK(a.control.callSeq() == connect.frame.seq);
+        a.control.hangUp();
+        CHECK(a.control.call(callsignOf("W1AW")));
+        CHECK(a.control.callSeq() == static_cast<std::uint16_t>(first + (ahead == 1 ? 2 : 1)));
+    }
+}
+
 ULTRA_TEST(aMissedAnswerIsRepeatedIdentically) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);

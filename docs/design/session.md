@@ -68,7 +68,8 @@ A ConnectAck carries its Connect's seq: A accepts only the answer to its current
 
 - **A retry is the identical frame:** the same seq, the same fields, so the same codeword. A new
   call (after the last retry, or the operator's next attempt) takes a new seq, the next in a
-  count from a random start: a station's calls repeat none while a peer may still hold one. A
+  count from a random start: a station's calls repeat none in 65,000,
+  whoever called it between, so none that a peer may still hold. A
   receiver can then add the LLRs of failed copies. In v1, joint combining of 16-FSK copies moved
   the CONNECT floor from -11 to -16 dB. Anything that would change between attempts stays out of
   the Connect.

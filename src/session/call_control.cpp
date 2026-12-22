@@ -126,9 +126,11 @@ void CallControl::hangUp() {
 // count up from a random start, so none comes back while a peer that missed the Disconnect still
 // holds its call: it would take the Connect as a retry and answer with that call's frames.
 void CallControl::drawSeq() {
-    if (!own_seq_) own_seq_ = static_cast<std::uint16_t>(splitmix64Next(rng_));
-    if (*own_seq_ == seq_) ++*own_seq_;
-    seq_ = *own_seq_;
+    const auto drawn = own_seq_ ? *own_seq_ + 1U : splitmix64Next(rng_);
+    auto next = static_cast<std::uint16_t>(drawn);
+    if (next == seq_) ++next;  // the last exchange's, which its caller chose
+    own_seq_ = next;
+    seq_ = next;
 }
 
 void CallControl::sendConnect(SampleTime not_before) {
