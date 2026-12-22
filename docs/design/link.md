@@ -1156,6 +1156,9 @@ and both stations then wait for W's end (The tail). Without it a 40-byte message
 4, whose one member decodes 8 % of the time there, instead of rung 2: 45 s against 29 on AWGN and 49
 to 54 against 33 to 36 on fading (transfer_sweep `--rung 4` and `--rung 2`, 40 bytes, 40 seeds from
 12199301).
+Paired over -3 to 8 dB on the four channels (#368, 40 bytes, 48 seeds a cell from 12202001) the term
+saves 3.20 s a call (standard error 0.29), 7 to 19 s at 0 dB; AWGN at 2 dB is 1.2 s (0.5) slower,
+where a low reading takes spread.
 
 With each frame sent once, every member must survive and `P(W, W) = 1 - (1 - p)^W`.
 The loss calculation follows that single path without allocating a table of received subsets.
