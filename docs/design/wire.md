@@ -26,7 +26,8 @@ outside `wire` reads or writes frame bytes.
 - **`wire/control_frame.hpp`:**
   - `ControlFrame {seq, from, to, body}`;
   - `FrameBody`, a variant of one struct per kind: Connect, ConnectAck, Ident, ConnectNak, ModeChange,
-    Disconnect, TurnOver, TurnRequest, FileCancel, Descriptor, ShortConnect and ShortConnectAck.
+    Disconnect, TurnOver, TurnRequest, FileCancel, Descriptor, ShortConnect,
+    ShortConnectAck and CallBurst.
   - `controlContentBytes`, `packControl`, `parseControl`.
 - **`wire/known_block.hpp`:** `KnownBits {values, mask}`, `knownBlock(content, content_mask, key)`,
   `knownConnectAck(seq, answerer, caller)` and
@@ -118,6 +119,25 @@ They are independent of the DATA rung. The response must name a real rung.
 Field encodings follow Connect and ConnectAck. `deafAfterClass` rounds the byte
 of 10 ms ticks up to the next multiple of 17 ticks, then divides by 17.
 Zero stays zero. The fifteen other classes cover the remaining 255 values.
+
+**A call's first burst (kind 12, CallBurst).** On a strong link the answer signature names a rung
+cap in its code's place (`kFirstBurstCaps`: rungs 4, 5, 6, 8 and 10, choices 3 to 7; frame 3's code
+is then `kDecliningCode`), and the caller sends DATA at once (session.md, A short call). The burst's
+descriptor block then carries this kind: the caller's address and the call's seq, which the callee
+cannot know, and what frame 3 and a descriptor would have said.
+
+| Byte | CallBurst |
+| --- | --- |
+| 9 | Members, 1 to 16 |
+| 10 | OFDM DATA rung |
+| 11 | Caller deaf time |
+| 12-13 | `payload_bytes` |
+| 14-15 | Zero |
+
+It is sealed as a call request, with `callPairKey` under the callee's key, so a twin of the callee's
+hash opens nothing. `openCallBurst` checks one block with no search: the sender it claims gives the
+key. The window base and the move epoch are 0, since it opens the stream, and the burst has its
+anchor.
 
 Unused bytes are zero, and a parse rejects any that aren't. Data acknowledgements are the tone
 ACK's; a control frame that needs acknowledging gets its kind with the `link` flow that needs it.

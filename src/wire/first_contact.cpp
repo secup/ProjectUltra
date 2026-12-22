@@ -30,4 +30,14 @@ bool firstContactAccepts(std::span<const std::uint8_t> block, const void* statio
     return frame && std::holds_alternative<Connect>(frame->body);
 }
 
+std::optional<ControlFrame> openCallBurst(std::span<const std::uint8_t> block,
+                                          const CalledStation& called) {
+    if (block.size() != kShortBlockBytes) return std::nullopt;
+    std::optional<ControlFrame> frame = openControl(block);
+    if (!frame || frame->to != called.me || !std::holds_alternative<CallBurst>(frame->body) ||
+        keyOfBlock(block) != callPairKey(frame->from, called.me, called.key))
+        return std::nullopt;
+    return frame;
+}
+
 }  // namespace ultra::wire

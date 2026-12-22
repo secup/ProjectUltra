@@ -19,7 +19,6 @@ namespace ultra::wire {
 
 namespace {
 
-constexpr std::uint8_t kMaxDescriptorFrames = 16;
 constexpr unsigned kEpochShift = kWindowBaseBits;  // the move epoch above the window base
 constexpr std::uint8_t kMaxEpoch = kEpochs - 1;
 
@@ -121,6 +120,13 @@ void packFields(const Descriptor& f, Writer& w) {
     w.byte(rungByte(f.rung));
     w.byte(f.full_anchor ? 1 : 0);
     w.u16(static_cast<std::uint16_t>(f.window_base | (f.move_epoch << kEpochShift)));
+}
+
+void packFields(const CallBurst& f, Writer& w) {
+    w.byte(f.frames);
+    w.byte(rungByte(f.rung));
+    w.byte(deafByte(f.deaf_after_ms));
+    w.u16(f.payload_bytes);
 }
 
 // Disconnect, TurnOver, TurnRequest, FileCancel: no fields.
@@ -250,6 +256,17 @@ std::optional<FrameBody> parseDescriptor(Reader& r) {
     return f;
 }
 
+std::optional<FrameBody> parseCallBurst(Reader& r) {
+    CallBurst f{};
+    f.frames = r.byte();
+    const std::optional<RungCode> rung = readRung(r);
+    f.deaf_after_ms = deafMs(r.byte());
+    f.payload_bytes = r.u16();
+    if (!rung) return std::nullopt;
+    f.rung = *rung;
+    return f;
+}
+
 std::optional<FrameBody> parseFields(std::size_t kind, Reader& r) {
     switch (kind) {
         case 0:
@@ -276,6 +293,8 @@ std::optional<FrameBody> parseFields(std::size_t kind, Reader& r) {
             return parseShortConnect(r);
         case 11:
             return parseShortConnectAck(r);
+        case 12:
+            return parseCallBurst(r);
         default:
             return std::nullopt;
     }
@@ -289,28 +308,13 @@ const Callsign* senderCallsign(const FrameBody& body) {
     return nullptr;
 }
 
-static_assert(std::variant_size_v<FrameBody> == 12, "parseFields reads every kind");
+static_assert(std::variant_size_v<FrameBody> == 13, "parseFields reads every kind");
 
 // Connect, ConnectAck and Ident, the long kinds, are the first three.
 constexpr std::uint8_t kLastLongKind = 2;
 static_assert(std::is_same_v<std::variant_alternative_t<kLastLongKind, FrameBody>, Ident>);
 
 }  // namespace
-
-bool validShortCall(const ControlFrame& frame) {
-    const auto unicast = [](StationHash id) {
-        return id != kNoStation && id.value < kEveryStation.value;
-    };
-    if (!unicast(frame.from) || !unicast(frame.to) || frame.from == frame.to) return false;
-    if (const auto* f = std::get_if<ShortConnect>(&frame.body)) {
-        return validWaveformMask(f->waveform_mask) && f->forced_rung.value <= kMaxRungCode &&
-               f->deaf_after_ms <= kMaxDeafMs &&
-               (f->answer_code == ControlCode::Bits224 || f->answer_code == ControlCode::Bits336);
-    }
-    const auto* f = std::get_if<ShortConnectAck>(&frame.body);
-    return f && rungOfCode(f->rung) != nullptr && !std::isnan(f->selection_snr_db) &&
-           f->channel <= ChannelVerdict::FastFading && f->deaf_after_ms <= kMaxDeafMs;
-}
 
 std::size_t controlContentBytes(const FrameBody& body) {
     return body.index() <= kLastLongKind ? kLongContentBytes : kShortContentBytes;
@@ -319,6 +323,7 @@ std::size_t controlContentBytes(const FrameBody& body) {
 void packControl(const ControlFrame& frame, std::span<std::uint8_t> out) {
     assert(out.size() == controlContentBytes(frame.body));
     assert(!isShortCall(frame.body) || validShortCall(frame));
+    assert(!std::holds_alternative<CallBurst>(frame.body) || validCallBurst(frame));
     // A descriptor's header is known to its receiver, seq 0 included (docs/design/wire.md).
     assert(!std::holds_alternative<Descriptor>(frame.body) || frame.seq == 0);
     std::fill(out.begin(), out.end(), std::uint8_t{0});
@@ -355,6 +360,8 @@ std::optional<ControlFrame> parseControl(std::span<const std::uint8_t> in) {
         return std::nullopt;
     frame.body = *body;
     if (isShortCall(frame.body) && !validShortCall(frame)) return std::nullopt;
+    if (std::holds_alternative<CallBurst>(frame.body) && !validCallBurst(frame))
+        return std::nullopt;
     return frame;
 }
 

@@ -88,6 +88,9 @@ struct TurnOver {};
 struct TurnRequest {};
 struct FileCancel {};
 
+// The most members a burst announces, a Descriptor or a CallBurst.
+inline constexpr std::uint8_t kMaxDescriptorFrames = 16;
+
 // The burst that follows: its fields let a receiver slice and decode the burst's frames.
 struct Descriptor {
     std::uint8_t frames;     // 1..16
@@ -129,9 +132,19 @@ struct ShortConnectAck {
     bool data_short = false;
 };
 
+// A caller's first burst, sent on the answer signature alone (session.md, A short call): in its
+// descriptor's place, what frame 3 would have told the callee and what a descriptor tells a
+// receiver. The burst starts the stream behind an anchor: window base and move epoch are 0.
+struct CallBurst {
+    std::uint8_t frames;  // 1..16
+    RungCode rung;        // an OFDM DATA rung from the catalog
+    std::uint16_t deaf_after_ms;
+    std::uint16_t payload_bytes;  // announcedPayloadBytes
+};
+
 using FrameBody =
     std::variant<Connect, ConnectAck, Ident, ConnectNak, ModeChange, Disconnect, TurnOver,
-                 TurnRequest, FileCancel, Descriptor, ShortConnect, ShortConnectAck>;
+                 TurnRequest, FileCancel, Descriptor, ShortConnect, ShortConnectAck, CallBurst>;
 
 inline bool isShortCall(const FrameBody& body) {
     return std::holds_alternative<ShortConnect>(body) ||
@@ -148,6 +161,8 @@ struct ControlFrame {
 // The two short-call study kinds require distinct unicast stations and assigned
 // choices. Both the parser and the transmitter check these fields.
 bool validShortCall(const ControlFrame& frame);
+// The same of a CallBurst: distinct unicast stations, 1..16 members, an OFDM rung.
+bool validCallBurst(const ControlFrame& frame);
 
 // kShortContentBytes or kLongContentBytes: the content size of a frame with this body.
 std::size_t controlContentBytes(const FrameBody& body);
@@ -195,5 +210,11 @@ struct CalledStation {
 // callsign hashing to that sender. Its signature fits fec's InfoCheck, with a const
 // CalledStation* as the context.
 bool firstContactAccepts(std::span<const std::uint8_t> block, const void* station);
+
+// The CallBurst a decoded descriptor block holds, addressed to `called` and sealed as a Connect is,
+// under its own claimed sender's call pair key; nothing: not one. It has no effect, so it may be
+// asked of every candidate.
+std::optional<ControlFrame> openCallBurst(std::span<const std::uint8_t> block,
+                                          const CalledStation& called);
 
 }  // namespace ultra::wire

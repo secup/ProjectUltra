@@ -5,7 +5,9 @@
 #include <optional>
 #include <span>
 
+#include "base/rung.hpp"
 #include "check.hpp"
+#include "wire/control_frame.hpp"
 #include "wire/signature.hpp"
 
 namespace ultra::wire {
@@ -43,7 +45,7 @@ ULTRA_TEST(aSignatureRoundTripsAtEveryClassAndCode) {
 ULTRA_TEST(aSignatureRefusesWhatNoSenderCouldKey) {
     CHECK(
         !parseSignature(std::array<std::uint8_t, 4>{0x12, 0x34, 0x56, 0x71}, SignatureKind::Call));
-    for (const int code : {0, 3, 7, 8, 11, 15})
+    for (const int code : {0, 8})
         CHECK(!parseSignature(
             std::array<std::uint8_t, 4>{0x12, 0x34, 0x56, static_cast<std::uint8_t>(0x70 | code)},
             SignatureKind::Answer));
@@ -82,6 +84,46 @@ ULTRA_TEST(anAnswersShortRequestIsTheCodeNibblesTopBit) {
     }
     CHECK(
         !parseSignature(std::array<std::uint8_t, 4>{0x12, 0x34, 0x56, 0x78}, SignatureKind::Call));
+}
+
+// A cap takes the choices above the two codes, with frame 3's code implied, and its Short request
+// stays the bit above.
+ULTRA_TEST(anAnswerNamesAFirstBurstsCapInTheCodesPlace) {
+    const Signature fastest{SignatureKind::Answer, kHash, 7, kDecliningCode, true, RungCode{10}};
+    CHECK((packSignature(fastest) == std::array<std::uint8_t, 4>{0x12, 0x34, 0x56, 0x7F}));
+    std::uint8_t choice = 3;
+    for (const RungCode cap : kFirstBurstCaps) {
+        const auto bytes =
+            packSignature({SignatureKind::Answer, kHash, 7, kDecliningCode, false, cap});
+        CHECK(bytes[3] == (0x70 | choice++));
+        const auto answer = parseSignature(bytes, SignatureKind::Answer);
+        CHECK(answer && answer->first_burst_cap == cap && answer->reply_code == kDecliningCode &&
+              !answer->reply_short);
+    }
+    CHECK(choice == 8);
+    // Frame 3's two codes name no cap.
+    for (const ControlCode code : {ControlCode::Bits224, ControlCode::Bits336}) {
+        const auto bytes = packSignature({SignatureKind::Answer, kHash, 7, code});
+        const auto answer = parseSignature(bytes, SignatureKind::Answer);
+        CHECK(answer && !answer->first_burst_cap);
+    }
+    CHECK(!validSignature({SignatureKind::Answer, kHash, 7, kDecliningCode, false, RungCode{7}}));
+    CHECK(!validSignature({SignatureKind::Answer, kHash, 7, kDecliningCode, false, RungCode{3}}));
+    CHECK(!validSignature(
+        {SignatureKind::Answer, kHash, 7, ControlCode::Bits336, false, RungCode{4}}));
+    CHECK(!validSignature({SignatureKind::Call, kHash, 7, std::nullopt, false, RungCode{4}}));
+}
+
+// The cap sent is never above the one meant, and none is sent below the slowest.
+ULTRA_TEST(aCapBetweenTwoIsSentAsTheLower) {
+    for (std::uint8_t rung = 0; rung <= kMaxRungCode; ++rung) {
+        const auto named = namedFirstBurstCap(RungCode{rung});
+        CHECK(named.has_value() == (rung >= 4));
+        if (!named) continue;
+        CHECK(named->value <= rung);
+        for (const RungCode cap : kFirstBurstCaps)
+            CHECK(cap.value <= named->value || cap.value > rung);
+    }
 }
 
 // A class covers its deaf-after: the class's bound is never below the deaf-after it encodes.
