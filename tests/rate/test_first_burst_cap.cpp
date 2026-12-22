@@ -45,8 +45,14 @@ ULTRA_TEST(theCapIsWhereTheExpectedLossMeetsTheTimeSaved) {
     times.failed += 2;
     CHECK(capOf(10.0, times) == 0);
     times = kTimes;
-    times.member = 0;
-    CHECK(capOf(30.0, times) == 4);
+    times.member = 1;
+    CHECK(capOf(20.0, times) == 4);
+    for (const auto field :
+         {&FirstBurstTimes::setup, &FirstBurstTimes::member, &FirstBurstTimes::failed}) {
+        times = kTimes;
+        times.*field = 0;
+        CHECK(capOf(30.0, times) == 0);
+    }
 }
 
 // The channel moves between the chirp and the burst: high odds fall, low odds rise.

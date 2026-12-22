@@ -181,9 +181,9 @@ class RobustReceiver {
     // comes (still being read, or found later). Its frames join no reception refused before it:
     // the acceptance in force opens a fresh epoch at `from` (Codex on #133), so a call renewed
     // under an unchanged acceptance starts clean too.
-    // `first_caller`: the call was made by that station's first burst, which keeps what it left
-    // for its resend (PathPools::newCall).
-    void newSession(SampleTime from, wire::StationHash first_caller = wire::kNoStation);
+    // `first`: the new caller's burst that made the call (RxEvent::first_burst), whose failed
+    // members then join its resend.
+    void newSession(SampleTime from, FirstBurstId first = kNoFirstBurst);
     // Receiver samples per sender sample, the session's drift model (sync::ClockTracker) as the
     // decoded burst members taught it: a frame's symbols are read at 1024 times it, and a burst's
     // members are placed by it, never re-timed one by one. 1 until it is significant.

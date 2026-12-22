@@ -1,5 +1,7 @@
 #include "rx/prior_pool.hpp"
 
+#include <algorithm>
+
 #include "base/units.hpp"
 
 namespace ultra::rx {
@@ -38,10 +40,20 @@ const PriorPool* PathPools::find(const PriorPath& path) const {
     return nullptr;
 }
 
-void PathPools::newCall(wire::StationHash first_caller) {
+FirstBurstId PathPools::open(std::shared_ptr<PriorPool> first) {
+    if (firsts_.size() == kFirstBursts) firsts_.pop_front();
+    if (++last_first_ == 0) ++last_first_;  // 0 names none
+    const auto id = FirstBurstId{last_first_};
+    firsts_.push_back({.id = id, .pool = std::move(first)});
+    return id;
+}
+
+void PathPools::newCall(FirstBurstId first) {
     pools_ = {};
-    if (first_ && first_->path().from == first_caller) pools_[0] = std::move(first_);
-    first_.reset();
+    const auto named = std::ranges::find(firsts_, first, &First::id);
+    if (named == firsts_.end()) return;
+    pools_[0] = std::move(named->pool);
+    firsts_.erase(named);
 }
 
 void PathPools::clearCopies() {

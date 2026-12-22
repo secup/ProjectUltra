@@ -16,6 +16,7 @@
 
 #include "phy/ofdm_prior_choice.hpp"
 #include "rx/member_copies.hpp"
+#include "rx/rx_event.hpp"
 #include "sync/cfo_tracker.hpp"
 #include "wire/station.hpp"
 
@@ -68,12 +69,12 @@ class PathPools {
     std::shared_ptr<PriorPool> at(const PriorPath& path);
     // The path's pool as it stands; null: none.
     const PriorPool* find(const PriorPath& path) const;
-    // The pool a new caller's burst opened (rx.md, A burst from a new caller): kept apart until a
-    // call with that caller takes it.
-    void open(std::shared_ptr<PriorPool> first) { first_ = std::move(first); }
-    // A new call learns its channel anew. One made by `first_caller`'s first burst keeps that
-    // burst's pool, and any other pool goes.
-    void newCall(wire::StationHash first_caller = wire::kNoStation);
+    // The pool a new caller's burst opened (rx.md, A burst from a new caller): kept apart, with the
+    // last kFirstBursts, until the call that burst makes takes it.
+    FirstBurstId open(std::shared_ptr<PriorPool> first);
+    // A new call learns its channel anew: every call's pool goes. One made by `first` keeps that
+    // burst's, once. Other new callers' wait on.
+    void newCall(FirstBurstId first = kNoFirstBurst);
     // The sender's DATA came on another waveform (MemberCopies::clear).
     void clearCopies();
     // The frames the latest path's pool holds.
@@ -81,7 +82,14 @@ class PathPools {
 
    private:
     std::array<std::shared_ptr<PriorPool>, 2> pools_{};  // the latest first
-    std::shared_ptr<PriorPool> first_;
+    struct First {
+        FirstBurstId id;
+        std::shared_ptr<PriorPool> pool;
+    };
+    // More than can decode before their events are handled: a burst outlasts the engine's step.
+    static constexpr std::size_t kFirstBursts = 4;
+    std::deque<First> firsts_;  // oldest first
+    std::uint32_t last_first_ = 0;
 };
 
 }  // namespace ultra::rx

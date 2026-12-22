@@ -82,9 +82,9 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
             static_cast<SampleTime>(analytic_.delaySamples());
 }
 
-void RobustReceiver::newSession(SampleTime from, wire::StationHash first_caller) {
+void RobustReceiver::newSession(SampleTime from, FirstBurstId first) {
     clock_ = {};
-    pools_.newCall(first_caller);
+    pools_.newCall(first);
     session_from_ = from;
     Expectation in_force = acceptanceAt(from).expected;  // a copy: setExpectation replaces it
     setExpectation(std::move(in_force), from);

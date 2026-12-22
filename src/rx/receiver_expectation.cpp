@@ -185,9 +185,11 @@ bool RobustReceiver::readableUnderAnchor(const Candidate& candidate,
 void RobustReceiver::readOfdm(Candidate& candidate, bool ended) {
     if (!candidate.ofdm) return;
     while (auto event =
-               candidate.ofdm->next(history_, static_cast<std::size_t>(history_start_), ended))
+               candidate.ofdm->next(history_, static_cast<std::size_t>(history_start_), ended)) {
+        if (auto first = candidate.ofdm->takeFirstPool())
+            event->first_burst = pools_.open(std::move(first));
         candidate.ahead.push_back(std::move(*event));
-    if (auto first = candidate.ofdm->takeFirstPool()) pools_.open(std::move(first));
+    }
     // A decoded frame of the burst (its descriptor or a member) proves the chirp heads it, so no
     // control frame or robust burst shares the chirp: its own frame is decided without waiting out
     // the longest control (rx.md, Control arbitration), as a robust burst's decoded member decides
