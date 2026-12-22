@@ -1739,10 +1739,9 @@ wideband last verdict missed the zero-deaf-after answer deadline by 189,479, 128
 Six through thirteen gave 1,597–2,493 samples of lag. The one-slot 500 Hz case
 gave 2,507. These lags were measured before a decoded frame ended the control check
 (Control arbitration, above): with the descriptor decoded, one through four slots now
-release within the decision lag and one push (the same test). The short tail's floor (link.md)
-was set from them: a transfer's last burst carries n = max(m, 5) wideband members, not W, so it
-never meets the control wait with fewer than the five slots that cleared it. Lowering it is
-link's, on a re-probe of the station's answer at the envelope's edge. Its descriptor announces n; the
+release within the decision lag and one push (the same test). The short tail's floor (link.md, The
+tail) was first set from them, at five wideband members. Without the control wait the slowest
+station's CPU sets it: two for one last frame. A short tail's descriptor announces n; the
 receiver ends the burst after member n and answers there. Without the descriptor
 it cannot see n: it reads every place of the window (the places past n fail) and
 answers at the window's end, so the sender listens at both (the tone ACK's late

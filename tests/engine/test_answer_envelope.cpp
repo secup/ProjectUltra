@@ -1,4 +1,5 @@
 // The slowest supported station's reply budget (docs/design/engine.md).
+#include <algorithm>
 #include <cstddef>
 #include <cstdio>
 #include <limits>
@@ -8,12 +9,15 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
+#include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_impl.hpp"
 #include "engine/station_pair.hpp"
 #include "phy/robust_family.hpp"
 #include "rx/read_budget.hpp"
 #include "session/call_control.hpp"
+#include "sync/chirp.hpp"
+#include "sync/chirp_detector.hpp"
 #include "tx/tx_job.hpp"
 
 namespace ultra::engine {
@@ -185,6 +189,35 @@ ULTRA_TEST(theSlowestSupportedStationAnswersWithinTheEnvelope) {
     beyond.keying.input_latency = samplesFromMs(1000);
     CHECK(answerLateness(beyond, kCardPeriod) > session::kMaxAnswerLateness);
     CHECK(!admitted(beyond));
+}
+
+// One CPU reads the descriptor, then each member, from the chirp's report at the latest: a
+// full-call-only station's comes after a one-member tail has ended, and its reads queue behind it.
+ULTRA_TEST(theSlowestFullCallOnlyStationAnswersATwoMemberTailInTime) {
+    StationSettings station = station_pair::settingsFor("W1AW", 1);
+    station.keying.input_latency = 9600;
+    station.keying.output_latency = 9600;
+    station.keying.command_latency = 24000;
+    station.keying.tx_delay = 1440;
+    station.decode_costs = kSlowestStationDecodeCosts;
+    station.decode_bound = kSlowestStationDecodeCosts.ofdm.read;
+    const SampleTime read = station.decode_costs.ofdm.read;
+    const SampleTime path = answerLateness(station, kCardPeriod) - station.decode_bound;
+    const SampleTime report = sync::ChirpDetector(sync::kWideChirp, 1.0).reportLag();
+    const RungCode rung = kOfdmRungCodes.front();
+    const auto late = [&](std::size_t members) {
+        const auto end = [rung](std::size_t n) {
+            return heardChirpToEnd(Band::Wide, rung, n, 1.0, sync::ChirpLength::Full);
+        };
+        const SampleTime member = end(2) - end(1);
+        SampleTime busy = std::max(report, end(1) - member) + read;  // the descriptor
+        for (std::size_t n = 1; n <= members; ++n)
+            busy = std::max(busy, end(n)) + read;
+        return busy + path > end(members) + session::kMaxAnswerLateness;
+    };
+    CHECK(late(1));
+    for (std::size_t n = kWideOfdmLastFrameFloor; n <= kWideOfdmTailFloor; ++n)
+        CHECK(!late(n));
 }
 
 // What the period-aware check refuses besides a late answer: a negative render bound, a period

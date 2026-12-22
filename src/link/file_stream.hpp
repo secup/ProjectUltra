@@ -49,6 +49,8 @@ class FileAssembler {
     explicit FileAssembler(wire::StationHash caller, std::uint16_t payload_bytes = 0)
         : expected_(caller), advertised_(payload_bytes) {}
     std::optional<wire::Callsign> caller() const { return caller_; }
+    // Whether the stream itself names its caller, at offset zero.
+    bool namesCaller() const { return expected_ != wire::kNoStation; }
 
     // A piece ARQ delivered, placed at its offset. Corrupt on a byte past the stream's end, or on
     // a byte held already with another value (a bug or a false CRC pass: Mac, S2); a byte held

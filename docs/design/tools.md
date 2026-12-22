@@ -778,8 +778,9 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
   - Question 4's predicate: `delivered` (all the checks below, and the caller's FileSent). The
     call is the caller's last Connected to the callee (a fallback's full Connect renews it) and the
     callee's Connected at its seq. `same_setup` (those two agree on first rung and short code);
-    `caller_identified` (the callee's PeerIdentified for the caller at or before its first ACK,
-    its first FrameSent after Connected that no ControlSent shares); `reached_intended` (the
+    `caller_identified` (the callee's PeerIdentified for the caller: at or before the first file it
+    takes where the short call's stream carries the name, else at or before its first ACK, its
+    first FrameSent after Connected that no ControlSent shares); `reached_intended` (the
     callee connected to the caller and no other station did); `delivered_once` (the callee took
     the file exactly once); `early_filesent` (the caller's FileSent before the callee's
     FileReceived, on the air); `idle_60s` (both ends' next Disconnected within 60 s of the caller's
@@ -860,10 +861,10 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
     never found counts as a miss. Leave all three fields empty if the caller sent none.
 - **Tests.** `test_transfer_sweep` scores hand-made event logs: a clean short call passes every
   check with frames 3 and 4 read as above; a full Connect's proof before Connected counts; a
-  proof after the first ACK, another station's copy or Connected, a FileSent for a file never
-  taken, a fallback's retries and re-keyed Idents, a first burst the callee never found and a
-  hang-up past 60 s each fail what they should; a fallback's renewed setup pairs by seq. The scene
-  callsigns hash apart but the shared one.
+  proof after the file (after the first ACK, with a separate Ident), another station's copy or
+  Connected, a FileSent for a file never taken, a fallback's retries and re-keyed Idents, a first
+  burst the callee never found and a hang-up past 60 s each fail what they should; a fallback's
+  renewed setup pairs by seq. The scene callsigns hash apart but the shared one.
 
 Measured (2026-12-13, v2 at 9ac48ebf, macOS, Release; seeds 1-20 per row, 1024 bytes). The rows,
 in order, are these invocations:

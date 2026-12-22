@@ -517,10 +517,15 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
 
 - **When.** Once every frame the transfer still owes lies within `W` of the oldest
   (`ArqSender::tailDue`), the burst carries those m frames and their copies, n slots in all, n
-  in [max(m, f), W]. The floor f is `engine::tailFloor`: 5 on the wideband OFDM rungs, where the
-  receiver's last verdict meets its answer's deadline from five members (rx.md: four missed it by
-  6,311 samples, five left 54,745); `W` elsewhere (a robust burst has no descriptor to announce
-  n; the 500 Hz floor is not measured, and its `W` is 2). The copies go round-robin, oldest
+  in [max(m, f), W]. The floor f is `engine::tailFloor`. On the wideband OFDM rungs it is 2 for one
+  last frame and 5 for more; elsewhere it is `W` (a robust burst has no descriptor to announce n;
+  the 500 Hz floor is not measured, and its `W` is 2). The five were the control wait's (rx.md,
+  Short-window diagnostic), which a decoded frame now ends. One last frame needs two slots for the
+  slowest station's CPU: the chirp's report can come after a single member has ended (up to
+  131,353 samples from the anchor on a station that takes full calls only), and the descriptor's
+  and the member's reads queued behind it would start the answer about 159 ms past the envelope.
+  Two members leave 220 ms (test `theSlowestFullCallOnlyStationAnswersATwoMemberTailInTime`).
+  Lowering f for two to four frames measured level on 1,500 bytes, so it stays. The copies go round-robin, oldest
   first (A B C A B C ...), so a piece's copies sit as far apart as the burst allows.
 - **n.** The one minimising B(n) + P(n) x R (`link::tailSlots`; ties go to fewer slots): B the
   burst's air at n slots, R another round (a burst at the floor, the ACK at the rung, both
@@ -987,8 +992,15 @@ Rules:
   - Its rules are the Ident's (session.md, Identification), bound to the call (Codex): the current
     call's stream bytes `[0, 18)` must parse as a raw kind-1 item of length 10 with its CRC, a
     canonical packed callsign that hashes to `from` (and equals the full name, if already known).
-    Until they do, the callee keeps DATA provisional: no Ack, no receipt, no resume entry, no
-    delivery. A conflicting prefix fails the call; a late public Ident does not release an absent
+    Until they do, the callee keeps DATA provisional: no receipt, no resume entry, no delivery,
+    no `PeerIdentified`. It still answers, so the name comes again on the next burst and not
+    after a timeout: an Ack to a proven burst (its descriptor or a member decoded), and only while
+    nothing arrived in order since the epoch's origin (`ArqReceiver::atOrigin`), so the word owns
+    to the hole at offset zero and can claim only later frames. Any other burst gets silence. The
+    descriptor carries the pair's key and not the call's: one of an earlier call draws an Ack
+    under this call's key, which claims nothing and which the earlier call's sender refuses.
+    After `kMaxBurstsWithoutProgress` proven bursts with the name still owed the callee closes
+    the call (`PeerUnidentified`), the count at which the sender gives up. A conflicting prefix fails the call; a late public Ident does not release an absent
     or malformed one. The short call's initial Ident and its re-keyed retry are retired for this
     mode.
   - Stream offset 0 is the oldest due, so it leads every burst until acknowledged; a re-cut gives

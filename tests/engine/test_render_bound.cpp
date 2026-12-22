@@ -225,8 +225,8 @@ ULTRA_TEST(shortOfdmBurstsMeetTheReplyWindowAtTheLongestVoxLead) {
             frames * payload, senderRungs(Band::Wide, kRung), full, {deaf, deaf},
             {.full_turn = turnSamples(Band::Wide, kRung, deaf, deaf), .member_loss = 0.0});
         const auto slots = price.last_slots;
-        CHECK(price.rounds == 1 && slots >= kWideOfdmTailFloor && slots < full);
-        if (frames == 1) CHECK(slots == kWideOfdmTailFloor);
+        CHECK(price.rounds == 1 && slots < full);
+        CHECK(frames == 1 ? slots == kWideOfdmLastFrameFloor : slots >= kWideOfdmTailFloor);
         CHECK(a.core.sendFile(file) && a.core.call(peer.callsign));
         CHECK(station_pair::run(a, b, 300.0) > 0.0);
         std::vector<std::uint8_t> received;

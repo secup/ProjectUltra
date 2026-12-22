@@ -208,6 +208,9 @@ class ArqReceiver {
     std::vector<Accepted> takeAccepted();
 
     std::uint16_t next() const { return next_; }
+    // Nothing of the adopted epoch arrived in order: ack() claims none of its bytes up to the
+    // first hole, and the sender's oldest due piece is the epoch's first.
+    bool atOrigin() const { return next_ == origin_; }
     // The sequence window's epoch: a data frame of another is not this window's.
     std::uint8_t epoch() const { return epoch_; }
 
@@ -217,6 +220,7 @@ class ArqReceiver {
         StreamPiece piece;
     };
     std::uint16_t next_ = 0;
+    std::uint16_t origin_ = 0;  // the adopted epoch's first seq
     std::uint8_t epoch_ = 0;
     std::uint8_t staged_epoch_ = 0;
     std::vector<Staged> staged_;  // frames of staged_epoch_, never the adopted epoch's

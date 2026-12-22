@@ -50,7 +50,7 @@ link::SenderRungs withTail(RungCode first) {
             .capacity = {},
             .tail = {.burst = [](RungCode, std::size_t n) { return wideBurst(n); },
                      .ack = [](RungCode) { return kAckSamples; },
-                     .floor = [](RungCode) { return std::size_t{5}; }}};
+                     .floor = [](RungCode, std::size_t) { return std::size_t{5}; }}};
 }
 
 // The fixture's rung 4 carries two stream bytes per frame. Its 13 slots take just under a
@@ -161,7 +161,7 @@ ULTRA_TEST(aRobustReferenceKeepsItsWholeWindowEvenForOneLastByte) {
             .capacity = [](RungCode) { return std::size_t{50}; },
             .tail = {.burst = [](RungCode r, std::size_t) { return lengthOf(r); },
                      .ack = [](RungCode) { return kAckSamples; },
-                     .floor = windowOf}};
+                     .floor = [](RungCode r, std::size_t) { return windowOf(r); }}};
         const auto cost = link::deliveryCost(50 * window + 1, rungs, window, kA, kEstimate);
         CHECK(cost.rounds == 2 && cost.last_slots == window);
         const double air = static_cast<double>(lengthOf(rung));

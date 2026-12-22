@@ -1,4 +1,4 @@
-// M5 S3. A single-frame file goes as a tail burst (link.md, The tail): its frame and copies of it,
+// M5 S3. A two-frame file goes as a tail burst (link.md, The tail): its frames and copies of them,
 // the floor's five slots. Exercise the descriptor, epoch guard and ACK timing through two inline
 // stations: a receiver that hears the descriptor answers from the burst's own end, one that lost
 // it reads all W places and answers from where W would have ended, and the sender hears both.
@@ -43,7 +43,7 @@ using namespace station_pair;  // NOLINT(google-build-using-namespace)
 
 namespace {
 
-// One file fits in a single member. Rung 8 is the only 8PSK rung, distinct from
+// One file fits in two members. Rung 8 is the only 8PSK rung, distinct from
 // the descriptor's QPSK even when all a station reports is the modulation.
 constexpr SampleTime kSecond = samplesFromMs(1000);
 constexpr RungCode kSettled{8};
@@ -77,24 +77,28 @@ std::vector<float> otherEpochAudio(const StationSettings& a, const wire::Callsig
     std::vector<std::uint8_t> block(dataBlockBytes(Band::Wide, kSettled));
     std::vector<std::uint8_t> content(wire::contentBytes(block.size()));
     const auto pieces = link::cutRun(0, stream.bytes, wire::dataCapacityBytes(content.size()));
-    CHECK(pieces.size() == 1);
-    if (pieces.size() != 1) return {};
+    CHECK(pieces.size() == 2);
+    if (pieces.size() != 2) return {};
     const std::uint32_t key =
         wire::dataKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq);
     const fec::Codec codec(rx::ofdmDataCode(*rungOfCode(kSettled)));
     std::vector<std::uint8_t> air(job->frames.front().air.size());
-    const auto encode = [&](std::uint8_t epoch) {
-        wire::packData({.seq = 0, .offset = 0, .epoch_rebase = false, .move_epoch = epoch},
-                       pieces.front().bytes, content);
+    const auto encode = [&](std::size_t piece, std::uint8_t epoch) {
+        const auto seq = static_cast<std::uint16_t>(piece);
+        wire::packData({.seq = seq,
+                        .offset = pieces[piece].offset,
+                        .epoch_rebase = false,
+                        .move_epoch = epoch},
+                       pieces[piece].bytes, content);
         wire::sealInfoBlock(content, key, block);
         codec.encode(block, air);
     };
-    encode(0);
-    for (const tx::TxFrame& frame : job->frames)
-        CHECK(frame.air == air);
-    encode(1);
-    for (tx::TxFrame& frame : job->frames)
-        frame.air = air;
+    for (std::size_t slot = 0; slot < job->frames.size(); ++slot) {
+        encode(slot % pieces.size(), 0);
+        CHECK(job->frames[slot].air == air);
+        encode(slot % pieces.size(), 1);
+        job->frames[slot].air = air;
+    }
     return tx::renderJob(*job, a.peak, 0);
 }
 
@@ -308,7 +312,9 @@ void checkShortBurst(FirstBurst loss, Seeds seeds = kSeeds) {
     Station a(caller);
     Station b(answerer);
     Air air{0, seeds.noise_a, seeds.noise_b, 0.014};  // about 20 dB in 3 kHz (test_station_ofdm)
-    const auto file = fileOf(67, seeds.file);
+    const auto file = fileOf(
+        67 + wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kSettled))),
+        seeds.file);
     const auto shape = rx::ofdmDataShape(phy::kWideOfdm, kSettled);
     CHECK(shape.has_value());
     if (!shape) return;

@@ -93,7 +93,8 @@ enum class TransferEnd : std::uint8_t {
     PeerClosed,        // the peer ended the call: a Close answer (its operator hung up), or its
                        // Disconnect or new Connect heard mid-transfer (either end)
     PeerUnidentified,  // the receiver: the file arrived whole, but the call ended before the
-                       // peer proved its callsign (session::CallControl::peerIdentified)
+                       // peer proved its callsign (session::CallControl::peerIdentified), or its
+                       // stream owed the name for link::kMaxBurstsWithoutProgress bursts
 };
 
 struct StationEvent {

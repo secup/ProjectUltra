@@ -139,7 +139,12 @@ class DataReceiver {
     void closeCall() { closing_ = true; }
     // The assembler's terminal verdict is available before this burst's ACK is planned,
     // including a file whose last missing piece arrives before the last slot.
-    bool mustClose() const { return closing_ || status() == link::FileAssembler::Status::Corrupt; }
+    bool mustClose() const {
+        return closing_ || nameOverdue() || status() == link::FileAssembler::Status::Corrupt;
+    }
+    // The stream owes its caller's name past the bursts its sender may go without progress: the
+    // two ends give up together (link.md, The callsign item).
+    bool nameOverdue() const { return nameless_bursts_ >= link::kMaxBurstsWithoutProgress; }
     const link::PeerTiming& timing() const { return timing_; }
 
     // The ACK this station sent ended at `ack_end` (its announced end, air): the next OFDM burst's
@@ -162,6 +167,7 @@ class DataReceiver {
 
     link::FileAssembler::Status status() const { return file_.status(); }
     std::optional<wire::Callsign> caller() const { return file_.caller(); }
+    bool namesCaller() const { return file_.namesCaller(); }
     std::vector<link::DeliveredItem> finishBurst() { return file_.finishBurst(); }
     std::span<const std::uint8_t> file() const { return file_.file(); }
 
@@ -207,7 +213,8 @@ class DataReceiver {
     // a full burst otherwise: a receiver that lost the descriptor answers from the W end.
     std::optional<std::size_t> burst_members_;
     sync::ChirpLength burst_chirp_ = sync::ChirpLength::Full;
-    std::uint32_t bursts_closed_ = 0;              // the call trace's rx_burst
+    int nameless_bursts_ = 0;          // proven bursts closed with the caller's name still owed
+    std::uint32_t bursts_closed_ = 0;  // the call trace's rx_burst
     std::optional<rx::ReplyWindow> reply_window_;  // the last ACK's, until a burst closes
     std::optional<sync::CfoTracker> path_cfo_;     // the latest OFDM burst's (RxEvent::path_cfo)
     // The burst being read: its events (rx reports them in order, all at one shape), and whether a

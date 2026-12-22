@@ -254,6 +254,7 @@ bool ArqReceiver::adopt(std::uint8_t epoch, std::uint16_t base_field, unsigned b
         present_[slot] = false;
     }
     next_ = base;
+    origin_ = base;
     epoch_ = epoch;
     if (staged_epoch_ == epoch)
         for (const Staged& kept : staged_)

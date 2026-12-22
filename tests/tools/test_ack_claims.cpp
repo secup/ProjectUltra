@@ -144,7 +144,7 @@ ULTRA_TEST(aDeliveryRequiresTheSameCompleteStreamOnBothCards) {
     CHECK(!completeDelivery(call));
 }
 
-ULTRA_TEST(anEmptyShortAckRequiresTheWholeCallsignAndItsProofBeforeKeying) {
+ULTRA_TEST(aShortAckNeedsTheCallsignsProofOnceItArrivedAndClaimsNothingBefore) {
     Exchange call;
     call.send(0, 0, 30);
     call.rx.push_back(range(TraceKind::Accepted, 35, 0, 18));
@@ -155,8 +155,15 @@ ULTRA_TEST(anEmptyShortAckRequiresTheWholeCallsignAndItsProofBeforeKeying) {
     CHECK(checkAcks(audit, call.data).false_ack_s.has_value());
     audit.identified_at = 49;
     CHECK(!checkAcks(audit, call.data).false_ack_s);
+    // One byte short of the callsign: the word may own to the hole at offset zero, never credit it.
+    audit.identified_at.reset();
     --call.rx.front().length;
-    CHECK(checkAcks(audit, call.data).false_ack_s.has_value());
+    CHECK(!checkAcks(audit, call.data).false_ack_s);
+    Exchange claimed;
+    claimed.send(0, 0, 30);
+    claimed.reply(50, cumulative(1));
+    const AuditCall claim{{claimed.tx}, {claimed.rx}, rawStream(24, DataSetup::Short), 1.0};
+    CHECK(checkAcks(claim, claimed.data).false_ack_s.has_value());
     audit.stream.setup = DataSetup::Full;
     audit.identified_at.reset();
     CHECK(!checkAcks(audit, call.data).false_ack_s);

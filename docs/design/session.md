@@ -399,8 +399,8 @@ A received file is delivered only once the peer has proven its callsign.
 - **Short call with content.** A nonzero ShortConnect count sets `DataSetup::callsign_item` at
   both ends on every rung. The caller identifies at stream offset zero (link.md, The stream).
   DATA retries carry the item while it is due, without a separate initial or repeated Ident.
-  The callee holds DATA provisional and withholds its ACK until the engine parses the required
-  item and `identifyCaller(generation, caller)` accepts it. Session checks the live answer's
+  The callee holds DATA provisional, and its ACK owns to the missing item, until the engine
+  parses it and `identifyCaller(generation, caller)` accepts it (link.md, The callsign item). Session checks the live answer's
   setup generation, the caller's hash and any full name already known. A repeated proof of the
   same name succeeds and counts once. A public Ident can constrain that name but cannot release
   provisional DATA. A conflicting item fails the call.

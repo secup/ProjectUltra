@@ -40,9 +40,9 @@ DeliveryCost deliveryCost(std::size_t stream_bytes, const SenderRungs& rungs, st
     const std::size_t before_last = (stream_bytes - 1) / capacity;
     const std::size_t full = before_last / window;
     const std::size_t due = before_last % window + 1;
-    const TailPlan tail =
-        planTail(rung, costs, timing, {.due = due, .window = window, .floor = costs.floor(rung)},
-                 MemberLoss{}.chain(window));
+    const TailPlan tail = planTail(rung, costs, timing,
+                                   {.due = due, .window = window, .floor = costs.floor(rung, due)},
+                                   MemberLoss{}.chain(window));
     // The caller chooses slots at its own prior. The receiver prices that exact burst using
     // its independent member loss estimate. Only preceding bursts wait for the next turn.
     const LossChain loss{.p = inputs.member_loss, .q = inputs.member_loss};
@@ -93,7 +93,7 @@ std::size_t SenderTurns::slotsOfNext() const {
     const std::size_t window = arq_.window();
     const std::optional<std::size_t> due = arq_.tailDue();
     if (!tail_.burst || !due) return window;
-    const TailBounds bounds{.due = *due, .window = window, .floor = tail_.floor(rung_)};
+    const TailBounds bounds{.due = *due, .window = window, .floor = tail_.floor(rung_, *due)};
     return planTail(rung_, tail_, timing_, bounds, loss_.chain(window)).slots;
 }
 

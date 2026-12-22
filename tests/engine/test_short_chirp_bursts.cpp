@@ -347,7 +347,7 @@ ULTRA_TEST(aShortTailWithoutItsDescriptorIsAnsweredLateOrResentFull) {
     constexpr RungCode kOfdm{5};
     const std::size_t window = dataWindow(Band::Wide, kOfdm);
     const std::size_t bytes =
-        (window + 1) *
+        (window + 2) *
             wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kOfdm))) -
         link::kFileHeaderBytes;
     const SampleTime anchor = static_cast<SampleTime>(
