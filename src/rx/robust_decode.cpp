@@ -71,13 +71,17 @@ void RobustReceiver::startAllowance(const Candidate& candidate, std::size_t shap
     assert(later == 0 || worstWork(shape) <= frameSamples(shapes_[shape]));
     const auto after = static_cast<SampleTime>(std::floor(heard(
         static_cast<SampleTime>(later) * frameSamples(shapes_[shape]), candidate.clock_ratio)));
-    // Its reads go on the candidate's ledger, which an OFDM anchor's share and limit.
+    // Its reads go on the candidate's ledger, which an OFDM anchor's share and limit, and its
+    // further ones leave the control frames still to try their first.
     std::optional<LedgerEntry> entry;
-    if (candidate.ledger)
+    if (candidate.ledger) {
+        candidate.ledger->expectControls(candidate.ofdm ? controlReads(candidate, shape + 1)
+                                                        : Reservation{});
         entry = LedgerEntry{.ledger = candidate.ledger,
                             .ready = readyAt(candidate, shape, member),
                             .reserved = candidate.ofdm ? candidate.ofdm->pending() : Reservation{},
                             .limits = candidate.ledger_limits};
+    }
     allowance_ = FrameAllowance(frameBudget(*budget, after), std::move(entry));
 }
 
@@ -92,15 +96,16 @@ SampleTime RobustReceiver::readyAt(const Candidate& candidate, std::size_t shape
            static_cast<SampleTime>(analytic_.delaySamples());
 }
 
-// The first read of every control shape still to try as the chirp's own frame: while an OFDM
-// anchor's burst is unproven its further reads leave them on time (rx.md, Read budget). A DATA
-// shape waits for the descriptor's verdict and has no answer to be late for.
-Reservation RobustReceiver::controlReads(const Candidate& candidate) const {
+// The first read of every control shape from `from` on, still to try as the chirp's own frame:
+// while an OFDM anchor's burst is unproven every further read but its descriptor's leaves them on
+// time (rx.md, Read budget). A DATA shape waits for the descriptor's verdict and has no answer to
+// be late for.
+Reservation RobustReceiver::controlReads(const Candidate& candidate, std::size_t from) const {
     Reservation reads;
     const std::optional<ReadBudget>& budget = candidate.expected.read_budget;
     if (!budget || candidate.first_decided || insideDecodedFrame(candidate.chirp.start))
         return reads;
-    for (std::size_t shape = candidate.next_shape; shape < shapes_.size(); ++shape) {
+    for (std::size_t shape = from; shape < shapes_.size(); ++shape) {
         const auto& [modulation, code] = shapes_[shape];
         if (isDataShape(modulation, code) || !decodable(candidate.expected, code)) continue;
         const auto costs = robustCosts(budget->robust, modulation).value_or(RobustReadCosts{});

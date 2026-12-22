@@ -194,14 +194,15 @@ void RobustReceiver::readOfdm(Candidate& candidate, bool ended) {
     if (!candidate.ofdm) return;
     // Held against the members' further reads alone: the descriptor's settle whether the chirp
     // heads a control frame at all, and a decoded one saves the whole burst.
-    if (candidate.ledger && !candidate.ahead.empty())
-        candidate.ledger->expectControls(controlReads(candidate));
+    if (candidate.ledger)
+        candidate.ledger->expectControls(candidate.ahead.empty()
+                                             ? Reservation{}
+                                             : controlReads(candidate, candidate.next_shape));
     while (auto event =
                candidate.ofdm->next(history_, static_cast<std::size_t>(history_start_), ended)) {
         candidate.ahead.push_back(std::move(*event));
         decideBurst(candidate);
     }
-    if (candidate.ledger) candidate.ledger->expectControls({});
 }
 
 // A decoded frame of the burst (its descriptor or a member) proves the chirp heads it, so no
@@ -211,7 +212,8 @@ void RobustReceiver::readOfdm(Candidate& candidate, bool ended) {
 void RobustReceiver::decideBurst(Candidate& candidate) {
     const RxEventKind kind = candidate.ahead.back().kind;
     const bool proven = kind == RxEventKind::DescriptorDecoded || kind == RxEventKind::FrameDecoded;
-    if (candidate.ledger && !proven) candidate.ledger->expectControls(controlReads(candidate));
+    if (candidate.ledger && !proven)
+        candidate.ledger->expectControls(controlReads(candidate, candidate.next_shape));
     if (candidate.first_decided || !proven) return;
     combiner_.forget(candidate.held);
     candidate.held.clear();

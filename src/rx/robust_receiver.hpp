@@ -318,7 +318,7 @@ class RobustReceiver {
     std::size_t passesOf(std::size_t shape) const;
     void startAllowance(const Candidate& candidate, std::size_t shape, std::size_t member);
     SampleTime readyAt(const Candidate& candidate, std::size_t shape, std::size_t member) const;
-    Reservation controlReads(const Candidate& candidate) const;
+    Reservation controlReads(const Candidate& candidate, std::size_t from) const;
     SampleTime worstWork(std::size_t shape) const;
     fec::DecodeOutcome decodeBlock(std::size_t shape, phy::Rereader& rereader,
                                    std::span<std::uint8_t> info);

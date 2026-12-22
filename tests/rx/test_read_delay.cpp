@@ -137,6 +137,33 @@ ULTRA_TEST(aControlUnderAnOfdmAnchorWaitsForTheOfdmReadsBeforeIt) {
     CHECK(delays[1] > kRead && delays[1] <= kOfdmRead);
 }
 
+// A lost descriptor opens the chirp to the robust DATA frames too: the passes of one that ends
+// before the control give way to it as the members' further reads do.
+ULTRA_TEST(aControlUnderAnOfdmAnchorDoesNotWaitForARobustFramesPasses) {
+    const test::Transmission sent = shortControl();
+    std::vector<RobustShape> shapes(test::kControlShapes.begin(), test::kControlShapes.end());
+    Expectation expected = burst_test::expect(phy::kWideOfdm, sync::ChirpOrder::UpDown, 13);
+    expected.accepts = test::sentBlocks(sent.infos);
+    expected.controls = ordinaryControls();
+    for (const RungCode rung : kRobustRungCodes) {
+        shapes.push_back(robustDataShape(*rungOfCode(rung)));
+        expected.other_bursts.push_back({.member = shapes.back(), .members = 4});
+    }
+    // The slowest station's rows: the differential modem's read, then the spread modem's.
+    expected.read_budget =
+        ReadBudget{.decode_bound = kOfdmRead,
+                   .ofdm = {.read = kOfdmRead, .reread = kOfdmReread},
+                   .robust = {{{.read = 2'816, .pass = 963}, {.read = kRead, .pass = 785}}}};
+    const Reception got = receive(sent.audio, shapes, expected);
+    CHECK(got.events.size() == 1);
+    if (got.events.size() != 1) return;
+    CHECK(got.events[0].kind == RxEventKind::FrameDecoded);
+    std::printf("read delay with the robust DATA frames read: %lld\n",
+                static_cast<long long>(got.events[0].read_delay));
+    CHECK(got.reads > 1);
+    CHECK(got.events[0].read_delay <= kOfdmRead);
+}
+
 // A setup frame is read where the expectation lists its code, and only there: at the first of its
 // two codes the other is not tried.
 ULTRA_TEST(aSetupFrameIsReadOnlyWhereItsCodeIsListed) {

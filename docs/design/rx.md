@@ -1998,15 +1998,16 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   and the reserved primaries after it still end by the deadline, or no later than without it (a
   read in the slack before the next primary's frame arrives delays nothing). While the chirp may
   still head a control frame, the first read of each control shape not yet tried is reserved
-  against the members' further reads the same way, due decode_bound after its own frame's end
+  against every further read but the descriptor's the same way, due decode_bound after its own frame's end
   (`RobustReceiver::controlReads`): the peer's reply window is planned on that bound, and without it
   a control heard under an anchor waited 82,158 samples at the Pi's costs behind a lost
   descriptor's and two members' eight reads. The descriptor's own reads are not held back: they
   settle whether the chirp heads a control frame at all, and one refused can cost the whole burst
   (one of twelve ITU Poor calls lost 14 s to it). With the setup frames read as well the control
   waited 35,242 samples, past the bound; at the codes a session lists it waits 15,598. The first decoded descriptor or member drops the
-  reservation (`decideBurst`), so a burst whose descriptor is heard loses no read, and no robust
-  read is judged by it. The first readings
+  reservation (`decideBurst`), so a burst whose descriptor is heard loses no read. The robust DATA
+  frames a lost descriptor opens the chirp to are held to it too (`startAllowance`): one's second
+  reading and passes had put 33 of 36 calls' last control past the bound. The first readings
   stay unconditional: a robust member's first reading beside the anchor can still delay the
   anchor's last primary, by at most that reading. Tests
   (`test_read_ledger.cpp`): the reservation's rule on numbers; Codex's case at seeds 52016 and
