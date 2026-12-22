@@ -1844,16 +1844,19 @@ with the call's path state (`PriorPool`), and a later refused member is decoded 
 every held copy added.
 
 - **Which copy.** No wire field says it. A copy is one whose soft bits agree with the member's as
-  two receptions of one codeword do (`sameMember`: the robust combiner's test, and enough soft
-  energy that a copy would pass it on its mean), of the same rung and move epoch (`rx::FrameCut`; a burst whose descriptor was lost may be of any epoch). The CRC
+  two receptions of one codeword do (`sameMember`: the robust combiner's test, over an energy
+  floor), of the same rung and move epoch (`rx::FrameCut`; a burst whose descriptor was lost may be of any epoch). The CRC
   judges the join. Every re-cut takes a new epoch, so its frames meet no copy of an older one. The
   exception is a copy whose own epoch was never heard: the first burst that names an epoch may try
-  it, and ends it once proven. The energy floor, S's variance M at least kMatchZ^2, is for members
-  misread at a wrong CFO: they share a faint pattern the data does not set, and without the floor
-  unrelated ones matched in 49 of 720 tests (0.07 expected of independent bits; five members
-  three eighths of a turn a symbol off, 120 noise and data seeds, median M 0.01). Each such join
-  cost the member an attempt, here its soft re-read. A copy under the floor could not have helped
-  any rung decode.
+  it, and ends it once proven. The floor (`kMemberFloor`, on M = the sum of
+  (t_a t_b)^2) is for members misread at a wrong CFO: they share a faint pattern the data does not
+  set, and without the floor unrelated ones matched in 49 of 720 tests (0.07 expected of independent
+  bits; five members three eighths of a turn a symbol off, 120 noise and data seeds; the matches' M
+  at most 0.22). Each such join cost the member an attempt, here its soft re-read. A true copy's S
+  has mean M and spread sqrt(M), so at M 1.93 it passes the z test 1 % of the time and below it less:
+  that share of the faintest joins is the floor's price. A higher floor would refuse joins worth
+  having: ten sends just under 13.8 can decode rung 4, and two reads faded in different places share
+  little and still complete each other (Codex).
 - **When.** After the primary, before the alternate CFO. A join decodes soft bits at hand, a part of
   a read's work and of a re-read's, so it is charged the cheaper of the two. A member takes at most
   three attempts: the primary, the alternate and the soft re-read, or a refused join in place of one
