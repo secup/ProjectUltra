@@ -77,7 +77,8 @@ struct MemberRead {
 };
 
 struct DataOutcome {
-    // A DATA member of this call and epoch decoded: the link-lost timer's evidence.
+    // A DATA member of this call or a descriptor from its peer decoded: the link-lost timer's
+    // evidence.
     bool evidence = false;
     std::optional<AckJob> ack;  // the burst closed with an end to answer from
     // Which rung each mark names changed: the engine installs the new expectation.

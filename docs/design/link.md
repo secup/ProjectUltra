@@ -395,7 +395,7 @@ Pure, on seqs, words and sample times: no audio, no waveform.
   rate commanding up only on decoded frames. The timer across real bursts is pinned
   (tests/engine/test_burst_link_lost.cpp, Codex): each end expires at the first receiver decision
   past 180 s from the start of the peer's last qualifying frame (the caller's an answered ACK, the
-  answerer's a call-keyed DATA member, staged epochs included; both a Connect, ConnectAck or Ident
+  answerer's a call-keyed DATA member, staged epochs included, or a descriptor; both a Connect, ConnectAck or Ident
   session accepted), and chirps alone, the ACKs they prompt and a station's own key-downs refresh
   nothing.
 - The engine test Codex asked for: rate, `RungCommander`, `SenderTurns` and `ArqSender` driven

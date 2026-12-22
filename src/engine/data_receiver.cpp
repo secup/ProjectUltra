@@ -143,7 +143,8 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
             burst_.begin(), burst_.end(), [](const rx::RxEvent& e) { return !isDescriptor(e); }));
     }
     const bool refused = read.reading == MemberReading::Refused;
-    outcome.evidence = read.reading == MemberReading::Decoded;
+    outcome.evidence =
+        read.reading == MemberReading::Decoded || event.kind == rx::RxEventKind::DescriptorDecoded;
     outcome.accepted = arq_.takeAccepted();
     for (const link::StreamPiece& piece : arq_.takeDelivered()) {
         file_.add(piece.offset, piece.bytes);
