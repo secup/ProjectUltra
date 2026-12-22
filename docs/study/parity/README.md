@@ -36,13 +36,16 @@ and keep their logs outside the results tree.
 Use a separate UTF-8 CSV plan. Each row requests a pair. The header is
 
 ```csv
-kind,bytes,fading,snr_db,dial_hz,timeout_s,seed
+kind,bytes,fading,snr_db,dial_hz,costs,timeout_s,seed
 ```
 
-Use at least five distinct seeds for each combination of the first six fields.
+Use at least five distinct seeds for each combination of the first seven fields.
 Seeds are positive unsigned 64-bit integers. The range 54201 through 55400 is
 reserved. Each profile is its own comparison cell. The two generations
-receive identical application bytes within a pair. Message sizes range
+receive identical application bytes within a pair. `costs` is what v2's own
+computing takes: `slowest`, the slowest supported station's decode and render
+costs, or `free`, none, as for the synchronous v1 station. The v2 record names
+the profile its stations ran at and the readers check it against the plan. Message sizes range
 from 1 to 256 bytes. Both file profiles use the name `sample.bin` and
 allow 1 to 16,777,188 bytes.
 
@@ -93,7 +96,7 @@ The runner creates the parent `../RESULTS/0` for the first row, then
 ending in `v1` or `v2` and the seed immediately after the byte count.
 
 ```text
-parity_call v1|v2 file|message|status|log BYTES SEED awgn|good|moderate|poor SNR_DB DIAL_HZ TIMEOUT_S FRESH_DIR
+parity_call v1|v2 file|message|status|log BYTES SEED awgn|good|moderate|poor SNR_DB DIAL_HZ slowest|free TIMEOUT_S FRESH_DIR
 ```
 
 A failed delivery is a valid observation. Keep it. A nonzero exit, incomplete

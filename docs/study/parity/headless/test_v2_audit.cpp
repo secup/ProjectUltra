@@ -318,6 +318,25 @@ ULTRA_TEST(thePolicyLabelRequiresBothConfiguredStations) {
     CHECK(rejects([&] { (void)checkedPolicy(caller, peer); }));
 }
 
+// The label comes from the stations' settings, and both must have the same profile.
+ULTRA_TEST(theCostLabelRequiresBothConfiguredStations) {
+    for (const auto& profile : kCostProfiles) {
+        engine::StationSettings caller{};
+        setCosts(caller, profile);
+        auto peer = caller;
+        CHECK(checkedCosts(caller, peer) == profile.name);
+        peer.render_costs.frame += 1;
+        CHECK(rejects([&] { (void)checkedCosts(caller, peer); }));
+        peer = caller;
+        peer.decode_costs.robust.back().pass += 1;
+        CHECK(rejects([&] { (void)checkedCosts(peer, caller); }));
+        setCosts(peer,
+                 &profile == &kCostProfiles.front() ? kCostProfiles.back() : kCostProfiles.front());
+        CHECK(rejects([&] { (void)checkedCosts(caller, peer); }));
+    }
+    CHECK(costProfile("free") == &kCostProfiles.back() && !costProfile("fast"));
+}
+
 ULTRA_TEST(aCrossingCountsEachCompletedMemberAtItsOwnCapacity) {
     sweep::TransferCell cell{};
     cell.first_rung = kNoRung;

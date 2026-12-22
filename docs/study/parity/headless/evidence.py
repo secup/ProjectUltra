@@ -41,6 +41,7 @@ class Case:
     fading: str
     snr_db: float
     dial_hz: float
+    costs: str  # what v2's own computing takes
     limit: int  # samples
 
     def __post_init__(self):
@@ -49,6 +50,7 @@ class Case:
         require(0 < self.seed < 2**64 and not 54201 <= self.seed <= 55400, "seed")
         require(self.fading in ("awgn", "good", "moderate", "poor"), "fading")
         require(-30 <= self.snr_db <= 40 and abs(self.dial_hz) <= 100, "channel")
+        require(self.costs in ("slowest", "free"), "costs")
         require(0 < self.limit <= 86400 * HZ and self.limit % HZ == 0, "cutoff")
 
     @property
@@ -86,7 +88,7 @@ class Setup:
 
 
 RUNGS = tuple(range(1, 14))
-SETUP = ("seed kind bytes policy setup fallback stream_bytes picked_rung "
+SETUP = ("seed kind bytes policy costs setup fallback stream_bytes picked_rung "
          "first_sent_rung").split() + [f"bursts_r{r}" for r in RUNGS]
 SETUP += ["occupied_hz", "shannon_bps", "capacity_bytes"]
 SETUP += [f"members_r{r}" for r in RUNGS] + [f"raw_bps_r{r}" for r in RUNGS]
@@ -128,6 +130,7 @@ def setup(row, case, result):
     require((number("seed"), row["kind"], number("bytes")) ==
             (case.seed, case.kind, case.size), "mismatched setup record")
     require(row["policy"] == "provisional", "wrong adaptive policy")
+    require(row["costs"] == case.costs, "wrong station costs")
     mode = row["setup"]
     require(mode in ("none", "full", "short", "fallback"), "setup mode")
     fallback = number("fallback")

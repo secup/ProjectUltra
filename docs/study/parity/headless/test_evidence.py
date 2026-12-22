@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import evidence
 
 
-CASE = evidence.Case("file", 100, 21, "good", 5, 0, evidence.HZ)
+CASE = evidence.Case("file", 100, 21, "good", 5, 0, "slowest", evidence.HZ)
 HEADER = ("generation,kind,bytes,seed,fading,snr_db,dial_hz,limit,caller_up,peer_up,"
           "caller_down,peer_down,confirmed,received,caller_failed,peer_failed,"
           "confirmations,receipts,matches,elapsed,timeout,delivered,filter_outside_a,"
@@ -26,7 +26,8 @@ def result(**changes):
 def empty_setup():
     row = dict.fromkeys(evidence.SETUP, "0")
     row.update({f"raw_bps_r{r}": "" for r in evidence.RUNGS})
-    row.update(occupied_hz="2765.625", shannon_bps=str(evidence.shannon(5)))
+    row.update(costs="slowest", occupied_hz="2765.625",
+               shannon_bps=str(evidence.shannon(5)))
     return row
 
 
@@ -60,6 +61,16 @@ class EvidenceTest(unittest.TestCase):
                             evidence.setup(row, case, call)
         with self.assertRaises(ValueError):
             replace(CASE, kind="other")
+
+    def test_the_record_names_the_planned_costs(self):
+        call = replace(result(), elapsed_s=20)
+        free = replace(CASE, costs="free")
+        evidence.setup(dict(example(), costs="free"), free, call)
+        for costs, case in (("free", CASE), ("slowest", free), ("", CASE)):
+            with self.assertRaisesRegex(ValueError, "wrong station costs"):
+                evidence.setup(dict(example(), costs=costs), case, call)
+        with self.assertRaises(ValueError):
+            replace(CASE, costs="fast")
 
     def test_a_profile_cannot_stand_in_for_another(self):
         call = replace(result(), elapsed_s=20)

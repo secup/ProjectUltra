@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from compare import CELL, change, comparison
 from evidence import CAPACITY, HZ, RAW, RUNGS, regular, require, shannon
 
-CALL = """seed fading snr_db dial_hz limit setup fallback picked_rung first_sent_rung
+CALL = """seed fading snr_db dial_hz costs limit setup fallback picked_rung first_sent_rung
 bursts members elapsed timeout delivered""".split()
 HEADER = CALL + "index kind bytes encoded received confirmed".split()
 ARMS = ("first", "last")
@@ -54,14 +54,15 @@ def records(folder):
         header, a, b = csv.reader(source, strict=True)
     require(header == HEADER and len(a) == len(b) == len(header), "batch schema")
     require(a[:len(CALL)] == b[:len(CALL)], "conflicting call records")
-    text = {"fading", "snr_db", "dial_hz", "setup", "kind"}
+    text = {"fading", "snr_db", "dial_hz", "costs", "setup", "kind"}
     return [{key: value if key in text else integer(value) for key, value in zip(header, row)}
             for row in (a, b)]
 
 
 def check_call(row, case):
     require((row["seed"], row["fading"], float(row["snr_db"]), float(row["dial_hz"]),
-             row["limit"]) == (case.seed, case.fading, case.snr_db, case.dial_hz, case.limit),
+             row["costs"], row["limit"]) ==
+            (case.seed, case.fading, case.snr_db, case.dial_hz, case.costs, case.limit),
             "call differs from plan")
     mode, fallback = row["setup"], row["fallback"]
     require(mode in ("none", "short", "full", "fallback") and fallback in (0, 1), "setup")
