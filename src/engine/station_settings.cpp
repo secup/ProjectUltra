@@ -45,6 +45,16 @@ bool validDuty(const StationSettings& settings) {
     return limit.fraction > 0.0 && limit.fraction <= 1.0 && limit.longest > 0;
 }
 
+// An OFDM member's worst chain, two reads and a re-read, fits in one member's air, so no member
+// waits on the one before (rx.md, Read budget; rx asserts it). Compared with what is left, so no
+// sum can wrap.
+bool membersReadInTheirAir(const rx::OfdmReadCosts& costs, Band band) {
+    return std::ranges::all_of(kOfdmRungCodes, [&costs, band](RungCode rung) {
+        const SampleTime air = dataBurstSamples(band, rung, 2) - dataBurstSamples(band, rung, 1);
+        return costs.read <= air / 2 && costs.reread <= air - 2 * costs.read;
+    });
+}
+
 }  // namespace
 
 bool validStationSettings(const StationSettings& settings) {
@@ -67,6 +77,7 @@ bool validStationSettings(const StationSettings& settings) {
     if (settings.data_rung != kNoRung && rungOfCode(settings.data_rung) == nullptr) return false;
     // A 500 Hz call is not built: its robust family, ACK and data path are wideband only.
     if (settings.band != Band::Wide) return false;
+    if (!membersReadInTheirAir(c.ofdm, settings.band)) return false;
     // A station answering short calls must report a signature's chirp in time to answer it.
     if (const auto lag = shortCallReportLag(settings);
         lag && !sync::ChirpDetector::reportLagWithin(sync::chirpOf(settings.band), *lag))
