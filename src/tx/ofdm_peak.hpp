@@ -22,10 +22,11 @@ namespace ultra::tx {
 struct OfdmPeakControl {
     double clip_ratio;  // the clipping level over the symbol's envelope RMS (amplitude)
     int iterations;     // clip-and-project passes; 0 returns the frame as phy built it, exactly
-    // After each projection the data cells are scaled by 1/a, a = sum(conj(X) Y) / sum(|X|^2)
-    // over the symbol's data cells: their coherent gain is the LTS's and the pilots' (1), and
-    // only the distortion is left, as noise. Computed at the transmitter, never signalled.
-    bool unit_data_gain;
+    // After the last pass the whole symbol is scaled by 1/a, a = sum(conj(X) Y) / sum(|X|^2) over
+    // its cells: its coherent gain is the LTS's (1), and only the distortion is left, as noise.
+    // Once, not after every pass: raising the cells between passes rebuilds the peaks the pass
+    // took down. Computed at the transmitter, never signalled.
+    bool unit_gain;
 };
 
 // The clip levels peak control supports (Codex on 2601e25b): under half the envelope RMS the clip
@@ -34,6 +35,10 @@ struct OfdmPeakControl {
 inline constexpr double kMinClipRatio = 0.5;
 inline constexpr double kMaxClipRatio = 10.0;
 inline constexpr int kMaxPeakPasses = 50;
+// The passes pull harder as they go: a sample over the level is scaled by (level / magnitude)^s,
+// s rising from 1 on the first pass to this on the last. The projection grows part of each peak
+// back; pulling past the level answers that growth in fewer passes.
+inline constexpr float kLastPassStrength = 2.0F;
 constexpr bool isValid(const OfdmPeakControl& control) {
     return control.clip_ratio >= kMinClipRatio && control.clip_ratio <= kMaxClipRatio &&
            control.iterations >= 0 && control.iterations <= kMaxPeakPasses;
@@ -41,9 +46,10 @@ constexpr bool isValid(const OfdmPeakControl& control) {
 
 // `frame`: ofdmModulate's samples for `tables`, the LTS pair then the data symbols. Returns it
 // with every data symbol peak-controlled: each pass clips the envelope at clip_ratio times the
-// symbol's unclipped envelope RMS, then keeps the symbol's carriers only, resets its pilots and
-// spare cells to their values and (unit_data_gain) rescales its data cells. `control` isValid. Not
-// scaled to a peak: the caller puts the assembled job's largest envelope at the PEP.
+// symbol's unclipped envelope RMS, then keeps the symbol's carriers only; after the last, unit_gain
+// rescales the symbol. Its pilots are clipped with its data (their distortion is noise to the
+// estimate, as the data's is to the decoder): put back each pass, they regrew the peaks. `control`
+// isValid. Not scaled to a peak: the caller puts the assembled job's largest envelope at the PEP.
 std::vector<float> controlOfdmPeaks(const phy::OfdmTables& tables, std::span<const float> frame,
                                     const OfdmPeakControl& control);
 

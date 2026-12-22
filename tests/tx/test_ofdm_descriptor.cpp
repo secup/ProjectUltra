@@ -58,7 +58,7 @@ OfdmAirSettings settingsOf(const phy::OfdmGeometry& g, RungCode rung,
     return {.peak = kPeak,
             .control = {.clip_ratio = clip ? clip->clip_ratio : 1.0,
                         .iterations = kClipPasses,
-                        .unit_data_gain = true},
+                        .unit_gain = true},
             .taps = taps,
             .final_limit = clip ? clip->limit : 1.0};
 }

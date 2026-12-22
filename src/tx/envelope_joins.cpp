@@ -39,33 +39,19 @@ std::vector<Stretch> joinStretches(std::size_t samples, std::span<const SampleSp
     return out;
 }
 
-StretchResult limitStretch(const JoinInput& join, const Stretch& s, std::vector<float>& audio) {
-    const std::span<const float> original = join.original;
-    const std::vector<bool>& reference = join.reference;
-    const std::span<const dsp::Complex> htaps = join.htaps;
-    const double level = join.level;
+RunResult limitStretch(const JoinInput& join, const Stretch& s, std::vector<float>& audio) {
     const std::size_t length = s.end - s.start;
-    const std::vector<bool> stretch_reference(
-        reference.begin() + static_cast<std::ptrdiff_t>(s.start),
-        reference.begin() + static_cast<std::ptrdiff_t>(s.end));
-    const std::vector<dsp::Complex> analytic = detail::localAnalytic(original, s.start, length);
-    const std::span<float> stretch = std::span<float>(audio).subspan(s.start, length);
-    StretchResult out{.runs = detail::limitRuns({.original = original.subspan(s.start, length),
-                                                 .analytic = analytic,
-                                                 .htaps = htaps,
-                                                 .reference = stretch_reference,
-                                                 .fixed_before = s.correctable_start - s.start,
-                                                 .fixed_after = s.end - s.correctable_end,
-                                                 .level = level},
-                                                stretch),
-                      .phase = {}};
-    out.phase = detail::correctPhase({.htaps = htaps,
-                                      .reference = stretch_reference,
-                                      .fixed_before = s.correctable_start - s.start,
-                                      .fixed_after = s.end - s.correctable_end,
-                                      .level = level},
-                                     stretch, out.runs.analytic);
-    return out;
+    const std::vector<bool> reference(join.reference.begin() + static_cast<std::ptrdiff_t>(s.start),
+                                      join.reference.begin() + static_cast<std::ptrdiff_t>(s.end));
+    const std::vector<dsp::Complex> analytic = localAnalytic(join.original, s.start, length);
+    return limitRuns({.original = join.original.subspan(s.start, length),
+                      .analytic = analytic,
+                      .htaps = join.htaps,
+                      .reference = reference,
+                      .fixed_before = s.correctable_start - s.start,
+                      .fixed_after = s.end - s.correctable_end,
+                      .level = join.level},
+                     std::span<float>(audio).subspan(s.start, length));
 }
 
 }  // namespace detail
@@ -84,25 +70,24 @@ LimitOutcome limitJoins(std::vector<float>& audio, double level, std::span<const
                          .reference_samples_cut = 0,
                          .reference_cut_db = -std::numeric_limits<double>::infinity()};
     double cut = 0.0;
-    bool refused = false;
-    // Outside the stretches the audio is the members' own: its PEP is read once, on its input.
+    // Outside the stretches the audio is the members' own: its PEP is read once, after them, with
+    // the stretches' outermost samples, which a pulse's ends may reach.
     std::vector<bool> inside(audio.size(), false);
     for (const detail::Stretch& s : detail::joinStretches(audio.size(), joins, reach)) {
-        std::fill(inside.begin() + static_cast<std::ptrdiff_t>(s.start),
-                  inside.begin() + static_cast<std::ptrdiff_t>(s.end), true);
-        const detail::StretchResult r = detail::limitStretch(
+        const std::size_t edge = detail::stretchEdge(s.end - s.start);
+        std::fill(inside.begin() + static_cast<std::ptrdiff_t>(s.start + edge),
+                  inside.begin() + static_cast<std::ptrdiff_t>(s.end - edge), true);
+        const detail::RunResult r = detail::limitStretch(
             {.original = original, .reference = reference, .htaps = htaps, .level = level}, s,
             audio);
-        refused = refused || r.phase.refused;
-        outcome.runs = std::max(outcome.runs, r.runs.outcome.runs);
-        outcome.phase_corrections += r.phase.corrections;
-        outcome.peak_over_level = std::max(outcome.peak_over_level, r.phase.peak_over_level);
-        outcome.reference_samples_cut += r.runs.outcome.reference_samples_cut;
-        cut += r.runs.reference_cut_energy;
+        outcome.runs = std::max(outcome.runs, r.outcome.runs);
+        outcome.peak_over_level = std::max(outcome.peak_over_level, r.outcome.peak_over_level);
+        outcome.reference_samples_cut += r.outcome.reference_samples_cut;
+        cut += r.reference_cut_energy;
     }
     outcome.peak_over_level =
-        std::max(outcome.peak_over_level, detail::gapsPeak(original, inside) / level);
-    outcome.reached = !refused && outcome.peak_over_level <= 1.0 + kLimitTolerance;
+        std::max(outcome.peak_over_level, detail::gapsPeak(audio, inside) / level);
+    outcome.reached = outcome.peak_over_level <= 1.0 + kLimitTolerance;
     outcome.reference_cut_db = detail::cutDb(cut, detail::referencePower(original, reference));
     return outcome;
 }

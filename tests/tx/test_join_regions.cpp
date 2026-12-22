@@ -54,14 +54,61 @@ ULTRA_TEST(intersectingJoinsChargeTheSharedReferenceOnce) {
     auto expected = input;
     const auto once =
         detail::limitStretch({input, mask, htaps, level}, {r, 2 * r, 7 * r, 8 * r}, expected);
-    CHECK(expected != input && once.runs.outcome.reference_samples_cut == 1);
+    CHECK(expected != input && once.outcome.reference_samples_cut == 1);
     auto actual = input;
     const auto result = limitJoins(actual, level, taps, refs, joins);
     CHECK(actual == expected);
     CHECK(result.reference_samples_cut == 1);
-    CHECK(result.runs == once.runs.outcome.runs);
-    CHECK(result.phase_corrections == once.phase.corrections);
-    CHECK(result.peak_over_level == once.phase.peak_over_level);
+    CHECK(result.runs == once.outcome.runs);
+    CHECK(result.peak_over_level == once.outcome.peak_over_level);
+}
+
+// A peak in a fixed margin, past the outermost samples the reading skips, may take no correction:
+// no run is applied, the audio stays as it was and the outcome says the level was not reached.
+ULTRA_TEST(aPeakInAFixedMarginIsReportedAndLeftAlone) {
+    const auto htaps = detail::analyticTaps(ofdmBurstTaps(phy::kWideOfdm));
+    const auto r = (htaps.size() - 1) / 2;
+    const double level = limitLevel(phy::kWideOfdm, kBurstPeak);
+    constexpr std::size_t kPastTheSkipped = 20;
+    CHECK(kPastTheSkipped < r);
+    const detail::Stretch stretch{r, 2 * r, 4 * r, 5 * r};
+    for (const std::size_t at :
+         {stretch.start + kPastTheSkipped, stretch.end - 1 - kPastTheSkipped}) {
+        std::vector<float> input(6 * r);
+        input[at] = static_cast<float>(1.5 * level);
+        const std::vector<bool> no_reference(input.size(), false);
+        auto audio = input;
+        const auto result =
+            detail::limitStretch({input, no_reference, htaps, level}, stretch, audio);
+        CHECK(audio == input);
+        CHECK(result.outcome.runs == 0 && !result.outcome.reached);
+        // Read without the spike's DC bin, one of the transform's.
+        CHECK_NEAR(result.outcome.peak_over_level, 1.5, 1e-3);
+    }
+}
+
+// The outermost samples a stretch's reading skips are read on the burst after every join: a peak
+// there is reported too, and left alone.
+ULTRA_TEST(aPeakInASkippedEdgeIsReadOnTheBurst) {
+    const auto& taps = ofdmBurstTaps(phy::kWideOfdm);
+    const auto r = (detail::analyticTaps(taps).size() - 1) / 2;
+    const double level = limitLevel(phy::kWideOfdm, kBurstPeak);
+    const std::array joins{SampleSpan{3 * r, r}};
+    const auto stretches = detail::joinStretches(9 * r, joins, r);
+    CHECK(stretches.size() == 1);
+    if (stretches.size() != 1) return;
+    const detail::Stretch& stretch = stretches.front();
+    constexpr std::size_t kInside = 8;
+    CHECK(kInside < detail::stretchEdge(stretch.end - stretch.start));
+    for (const std::size_t at : {stretch.start + kInside, stretch.end - 1 - kInside}) {
+        std::vector<float> input(9 * r);
+        input[at] = static_cast<float>(1.5 * level);
+        auto audio = input;
+        const LimitOutcome outcome = limitJoins(audio, level, taps, {}, joins);
+        CHECK(audio == input);
+        CHECK(outcome.runs == 0 && !outcome.reached);
+        CHECK_NEAR(outcome.peak_over_level, 1.5, 1e-2);
+    }
 }
 
 }  // namespace ultra::tx

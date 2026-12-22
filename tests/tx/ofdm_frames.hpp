@@ -42,7 +42,7 @@ inline double ltsAlonePeak(std::vector<float> controlled, std::size_t lts,
     return envelopePeak(filterBand(controlled, taps).samples);
 }
 
-inline constexpr OfdmPeakControl kClip{.clip_ratio = 1.4, .iterations = 4, .unit_data_gain = true};
+inline constexpr OfdmPeakControl kClip{.clip_ratio = 1.4, .iterations = 4, .unit_gain = true};
 
 // A frame of `modulation` on `geometry`, its air bits a fixed pattern, as phy builds it.
 struct BuiltFrame {

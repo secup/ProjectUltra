@@ -3,6 +3,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -50,38 +51,49 @@ ULTRA_TEST(peakControlLeavesTheLtsAndKeepsEveryCpCyclic) {
     }
 }
 
-// One data symbol of `out` against phy's: its known cells (pilots, spare cells) exact, its data
-// cells' projection on what was sent 1 (one fit per symbol: tx.md).
+// One data symbol of `out` against phy's: its cells' projection on what was sent is 1 (one gain per
+// symbol: tx.md).
 namespace {
 
-void checkSymbolCells(const BuiltFrame& frame, const std::vector<float>& out, std::size_t d) {
+void checkSymbolGain(const BuiltFrame& frame, const std::vector<float>& out, std::size_t d) {
     const phy::OfdmGeometry& g = frame.tables.shape.geometry;
     const auto x = symbolCells(g, frame.samples, phy::kLtsSymbols + d);
     const auto y = symbolCells(g, out, phy::kLtsSymbols + d);
     std::complex<double> cross;
     double power = 0.0;
-    bool known_exact = true;
     for (std::size_t c = 0; c < g.carriers; ++c) {
         const std::complex<double> xc(x[c].real(), x[c].imag());
-        const std::complex<double> yc(y[c].real(), y[c].imag());
-        if (frame.tables.roles[d * g.carriers + c] < 0) {
-            known_exact = known_exact && std::abs(yc - xc) < 1e-4 * std::abs(xc);
-            continue;
-        }
-        cross += yc * std::conj(xc);
+        cross += std::complex<double>(y[c].real(), y[c].imag()) * std::conj(xc);
         power += std::norm(xc);
     }
-    CHECK(known_exact);
     CHECK(std::abs(cross / power - 1.0) < 1e-4);
 }
 
 }  // namespace
 
-ULTRA_TEST(peakControlKeepsPilotsExactAndUnitDataGainPerSymbol) {
+// The pilots are clipped with the data, and rx reads the data's gain on them: over a frame the
+// pilots' coherent gain is the data's, so an estimate made on one equalizes the other.
+ULTRA_TEST(peakControlRestoresEachSymbolsGainAndMovesPilotsAsData) {
     const BuiltFrame frame = builtFrame(phy::kWideOfdm, Modulation::Qpsk);
     const std::vector<float> out = controlOfdmPeaks(frame.tables, frame.samples, kClip);
     for (std::size_t d = 0, symbols = phy::dataSymbols(frame.tables.shape); d < symbols; ++d)
-        checkSymbolCells(frame, out, d);
+        checkSymbolGain(frame, out, d);
+    const phy::OfdmGeometry& g = frame.tables.shape.geometry;
+    std::complex<double> cross;
+    double power = 0.0;
+    for (std::size_t d = 0, symbols = phy::dataSymbols(frame.tables.shape); d < symbols; ++d) {
+        const auto x = symbolCells(g, frame.samples, phy::kLtsSymbols + d);
+        const auto y = symbolCells(g, out, phy::kLtsSymbols + d);
+        for (std::size_t c = 0; c < g.carriers; ++c) {
+            if (frame.tables.roles[d * g.carriers + c] != phy::kPilotCell) continue;
+            const std::complex<double> xc(x[c].real(), x[c].imag());
+            cross += std::complex<double>(y[c].real(), y[c].imag()) * std::conj(xc);
+            power += std::norm(xc);
+        }
+    }
+    CHECK(power > 0.0);
+    std::printf("pilots' coherent gain %.5f\n", std::abs(cross / power));
+    CHECK(std::abs(cross / power - 1.0) < 0.02);
 }
 
 // The key-down's analytic peak is the PEP, across both joins; the chirp's plateau sits there too,
@@ -107,7 +119,7 @@ ULTRA_TEST(aKeyDownPeaksAtThePepWithItsChirp) {
 ULTRA_TEST(zeroPassesReturnTheFrameExactly) {
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
         const BuiltFrame frame = builtFrame(g, Modulation::Qam16);
-        const OfdmPeakControl off{.clip_ratio = 1.4, .iterations = 0, .unit_data_gain = true};
+        const OfdmPeakControl off{.clip_ratio = 1.4, .iterations = 0, .unit_gain = true};
         CHECK(controlOfdmPeaks(frame.tables, frame.samples, off) == frame.samples);
     }
 }
@@ -259,7 +271,7 @@ ULTRA_TEST(theFinalLimitLeavesTheChirpsLevel) {
                                 {.peak = 0.5,
                                  .control = {.clip_ratio = held->clip_ratio,
                                              .iterations = kClipPasses,
-                                             .unit_data_gain = true},
+                                             .unit_gain = true},
                                  .taps = *taps,
                                  .final_limit = held->limit});
                 checkChirpLevel(g, order, key_down, heard(key_down.samples),

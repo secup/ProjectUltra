@@ -56,7 +56,7 @@ void checkProbe() {
                                .modulation = Modulation::Qpsk,
                                .pilot_spacing = 8,
                                .air_bits = 648};
-    const tx::OfdmPeakControl control{.clip_ratio = 2.1, .iterations = 0, .unit_data_gain = true};
+    const tx::OfdmPeakControl control{.clip_ratio = 2.1, .iterations = 0, .unit_gain = true};
     std::array arms{Arm{"short", TxRender{.control = control, .taps = {}}},
                     Arm{"long", TxRender{.control = control, .taps = {0, 1, 0}}}};
     for (int order = 0; order < 2; ++order) {

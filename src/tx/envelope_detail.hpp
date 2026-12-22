@@ -62,10 +62,6 @@ double gapsPeak(std::span<const float> audio, const std::vector<bool>& inside);
 // form and that form's analytic signal at once.
 std::vector<dsp::Complex> analyticTaps(std::span<const float> taps);
 
-// d = the analytic taps on the sparse correction c (nonzero at `at`), in c's own time.
-void correctionThrough(std::span<const dsp::Complex> htaps, std::span<const float> c,
-                       std::span<const std::size_t> at, std::vector<dsp::Complex>& d);
-
 std::vector<bool> referenceMask(std::size_t samples, std::span<const SampleSpan> references);
 
 // One stretch the runs limit: its audio and that audio's analytic signal (the whole signal's, cut
@@ -95,30 +91,6 @@ struct RunResult {
 // limitEnvelope's runs on one stretch; `audio` (as long as it) takes the kept run.
 RunResult limitRuns(const RunInput& in, std::span<float> audio);
 
-// The phase correction (docs/design/tx.md, Streaming a join): after the runs, each peak still over
-// the level within the tolerance is removed by one pulse, the band's analytic taps centred on the
-// sample nearest it, times the complex gain that brings that sample's envelope down by the peak's
-// radial excess at its own phase. A real correction whose analytic signal is g h at the centre
-// has two real shapes, h's real part and its negative imaginary part, so one complex gain solves
-// both equations. Re-read after each; at most kLimitRuns. A pulse is placed only where it and its
-// reach stay in the stretch's correctable part, and on a reference only at a sample over the
-// level (the limiter's rule): a peak elsewhere, or one a pulse does not lower (undone), refuses
-// the stretch. `audio` and `analytic` (the stretch's, as long as each other) take the pulses.
-struct PhaseInput {
-    std::span<const dsp::Complex> htaps;
-    const std::vector<bool>& reference;
-    std::size_t fixed_before;
-    std::size_t fixed_after;
-    double level;
-};
-struct PhaseResult {
-    int corrections;
-    double peak_over_level;
-    bool refused;
-};
-PhaseResult correctPhase(const PhaseInput& in, std::span<float> audio,
-                         std::span<dsp::Complex> analytic);
-
 // No taps, no band: the limit's correction is the band filter's, so without one there is none to
 // make. The audio stays as it is and the outcome reports its PEP.
 LimitOutcome bandless(std::span<const float> audio, double level);
@@ -147,12 +119,13 @@ struct JoinInput {
     double level;
 };
 // One join's stretch: limitEnvelope's runs on its local read (the original's, kJoinReadGuard
-// either side), then the phase correction on what they left; `audio` takes both, within the
-// stretch only.
-struct StretchResult {
-    RunResult runs;
-    PhaseResult phase;
-};
-StretchResult limitStretch(const JoinInput& join, const Stretch& s, std::vector<float>& audio);
+// either side); `audio` takes them, within the stretch only. A peak where no pulse may stand
+// leaves the outcome short of `reached`.
+RunResult limitStretch(const JoinInput& join, const Stretch& s, std::vector<float>& audio);
+
+// How many samples at each end of a stretch its runs leave out of their peak read: the
+// interpolation's reach, which has no neighbours there. No pulse stands on them (they are fixed),
+// so gapsPeak reads them on the burst, neighbours and all.
+std::size_t stretchEdge(std::size_t samples);
 
 }  // namespace ultra::tx::detail

@@ -97,7 +97,7 @@ inline tx::OfdmAirSettings settings(const phy::OfdmGeometry& geometry, RungCode 
     return {.peak = test::kPeak,
             .control = {.clip_ratio = clip.clip_ratio,
                         .iterations = tx::kClipPasses,
-                        .unit_data_gain = true},
+                        .unit_gain = true},
             .taps = taps,
             .final_limit = clip.limit};
 }
