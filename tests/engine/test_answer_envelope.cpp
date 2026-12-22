@@ -127,8 +127,9 @@ ULTRA_TEST(aMembersReadsMustFitInItsOwnAir) {
     const SampleTime air =
         dataBurstSamples(Band::Wide, rung, 2) - dataBurstSamples(Band::Wide, rung, 1);
     StationSettings station = station_pair::settingsFor("W1AW", 1);
-    station.decode_costs.ofdm = {.read = 18'144, .reread = air - 2 * 18'144};
-    station.decode_bound = 18'144;
+    constexpr SampleTime kRead = 18'144;
+    station.decode_costs.ofdm = {.read = kRead, .reread = air - 2 * kRead};
+    station.decode_bound = kRead;
     CHECK(validStationSettings(station));
     ++station.decode_costs.ofdm.reread;
     CHECK(!validStationSettings(station));
