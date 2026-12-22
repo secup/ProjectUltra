@@ -179,10 +179,21 @@ ULTRA_TEST(aRecutOverFramesHeldPastTheMaskDeliversTheFile) {
         CHECK(tx.base() == hole && rx.next() == hole);
         CHECK(tx.unreported(last) && !rx.receive(last, tx.piece(last)));  // held, not reported
         CHECK(tx.recut(kNewCapacity, kWindow));
+        // The adoption alone gives up all 24, the nine past the mask too: a resend would hide one
+        // it dropped.
+        CHECK(rx.adopt(tx.epoch(), tx.origin() & wire::kWindowBaseMask, wire::kWindowBaseBits));
+        std::vector<std::size_t> given;
+        for (const link::StreamPiece& piece : rx.takeDelivered()) {
+            given.push_back(piece.offset / kCapacity - start);
+            file.add(piece.offset, piece.bytes);
+        }
+        std::ranges::sort(given);
+        CHECK(given.size() == 24 && given.front() == 1 && given.back() == 24);
+        CHECK(std::ranges::adjacent_find(given) == given.end());
         for (int i = 0; i < 100 && !tx.done(); ++i)
             turn(0);
-        CHECK(tx.done() && file.status() == link::FileAssembler::Status::Complete);
-        CHECK(std::ranges::equal(file.file(), data));
+        const bool complete = file.status() == link::FileAssembler::Status::Complete;
+        CHECK(tx.done() && complete && std::ranges::equal(file.file(), data));
     }
 }
 
