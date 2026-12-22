@@ -22,9 +22,10 @@ namespace ultra::tx {
 
 namespace {
 
-// Across compilers the measurement's float rendering differs in its last bits; each power is
-// held to a millionth of its domain's coherent power (a distortion 30 dB under it to ~0.005 dB).
-constexpr double kTolerance = 1e-6;
+// Across compilers the measurement's float rendering differs in its last bits, which can move a
+// pulse of the limit by a sample or add a run. Each power is held to this much of itself: a tenth
+// of the 0.1 dB steps the decode thresholds it is weighed against were measured in.
+constexpr double kToleranceDb = 0.01;
 
 std::vector<RungCode> ofdmRungs() {
     std::vector<RungCode> rungs;
@@ -42,11 +43,12 @@ const ClipEffect* heldEffect(const phy::OfdmGeometry& g, RungCode rung) {
     return nullptr;
 }
 
-bool matches(std::span<const double> table, const std::vector<double>& measured,
-             const std::vector<double>& coherent) {
+bool matches(std::span<const double> table, const std::vector<double>& measured) {
     if (table.size() != measured.size()) return false;
     for (std::size_t c = 0; c < table.size(); ++c)
-        if (!(std::abs(table[c] - measured[c]) <= kTolerance * coherent[c])) return false;
+        if (table[c] != measured[c] &&
+            !(std::abs(dbFromPowerRatio(table[c] / measured[c])) <= kToleranceDb))
+            return false;
     return true;
 }
 
@@ -67,11 +69,10 @@ void checkGeometry(const phy::OfdmGeometry& g, const char* table_name) {
         const std::optional<phy::OfdmPowers> powers = ofdmRungPowers(g, rung);
         CHECK(effect != nullptr && powers.has_value());
         if (effect == nullptr || !powers) return;
-        const bool row =
-            matches(powers->data_coherent, effect->coherent, effect->coherent) &&
-            matches(powers->data_distortion, effect->distortion, effect->coherent) &&
-            matches(powers->pilot_coherent, effect->pilot_coherent, effect->pilot_coherent) &&
-            matches(powers->pilot_distortion, effect->pilot_distortion, effect->pilot_coherent);
+        const bool row = matches(powers->data_coherent, effect->coherent) &&
+                         matches(powers->data_distortion, effect->distortion) &&
+                         matches(powers->pilot_coherent, effect->pilot_coherent) &&
+                         matches(powers->pilot_distortion, effect->pilot_distortion);
         if (!row)
             std::printf("%s rung %u: the table differs from clipEffects\n", table_name,
                         static_cast<unsigned>(rung.value));
