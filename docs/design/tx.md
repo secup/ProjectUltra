@@ -270,9 +270,10 @@ which comes in its own tools PR; not yet on the air.
   made before the channel and depends on each symbol's crest; a flat fade scales signal and
   clipping error together and leaves their ratio alone, so what fading changes is what the
   decoder makes of a given ratio. To measure, not to assume (Codex on e094c995).
-- **The receiver does not see the clipping noise.** Pilots and the LTS are exact before the
-  filter, so rx's noise readings (the LTS pair's difference, the pilots' residuals) hold no clip
-  noise. They are not the channel's noise alone either (Codex on 862073ab): the filter mixes data
+- **The receiver does not see the clipping noise.** The LTS is exact before the filter, so the
+  LTS pair's difference holds no clip noise. The pilots are clipped with the data and their
+  residuals do hold some; what they carry is measured apart from the data's (The powers rate
+  reads). Neither reading is the channel's noise alone (Codex on 862073ab): the filter mixes data
   into them across the joins, and sync error and fading enter them too. Where the clip noise is
   comparable, rx's LLRs are overconfident: the dense rungs near their
   operating SNR. The FER shifts include that loss without splitting it out; rx measures the split
@@ -280,8 +281,7 @@ which comes in its own tools PR; not yet on the air.
   cells (also the honest form on air, where the PA adds its own distortion).
 
 Tests (with M4's code): before the filter, sample for sample, the LTS pair equals phy's, every
-CP equals its body's end, pilots and spare cells are exact, and each symbol's data projection is
-1. On the assembled key-down, its analytic peak equals the PEP across both joins and nowhere
+CP equals its body's end, and each symbol's data projection is 1. On the assembled key-down, its analytic peak equals the PEP across both joins and nowhere
 exceeds it; its spectrum beyond the filter's transition is at least 60 dB down; and the measured
 quantities above (LTS difference, CFO and noise floor, CP mismatch, pilot and data EVM apart, and
 the per-carrier gain against the LTS over many payloads, edge bins and a part-filled last symbol
@@ -572,8 +572,9 @@ out of their peak read, since interpolation has no neighbours there and read fal
 stands on them, and `gapsPeak` reads them on the burst with the 16 real samples past each end. The six
 checks, read by the production transform: PEP 1.0005-1.0038 in one run, -53.0 to -53.9 dBc
 (`everyJoinReachesThePepWithoutAWholeBurstGain`), and every join of 60 wideband bursts reaches the PEP
-(`aStreamWithItsHeadIsTheBatchBurstOnEveryWidebandRung`). A peak no pulse can remove refuses release;
-`holdPeak` is the batch burst's fallback for it.
+(`aStreamWithItsHeadIsTheBatchBurstOnEveryWidebandRung`). An unreached join alone refuses
+nothing: the stream stops only where a core does not certify, and the batch burst is held by one
+gain (`holdUncertified`) only when a join is unreached and the burst does not certify.
 
 **What a local read can certify.** The band's finite taps bound where a correction
 writes. The analytic transform also sees distant audio. For the real burst in units
@@ -766,8 +767,9 @@ thirteen members with no head, mostly on one seed):
     released audio cannot be rescaled: the stream releases what each core's certified read
     allows (`limitReadyJoins` drops limitStretch's outcome) and stops only where a core cannot
     certify. Measured on the production heads (`test_burst_stream_heads.cpp`: every wideband
-    rung, both heads, three seeds): 8 of 780 stretches unreached, each in the reserve under the
-    PEP (worst core 0.990 to 0.995 of it, the mask 12.6 dB or more inside), each burst sent whole.
+    rung, both heads, three seeds): every join reached, none left over
+    the level. The runs before these left 8 of 780 stretches unreached, each in the reserve under
+    the PEP, each burst sent whole.
     The batch burst follows the air: it keeps such a burst as it is when it certifies at the PEP,
     and holds by one gain (holdPeak) only where it would not, which stands for the stream's stop
     and is the hold's only use (`holdUncertified`, the one rule every batch render of joined
@@ -801,9 +803,8 @@ the data's.
   rule's as they were, so the held tables do not move.
 - **A table, re-derived.** A measurement takes minutes, so the values are a generated table
   (`src/tx/ofdm_powers_table.inc`); `tests/tx/test_ofdm_powers.cpp` re-measures them in the
-  optimized gate (tx_isolated, 150 s on 8 workers), holds each value to 1e-6 of its domain's
-  coherent power (compilers differ in the float rendering's last bits), and prints the table on a
-  miss. A 1 % change in one value fails it.
+  optimized gate (tx_isolated, 150 s on 8 workers), holds each value to 0.01 dB of itself,
+  and prints the table on a miss.
 
 ## Physics relied on
 

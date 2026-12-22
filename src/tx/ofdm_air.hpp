@@ -136,12 +136,12 @@ LimitOutcome limitEnvelope(std::vector<float>& audio, double level, std::span<co
 // The join pass: limitEnvelope's runs on each of `joins` (the spans where two members' audio
 // overlaps), each join on its own with its own run levels, correcting within the taps' reach of it
 // (a cut there regrows the envelope that far) and reading that far again (where the cuts' effect
-// ends), then the phase correction on what the runs left over the level (docs/design/tx.md,
-// Streaming a join: one band-limited pulse a peak, at most kLimitRuns). Every read is local: a
-// join's stretch and a guard of the burst either side, never the whole burst, so a stream can make
-// it. Every sample farther from a join keeps its input: the members were each limited alone. Its
-// PEP is the largest of the joins' and the input's elsewhere; not reached when a join's phase
-// correction refused (a peak it may not correct, or a pulse that did not lower it).
+// ends): one band-limited pulse a peak, at most kLimitRuns (docs/design/tx.md, Streaming a join).
+// Every read is local: a join's stretch and a guard of the burst either side, never the whole
+// burst, so a stream can make it. Every sample farther from a join keeps its input: the members
+// were each limited alone. Its PEP is the largest of the joins' and the input's elsewhere; not
+// reached when a join's runs left it over the level (a peak where no pulse may stand, or the runs
+// spent).
 LimitOutcome limitJoins(std::vector<float>& audio, double level, std::span<const float> taps,
                         std::span<const SampleSpan> references, std::span<const SampleSpan> joins);
 
