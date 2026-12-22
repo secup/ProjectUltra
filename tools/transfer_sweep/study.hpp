@@ -56,10 +56,13 @@ struct StudyCall {
     // Question 4's whole predicate: the checks below all held and the caller had its file
     // acknowledged.
     bool delivered = false;
-    std::optional<double> time_s;    // the caller's FileSent on the air, when delivered
-    bool fallback = false;           // a short attempt failed and the full Connect went out
-    bool short_done = false;         // the caller connected through the short exchange
-    bool same_setup = false;         // both ends' Connected agree on seq, first rung and code
+    std::optional<double> time_s;  // the caller's FileSent on the air, when delivered
+    bool fallback = false;         // a short attempt failed and the full Connect went out
+    bool short_done = false;       // the caller connected through the short exchange
+    bool first_burst = false;      // the caller's DATA went out before it connected
+    // Both ends' Connected agree on seq, first rung and code, and on a short call: but after a
+    // first burst the callee may have connected on it and the caller by the full Connect.
+    bool same_setup = false;
     bool caller_identified = false;  // the callee had the caller's proof in time (identifiedInTime)
     std::optional<SampleTime> identified_at;  // that call's proof on the callee's clock
     bool transfer_ident = false;       // a public caller Ident while the file is still in flight
@@ -75,9 +78,9 @@ struct StudyCall {
     double airtime_callee_s = 0.0;
     std::optional<NamedFrame> frame3;  // the caller's ShortConnect
     std::optional<NamedFrame> frame4;  // the callee's ShortConnectAck
-    // The first data burst, the caller's first key-down carrying DATA after it connected: the
-    // call's first rung, whether a short exchange set it, and whether the callee decoded every
-    // DATA frame it carried (absent: the caller never sent one).
+    // The first data burst, the caller's first key-down carrying DATA, after it connected or as
+    // its first burst: the call's first rung, whether a short exchange set it, and whether the
+    // callee decoded every DATA frame it carried (absent: the caller never sent one).
     std::optional<RungCode> burst1_rung;
     bool burst1_named = false;
     bool burst1_decoded = false;

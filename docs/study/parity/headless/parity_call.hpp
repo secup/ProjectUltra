@@ -26,15 +26,18 @@ struct Case {
 
 struct V2Evidence {
     std::string_view policy{};
-    std::string_view costs{};         // the profile both stations ran at
-    std::string_view setup = "none";  // caller's connection by the cutoff: short, full or fallback
+    std::string_view costs{};  // the profile both stations ran at
+    // The caller's connection by the cutoff: burst, short, full, fallback, or burst-fallback (a
+    // full Connect after first bursts nobody answered).
+    std::string_view setup = "none";
     bool fallback = false;  // sent a full Connect after a call signature, even if unanswered
     RungCode picked_rung = kNoRung;
     RungCode first_sent_rung = kNoRung;
+    SampleTime first_data = -1;  // the first completed DATA key-down's start
     // Completed DATA key-downs per rung code, including retries. No in-flight burst.
     std::array<std::uint32_t, kMaxRungCode + 1> bursts{};
     std::array<std::uint32_t, kMaxRungCode + 1> members{};
-    // Selected stream length, including metadata and a short caller's prefix.
+    // Selected stream length, including metadata and the caller's callsign item.
     // Zero until connected. This is neither delivered bytes nor a saturated announcement.
     std::uint32_t stream_bytes = 0;
 };

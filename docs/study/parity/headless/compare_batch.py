@@ -18,7 +18,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from compare import CELL, change, comparison
-from evidence import CAPACITY, HZ, RAW, RUNGS, regular, require, shannon
+from evidence import (CAPACITY, FALLBACKS, HZ, MODES, PREFIXED, RAW, RUNGS, regular, require,
+                      shannon)
 
 CALL = """seed fading snr_db dial_hz costs limit setup fallback picked_rung first_sent_rung
 bursts members elapsed timeout delivered""".split()
@@ -65,13 +66,13 @@ def check_call(row, case):
             (case.seed, case.fading, case.snr_db, case.dial_hz, case.costs, case.limit),
             "call differs from plan")
     mode, fallback = row["setup"], row["fallback"]
-    require(mode in ("none", "short", "full", "fallback") and fallback in (0, 1), "setup")
+    require(mode in MODES and fallback in (0, 1), "setup")
     picked, sent = row["picked_rung"], row["first_sent_rung"]
     if mode == "none":
-        # A fallback attempt can end without a connection.
-        require(picked == sent == 0, "rung without setup")
+        # A fallback attempt or a first burst can end without a connection.
+        require(picked == 0, "rung without setup")
     else:
-        require(picked in RUNGS and fallback == int(mode == "fallback"), "setup conflict")
+        require(picked in RUNGS and fallback == int(mode in FALLBACKS), "setup conflict")
     turns, members, elapsed = row["bursts"], row["members"], row["elapsed"]
     require(0 < elapsed <= case.limit, "elapsed")
     # The ACK mask names at most sixteen members per turn.
@@ -93,7 +94,7 @@ def stamps(rows, field, limit):
 
 def check_stream(rows, received, case):
     row = rows[0]
-    prefix = 18 if row["setup"] == "short" else 0
+    prefix = 18 if row["setup"] in PREFIXED else 0
     require(prefix + sum(r["encoded"] for r in rows) <= 2**24, "batch too large")
     if not any(received):
         return

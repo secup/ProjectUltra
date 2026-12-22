@@ -14,8 +14,9 @@
 
 namespace ultra::sweep {
 
-// Only the caller's actual setup determines whether DATA starts with a callsign.
-// The file item itself is the same even on a failed setup.
+// Only the caller's actual setup determines whether DATA starts with a callsign: after a short
+// exchange or a first burst, or a full Connect that follows one. The file item itself is the same
+// even on a failed setup.
 enum class DataSetup : std::uint8_t { Failed, Full, Short };
 
 struct StreamLayout {
@@ -72,8 +73,9 @@ struct CallSample {
     double elapsed_s;
     std::optional<double> connect_s;
     std::size_t delivered_bytes;  // whole file verified at B and acknowledged at A, zero otherwise
-    // The sender's Connected to its FileSent (goodputBps's span, the one v1's gate reported): the
-    // file's transfer with every resend and turnaround in it, never the connect or the close.
+    // The transfer's start to the sender's FileSent (goodputBps's span): the file's transfer with
+    // every resend and turnaround in it, never the connect or the close. connect_s ends at that
+    // start.
     // Exactly the delivered calls have one.
     std::optional<double> transfer_s;
 };

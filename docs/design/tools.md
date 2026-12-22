@@ -727,9 +727,11 @@ naming what it refuses above the usage. Every mode rejects an original file larg
 - **The radios.** Each run first names its dial offset, clock offset and keying on stderr. Both
   offsets default to 0, which no pair of radios has: a run standing for one sets them
   (`--dial-hz 7.3 --clock-ppm 100`).
-- **Goodput** is the original file's bits over A's Connected to its FileSent, on the air: the sender's
-  whole transfer, every burst, resend, ACK and turnaround in it. v1's gate reported the same span
-  (the sender's transfer timer, start to done; the receiver's first-to-last decode over-reports).
+- **Goodput** is the original file's bits over the transfer's start to A's FileSent, on the air: the
+  sender's whole transfer, every burst, resend, ACK and turnaround in it. The start is A's Connected
+  (v1's gate reported that span; the receiver's first-to-last decode over-reports), or the start of
+  A's first DATA key-down when a first burst goes out before that (session.md). The connect time
+  ends there too.
   Each end's events are on its own card's clock, converted to the air's (`airSeconds`).
 - **The output.** One markdown row per SNR: delivered seeds; goodput median, min and max and the
   transfer's median and max seconds (delivered runs only); the connect time's median; A's
@@ -961,9 +963,9 @@ effect must come from the call trace.
   A lost descriptor and all other events leave the rung blank. A public ACK
   verdict alone cannot establish a command or a byte range.
 * `calls.csv` lists the zero-based cell index, SNR, seed, elapsed time,
-  connect time when known, `transfer_s` (a delivered call's sender Connected to its FileSent:
-  the file's transfer with every resend and turnaround in it, not the connect or the close;
-  the span v1's gate reported, `goodputBps`), confirmed file bytes and `sent_rungs` (DATA
+  connect time when known, `transfer_s` (a delivered call's transfer start to its sender's
+  FileSent, the span of `goodputBps`: every resend and turnaround in it, not the connect or the
+  close; Goodput, above, says where it starts), confirmed file bytes and `sent_rungs` (DATA
   key-downs per rung, e.g. `4=2 5=1`, blank if none or any rung is unknown).
   Then the receiver's climbs from its call trace (`climbsOf`, trace.hpp): `climbs`,
   `judged_climbs` (those with a next run; the call's last climb cannot be judged),

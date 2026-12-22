@@ -14,7 +14,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from whole_call_fixtures import (SweepCase, before_data, delivery, sweep,  # noqa: E402
                                  sweep_result, update_rows)
-from check_call_pair import transfer_bps  # noqa: E402
+from check_call_pair import check_start, check_transfer, transfer_bps  # noqa: E402
 
 CHECKER = Path(__file__).with_name("check_call_pair.py")
 
@@ -447,6 +447,25 @@ class WholeCalls(unittest.TestCase):
                         delivery(folder, direction, 1024, events)
                         update_rows(folder / "calls.csv", transfer_s=seconds)
                     self.check_pair(left, right, error)
+
+    def test_a_first_burst_starts_the_transfer_before_the_connection(self):
+        # The log has the key-down's end, 5 s; the span starts at its start, 4 s.
+        def row(sample, station, event):
+            return dict(sample=str(sample * 48000), station=station, event=event, rung="4")
+        rates = {"A": 1 - 5e-5, "B": 1 + 5e-5}
+        events = [row(3, "B", "connected"), row(5, "A", "data_sent"), row(7, "A", "connected"),
+                  row(7, "A", "file_sent")]
+        call = dict(connect_s=str(4 / rates["A"]), transfer_s=str(3 / rates["A"]),
+                    first_sent_rung="4")
+        check_start(events, call, "A", rates, "call")
+        check_transfer(events, call, "A", rates, "call")
+        for start, span, error in ((5.5, 1.5, "outside its first burst"),
+                                   (4, 0.5, "wrong transfer span")):
+            with self.subTest(start=start), self.assertRaisesRegex(ValueError, error):
+                check_transfer(events, dict(call, connect_s=str(start), transfer_s=str(span)),
+                               "A", rates, "call")
+        with self.assertRaisesRegex(ValueError, "wrong connection time"):
+            check_start([events[0], events[2], events[1]], call, "A", rates, "call")
 
     def test_the_transfer_rate_is_recomputed_from_the_spans(self):
         # Codex on cut19: two summaries agreeing on a wrong rate passed. 409.6 bps is the

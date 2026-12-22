@@ -50,6 +50,11 @@ struct StationAudit {
     std::vector<SampleTime> ack_starts{};
     std::optional<engine::CallTrace> span{};
     V2Evidence evidence{};
+    // The call's first bursts, sent behind the answer signature before anything connected: their
+    // seq (the answerer's audit takes the caller's), and whether one of them made this connection.
+    std::optional<std::uint16_t> burst_seq{};
+    bool by_burst = false;
+    bool prefixed = false;  // the stream begins with the caller's callsign item
     bool signature = false;
     bool short_request = false;
     bool full_request = false;
@@ -66,7 +71,8 @@ struct StationAudit {
         const auto job = event.control;
         if (job != Job::CallSignature && job != Job::ShortConnect && job != Job::Connect) return;
         if (event.peer != peer || connected >= 0 || event.at <= last_request ||
-            (job != Job::Connect && full_request) || (job == Job::ShortConnect && !signature))
+            (job != Job::Connect && full_request) ||
+            (job == Job::ShortConnect && (!signature || burst_seq)))
             throw std::runtime_error("inconsistent v2 setup transmission");
         last_request = event.at;
         if (job == Job::CallSignature) signature = true;
@@ -79,12 +85,28 @@ struct StationAudit {
 
     void selected(SampleTime at) {
         if (connected >= 0 || !by(last_request, at) ||
-            (code ? !short_request || full_request : !full_request))
+            (by_burst ? !burst_seq || full_request
+             : code   ? !short_request || full_request
+                      : !full_request) ||
+            (burst_seq && seq != *burst_seq))
             throw std::runtime_error("unbacked v2 caller connection");
         connected = at;
-        evidence.setup = code ? "short" : (evidence.fallback ? "fallback" : "full");
+        if (burst_seq && !by_burst) generation = 0;  // the ConnectAck's setup is a new one
+        evidence.setup = setupName();
         evidence.picked_rung = rung;
         evidence.stream_bytes = expected_end;
+    }
+
+    std::string_view setupName() const {
+        if (by_burst) return "burst";
+        if (code) return "short";
+        if (burst_seq) return "burst-fallback";
+        return evidence.fallback ? "fallback" : "full";
+    }
+
+    // When the caller could first have delivered anything: its first burst, else its connection.
+    SampleTime dataFrom(const End& end) const {
+        return evidence.first_data >= 0 ? evidence.first_data : end.connected;
     }
 
     void observe(const engine::StationEvent& event, End& end, SampleTime limit) {
@@ -95,7 +117,7 @@ struct StationAudit {
                 break;
             case Kind::Connected:
                 if (event.peer != peer || !engine::bandCarries(Band::Wide, event.data_rung) ||
-                    event.short_call != event.short_code.has_value())
+                    (event.short_code && !event.short_call))
                     throw std::runtime_error("wrong v2 connection");
                 // A lost frame 4 can renew the answerer's setup under a different seq.
                 end.connected = event.at;
@@ -103,8 +125,11 @@ struct StationAudit {
                 seq = event.seq;
                 rung = event.data_rung;
                 code = event.short_code;
+                by_burst = event.short_call && !code;
+                // A Connect after a first burst sends the burst's stream again, item and all.
+                prefixed = event.short_call || burst_seq.has_value();
                 expected_end =
-                    bytes + (code ? static_cast<std::uint32_t>(link::kCallsignItemBytes) : 0U);
+                    bytes + (prefixed ? static_cast<std::uint32_t>(link::kCallsignItemBytes) : 0U);
                 ack_starts.clear();
                 if (sender && by(event.at, limit)) selected(event.at);
                 break;
@@ -138,9 +163,13 @@ struct StationAudit {
     // Trace call is a station generation, distinct from the setup's wire seq.
     // This caller opens one exchange. Its first reported ACK window is turn 1.
     void countBurst(const engine::CallTrace& row, SampleTime begin) {
-        if (!sender || !by(connected, begin) || begin < last_end || row.call == 0 ||
-            (generation != 0 && generation != row.call) || row.turn != turn + 1)
+        const bool opening = connected < 0 && signature && !short_request && !full_request;
+        if (!sender || !(opening || by(connected, begin)) || begin < last_end || row.call == 0 ||
+            (opening && begin < last_request) || (generation != 0 && generation != row.call) ||
+            row.turn != turn + 1 || row.seq != (opening ? burst_seq.value_or(row.seq) : seq))
             throw std::runtime_error("stale or missing v2 DATA turn");
+        if (opening) burst_seq = static_cast<std::uint16_t>(row.seq);
+        if (evidence.first_data < 0) evidence.first_data = begin;
         generation = row.call;
         turn = row.turn;
         last_end = row.at;
@@ -211,8 +240,8 @@ inline void checkReceipts(const StationAudit& caller, const StationAudit& peer,
     const auto received = result.receiver.success;
     const auto confirmed = result.sender.success;
     if (by(confirmed, limit) &&
-        (!by(result.sender.connected, received) || !by(result.receiver.connected, received) ||
-         !peer.repliedBetween(received, confirmed)))
+        (!by(caller.dataFrom(result.sender), received) ||
+         !by(result.receiver.connected, received) || !peer.repliedBetween(received, confirmed)))
         throw std::runtime_error("early or unbacked v2 confirmation");
     const bool connected =
         by(result.sender.connected, limit) && by(result.receiver.connected, limit);
@@ -220,13 +249,16 @@ inline void checkReceipts(const StationAudit& caller, const StationAudit& peer,
                       caller.code != peer.code || caller.expected_end != peer.expected_end))
         throw std::runtime_error("mismatched v2 setup");
     if (!by(received, limit)) return;
-    if (!connected || !result.matches || caller.turn == 0)
+    // A first burst delivers before its answer connects the caller.
+    const bool opened = connected || (caller.burst_seq && by(result.receiver.connected, received));
+    if (!opened || !result.matches || caller.turn == 0)
         throw std::runtime_error("unbacked v2 content");
     // The short reply omits the answerer's name. The answerer must have verified the caller's
     // in-band name before it hands over content; an ACK before that asks for the name again.
     if (!peer.identifiedBy(received) ||
-        (peer.code && peer.identified < result.receiver.connected) ||
-        (!caller.code && !caller.identifiedBy(result.sender.connected)))
+        ((peer.code || peer.by_burst) && peer.identified < result.receiver.connected) ||
+        (by(result.sender.connected, limit) && !caller.code && !caller.by_burst &&
+         !caller.identifiedBy(result.sender.connected)))
         throw std::runtime_error("missing or late v2 peer identity");
 }
 

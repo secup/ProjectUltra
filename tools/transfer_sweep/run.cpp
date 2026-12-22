@@ -168,8 +168,8 @@ TransferResult resultOf(const End& sender, const End& receiver, const std::array
                        !result.sender_failed && !result.receiver_failed;
     const double sender_ppm = ppm[0];
     const double receiver_ppm = ppm[1];
-    result.connected_s =
-        sender.connected_at < 0 ? 0.0 : airSeconds(sender.connected_at, sender_ppm);
+    if (const auto start = transferStart(sender.connected_at, sender.traces))
+        result.connected_s = airSeconds(*start, sender_ppm);
     result.received_s =
         receiver.received_at < 0 ? 0.0 : airSeconds(receiver.received_at, receiver_ppm);
     result.sent_s = sender.sent_at < 0 ? 0.0 : airSeconds(sender.sent_at, sender_ppm);

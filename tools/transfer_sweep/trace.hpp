@@ -85,6 +85,11 @@ struct Record {
 
 Record observe(const engine::StationEvent& event, char station);
 
+// When a connected sender's transfer began, on its clock: its Connected (`connected_at`, negative:
+// never), or its first DATA key-down where a first burst went out before that.
+std::optional<SampleTime> transferStart(SampleTime connected_at,
+                                        std::span<const engine::CallTrace> sender);
+
 // One count per DATA key-down. Missing transmission metadata stays missing.
 std::string rungHistogram(std::span<const Record> records);
 

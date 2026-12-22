@@ -105,11 +105,12 @@ void check(AuditResult& result, AuditCheck kind, std::optional<double> at) {
 
 DataSetup auditedSetup(const StudyCall& setup, bool connected, bool received) {
     if (!connected) {
-        if (setup.short_done || received) throw std::runtime_error("file without setup");
-        return DataSetup::Failed;
+        if (setup.short_done || (received && !setup.first_burst))
+            throw std::runtime_error("file without setup");
+        return setup.first_burst ? DataSetup::Short : DataSetup::Failed;
     }
     if (!setup.same_setup) throw std::runtime_error("inconsistent DATA setup");
-    if (!setup.short_done) return DataSetup::Full;
+    if (!setup.short_done) return setup.first_burst ? DataSetup::Short : DataSetup::Full;
     if (setup.fallback || setup.transfer_ident || (received && !setup.caller_identified))
         throw std::runtime_error("invalid short file setup or caller identification");
     return DataSetup::Short;
