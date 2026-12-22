@@ -87,6 +87,7 @@ ULTRA_TEST(anUncertifiableJoinStopsAtTheLastCertifiedPrefix) {
     CHECK(next.samples == stopTail(batch.samples, sent.size(), taps));
     sent.insert(sent.end(), next.samples.begin(), next.samples.end());
     CHECK(certifyBurst(sent, kBurstPeak).certified);
+    CHECK(envelopePeak(sent) <= kBurstPeak * (1.0 + kLimitTolerance));
     CHECK(stream.next().step == BurstStream::Step::End);
 }
 

@@ -63,7 +63,9 @@ struct Worst {
 Worst worstBoundaries(std::span<const float> audio, std::span<const float> taps, double level) {
     Worst worst;
     double loudest = -1.0;
-    for (const std::size_t s : stopBoundaries(audio.size(), stopTailSamples(taps.size()))) {
+    const auto boundaries = stopBoundaries(audio.size(), stopTailSamples(taps.size()));
+    CHECK(!boundaries.empty());
+    for (const std::size_t s : boundaries) {
         const std::vector<float> tail = stopTail(audio, s, taps);
         const Stopped here{.boundary = s, .residue = std::abs(tail[2 * taps.size() - 1]) / level};
         double local = 0.0;
@@ -73,7 +75,8 @@ Worst worstBoundaries(std::span<const float> audio, std::span<const float> taps,
             loudest = local;
             worst.loudest = here;
         }
-        if (here.residue > worst.residue.residue) worst.residue = here;
+        if (worst.residue.boundary == 0 || here.residue > worst.residue.residue)
+            worst.residue = here;
         worst.last = here;
     }
     return worst;
@@ -105,28 +108,38 @@ struct StopHeard {
     double energy = 0.0;
     double loudest = 0.0;
 };
-StopHeard stopHeard(std::span<const float> cut, std::size_t boundary,
-                    const std::vector<AdjacentPowers>& whole, const phy::OfdmGeometry& g) {
-    // The windows before `first` end by the boundary: the cut's are the whole burst's.
-    const std::size_t first = boundary < kWindow ? 0 : (boundary - kWindow) / kHop + 1;
-    const std::vector<AdjacentPowers> changed = neighbours(cut, first, g);
+// `changed`: the cut's windows from `first` on, `whole` the burst's; the first `common` lie whole
+// inside both.
+StopHeard compareStop(const std::vector<AdjacentPowers>& whole,
+                      const std::vector<AdjacentPowers>& changed, std::size_t first,
+                      std::size_t common) {
     StopHeard worse;
     for (const auto side : {&AdjacentPowers::below, &AdjacentPowers::above}) {
         double stopped = 0.0;
         double unstopped = 0.0;
-        for (std::size_t k = 0; k * kHop + kWindow <= cut.size(); ++k) {
+        for (std::size_t k = 0; k < common; ++k) {
             stopped += (k < first ? whole[k] : changed[k - first]).*side;
             unstopped += whole[k].*side;
         }
         const auto quieter = [side](const AdjacentPowers& a, const AdjacentPowers& b) {
             return a.*side < b.*side;
         };
+        const double loudest = (*std::ranges::max_element(changed, quieter)).*side;
+        const double whole_loudest = (*std::ranges::max_element(whole, quieter)).*side;
+        // std::max would drop a ratio that is not a number.
+        CHECK(unstopped > 0.0 && whole_loudest > 0.0);
+        CHECK(std::isfinite(stopped / unstopped) && std::isfinite(loudest / whole_loudest));
         worse.energy = std::max(worse.energy, stopped / unstopped);
-        worse.loudest =
-            std::max(worse.loudest, (*std::ranges::max_element(changed, quieter)).*side /
-                                        (*std::ranges::max_element(whole, quieter)).*side);
+        worse.loudest = std::max(worse.loudest, loudest / whole_loudest);
     }
     return worse;
+}
+StopHeard stopHeard(std::span<const float> cut, std::size_t boundary,
+                    const std::vector<AdjacentPowers>& whole, const phy::OfdmGeometry& g) {
+    // The windows before `first` end by the boundary: the cut's are the whole burst's.
+    const std::size_t first = boundary < kWindow ? 0 : (boundary - kWindow) / kHop + 1;
+    CHECK(cut.size() >= kWindow);
+    return compareStop(whole, neighbours(cut, first, g), first, (cut.size() - kWindow) / kHop + 1);
 }
 
 // The PEP every sent sample keeps, with the limit's tolerance.
@@ -141,9 +154,10 @@ struct RungStop {
     double residue = 0.0;
     double margin = 1e9;
 };
-RungStop stopRung(const phy::OfdmGeometry& g, std::uint8_t r, std::uint64_t seed) {
+RungStop stopRung(const phy::OfdmGeometry& g, RungCode rung, std::uint64_t seed) {
     RungStop out;
-    std::optional<BurstCase> made = burstCase(g, RungCode{r});
+    std::optional<BurstCase> made = burstCase(g, rung);
+    CHECK(made.has_value());
     if (!made) return out;
     const char* name = g == phy::kNarrowOfdm ? "500 Hz" : "wide";
     const double level = limitLevel(g, kBurstPeak);
@@ -155,7 +169,7 @@ RungStop stopRung(const phy::OfdmGeometry& g, std::uint8_t r, std::uint64_t seed
     // margin: its head and tail weigh more in a shorter span, stopped or not).
     const OfdmMembers one = assembleMembers(std::span(j.members).first(1), level, made->taps);
     std::printf("%s rung %u seed %llu: mask margin whole %.1f dB, one member %.1f dB\n", name,
-                static_cast<unsigned>(r), static_cast<unsigned long long>(seed),
+                static_cast<unsigned>(rung.value), static_cast<unsigned long long>(seed),
                 kMaskDbc - adjacentChannelDbc(joined.samples, g),
                 kMaskDbc - adjacentChannelDbc(one.samples, g));
     CHECK(envelopePeak(joined.samples) <= kPepLimit);
@@ -170,8 +184,8 @@ RungStop stopRung(const phy::OfdmGeometry& g, std::uint8_t r, std::uint64_t seed
         out.residue = std::max(out.residue, s.residue);
         out.margin = std::min(out.margin, margin);
         std::printf("%s rung %u at %zu: residue %.2e, worst core %.6f, mask margin %.1f dB\n", name,
-                    static_cast<unsigned>(r), s.boundary, s.residue, certificate.worst_core_peak,
-                    margin);
+                    static_cast<unsigned>(rung.value), s.boundary, s.residue,
+                    certificate.worst_core_peak, margin);
         CHECK(certificate.certified);
         // The certificate reads peaks as the limiter does; this read shares no peak search with it.
         CHECK(envelopePeak(cut) <= kPepLimit);
@@ -194,8 +208,8 @@ RungStop stopRung(const phy::OfdmGeometry& g, std::uint8_t r, std::uint64_t seed
 void stopsKeepTheMask(std::uint64_t seed) {
     for (const phy::OfdmGeometry* g : {&phy::kWideOfdm, &phy::kNarrowOfdm}) {
         RungStop worst;
-        for (std::uint8_t r = 1; r <= kMaxRungCode; ++r) {
-            const RungStop rung = stopRung(*g, r, seed);
+        for (const RungCode code : kOfdmRungCodes) {
+            const RungStop rung = stopRung(*g, code, seed);
             worst.residue = std::max(worst.residue, rung.residue);
             worst.margin = std::min(worst.margin, rung.margin);
         }
@@ -206,6 +220,23 @@ void stopsKeepTheMask(std::uint64_t seed) {
 }
 
 }  // namespace
+
+// Each neighbour is weighed alone and the worse one counts: their sum would hide the lower one's
+// rise behind the louder upper one. A window past the common span counts for the loudest only.
+ULTRA_TEST(aStopIsComparedOneNeighbourAtATime) {
+    const std::vector<AdjacentPowers> whole{{.below = 1000.0, .above = 1.0},
+                                            {.below = 1000.0, .above = 9.0}};
+    const std::vector<AdjacentPowers> stopped{{.below = 900.0, .above = 2.0},
+                                              {.below = 900.0, .above = 9.0}};
+    const StopHeard both = compareStop(whole, stopped, 0, 2);
+    CHECK_NEAR(both.energy, 1.1, 1e-12);
+    CHECK_NEAR(both.loudest, 1.0, 1e-12);
+    std::vector<AdjacentPowers> longer = stopped;
+    longer.push_back({.below = 1.0, .above = 10.0});
+    const StopHeard past = compareStop(whole, longer, 0, 2);
+    CHECK_NEAR(past.energy, 1.1, 1e-12);
+    CHECK_NEAR(past.loudest, 10.0 / 9.0, 1e-12);
+}
 
 // A test per seed: each renders its 13 members on every rung of both geometries through the full
 // per-frame path, so one test for all five held a whole shard in a debug build.

@@ -87,4 +87,28 @@ ULTRA_TEST(aPeakInAFixedMarginIsReportedAndLeftAlone) {
     }
 }
 
+// The outermost samples a stretch's reading skips are read on the burst after every join: a peak
+// there is reported too, and left alone.
+ULTRA_TEST(aPeakInASkippedEdgeIsReadOnTheBurst) {
+    const auto& taps = ofdmBurstTaps(phy::kWideOfdm);
+    const auto r = (detail::analyticTaps(taps).size() - 1) / 2;
+    const double level = limitLevel(phy::kWideOfdm, kBurstPeak);
+    const std::array joins{SampleSpan{3 * r, r}};
+    const auto stretches = detail::joinStretches(9 * r, joins, r);
+    CHECK(stretches.size() == 1);
+    if (stretches.size() != 1) return;
+    const detail::Stretch& stretch = stretches.front();
+    constexpr std::size_t kInside = 8;
+    CHECK(kInside < detail::stretchEdge(stretch.end - stretch.start));
+    for (const std::size_t at : {stretch.start + kInside, stretch.end - 1 - kInside}) {
+        std::vector<float> input(9 * r);
+        input[at] = static_cast<float>(1.5 * level);
+        auto audio = input;
+        const LimitOutcome outcome = limitJoins(audio, level, taps, {}, joins);
+        CHECK(audio == input);
+        CHECK(outcome.runs == 0 && !outcome.reached);
+        CHECK_NEAR(outcome.peak_over_level, 1.5, 1e-2);
+    }
+}
+
 }  // namespace ultra::tx

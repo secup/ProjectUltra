@@ -691,12 +691,15 @@ on the stopped burst: the stream refuses the shortened core and stops after the 
 
 Measured (`aBurstStoppedAtAnyBoundaryCertifiesAndKeepsTheMaskAtSeed7` and its four siblings, one
 test per seed, every OFDM rung of both geometries, seeds 7, 11, 23, 31 and 43, each burst stopped at
-its loudest boundary and at its largest residue): every stopped burst certifies (worst core 1.0039
-of the level), neighbours at least 10.0 dB under the mask wideband and 48.4 dB at 500 Hz, all three
-worsts at seed 7. The wideband low is not the stop's: a stopped burst is a short burst, and short
-bursts read their own margin (a single member alone, not stopped, sits at 10.1-15.3 dB wideband over
-the same rungs and seeds; its head weighs more in a shorter span). The cut at rung 7's first
-boundary leaves a residue of 0.0008.
+three of its boundaries: its loudest, the one leaving the largest residue and its last): all 300
+stopped bursts certify (worst core 1.0039 of the PEP), with the neighbours at least 8.1 dB under the
+mask wideband and 44.5 dB at 500 Hz. The wideband low is one cut, rung 9 at seed 7 stopped after its
+first core; the next lowest is 10.9 dB. It is not the stop's: a stopped burst is a short burst,
+where the head weighs more, and against the unstopped burst over the same span no stop adds to a
+neighbour's energy (at most 1.000 of it, 0.941 at that cut) or reaches its loudest 50 ms (at most
+0.925). For scale, whole bursts sit 11.2-13.9 dB under the mask wideband and a single member alone
+11.0-15.3. The largest residue is 0.012 of the level wideband (rung 7) and 0.036 at 500 Hz (rung
+7).
 
 No new wire: the receiver treats the members after the stop as lost, as on a fade, and ARQ
 resends them. The sender's ACK window and turn stay on the announced end (the descriptor's N, or

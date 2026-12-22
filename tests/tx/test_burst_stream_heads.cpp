@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <vector>
@@ -107,6 +108,7 @@ ULTRA_TEST(aStreamWithItsHeadIsTheBatchBurstOnEveryWidebandRung) {
     std::size_t bursts = 0;
     for (const RungCode rung : kOfdmRungCodes) {
         const std::optional<BuiltFrame> frame = designFrame(g, rung);
+        CHECK(frame.has_value());
         if (!frame) continue;
         for (const bool anchored : {true, false})
             for (const std::uint64_t seed : kSeeds) {
@@ -131,7 +133,9 @@ ULTRA_TEST(aStreamWithItsHeadIsTheBatchBurstOnEveryWidebandRung) {
     }
     std::printf("wideband: %zu bursts, %zu stretches, %zu unreached\n", bursts, total.stretches,
                 total.unreached);
-    CHECK(total.stretches > 0 && total.unreached == 0);
+    CHECK(bursts == 2 * std::size(kOfdmRungCodes) * std::size(kSeeds));
+    // At least a join a member: the head's first, then each member's with the one before.
+    CHECK(total.stretches >= bursts * kMembers && total.unreached == 0);
 }
 
 // A member a tenth over its limit: the burst no longer certifies at the PEP. The stream stops at
@@ -151,8 +155,10 @@ ULTRA_TEST(aBurstThatCannotCertifyStopsTheStreamAndHoldsTheBatch) {
     const OfdmBurst batch = assembleBurst(frame->tables.shape, b.frames, b.airs(), kPeak);
     CHECK(batch.samples != unheld.samples && certifyBurst(batch.samples, kPeak).certified);
     const Streamed s = streamed(b.frames, kPeak, g, taps);
-    CHECK(s.stopped && s.samples.size() < batch.samples.size());
-    CHECK(s.samples.empty() || certifyBurst(s.samples, kPeak).certified);
+    // The damage is mid-burst: the members before it go out, and what was sent keeps the PEP.
+    CHECK(s.stopped && !s.samples.empty() && s.samples.size() < batch.samples.size());
+    CHECK(certifyBurst(s.samples, kPeak).certified);
+    CHECK(envelopePeak(s.samples) <= kPeak * (1.0 + kLimitTolerance));
 }
 
 }  // namespace ultra::tx
