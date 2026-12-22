@@ -8,6 +8,7 @@
 // matches nothing.
 
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <optional>
 #include <span>
@@ -15,6 +16,7 @@
 #include <vector>
 
 #include "base/rung.hpp"
+#include "rx/copy_combiner.hpp"
 
 namespace ultra::rx {
 
@@ -24,38 +26,53 @@ struct JoinedMember {
     std::size_t copies = 1;  // the receptions added, the member's own included
 };
 
+// What a burst's frames were cut as. A frame is the same codeword in two bursts only at one rung
+// and within one move epoch (link.md: every re-cut takes a new one).
+struct FrameCut {
+    RungCode rung;
+    std::optional<std::uint8_t> epoch;  // the descriptor's; none when it was lost
+};
+
+// A failed member kept: its soft bits, and their signs for the codeword tests.
+struct HeldMember {
+    explicit HeldMember(std::vector<float> soft_bits) : llrs(std::move(soft_bits)), signs(llrs) {}
+
+    std::vector<float> llrs;
+    SoftSigns signs;
+};
+
 class MemberCopies;
 
 // One reading of one burst: joins on the call's held copies and on its own failed members (a tail
 // repeats its frames within a burst), and keeps what it read to itself. A burst can be read under
 // two hypotheses at once, and the same samples held twice would later count as two receptions: only
-// the reading that won is handed to MemberCopies::close.
+// the reading that won is handed to MemberCopies::close. Every comparison is made as its member is
+// decided, at most one a held copy, so closing compares nothing.
 class BurstCopies {
    public:
     // Borrowed: the call's, which outlives the burst.
-    explicit BurstCopies(const MemberCopies& call) : call_(&call) {}
+    BurstCopies(const MemberCopies& call, FrameCut cut) : call_(&call), cut_(cut) {}
 
-    // `llrs`, a member read at `rung`, plus every copy that reads as its codeword; nullopt when
-    // none does.
-    std::optional<JoinedMember> join(RungCode rung, std::span<const float> llrs) const;
+    // `llrs`, a member, plus every copy that reads as its codeword; nullopt when none does.
+    std::optional<JoinedMember> join(std::span<const float> llrs) const;
     // A member's soft bits, refused.
-    void failed(std::vector<float> llrs) { failed_.push_back(std::move(llrs)); }
+    void failed(std::vector<float> llrs);
     // A member decoded as `codeword` (codewordLlrs), its code's frames alike as `related` says
-    // (relatedAgreement).
-    void decoded(std::vector<float> codeword, double related) {
-        decoded_.push_back({.llrs = std::move(codeword), .related = related});
-    }
+    // (relatedAgreement): the copies proven to be it (provenSameCodeword) are done.
+    void decoded(std::span<const float> codeword, double related);
 
    private:
     friend class MemberCopies;
     struct Codeword {
-        std::vector<float> llrs;
+        SoftSigns signs;
         double related;
     };
 
     const MemberCopies* call_;
-    std::vector<std::vector<float>> failed_;
+    FrameCut cut_;
+    std::vector<HeldMember> failed_;
     std::vector<Codeword> decoded_;
+    std::vector<std::size_t> done_;  // the call's copies a decoded member was
 };
 
 // The call's held copies on one path.
@@ -64,25 +81,29 @@ class MemberCopies {
     // Three bursts of the longest window: what a sender may still have in flight unheard.
     static constexpr std::size_t kCapacity = 39;
 
-    // A burst read at `rung` is over: holds its failed members, then drops the copies proven to be
-    // a frame it decoded (provenSameCodeword: what is dropped is gone). `proven`: its descriptor or
-    // a member decoded. Such a burst has re-cut every frame in flight to its rung, so the other
-    // rungs' copies are done, and it ages the rest: a copy goes at the kMaxSends-th proven burst
-    // from its own, inclusive (every burst carries every unacknowledged frame), or
-    // CopyCombiner::kHoldDecodes decoded frames later, before its seq can come round again.
-    void close(RungCode rung, bool proven, BurstCopies burst);
+    // A burst is over: holds its failed members and drops the copies its decoded ones were.
+    // `proven`: its descriptor or a member decoded. Such a burst has re-cut every frame in flight
+    // to its own cut, so the copies of any other are done, and it ages the rest: a copy goes at the
+    // kMaxSends-th proven burst from its own, inclusive (every burst carries every unacknowledged
+    // frame), or CopyCombiner::kHoldDecodes decoded frames later, before its seq can come round
+    // again.
+    void close(bool proven, BurstCopies burst);
+    // The sender's DATA came on another waveform: every frame in flight was re-cut.
+    void clear() { held_.clear(); }
     std::size_t size() const { return held_.size(); }
 
    private:
     friend class BurstCopies;
     struct Held {
-        RungCode rung;
-        std::vector<float> llrs;
+        std::size_t id;
+        FrameCut cut;
+        HeldMember member;
         std::size_t bursts_then;   // bursts_ when held
         std::size_t decoded_then;  // decoded_ when held
     };
 
-    std::deque<Held> held_;    // oldest first
+    std::deque<Held> held_;  // oldest first
+    std::size_t next_id_ = 0;
     std::size_t bursts_ = 0;   // proven bursts closed
     std::size_t decoded_ = 0;  // members decoded
 };

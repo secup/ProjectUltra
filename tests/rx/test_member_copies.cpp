@@ -88,14 +88,14 @@ std::shared_ptr<PriorPool> withoutCopies(const PriorPool& pool) {
     return same;
 }
 
-BurstCopies failing(const MemberCopies& call, std::vector<float> llrs) {
-    BurstCopies burst(call);
+BurstCopies failing(const MemberCopies& call, std::vector<float> llrs, FrameCut cut = {kRung, {}}) {
+    BurstCopies burst(call, cut);
     burst.failed(std::move(llrs));
     return burst;
 }
 
-bool joins(const MemberCopies& call, RungCode rung, std::span<const float> llrs) {
-    return BurstCopies(call).join(rung, llrs).has_value();
+bool joins(const MemberCopies& call, FrameCut cut, std::span<const float> llrs) {
+    return BurstCopies(call, cut).join(llrs).has_value();
 }
 
 }  // namespace
@@ -105,27 +105,27 @@ ULTRA_TEST(onlyTheSameWordAtTheSameRungJoins) {
     MemberCopies copies;
     const auto first = softWord(1, 0.5F, 3);
     const auto again = softWord(1, 0.75F, 4);
-    CHECK(!joins(copies, kRung, again));
-    copies.close(kRung, false, failing(copies, first));
-    copies.close(kRung, false, failing(copies, softWord(2, 0.5F, 3)));
-    const auto joined = BurstCopies(copies).join(kRung, again);
+    CHECK(!joins(copies, {kRung, {}}, again));
+    copies.close(false, failing(copies, first));
+    copies.close(false, failing(copies, softWord(2, 0.5F, 3)));
+    const auto joined = BurstCopies(copies, {kRung, {}}).join(again);
     CHECK(joined.has_value());
     if (joined) {
         CHECK(joined->copies == 2);
         for (std::size_t i = 0; i < again.size(); ++i)
             CHECK(joined->llrs[i] == again[i] + first[i]);
     }
-    CHECK(!joins(copies, kRung, softWord(3, 0.75F, 4)));
-    CHECK(!joins(copies, RungCode{6}, again));
+    CHECK(!joins(copies, {kRung, {}}, softWord(3, 0.75F, 4)));
+    CHECK(!joins(copies, {RungCode{6}, {}}, again));
 }
 
 // A burst's own failed members join within it, and reach the call only when it closes.
 ULTRA_TEST(aBurstKeepsItsOwnFailuresUntilItCloses) {
     MemberCopies copies;
     BurstCopies burst = failing(copies, softWord(1, 0.5F, 3));
-    CHECK(burst.join(kRung, softWord(1, 0.75F, 4)).has_value());
+    CHECK(burst.join(softWord(1, 0.75F, 4)).has_value());
     CHECK(copies.size() == 0);
-    copies.close(kRung, true, std::move(burst));
+    copies.close(true, std::move(burst));
     CHECK(copies.size() == 1);
 }
 
@@ -137,22 +137,22 @@ ULTRA_TEST(onlyAProvenCopyIsDropped) {
     const auto word = softWord(1, 32.0F, 2593);
     for (std::size_t i = 0; i < 16; ++i)
         weak[i] = word[i] > 0.0F ? 0.1F : -0.1F;
-    copies.close(kRung, true, failing(copies, softWord(1, 1.0F, 8)));
-    copies.close(kRung, true, failing(copies, weak));
-    CHECK(joins(copies, kRung, weak));
-    BurstCopies burst(copies);
+    copies.close(true, failing(copies, softWord(1, 1.0F, 8)));
+    copies.close(true, failing(copies, weak));
+    CHECK(joins(copies, {kRung, {}}, weak));
+    BurstCopies burst(copies, {kRung, {}});
     burst.decoded(word, 0.75);
-    copies.close(kRung, true, std::move(burst));
+    copies.close(true, std::move(burst));
     CHECK(copies.size() == 1);
 }
 
 ULTRA_TEST(theOldestCopyMakesRoom) {
     MemberCopies copies;
     for (std::uint32_t word = 1; word <= MemberCopies::kCapacity + 1; ++word)
-        copies.close(kRung, false, failing(copies, softWord(word, 0.5F, 3)));
+        copies.close(false, failing(copies, softWord(word, 0.5F, 3)));
     CHECK(copies.size() == MemberCopies::kCapacity);
-    CHECK(!joins(copies, kRung, softWord(1, 0.5F, 3)));
-    CHECK(joins(copies, kRung, softWord(2, 0.5F, 3)));
+    CHECK(!joins(copies, {kRung, {}}, softWord(1, 0.5F, 3)));
+    CHECK(joins(copies, {kRung, {}}, softWord(2, 0.5F, 3)));
 }
 
 // Only proven bursts age a copy: it goes at the last one its frame could have been sent in, or at
@@ -160,17 +160,48 @@ ULTRA_TEST(theOldestCopyMakesRoom) {
 ULTRA_TEST(aCopyGoesWithItsLastSendOrItsRung) {
     MemberCopies copies;
     const auto word = softWord(1, 0.5F, 3);
-    copies.close(kRung, true, failing(copies, word));
+    copies.close(true, failing(copies, word));
     for (int sends = 2; sends < kMaxSends; ++sends) {
-        copies.close(kRung, true, BurstCopies(copies));
-        copies.close(RungCode{6}, false, BurstCopies(copies));
+        copies.close(true, BurstCopies(copies, {kRung, {}}));
+        copies.close(false, BurstCopies(copies, {RungCode{6}, {}}));
     }
     CHECK(copies.size() == 1);
-    copies.close(kRung, true, BurstCopies(copies));
+    copies.close(true, BurstCopies(copies, {kRung, {}}));
     CHECK(copies.size() == 0);
-    copies.close(kRung, true, failing(copies, word));
-    copies.close(RungCode{6}, true, BurstCopies(copies));
+    copies.close(true, failing(copies, word));
+    copies.close(true, BurstCopies(copies, {RungCode{6}, {}}));
     CHECK(copies.size() == 0);
+}
+
+// A re-cut keeps the rung but takes a new epoch: its frames are other codewords. A lost descriptor
+// names no epoch, so its burst joins either.
+ULTRA_TEST(aCopyOfAnEarlierEpochDoesNotJoin) {
+    MemberCopies copies;
+    const auto word = softWord(1, 0.5F, 3);
+    copies.close(true, failing(copies, word, {kRung, 1}));
+    CHECK(joins(copies, {kRung, 1}, word));
+    CHECK(joins(copies, {kRung, {}}, word));
+    CHECK(!joins(copies, {kRung, 2}, word));
+    copies.close(false, BurstCopies(copies, {kRung, 2}));
+    CHECK(copies.size() == 1);
+    copies.close(true, BurstCopies(copies, {kRung, 2}));
+    CHECK(copies.size() == 0);
+}
+
+// A repeated tail sends its frames again within the burst: two failures and the join that decodes
+// leave nothing held, and a repeat that fails after its frame decoded is not kept.
+ULTRA_TEST(aDecodedRepeatLeavesNoCopyOfItsBurst) {
+    MemberCopies copies;
+    BurstCopies burst(copies, {kRung, 1});
+    burst.failed(softWord(1, 1.0F, 8));
+    burst.failed(softWord(2, 1.0F, 8));
+    const auto joined = burst.join(softWord(1, 1.0F, 9));
+    CHECK(joined && joined->copies == 2);
+    burst.decoded(softWord(1, 32.0F, 2593), 0.75);
+    burst.failed(softWord(1, 1.0F, 7));
+    copies.close(true, std::move(burst));
+    CHECK(copies.size() == 1);
+    CHECK(joins(copies, {kRung, 1}, softWord(2, 1.0F, 8)));
 }
 
 // Under a member's own threshold every send fails alone, on the call's channel evidence too, and

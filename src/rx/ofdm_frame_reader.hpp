@@ -186,10 +186,10 @@ class OfdmFrameReader {
     OfdmDecision decision_;
     std::vector<double> primary_bits_;  // each candidate's primary bit information
     phy::PriorEvidence pooled_;
+    bool join_refused_ = false;
     FrameAllowance allowance_;  // the reads' cost so far, against the frame's budget
     OfdmReadCosts costs_;
     const BurstCopies* copies_;
-    bool join_refused_ = false;
     std::optional<phy::PriorChoice> primary_prior_;  // the named primary read's choice
     std::optional<phy::PriorChoice> last_prior_;     // the latest read's
     // The named DATA member's primary decode, kept for its soft re-read: its noise per carrier,

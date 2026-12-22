@@ -226,7 +226,9 @@ bool OfdmFrameReader::rereadable(std::size_t candidate, OfdmDecode which) const 
 // input)) as soft data symbols. Never after NoEnergy; the same acceptance; true when accepted.
 // The measurements and the evidence stay the primary's (conclude).
 bool OfdmFrameReader::reread() {
-    if (join_refused_ || named_posterior_.empty() || !primary_prior_ ||
+    // Three attempts a member (rx.md, Read budget): a refused join and an alternate leave none.
+    if (join_refused_ && alternate_) return false;
+    if (named_posterior_.empty() || !primary_prior_ ||
         decision_.outcome.stop == fec::DecodeStop::NoEnergy)
         return false;
     const phy::PriorChoice prior = *primary_prior_;
@@ -276,8 +278,12 @@ void OfdmFrameReader::acceptAsPrimary(OfdmDecode decode, std::vector<std::uint8_
 bool OfdmFrameReader::joinCopies() {
     if (copies_ == nullptr || named_llrs_.empty()) return false;
     const OfdmCandidate& frame = candidates_[named_];
-    const std::optional<JoinedMember> joined = copies_->join(frame.data_rung, named_llrs_);
-    if (!joined || !allowance_.trySpend(costs_.read)) return false;
+    // One decode of soft bits at hand: a part of a read and of a re-read, so no dearer than either.
+    // Not searched for when it could not run.
+    const SampleTime cost = std::min(costs_.read, costs_.reread);
+    if (!allowance_.affords(cost)) return false;
+    const std::optional<JoinedMember> joined = copies_->join(named_llrs_);
+    if (!joined || !allowance_.trySpend(cost)) return false;
     std::vector<std::uint8_t> info(fec::infoBytes(frame.codec->spec()));
     ++decision_.fec_attempts;
     const fec::DecodeOutcome outcome =

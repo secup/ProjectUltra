@@ -20,10 +20,12 @@ struct Agreement {
     double m = 0.0;
 };
 
-Agreement agreementOf(std::span<const float> a, std::span<const float> b) {
+Agreement agreementOf(const SoftSigns& a, const SoftSigns& b) {
+    const std::span<const float> x = a.bits();
+    const std::span<const float> y = b.bits();
     Agreement sums;
-    for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) {
-        const double product = std::tanh(0.5 * a[i]) * std::tanh(0.5 * b[i]);
+    for (std::size_t i = 0; i < std::min(x.size(), y.size()); ++i) {
+        const double product = static_cast<double>(x[i]) * static_cast<double>(y[i]);
         sums.s += product;
         sums.m += product * product;
     }
@@ -32,13 +34,25 @@ Agreement agreementOf(std::span<const float> a, std::span<const float> b) {
 
 }  // namespace
 
+SoftSigns::SoftSigns(std::span<const float> llrs) : bits_(llrs.size()) {
+    std::ranges::transform(llrs, bits_.begin(), [](float llr) { return std::tanh(0.5F * llr); });
+}
+
 bool sameCodeword(std::span<const float> a, std::span<const float> b, double related) {
+    return sameCodeword(SoftSigns(a), SoftSigns(b), related);
+}
+
+bool sameCodeword(const SoftSigns& a, const SoftSigns& b, double related) {
     const Agreement sums = agreementOf(a, b);
     return sums.m > 0.0 && sums.s >= CopyCombiner::kMatchZ * std::sqrt(sums.m) &&
            sums.s >= related * sums.m;
 }
 
 bool provenSameCodeword(std::span<const float> a, std::span<const float> b, double related) {
+    return provenSameCodeword(SoftSigns(a), SoftSigns(b), related);
+}
+
+bool provenSameCodeword(const SoftSigns& a, const SoftSigns& b, double related) {
     const Agreement sums = agreementOf(a, b);
     return sums.m >= proofFloor(related) &&
            sums.s >= related * sums.m + CopyCombiner::kMatchZ * std::sqrt(sums.m);

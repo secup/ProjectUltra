@@ -9,38 +9,72 @@
 
 namespace ultra::rx {
 
-std::optional<JoinedMember> BurstCopies::join(RungCode rung, std::span<const float> llrs) const {
+namespace {
+
+// Whether a frame of one cut can be a frame of the other: an epoch not heard may be any.
+bool sameCut(const FrameCut& a, const FrameCut& b) {
+    return a.rung == b.rung && (!a.epoch || !b.epoch || *a.epoch == *b.epoch);
+}
+
+bool isFrame(const HeldMember& held, const SoftSigns& codeword, double related) {
+    return held.llrs.size() == codeword.bits().size() &&
+           provenSameCodeword(codeword, held.signs, related);
+}
+
+}  // namespace
+
+std::optional<JoinedMember> BurstCopies::join(std::span<const float> llrs) const {
     std::optional<JoinedMember> joined;
-    const auto add = [&](std::span<const float> held) {
-        if (held.size() != llrs.size() || !sameCodeword(llrs, held, CopyCombiner::kUnrelated))
+    const SoftSigns signs(llrs);
+    const auto add = [&](const HeldMember& held) {
+        if (held.llrs.size() != llrs.size() ||
+            !sameCodeword(signs, held.signs, CopyCombiner::kUnrelated))
             return;
         if (!joined) joined = JoinedMember{.llrs = {llrs.begin(), llrs.end()}};
-        std::ranges::transform(joined->llrs, held, joined->llrs.begin(), std::plus<>{});
+        std::ranges::transform(joined->llrs, held.llrs, joined->llrs.begin(), std::plus<>{});
         ++joined->copies;
     };
     for (const MemberCopies::Held& held : call_->held_)
-        if (held.rung == rung) add(held.llrs);
-    for (const std::vector<float>& held : failed_)
+        if (sameCut(held.cut, cut_)) add(held.member);
+    for (const HeldMember& held : failed_)
         add(held);
     return joined;
 }
 
-void MemberCopies::close(RungCode rung, bool proven, BurstCopies burst) {
-    if (proven) std::erase_if(held_, [rung](const Held& held) { return held.rung != rung; });
-    for (std::vector<float>& llrs : burst.failed_)
-        held_.push_back({.rung = rung,
-                         .llrs = std::move(llrs),
+void BurstCopies::failed(std::vector<float> llrs) {
+    HeldMember member(std::move(llrs));
+    const bool done = std::ranges::any_of(decoded_, [&member](const Codeword& codeword) {
+        return isFrame(member, codeword.signs, codeword.related);
+    });
+    if (!done) failed_.push_back(std::move(member));
+}
+
+void BurstCopies::decoded(std::span<const float> codeword, double related) {
+    const Codeword frame{.signs = SoftSigns(codeword), .related = related};
+    for (const MemberCopies::Held& held : call_->held_)
+        if (isFrame(held.member, frame.signs, related)) done_.push_back(held.id);
+    std::erase_if(failed_, [&frame](const HeldMember& held) {
+        return isFrame(held, frame.signs, frame.related);
+    });
+    decoded_.push_back(frame);
+}
+
+void MemberCopies::close(bool proven, BurstCopies burst) {
+    std::erase_if(held_, [&](const Held& held) {
+        return (proven && !sameCut(held.cut, burst.cut_)) ||
+               std::ranges::find(burst.done_, held.id) != burst.done_.end();
+    });
+    for (HeldMember& member : burst.failed_)
+        held_.push_back({.id = next_id_++,
+                         .cut = burst.cut_,
+                         .member = std::move(member),
                          .bursts_then = bursts_,
                          .decoded_then = decoded_});
     bursts_ += proven ? 1 : 0;
     decoded_ += burst.decoded_.size();
-    std::erase_if(held_, [&](const Held& held) {
-        if (bursts_ - held.bursts_then >= static_cast<std::size_t>(kMaxSends)) return true;
-        if (decoded_ - held.decoded_then >= CopyCombiner::kHoldDecodes) return true;
-        return std::ranges::any_of(burst.decoded_, [&](const BurstCopies::Codeword& codeword) {
-            return held.llrs.size() == codeword.llrs.size() &&
-                   provenSameCodeword(codeword.llrs, held.llrs, codeword.related);
-        });
+    std::erase_if(held_, [this](const Held& held) {
+        return bursts_ - held.bursts_then >= static_cast<std::size_t>(kMaxSends) ||
+               decoded_ - held.decoded_then >= CopyCombiner::kHoldDecodes;
     });
     while (held_.size() > kCapacity)
         held_.pop_front();

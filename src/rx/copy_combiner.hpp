@@ -18,6 +18,17 @@
 
 namespace ultra::rx {
 
+// A reception's t = tanh(LLR / 2) a bit, what the codeword tests multiply: kept where one reception
+// is compared with many, so a comparison is products alone.
+class SoftSigns {
+   public:
+    explicit SoftSigns(std::span<const float> llrs);
+    std::span<const float> bits() const { return bits_; }
+
+   private:
+    std::vector<float> bits_;
+};
+
 // Whether two receptions read as one codeword, a test of identity rather than of any relation.
 // With S = sum(t_a t_b) and M = sum((t_a t_b)^2): S / sqrt(M) must stand out of what
 // unrelated codewords give, and S must pass the midpoint between what two receptions of one
@@ -32,6 +43,7 @@ namespace ultra::rx {
 // alone and cannot tell a related frame from a copy (Codex on #133): two seq-differing Connects at
 // mean |LLR| 0.77 join about 3 % of the time.
 bool sameCodeword(std::span<const float> a, std::span<const float> b, double related);
+bool sameCodeword(const SoftSigns& a, const SoftSigns& b, double related);
 
 // Whether `b` is proven a reception of `a`'s codeword: S stands kMatchZ spreads (S's spread is at
 // most sqrt(M) under any codeword) above f M, the mean S of a codeword sharing (1 + f) / 2 of its
@@ -44,6 +56,7 @@ bool sameCodeword(std::span<const float> a, std::span<const float> b, double rel
 // |t| 0.05 did). A reception too weak to prove itself stays held until its epoch's capacity or its
 // age pushes it out.
 bool provenSameCodeword(std::span<const float> a, std::span<const float> b, double related);
+bool provenSameCodeword(const SoftSigns& a, const SoftSigns& b, double related);
 // The M a proof needs at least, (kMatchZ / (1 - related))^2: a reception whose M is under it is
 // never proven, whatever the codeword.
 double proofFloor(double related);

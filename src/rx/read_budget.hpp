@@ -129,9 +129,11 @@ class FrameAllowance {
         spent_ += cost;
         if (entry_) entry_->ledger->run(entry_->ready, cost);
     }
+    // Whether the frame's own budget still holds `cost`; its ledger may refuse it yet.
+    bool affords(SampleTime cost) const { return !budget_ || spent_ + cost <= *budget_; }
     bool trySpend(SampleTime cost) {
         if (budget_) {
-            if (spent_ + cost > *budget_) return false;
+            if (!affords(cost)) return false;
             if (entry_ && !entry_->ledger->tryRun(entry_->ready, cost, entry_->ready + *budget_,
                                                   entry_->reserved))
                 return false;

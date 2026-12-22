@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "phy/robust.hpp"
+#include "rx/data_shape.hpp"
 #include "rx/robust_receiver.hpp"
 
 namespace ultra::rx {
@@ -35,6 +36,10 @@ RxEvent RobustReceiver::attempt(Candidate& candidate, std::size_t shape, std::si
     if (event.kind == RxEventKind::FrameDecoded) {
         combiner_.noteDecoded();
         releaseCopies(candidate.epoch, shape, event.info);
+        // DATA on a robust rung re-cut every frame in flight: no OFDM copy has a resend coming.
+        if (isDataShape(shapes_[shape].modulation, shapes_[shape].code))
+            for (const std::shared_ptr<PriorPool>& pool : prior_pools_)
+                if (pool) pool->copies().clear();
     }
     return event;
 }

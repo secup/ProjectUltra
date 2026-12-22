@@ -196,7 +196,8 @@ class OfdmBurstReader {
     double ratio_;
     std::size_t advance_;
     std::size_t delay_;
-    std::optional<RungCode> rung_;  // unset while reading the descriptor
+    std::optional<RungCode> rung_;       // unset while reading the descriptor
+    std::optional<std::uint8_t> epoch_;  // the descriptor's move epoch, once it decoded
     std::size_t member_ = 0;
     std::size_t sent_ = 0;  // the members the decoded descriptor announced; 0 without one
     // The members the burst holds: its decoded descriptor's count (a short transfer's tail sends

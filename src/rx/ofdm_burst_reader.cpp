@@ -168,7 +168,8 @@ SampleTime OfdmBurstReader::heardBy(std::size_t samples) const {
 void OfdmBurstReader::startFrame() {
     const auto& g = decoder_->front.geometry();
     if (rung_ && decoder_->pool && !copies_)
-        copies_ = std::make_unique<BurstCopies>(decoder_->pool->copies());
+        copies_ = std::make_unique<BurstCopies>(decoder_->pool->copies(),
+                                                FrameCut{.rung = *rung_, .epoch = epoch_});
     const double ratio = ratio_ + (line_ ? line_->slope() : 0.0);
     const OfdmOrigin origin{.first = heardFirst(),
                             .stride = ratio * static_cast<double>(phy::symbolSamples(g)),
@@ -337,7 +338,7 @@ void OfdmBurstReader::keepCopy(OfdmDecision& decision, std::span<const std::uint
 void OfdmBurstReader::close() {
     if (!decoder_->pool || !rung_) return;
     teachCfo();
-    if (copies_) decoder_->pool->copies().close(*rung_, proven_, std::move(*copies_));
+    if (copies_) decoder_->pool->copies().close(proven_, std::move(*copies_));
     copies_.reset();
 }
 
@@ -380,6 +381,7 @@ RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
             event.descriptor ? RxEventKind::DescriptorDecoded : RxEventKind::DescriptorLost;
         event.burst_end = burstEnd();
         rung_ = event.descriptor ? event.descriptor->rung : decoder_->expected.settled_rung;
+        if (event.descriptor) epoch_ = event.descriptor->move_epoch;
     }
     proven_ = proven_ || event.kind == RxEventKind::DescriptorDecoded ||
               event.kind == RxEventKind::FrameDecoded;
