@@ -204,7 +204,7 @@ ULTRA_TEST(aCopyOfNoEpochEndsAtTheFirstNamedOne) {
 }
 
 // Two members' soft bits sharing one faint pattern are no copies, whatever their z (4 here, on 16
-// bits). The floor is on M, 16 t^4: a pair just over it joins, one just under does not.
+// bits). The floor is on M, 16 t^4, at 1.93: a pair just over it joins, one just under does not.
 ULTRA_TEST(aFaintSharedPatternIsNoCopy) {
     const auto sharing = [](double m) {
         std::vector<float> llrs(5184, 0.0F);
@@ -213,8 +213,8 @@ ULTRA_TEST(aFaintSharedPatternIsNoCopy) {
         return llrs;
     };
     const MemberCopies copies;
-    const auto under = sharing(kMemberFloor - 0.01);
-    const auto over = sharing(kMemberFloor + 0.01);
+    const auto under = sharing(1.92);
+    const auto over = sharing(1.94);
     const SoftSigns signs(under);
     CHECK(sameCodeword(signs, signs, CopyCombiner::kUnrelated) && !sameMember(signs, signs));
     BurstCopies burst(copies, {kRung, std::uint8_t{1}});

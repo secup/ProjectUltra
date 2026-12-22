@@ -47,9 +47,10 @@ bool sameCodeword(const SoftSigns& a, const SoftSigns& b, double related);
 
 // The same for two OFDM DATA members, whose M must also reach kMemberFloor. Members misread at a
 // wrong CFO share a faint pattern the data does not set: at a tiny M, S / sqrt(M) passes on it. A
-// copy's calibrated soft bits give S a mean of M and a spread of sqrt(M), so under the floor at
-// most 1 % of true copies passed the z test: the floor costs that, however their fades overlap. It
-// is no bound on false matches: a strong shared pattern passes, and the CRC judges the join.
+// copy's calibrated soft bits give S a mean of M and, if their errors are independent and spread
+// over many bits, a spread of sqrt(M): under the floor about 1 % of true copies passed the z test,
+// and the floor costs those. It is no bound on false matches: a strong shared pattern passes, and
+// the CRC judges the join.
 inline constexpr double kMemberFloor = 1.93;  // (kMatchZ - 2.33)^2, 2.33 the 1 % tail
 bool sameMember(const SoftSigns& a, const SoftSigns& b);
 

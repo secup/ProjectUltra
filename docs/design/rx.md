@@ -1853,10 +1853,12 @@ every held copy added.
   set, and without the floor unrelated ones matched in 49 of 720 tests (0.07 expected of independent
   bits; five members three eighths of a turn a symbol off, 120 noise and data seeds; the matches' M
   at most 0.22). Each such join cost the member an attempt, here its soft re-read. A true copy's S
-  has mean M and spread sqrt(M), so at M 1.93 it passes the z test 1 % of the time and below it less:
-  that share of the faintest joins is the floor's price. A higher floor would refuse joins worth
-  having: ten sends just under 13.8 can decode rung 4, and two reads faded in different places share
-  little and still complete each other (Codex).
+  has mean M and, over many bits with independent errors, spread sqrt(M): at M 1.93 it passes the z
+  test about 1 % of the time and below it less. That share of the faintest joins is the floor's
+  price; it is larger if neighbouring bits share their errors (5 % if they do in pairs, Codex). A
+  higher floor would refuse joins that may be worth having: by their information alone, no decoder
+  run, ten equal sends just under 13.8 carry more than rung 4's rate, and two reads faded in
+  different places share little and still complete each other.
 - **When.** After the primary, before the alternate CFO. A join decodes soft bits at hand, a part of
   a read's work and of a re-read's, so it is charged the cheaper of the two. A member takes at most
   three attempts: the primary, the alternate and the soft re-read, or a refused join in place of one
