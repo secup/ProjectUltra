@@ -927,9 +927,10 @@ sequence wrap before changing rate in a station.
   owed are the announced stream's less those placed and those the ACK claims, a byte in both counted
   once (after a re-cut a claimed piece may lie over bytes already placed); an announcement that
   names no end leaves H alone. The sender may owe more: what it cut again without knowing that it
-  had arrived. After a change the receiver commanded in an ACK the sender heard, that is at most the
-  frames past the mask; after a step down on its own (two ACKs lost) it may be every frame since the
-  last ACK it heard, and H is then too short until the next ACKs pass them.
+  had arrived. A change the receiver commanded in an ACK the sender heard adds at most the frames
+  past the mask; a step down on its own (two ACKs lost) may add every frame since the last ACK it
+  heard. H is then too short until ACKs cover those bytes: a commanded change after the step does
+  not clear them (`test_owed_after_lost_acks.cpp`).
 - **Measured** (`transfer_sweep --arm commands --rung auto`, 7.3 Hz, 100 ppm, 2026-12-22): the
   rules above, the climb to the best rung and the connect pick's same valuation against the rule
   before them (R_r x mean p_r, one rung a climb, C_sr alone, a fixed H), paired on seeds 97001+
