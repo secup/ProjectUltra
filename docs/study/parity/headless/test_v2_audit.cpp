@@ -58,6 +58,7 @@ engine::CallTrace keyed(TraceKey key, SampleTime begin, SampleTime end, std::uin
     engine::CallTrace row{};
     row.kind = TraceKind::KeyedSpan;
     row.call = call;
+    row.seq = 2;
     row.key = key;
     row.begin = begin;
     row.at = end;
@@ -67,10 +68,9 @@ engine::CallTrace keyed(TraceKey key, SampleTime begin, SampleTime end, std::uin
 void burst(StationAudit& station, TraceAnchor anchor, SampleTime delta = 0,
            SampleTime cutoff = kLimit, std::uint32_t generation = 1,
            sync::ChirpLength chirp = sync::ChirpLength::Full) {
-    engine::CallTrace data{};  // a DataKeyDown
-    data.seq = 2;
+    auto data = keyed(TraceKey::None, 0, 0, generation);
+    data.kind = TraceKind::DataKeyDown;
     data.rung = anchor == TraceAnchor::None ? kRobustRungCodes.front() : kOfdmRungCodes.front();
-    data.call = generation;
     data.turn = station.turn + 1;
     const SampleTime begin = station.last_end + 201;
     data.count = static_cast<std::uint16_t>(engine::dataWindow(Band::Wide, data.rung));
