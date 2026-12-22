@@ -6,12 +6,13 @@
 // call's earlier frames as well as its own. One pool per call and geometry: every sender-receiver
 // pair is its own path, and a pool never passes to another call or to a monitored one. The path's
 // CFO across bursts is the call's too (sync::CfoTracker: what a chirpless burst is read at), kept
-// beside it and dropped with it.
+// beside it and dropped with it, and so are its failed DATA members' soft bits (MemberCopies).
 
 #include <cstddef>
 #include <deque>
 
 #include "phy/ofdm_prior_choice.hpp"
+#include "rx/member_copies.hpp"
 #include "sync/cfo_tracker.hpp"
 #include "wire/station.hpp"
 
@@ -43,6 +44,7 @@ class PriorPool {
     void add(double at, const phy::PriorEvidence& frame);
     sync::CfoTracker& cfo() { return cfo_; }
     const sync::CfoTracker& cfo() const { return cfo_; }
+    MemberCopies& copies() { return copies_; }
 
    private:
     struct Frame {
@@ -53,6 +55,7 @@ class PriorPool {
     PriorPath path_;
     std::deque<Frame> frames_;
     sync::CfoTracker cfo_;
+    MemberCopies copies_;
 };
 
 }  // namespace ultra::rx

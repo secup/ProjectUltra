@@ -1836,6 +1836,43 @@ five passes, wall time was 0.73 ms median in both geometries, 1.78 and
 allocations. A successful retry can incur two calls. These measurements
 exclude decoding and cannot guarantee a scheduling deadline.
 
+### An OFDM member's copies (`rx::MemberCopies`)
+
+While the rung stays, a DATA frame sent again is the same codeword: seq, bytes, header and seal
+stay, and nothing in it depends on its slot. A member that failed keeps its primary's soft bits
+with the call's path state (`PriorPool`), and a later refused member is decoded once more with
+every held copy added.
+
+- **Which copy.** No wire field says it. A copy is one whose soft bits agree with the member's as
+  two receptions of one codeword do (`sameCodeword`, the robust combiner's test), of the same rung
+  and move epoch (`rx::FrameCut`; a burst whose descriptor was lost may be of any epoch). The CRC
+  judges the join. Every re-cut takes a new epoch, so its frames meet no copy of the old ones.
+- **When.** After the primary, before the alternate CFO. A join decodes soft bits at hand, a part of
+  a read's work and of a re-read's, so it is charged the cheaper of the two. A member takes at most
+  three attempts: the primary, the alternate and the soft re-read, or a refused join in place of one
+  of the last two, so they fit its airtime wherever 2 read + reread does. A station with no
+  allowance left does not search for copies either.
+- **What it reports.** `OfdmDecode::Joined`, with the primary's measurements and `RxEvent::copies`,
+  the receptions added. The sum confirms the payload, not any copy's CFO: its CFO span is unknown,
+  it gives the tracker no reading, and a burst decoded by joins alone teaches it no chirp either.
+- **What is held.** Failed members of an announced burst, and of one whose descriptor was lost, at
+  most three windows, the oldest dropped first. A burst can be read under two hypotheses at once, so
+  each reading keeps its own (`rx::BurstCopies`) and only the one that won hands them to the call,
+  when it closes: the same samples never count as two receptions.
+- **What drops a copy.** A decoded frame, for the copies proven to be its codeword (re-encoded, the
+  robust release's test). A proven burst at another rung or epoch, or a DATA frame on a robust rung (the
+  path's CFO and channel history stay): the sender has re-cut every frame in flight.
+  The `kMaxSends`-th proven burst from its own, or half the seq space of decoded frames, so no copy
+  meets a later frame of its seq. Each member is compared as it is decided, on signs kept with every
+  copy, so closing a burst compares nothing. A burst nothing decoded from ages nothing.
+- **Not yet.** Rate does not count held copies, so a rung change still throws them away.
+
+`tests/rx/test_member_copies.cpp`: at 4 dB AWGN no member of twelve bursts decodes alone, with the
+call's channel evidence or without, and the second send decodes with the first. `test_copy_limits.cpp`:
+a robust DATA frame between the sends leaves nothing to join, and the slowest station, whose answer is
+due one read after the burst, cannot join a tail's last slot in the same turn: the frame is held for
+the next.
+
 ### Soft re-read (M5, agreed 2026-12-15)
 
 The channel estimator's ceiling (phy.md, Data-aided estimate) left one buildable candidate: a
@@ -2039,7 +2076,7 @@ origin, the CFO and the candidates.
 - **As built** (`rx/chirpless_burst.hpp`, `RobustReceiver::armChirpless`). `setExpectation` arms one
   `ChirplessBurst` per expectation with a window, only once the path's tracker has a prior (`PriorPool::
   cfo()`): an anchored burst teaches it, its chirp first and then its accepted frames' readings
-  (`OfdmBurstReader::teachCfo`), so a call's first burst is never searched for. The window is in
+  (`OfdmBurstReader::close`), so a call's first burst is never searched for. The window is in
   input samples; the search runs block by block on the analytic history (`sync::LtsWindowScan`),
   complete once its peaks are decided through the window's end plus the design delay, and stops
   once the burst is placed.
