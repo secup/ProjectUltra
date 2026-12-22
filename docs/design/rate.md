@@ -405,6 +405,24 @@ choose the lowest rate. The gap of 0.24 has two parts.
 The 224-bit code qualifies at 160/224 + 0.24, about 0.954 bits per coded bit or +4.4 dB.
 The short-call study checks this choice separately from the first DATA rung.
 
+## The first burst's cap
+
+In `rate/first_burst.hpp`. On a strong enough link the caller sends DATA straight behind the
+answer to its call signature. The answering station does not know the payload's size, so it names
+a cap, and the caller takes no more than its payload needs.
+`firstBurstCap(signature_chirp_snr_db, times)` returns the highest OFDM rung allowed, or none.
+
+- **The odds.** `firstBurstOdds` is `connectOdds` averaged over a normal spread of 4 dB
+  (`kReadingSpreadDb`). Two readings of one call 5 s apart differed by 3.8-4.3 dB (standard
+  deviation) on Good, Moderate and Poor. At a reading of 10 dB rung 4 has odds 0.925. Added up
+  from separate measurements at a true 10 dB, a burst of one member fails at most 7.5 % of the
+  time on Good, 5.6 % on Moderate and 4.3 % on Poor: the descriptor read with nothing known, then
+  the member, without the chirp's own misses.
+- **The thresholds are times.** Rung 4 is allowed while (1 - odds) x `failed` is under `setup`,
+  the frames left out. A faster rung only saves a member's air, so its loss is held to `member`.
+  The caller of the function supplies the three from its own timing.
+- **Not yet checked:** whole calls opened this way, and `failed`, which depends on the resend.
+
 ## Short chirps
 
 In `rate/chirp_choice.hpp`, `shortChirpPays(next, reading_db, retry_s, saved_s)` decides whether
