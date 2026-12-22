@@ -105,6 +105,12 @@ void checkWanted() {
     wrong = sent;
     wrong.reply_code = wire::ControlCode::Bits336;
     if (render(wrong) != miss) throw std::runtime_error("wrong reply code credited");
+    wrong = sent;
+    wrong.first_burst_cap = wire::kFirstBurstCaps.front();
+    if (render(wrong) != miss) throw std::runtime_error("wrong first-burst cap credited");
+    wrong = sent;
+    wrong.reply_short = true;
+    if (render(wrong) != miss) throw std::runtime_error("wrong chirp request credited");
 }
 
 class ForeignRunner {

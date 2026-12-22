@@ -248,7 +248,7 @@ SNR. Leave this field empty elsewhere. It does not enter the verdict.
 - The simultaneous callers both call one foreign callee. Neither invites a reply from
   the listener. Count both transmissions. Contention for the listener belongs to question 4.
 - A wanted hit in near and far requires the first live acceptance at the wanted
-  chirp to match the role, station, class and reply code by the question 2 deadline.
+  chirp to match the signature sent in every field by the question 2 deadline.
   Every other acceptance is uninvited.
 - The six strata start at 1,030,000, 1,035,000, 1,040,000, 1,045,000, 1,050,000 and
   1,055,000 in protocol order. The simultaneous callers use 2,500 pairs. Mark

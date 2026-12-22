@@ -151,6 +151,11 @@ inline bool isShortCall(const FrameBody& body) {
            std::holds_alternative<ShortConnectAck>(body);
 }
 
+// The kinds that head an OFDM burst, in its descriptor's place: no robust control frame.
+inline bool headsBurst(const FrameBody& body) {
+    return std::holds_alternative<Descriptor>(body) || std::holds_alternative<CallBurst>(body);
+}
+
 struct ControlFrame {
     std::uint16_t seq;
     StationHash from;

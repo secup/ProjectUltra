@@ -44,7 +44,7 @@ std::optional<fec::CodeSpec> controlCode(Modulation modulation, const wire::Fram
         if (modulation != kControlModulation || !selection) return std::nullopt;
         return shortCallCode(*selection);
     }
-    if (selection) return std::nullopt;
+    if (selection || wire::headsBurst(body)) return std::nullopt;
     return controlCode(modulation, wire::controlContentBytes(body));
 }
 

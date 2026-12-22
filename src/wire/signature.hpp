@@ -43,6 +43,7 @@ struct Signature {
     // The answer's, one of kFirstBurstCaps: the caller may send DATA at once, at this rung or a
     // slower one, behind the chirp reply_short names. reply_code is then kDecliningCode.
     std::optional<RungCode> first_burst_cap = std::nullopt;
+    friend bool operator==(const Signature&, const Signature&) = default;
 };
 
 // The cap an answer names for `cap`: the fastest of kFirstBurstCaps not above it; none below them.

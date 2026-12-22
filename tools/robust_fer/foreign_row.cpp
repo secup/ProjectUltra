@@ -43,10 +43,7 @@ std::string typeName(const Traffic& traffic) {
 
 // Truth is compared only after the station has made all of its own decisions.
 bool wantedHit(const StationReply& reply, const wire::Signature& wanted) {
-    if (!reply.first) return false;
-    const auto& got = *reply.first;
-    return got.kind == wanted.kind && got.station == wanted.station &&
-           got.deaf_after_class == wanted.deaf_after_class && got.reply_code == wanted.reply_code;
+    return reply.first == wanted;
 }
 
 void writeSignal(std::ostream& out, const Opportunity& point) {

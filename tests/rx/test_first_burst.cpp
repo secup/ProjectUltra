@@ -150,4 +150,31 @@ ULTRA_TEST(aFirstContactStandsAlone) {
     CHECK(!isPreparable(window));
 }
 
+// A caller that declines sends its frame 3 behind the other chirp order: read alone, at once, with
+// no OFDM read of the burst expected in this one.
+ULTRA_TEST(aControlInTheOtherOrderCostsNoReadOfTheBurstExpected) {
+    test::Transmission sent;
+    test::appendMarkedBurst(sent, test::kShortControl, 1.0,
+                            {test::randomInfo(test::kShortControl.code.info_bits / 8, 52021)},
+                            sync::ChirpOrder::DownUp);
+    sent.audio.resize(sent.audio.size() + 96'000, 0.0F);
+    const auto heard =
+        test::overTheAir(sent.audio, {.snr_db = 10.0, .dial_offset_hz = 7.3, .seed = 52021});
+    int opened = 0;
+    auto expected = expectAnyone(0, &opened);
+    expected.accepts = test::sentBlocks(sent.infos);
+    RobustReceiver receiver(sync::kWideChirp, kShapes, expected.accepts);
+    receiver.setExpectation(expected, 0);
+    std::vector<RxEvent> events;
+    const std::span<const float> audio(heard.audio);
+    std::size_t reads = 0;
+    for (std::size_t at = 0; at < audio.size(); at += 480) {
+        receiver.push(audio.subspan(at, std::min<std::size_t>(480, audio.size() - at)), events);
+        reads += receiver.work().reads;
+    }
+    CHECK(events.size() == 1 && opened == 0 && reads == 1);
+    if (events.size() != 1) return;
+    CHECK(events[0].kind == RxEventKind::FrameDecoded && events[0].info == sent.infos[0]);
+}
+
 }  // namespace ultra::rx::burst_test

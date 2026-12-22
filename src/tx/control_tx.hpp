@@ -49,7 +49,8 @@ inline constexpr std::array<ShortCallCode, 2> kShortCallCodes{
 std::optional<fec::CodeSpec> shortCallCode(wire::ControlCode choice);
 
 // For an actual frame. Only ShortConnect and ShortConnectAck take a choice, and both
-// require it. The exchange chooses this frame's code before the frame is read.
+// require it. The exchange chooses this frame's code before the frame is read. A burst's head
+// (wire::headsBurst) has none: it goes on OFDM alone.
 std::optional<fec::CodeSpec> controlCode(Modulation modulation, const wire::FrameBody& body,
                                          std::optional<wire::ControlCode> selection);
 
