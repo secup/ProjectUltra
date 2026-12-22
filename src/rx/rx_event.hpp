@@ -111,9 +111,10 @@ struct RxEvent {
     // it), so a thread that does not own the receiver can judge the next window
     // (chirplessEligible). None on other events and when the expectation has no path pool.
     std::optional<sync::CfoTracker> path_cfo{};
-    // A robust frame's: its reads at the station's declared costs (ReadBudget), in samples of real
-    // time. 0 where none are declared, and on OFDM events.
-    SampleTime read_cost = 0;
+    // A robust frame's: how long after the push's input its candidate's reads end at the station's
+    // declared costs (ReadLedger::delay), in samples of real time. 0, not stated: no costs
+    // declared, no read still running, or an OFDM event.
+    SampleTime read_delay = 0;
 };
 
 }  // namespace ultra::rx

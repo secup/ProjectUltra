@@ -1,13 +1,15 @@
-// Inline's hold (engine.md, the threadings): a control frame reaches control its own declared reads
-// after its last sample, not an OFDM member's, and the answer leaves that much sooner.
+// Inline's hold (engine.md, Threads): a control frame reaches control once its own declared reads
+// have ended, not an OFDM member's later, and the answer leaves that much sooner.
 
 #include <cstdint>
+#include <vector>
 
 #include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
 #include "phy/robust_family.hpp"
+#include "receiver_gate.hpp"
 
 namespace ultra::engine {
 
@@ -54,6 +56,55 @@ ULTRA_TEST(aControlFrameWaitsForItsOwnReads) {
     const SampleTime gained = undeclared.keyed - slowest.keyed;
     const auto period = static_cast<SampleTime>(kPeriod);
     CHECK(gained > sooner - period && gained < sooner + period);
+}
+
+// Control takes results in the receiver's order, so a cheap frame behind a costly one, or behind an
+// ACK's outcome, reaches it no sooner, and its time says so. Progress alone it passes.
+ULTRA_TEST(aCheapEventIsNoEarlierThanTheOneBeforeIt) {
+    constexpr SampleTime kEnd = 48'000;
+    constexpr SampleTime kBound = 18'144;
+    constexpr SampleTime kCostly = 3'779;  // a DQPSK read and a pass
+    constexpr SampleTime kCheap = 2'816;   // one read
+    const auto event = [](SampleTime delay) {
+        RxItem item;
+        item.event.emplace();
+        item.event->read_delay = delay;
+        item.at = kEnd + kBound;
+        return item;
+    };
+    const auto delay_of = [](const RxItem& item) {
+        return item.event ? item.event->read_delay : SampleTime{-1};
+    };
+    RxItem ack;
+    ack.ack.emplace();
+    ack.at = kEnd + kBound;
+    RxItem progress;
+    progress.at = kEnd + kBound;
+
+    StationCore core(settingsFor("VE2ABC", 1));
+    ReceiverGate::hold(core, event(kCostly), kEnd);
+    ReceiverGate::hold(core, event(kCheap), kEnd);
+    ReceiverGate::hold(core, progress, kEnd);
+    CHECK(ReceiverGate::release(core, kEnd + kCostly - 1).empty());
+    const std::vector<RxItem> both = ReceiverGate::release(core, kEnd + kCostly);
+    CHECK(both.size() == 2);
+    if (both.size() != 2) return;
+    CHECK(delay_of(both[0]) == kCostly && delay_of(both[1]) == kCheap);
+    CHECK(both[0].at == kEnd + kCostly && both[1].at == kEnd + kCostly);
+
+    // The progress is still held: a cheap event passes it at its own time.
+    ReceiverGate::hold(core, event(kCheap), kEnd);
+    const std::vector<RxItem> passed = ReceiverGate::release(core, kEnd + kCheap);
+    CHECK(passed.size() == 1 && passed.front().event && passed.front().at == kEnd + kCheap);
+    CHECK(ReceiverGate::release(core, kEnd + kBound).size() == 1);
+
+    ReceiverGate::hold(core, ack, kEnd);
+    ReceiverGate::hold(core, event(kCheap), kEnd);
+    CHECK(ReceiverGate::release(core, kEnd + kBound - 1).empty());
+    const std::vector<RxItem> after = ReceiverGate::release(core, kEnd + kBound);
+    CHECK(after.size() == 2);
+    if (after.size() != 2) return;
+    CHECK(after[0].ack && after[1].event && after[1].at == kEnd + kBound);
 }
 
 }  // namespace ultra::engine

@@ -4,9 +4,11 @@
 #include <cassert>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <utility>
 
 #include "base/units.hpp"
+#include "phy/robust_family.hpp"
 #include "phy/soft_bits.hpp"
 #include "rx/analytic_design.hpp"
 #include "rx/data_shape.hpp"
@@ -186,7 +188,12 @@ bool RobustReceiver::insideDecodedFrame(SampleTime start) const {
 bool RobustReceiver::advanceClosing(Candidate& candidate, bool ended,
                                     std::vector<RxEvent>& events) {
     const std::size_t before = events.size();
+    if (candidate.ledger) candidate.ledger->arrive(historyEnd());
     const bool done = advance(candidate, ended, events);
+    // An event leaves once every read of this push has ended, another shape's or the anchor's too.
+    if (candidate.ledger)
+        for (RxEvent& event : std::span(events).subspan(before))
+            if (phy::robustModemRow(event.modulation)) event.read_delay = candidate.ledger->delay();
     if (done && events.size() > before) {
         events.back().last = true;
         if (candidate.ofdm) events.back().path_cfo = candidate.ofdm->pathCfo();  // taught by now
@@ -297,14 +304,6 @@ void RobustReceiver::tryFirstShape(Candidate& candidate, double length,
     const std::optional<BurstExpectation>& named = namedBurst(candidate);
     if (named ? sameShape(shapes_[tried], named->member) : resembles_more)
         candidate.best = std::move(event);
-}
-
-void RobustReceiver::selectKnown(const Candidate& candidate, std::size_t shape) {
-    accepts_ = &candidate.expected.accepts;
-    known_ = nullptr;
-    for (const KnownBlock& known : candidate.expected.known) {
-        if (known.code == shapes_[shape].code) known_ = &known;
-    }
 }
 
 // One of the candidate's frames (0: its chirp's own; k: its member k) as one shape.

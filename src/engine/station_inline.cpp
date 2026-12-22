@@ -26,16 +26,20 @@ void StationCore::Impl::receiveInline(SampleTime at, std::span<const float> hear
         hold(std::move(item), end);
 }
 
-// A robust frame's event waits for its own declared reads, everything else for the decode bound
+// A robust frame's event waits until its reads have ended, everything else for the decode bound
 // (engine.md, Threads). An event passes older progress, which then only understates what
-// the receiver has decided, and never another event.
+// the receiver has decided, and never another event: control sees it no sooner than that one, which
+// its time then says.
 void StationCore::Impl::hold(RxItem&& item, SampleTime end) {
-    if (item.event && item.event->read_cost > 0)
-        item.at = end + std::min(item.event->read_cost, settings.decode_bound);
+    if (item.event && item.event->read_delay > 0) item.at = end + item.event->read_delay;
     auto place = held.end();
     while (place != held.begin()) {
         const RxItem& before = *std::prev(place);
-        if (before.event || before.ack || before.at <= item.at) break;
+        if (before.event || before.ack) {
+            item.at = std::max(item.at, before.at);
+            break;
+        }
+        if (before.at <= item.at) break;
         --place;
     }
     held.insert(place, std::move(item));

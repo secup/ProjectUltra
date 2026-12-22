@@ -241,9 +241,9 @@ class RobustReceiver {
         std::vector<sync::ClockPoint> timed{};                       // its decoded members' places
         std::optional<OfdmBurstReader> ofdm{};
         bool span_settled = false;  // its burst's span is its own (settleSpan)
-        // Under an OFDM anchor with a read budget: every read's time on the station's one CPU,
-        // the anchor's and the robust ones beside it (rx.md, Read budget).
+        // Every read's time, with a read budget (rx.md); it limits them once an anchor was armed.
         std::shared_ptr<ReadLedger> ledger{};
+        bool ledger_limits = false;
         // Under an anchor whose descriptor was lost, the chirp's own frame refused as every listed
         // robust DATA shape: the robust burst the chirp's order names is read on at its places
         // beside the anchor's members until a member of either decodes (holdRobustHypothesis).

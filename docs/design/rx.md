@@ -2008,11 +2008,18 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   passes its budget affords (3, 2, 0, all 7); a station with no time for passes loses the frames
   they decode at -13.25 dB (at most 2 of 10, against 7 or more); in a burst of three under a decode
   bound of one read only the last member runs no pass.
-- **What the reads cost, on the event.** `RxEvent::read_cost` is what a robust frame's reads were
-  charged as the shape its event reports, in samples of real time. It is 0 on every event that no
-  robust read produced (an OFDM descriptor's or member's) and at a station that declares no costs;
-  a tone ACK's event has no such field. 0 means not stated, never free: the engine's Inline holds
-  such an event the whole decode_bound (engine.md, Threads).
+- **When the reads end, on the event.** `RxEvent::read_delay` is how long after the input a push
+  had taken the candidate's reads end at the declared costs (`ReadLedger::delay`): each starts once
+  its input has arrived and the reads before it have ended, whichever shape's, and an OFDM anchor's
+  too. It counts from the push's input, in the order the receiver runs the reads, as a station's one
+  CPU does: a push that brings more audio may queue more reads before the event. So a frame decoded
+  as the second of two shapes complete at once waits for both, and a refused frame for the last
+  shape tried, however the audio was pushed (`test_read_delay.cpp`). Every candidate with a budget keeps the ledger for this;
+  without an anchor it records and limits no read (`LedgerEntry::limits`). 0 is not stated, never
+  free: an OFDM event, a station that declares no costs, or a frame reported after its reads had
+  ended. The engine's Inline then holds the event the whole decode_bound (engine.md, Threads).
+  Limit: the ledger is per candidate. Two chirps' reads that overlap in time are each timed as if
+  alone, so Inline can then hold an event for less than a real slow station takes.
 - **Open.** The scale's calibration on common raw |L| bins ([0, 4), [4, 8), [8, inf) of |posterior -
   input|, shared by every arm); a map of |L| only if no single scale fits.
 

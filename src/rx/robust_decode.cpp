@@ -71,7 +71,7 @@ void RobustReceiver::startAllowance(const Candidate& candidate, std::size_t shap
     assert(later == 0 || worstWork(shape) <= frameSamples(shapes_[shape]));
     const auto after = static_cast<SampleTime>(std::floor(heard(
         static_cast<SampleTime>(later) * frameSamples(shapes_[shape]), candidate.clock_ratio)));
-    // Under an OFDM anchor its reads share the candidate's ledger with the anchor's, timed from
+    // Its reads go on the candidate's ledger, which an OFDM anchor's share and limit, timed from
     // the frame's last sample read (as readMember waits for it), absolute.
     std::optional<LedgerEntry> entry;
     if (candidate.ledger) {
@@ -81,7 +81,8 @@ void RobustReceiver::startAllowance(const Candidate& candidate, std::size_t shap
         entry = LedgerEntry{.ledger = candidate.ledger,
                             .ready = history_start_ + static_cast<SampleTime>(std::ceil(end)) -
                                      static_cast<SampleTime>(analytic_.delaySamples()),
-                            .reserved = candidate.ofdm ? candidate.ofdm->pending() : Reservation{}};
+                            .reserved = candidate.ofdm ? candidate.ofdm->pending() : Reservation{},
+                            .limits = candidate.ledger_limits};
     }
     allowance_ = FrameAllowance(frameBudget(*budget, after), std::move(entry));
 }
@@ -116,6 +117,14 @@ void RobustReceiver::reserveDemapping() {
 std::array<std::size_t, 5> RobustReceiver::demapCapacities() const {
     return {posterior_.capacity(), pinned_posterior_.capacity(), input_.capacity(),
             next_input_.capacity(), joined_reread_.reserved()};
+}
+
+void RobustReceiver::selectKnown(const Candidate& candidate, std::size_t shape) {
+    accepts_ = &candidate.expected.accepts;
+    known_ = nullptr;
+    for (const KnownBlock& known : candidate.expected.known) {
+        if (known.code == shapes_[shape].code) known_ = &known;
+    }
 }
 
 // Decode with any known bits pinned first. A free decode can recover a different frame of

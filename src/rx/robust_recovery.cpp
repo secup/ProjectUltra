@@ -33,7 +33,6 @@ std::optional<phy::ResidualCfo> otherReading(const phy::RobustDecodeShape& decod
 // The frame as one shape (tryShape); a decoded frame releases its earlier copies.
 RxEvent RobustReceiver::attempt(Candidate& candidate, std::size_t shape, std::size_t member) {
     RxEvent event = tryShape(candidate, shape, member);
-    event.read_cost = allowance_.spent();
     if (event.kind == RxEventKind::FrameDecoded) {
         combiner_.noteDecoded();
         releaseCopies(candidate.epoch, shape, event.info);

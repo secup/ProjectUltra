@@ -85,7 +85,15 @@ struct Reservation {
 // still end by the deadline after it, or no later than without it.
 class ReadLedger {
    public:
-    void run(SampleTime ready, SampleTime cost) { busy_ = std::max(busy_, ready) + cost; }
+    void run(SampleTime ready, SampleTime cost) {
+        busy_ = std::max(busy_, ready) + cost;
+        ended_ = std::max(ended_, input_) + cost;
+    }
+    // The stream has reached `input`: the reads run from here on start no earlier. Only delay()
+    // reads it, never canRun.
+    void arrive(SampleTime input) { input_ = input; }
+    // How long after the input that has arrived the reads run so far end.
+    SampleTime delay() const { return std::max<SampleTime>(0, ended_ - input_); }
     bool canRun(SampleTime ready, SampleTime cost, SampleTime limit,
                 const Reservation& reserved) const {
         const SampleTime end = std::max(busy_, ready) + cost;
@@ -108,14 +116,17 @@ class ReadLedger {
     }
 
     SampleTime busy_ = 0;
+    SampleTime input_ = 0;
+    SampleTime ended_ = 0;
 };
 
 // A frame's place in its candidate's ledger: the frame's last sample, absolute, and the anchor's
-// primaries its further reads must leave on time.
+// primaries its further reads must leave on time. Without an anchor the ledger only records.
 struct LedgerEntry {
     std::shared_ptr<ReadLedger> ledger;
     SampleTime ready = 0;
     Reservation reserved{};
+    bool limits = true;
 };
 
 // One frame's reads against its budget (none: every read runs). The first read is charged and
@@ -136,15 +147,15 @@ class FrameAllowance {
     bool affords(SampleTime cost) const {
         if (!budget_) return true;
         return spent_ + cost <= *budget_ &&
-               (!entry_ || entry_->ledger->canRun(entry_->ready, cost, entry_->ready + *budget_,
-                                                  entry_->reserved));
+               (!entry_ || !entry_->limits ||
+                entry_->ledger->canRun(entry_->ready, cost, entry_->ready + *budget_,
+                                       entry_->reserved));
     }
     bool trySpend(SampleTime cost) {
         if (!affords(cost)) return false;
         charge(cost);
         return true;
     }
-    SampleTime spent() const { return spent_; }
 
    private:
     std::optional<SampleTime> budget_;
