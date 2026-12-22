@@ -224,7 +224,6 @@ void CallControl::onShortConnectAck(const Heard& heard) {
 }
 
 void CallControl::endShort() {
-    callee_ident_until_ = 0;
     short_ = ShortStep::None;
     short_code_.reset();
     awaited_chirp_ = sync::ChirpLength::Full;
@@ -281,7 +280,6 @@ void CallControl::shortSent(const Taken& taken, const Sent& sent) {
 // callee still in the attempt listens for it (connectPatience). Another short call, or a Connect
 // after that one, also waits out the callee's Ident.
 void CallControl::shortTimeOut(SampleTime deadline, SampleTime decided_through) {
-    const SampleTime ident_until = callee_ident_until_;
     const bool unanswered = short_ == ShortStep::Calling;
     if (short_ == ShortStep::Answering || (unanswered && short_attempt_ < settings_.short_attempts))
         leaveReplyTurn();
@@ -306,7 +304,6 @@ void CallControl::shortTimeOut(SampleTime deadline, SampleTime decided_through) 
     // takes it as a renewed call, identifying this station and publishing the full setup, never
     // as a retry of the short one; and a late frame 4 opens nothing.
     endShort();
-    callee_ident_until_ = ident_until;
     drawSeq();
     sendConnect(std::max(decided_through, hears_again));
 }
