@@ -158,10 +158,10 @@ ULTRA_TEST(aShortAckNeedsTheCallsignsProofOnceItArrivedAndClaimsNothingBefore) {
     audit.identified_at.reset();
     --call.rx.front().length;  // a byte short: the word owns to the hole at offset zero
     CHECK(!checkAcks(audit, call.data).false_ack_s);
-    audit.identified_at = 60;  // accepted before the rest of it came
-    CHECK(checkAcks(audit, call.data).false_ack_s.has_value());
     call.rx.push_back(range(TraceKind::Accepted, 70, 17, 1));
     audit.receiver.records = call.rx;
+    audit.identified_at = 60;  // accepted before the last byte came
+    CHECK(checkAcks(audit, call.data).false_ack_s.has_value());
     audit.identified_at = 70;  // the same step
     CHECK(!checkAcks(audit, call.data).false_ack_s);
     Exchange claimed;

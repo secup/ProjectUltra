@@ -611,10 +611,11 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
     13 bits on the wire. Only a descriptor whose epoch differs from the receiver's adopted one is
     adopted: its base is expanded to the 16-bit seq nearest the receiver's next inside the live
     span (the receiver's next up to next + 63), and the receiver latches that epoch and its
-    origin. A descriptor repeating the adopted epoch is idempotent: its base is not read, even
-    when its 13 bits lie just ahead of next (Codex: after 8190 frames of one epoch its base field
-    0 expands to 8192, two ahead, and read again would abandon two live seqs that an empty ACK
-    then retires). A new epoch may start exactly at next (zero displacement, its preceding ACK
+    origin. A descriptor repeating the adopted epoch moves nothing: its bits are only compared with
+    the latched origin's (a mismatch stops the owed-name answers: The callsign item), never expanded
+    again, even when they lie just ahead of next (Codex: after 8190 frames of one epoch its base
+    field 0 expands to 8192, two ahead, and adopted again would abandon two live seqs that an empty
+    ACK then retires). A new epoch may start exactly at next (zero displacement, its preceding ACK
     lost). On adoption every seq below the base is abandoned, its held frames' bytes kept by
     offset: next moves there, nothing below is delivered, the bytes they stood for arrive under
     new seqs, placed by offset. Without the
