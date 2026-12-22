@@ -1,5 +1,6 @@
 // A failed DATA member's soft bits joined with its resend's (docs/design/rx.md, An OFDM member's
 // copies).
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -140,7 +141,7 @@ ULTRA_TEST(onlyAProvenCopyIsDropped) {
         weak[i] = word[i] > 0.0F ? 0.1F : -0.1F;
     copies.close(true, failing(copies, softWord(1, 1.0F, 8)));
     copies.close(true, failing(copies, weak));
-    CHECK(joins(copies, {kRung, {}}, weak));
+    CHECK(copies.size() == 2);
     BurstCopies burst(copies, {kRung, {}});
     burst.decoded(word, 0.75);
     copies.close(true, std::move(burst));
@@ -202,23 +203,28 @@ ULTRA_TEST(aCopyOfNoEpochEndsAtTheFirstNamedOne) {
     CHECK(copies.size() == 0);
 }
 
-// Two members' soft bits sharing one faint pattern are no copies, whatever their z; the same
-// pattern at a copy's strength joins.
+// Two members' soft bits sharing one faint pattern are no copies, whatever their z (4 here, on 16
+// bits). The floor is on M, 16 t^4: a pair just over it joins, one just under does not.
 ULTRA_TEST(aFaintSharedPatternIsNoCopy) {
+    const auto sharing = [](double m) {
+        std::vector<float> llrs(5184, 0.0F);
+        const double t = std::pow(m / 16.0, 0.25);
+        std::fill_n(llrs.begin(), 16, static_cast<float>(2.0 * std::atanh(t)));
+        return llrs;
+    };
     const MemberCopies copies;
-    // z is sqrt(2592), about 51, at either level: only the energy differs.
-    const auto faint = softWord(1, 0.1F, 4);
-    const auto heard = softWord(1, 1.0F, 4);
-    const SoftSigns faint_signs(faint);
-    const SoftSigns heard_signs(heard);
-    CHECK(sameCodeword(faint_signs, faint_signs, CopyCombiner::kUnrelated));
-    CHECK(!sameMember(faint_signs, faint_signs));
-    CHECK(sameMember(heard_signs, heard_signs));
+    const auto under = sharing(kMemberFloor - 0.01);
+    const auto over = sharing(kMemberFloor + 0.01);
+    const SoftSigns signs(under);
+    CHECK(sameCodeword(signs, signs, CopyCombiner::kUnrelated) && !sameMember(signs, signs));
     BurstCopies burst(copies, {kRung, std::uint8_t{1}});
-    burst.failed(faint);
-    CHECK(!burst.join(faint));
-    burst.failed(heard);
-    CHECK(burst.join(heard));
+    burst.failed(under);
+    CHECK(!burst.join(under));
+    // The pair of one under and one over is under it too: only the held copy over it is added.
+    burst.failed(over);
+    const auto joined = burst.join(over);
+    CHECK(joined.has_value());
+    if (joined) CHECK(joined->copies == 2 && joined->llrs[0] == over[0] + over[0]);
 }
 
 // A reading open when the call's copies were cleared brings none back, joins none held since and

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <numbers>
 #include <utility>
 
 #include "base/arq_limits.hpp"
@@ -64,8 +65,7 @@ bool sameCodeword(std::span<const float> a, std::span<const float> b, double rel
 
 bool sameMember(const SoftSigns& a, const SoftSigns& b) {
     const Agreement sums = agreementOf(a, b);
-    return sums.m >= CopyCombiner::kMatchZ * CopyCombiner::kMatchZ &&
-           same(sums, CopyCombiner::kUnrelated);
+    return sums.m >= kMemberFloor && same(sums, CopyCombiner::kUnrelated);
 }
 
 bool sameCodeword(const SoftSigns& a, const SoftSigns& b, double related) {
