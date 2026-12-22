@@ -125,6 +125,7 @@ class DataSender {
         bool repeat;  // a padding repeat of an earlier slot
     };
     struct SentBurst {
+        std::uint16_t call_seq = 0;
         RungCode rung = kNoRung;
         std::uint8_t epoch = 0;
         bool descriptor = false;

@@ -10,8 +10,10 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
+#include "engine/call_trace.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
+#include "rx/rx_event.hpp"
 #include "session/call_types.hpp"
 
 namespace ultra::engine {
@@ -43,7 +45,9 @@ std::ptrdiff_t dataSent(const Station& station) {
 }  // namespace
 
 ULTRA_TEST(aFirstBurstOpensTheCallAndDeliversInIt) {
-    Station a{autoSettings("VE2ABC", 1)};
+    auto caller = autoSettings("VE2ABC", 1);
+    caller.trace_capacity = 256;
+    Station a{caller};
     Station b{autoSettings("W1AW", 2)};
     const auto file = fileOf(60, 7);
     CHECK(a.core.sendFile(file));
@@ -64,6 +68,14 @@ ULTRA_TEST(aFirstBurstOpensTheCallAndDeliversInIt) {
     };
     CHECK(before(a, StationEventKind::Connected, StationEventKind::FileSent));
     CHECK(before(b, StationEventKind::Connected, StationEventKind::FileReceived));
+    // The burst's trace row places it by its chirp, before Connected, under the call's seq.
+    std::vector<CallTrace> rows(256);
+    rows.resize(a.core.takeTraces(rows));
+    const auto sent = std::ranges::find(rows, TraceKind::DataKeyDown, &CallTrace::kind);
+    CHECK(sent != rows.end());
+    if (sent == rows.end() || b.connected.empty()) return;
+    CHECK(sent->seq == b.connected.front().seq && sent->seq == a.connected.front().seq);
+    CHECK(sent->chirp_at < sent->at && sent->at < a.timeOf(StationEventKind::Connected));
 }
 
 namespace {
@@ -89,8 +101,12 @@ void loseAnswers(std::ptrdiff_t lost, bool connects) {
     CHECK(a.count(StationEventKind::FileSent) == 1);
     CHECK(a.count(StationEventKind::Connected) == 1 && b.count(StationEventKind::Connected) == 1);
     CHECK(a.failed_why.empty() && b.failed_why.empty());
-    // Heard again as the burst it is, its answer comes to its length: no third send, no Connect.
-    if (!connects) CHECK(dataSent(a) == 2 && controlsOf(a)[1] == Job::Disconnect);
+    // Heard again as the burst it is, its header read: no third send, no Connect.
+    if (connects) return;
+    CHECK(dataSent(a) == 2);
+    CHECK((controlsOf(a) == std::vector{Job::CallSignature, Job::Disconnect}));
+    CHECK(std::ranges::count(b.frames_heard, rx::RxEventKind::DescriptorDecoded,
+                             &StationEvent::frame_kind) == 2);
 }
 
 }  // namespace
@@ -152,6 +168,36 @@ ULTRA_TEST(aFirstBurstsItemsNeverGoOutOnTheNextDial) {
         CHECK(b.core.takeFile(got) && got == x);
         CHECK(b.core.takeFile(got) && got == y);
         CHECK(!b.core.takeFile(got));
+    }
+}
+
+// The operator hangs up and dials again before the station steps: X is still reported, once, and Y
+// goes alone. A dial the station refuses reports it as well.
+ULTRA_TEST(aRedialInTheSameStepStillReportsTheFirstBurst) {
+    for (const char* next : {"W1AW", "VE2ABC"}) {
+        Station a{autoSettings("VE2ABC", 1)};
+        Station b{autoSettings("W1AW", 2)};
+        const auto x = fileOf(60, 7);
+        const auto y = fileOf(45, 8);
+        CHECK(a.core.sendFile(x));
+        Air air{0, 11, 22, kQuiet};
+        CHECK(a.core.call(callsignOf("W1AW")));
+        CHECK(runUntil(a, b, air, 60, [&] { return dataSent(a) == 1; }) >= 0);
+        a.deaf_to_peer = true;
+        CHECK(runUntil(a, b, air, 30, [&] { return b.saw(StationEventKind::FileReceived); }) >= 0);
+        CHECK(a.core.hangUp());
+        CHECK(a.core.sendFile(y));
+        CHECK(a.core.call(callsignOf(next)));
+        a.deaf_to_peer = false;
+        for (int i = 0; i < 10; ++i)
+            step(a, b, air, air.level);
+        CHECK((a.failed_why == std::vector{TransferEnd::LinkLost}));
+        if (callsignOf(next) != callsignOf("W1AW")) continue;
+        CHECK(runUntil(a, b, air, 120, [&] { return a.saw(StationEventKind::FileSent); }) >= 0);
+        std::vector<std::uint8_t> got;
+        CHECK(b.core.takeFile(got) && got == x);
+        CHECK(b.core.takeFile(got) && got == y);
+        CHECK(!b.core.takeFile(got) && a.failed_why.size() == 1);
     }
 }
 

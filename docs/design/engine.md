@@ -868,7 +868,8 @@ dropped while the frontend catches up. The audio callback never waits for a poll
 The sender (A) records:
 - **DataKeyDown**, at each DATA burst's key-down report: its turn (one per key-down), the chirp's
   first sample on the air (the report's frame start plus the burst layout's lead), its frames' end,
-  the rung and move epoch it was sent at, its slot count and whether it carried a descriptor.
+  the rung and move epoch it was sent at, its slot count, whether it carried a descriptor, and the
+  call's seq: a first burst (session.md) leaves before its caller's Connected event.
 - **Member**, one per slot: the slot, its seq (counted from the transfer's first frame through every
   16-bit wrap), its stream interval, and whether it pads the burst by repeating an earlier slot.
 - **AckDisposition**, exactly one per turn: Applied, OwnRung (a usable word commanding the

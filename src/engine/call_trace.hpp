@@ -104,7 +104,9 @@ struct CallTrace {
     std::uint16_t slot = 0;
     std::uint16_t count = 0;   // DataKeyDown: slots; Settled: members decoded
     std::uint16_t failed = 0;  // Settled: members not decoded
-    std::uint32_t seq = 0;     // Member: unwrapped from the transfer's first frame; Accepted: wire
+    // Member: unwrapped from the transfer's first frame; Accepted: wire; DataKeyDown: the call's,
+    // which a first burst's has before any Connected event.
+    std::uint32_t seq = 0;
     std::uint32_t offset = 0;  // stream-relative (the 8-byte header at 0..7)
     std::uint32_t length = 0;
     TraceDisposition disposition = TraceDisposition::None;

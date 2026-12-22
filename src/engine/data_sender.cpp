@@ -70,6 +70,7 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
         arq_, timing, std::move(rungs),
         [band = band_](RungCode rung) { return dataWindow(band, rung); }, setup.peer_free_at);
     turns_->nameFirstChirp(setup.first_chirp == sync::ChirpLength::Short);
+    last_burst_.call_seq = setup.seq;
     if (setup.by_burst)
         opening_ = wire::ControlFrame{
             .seq = setup.seq,

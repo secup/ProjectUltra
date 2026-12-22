@@ -154,8 +154,9 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
     refused_.push_back(refused);
     if (event.last) {
         const auto before = marks();
+        const bool head_expected = first_head_.has_value();
         outcome.ack = close(input_latency, outcome);
-        outcome.expectation_changed = marks() != before;
+        outcome.expectation_changed = marks() != before || head_expected != first_head_.has_value();
     }
     return outcome;
 }

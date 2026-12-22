@@ -83,6 +83,7 @@ void StationCore::Impl::traceBurst(const DataSender::SentBurst& burst,
     record.turn = turn;
     record.at = report.frame_end;
     record.chirp_at = report.frame_start + burst.chirp_lead;
+    record.seq = burst.call_seq;
     record.rung = burst.rung;
     record.epoch = burst.epoch;
     record.flag = burst.descriptor;
