@@ -49,9 +49,9 @@ inline constexpr SampleTime kLinkLostSamples = samplesFromMs(180'000);
 
 // A receiver result for control: a frame's event, or the receiver's progress after a push (air
 // time) and the stream it has consumed. `at` is when control may see it, in period-END
-// coordinates: Inline stamps it the decode bound after its period's end, and the callback that
-// starts at t (its input period [t, t + P) already buffered, the card's contract) delivers what
-// is stamped at or before t + P. Control then decides at that callback's start, t.
+// coordinates: Inline stamps it its decode after its period's end (Impl::hold), and the callback
+// that starts at t (its input period [t, t + P) already buffered, the card's contract) delivers
+// what is stamped at or before t + P. Control then decides at that callback's start, t.
 struct RxItem {
     std::optional<rx::RxEvent> event;
     std::optional<rx::AckEvent> ack;  // an ACK window's outcome
@@ -205,6 +205,7 @@ struct StationCore::Impl {
     // Inline: the whole period.
     bool periodInline(std::span<const float> heard, std::span<float> played);
     void receiveInline(SampleTime at, std::span<const float> heard);
+    void hold(RxItem&& item, SampleTime end);
     // One receive step, either mode's: `samples` (the stream's next) through the frame and ACK
     // receivers; `step` then holds their events, then the ACKs, then the step's progress, each
     // stamped `at`. Only the receiving side (the period in Inline, the receiver thread) calls it.

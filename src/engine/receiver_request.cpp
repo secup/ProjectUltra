@@ -8,6 +8,7 @@
 #include <optional>
 #include <span>
 #include <utility>
+#include <vector>
 
 #include "base/band.hpp"
 #include "base/sample_time.hpp"
@@ -17,6 +18,7 @@
 #include "sync/chirp.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/signature_tx.hpp"
+#include "wire/control_frame.hpp"
 #include "wire/known_block.hpp"
 #include "wire/signature.hpp"
 
@@ -60,6 +62,15 @@ void expectShortReply(rx::Expectation& expected, const AcceptanceRequest& reques
 
 }  // namespace
 
+std::vector<fec::CodeSpec> controlCodes(std::optional<wire::ControlCode> short_code) {
+    std::vector<fec::CodeSpec> codes;
+    for (const std::size_t bytes : {wire::kShortContentBytes, wire::kLongContentBytes})
+        codes.push_back(tx::controlCode(tx::kControlModulation, bytes));
+    if (!short_code) return codes;
+    if (const auto awaited = tx::shortCallCode(*short_code)) codes.push_back(*awaited);
+    return codes;
+}
+
 rx::Expectation callExpectation(const AcceptanceRequest& request, const ReadingStation& station) {
     const session::ControlCheck control(request.kind, station.me, request.peer, request.short_code,
                                         request.keys);
@@ -67,6 +78,7 @@ rx::Expectation callExpectation(const AcceptanceRequest& request, const ReadingS
                                              request.answer_from);
     rx::Expectation expectation{.accepts = control, .known = {}, .read_budget = station.budget};
     expectation.short_chirp = request.short_chirp;
+    expectation.controls = controlCodes(request.short_code);
     expectShortReply(expectation, request, station.me);
     if (!signatures.awaitsAny()) return expectation;
     expectation.accepts = [control, signatures](std::span<const std::uint8_t> info,

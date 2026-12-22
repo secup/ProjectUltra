@@ -31,7 +31,7 @@ namespace ultra::rx {
 // it have ended; a further read runs only if the reserved primaries after it still end by the
 // deadline, or no later than without it.
 ULTRA_TEST(aFurtherReadRunsOnlyIfTheReservedPrimariesStayOnTime) {
-    const Reservation last{.reads = {{.ready = 1000, .cost = 100}}, .deadline = 1200};
+    const Reservation last{{.ready = 1000, .cost = 100, .deadline = 1200}};
     ReadLedger ledger;
     CHECK(ledger.tryRun(500, 300, 5000, last));   // ends 800: the primary still ends at 1100
     ledger.run(900, 50);                          // busy until 950
@@ -41,16 +41,35 @@ ULTRA_TEST(aFurtherReadRunsOnlyIfTheReservedPrimariesStayOnTime) {
 }
 
 ULTRA_TEST(aReadThatDelaysNoReservedPrimaryRunsThoughTheDeadlineIsLost) {
-    const Reservation lost{.reads = {{.ready = 1000, .cost = 500}}, .deadline = 1200};
+    const Reservation lost{{.ready = 1000, .cost = 500, .deadline = 1200}};
     ReadLedger ledger;
     CHECK(ledger.tryRun(0, 400, 5000, lost));           // ends before the primary's frame arrives
     CHECK(!ledger.tryRun(0, 700, 5000, lost));          // 1100: it would push the primary to 1600
     CHECK(ledger.tryRun(0, 600, 5000, Reservation{}));  // nothing reserved
 }
 
+// A control frame the chirp may head has its own deadline, before the anchor's: a further read of
+// a member leaves both on time, until the ledger is told the chirp heads the anchor's burst.
+ULTRA_TEST(aFurtherReadLeavesAnExpectedControlOnTimeToo) {
+    const Reservation members{{.ready = 1000, .cost = 100, .deadline = 5000},
+                              {.ready = 2000, .cost = 100, .deadline = 5000}};
+    ReadLedger ledger;
+    ledger.expectControls({{.ready = 1050, .cost = 100, .deadline = 1300}});
+    // The member ending at 1000 is read first: the control then ends 200 after this read.
+    CHECK(ledger.canRun(900, 200, 5000, members));   // 1100: 1300, on time
+    CHECK(!ledger.canRun(900, 201, 5000, members));  // one sample late
+    CHECK(ledger.canRun(0, 1000, 5000, members));    // delays nothing
+    ledger.expectControls({});
+    CHECK(ledger.canRun(900, 201, 5000, members));
+    // Already lost, a control asks no more than to end no later.
+    ledger.expectControls({{.ready = 1050, .cost = 100, .deadline = 1100}});
+    CHECK(ledger.canRun(0, 1000, 5000, members));
+    CHECK(!ledger.canRun(0, 1001, 5000, members));
+}
+
 ULTRA_TEST(aFrameWithoutABudgetKeepsNoLedger) {
     const auto ledger = std::make_shared<ReadLedger>();
-    const Reservation tight{.reads = {{.ready = 0, .cost = 10}}, .deadline = 0};
+    const Reservation tight{{.ready = 0, .cost = 10, .deadline = 0}};
     FrameAllowance unbounded(std::nullopt, LedgerEntry{.ledger = ledger, .reserved = tight});
     CHECK(unbounded.trySpend(1'000'000));
     FrameAllowance bounded(100, LedgerEntry{.ledger = ledger, .reserved = tight});

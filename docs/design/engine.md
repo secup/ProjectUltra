@@ -67,7 +67,7 @@ samples delivered (SPEC, standard 8).
 - **Inline** (simulator, tests, tools). Within one `period()`:
   1. the heard samples go to the receiver (zeros where `Playout::deaf`), which emits its
      `RxEvent`s;
-  2. the control step runs on the events at least `decode_bound` old and on the timers due by
+  2. the control step runs on the events whose hold is over (The threadings) and on the timers due by
      the period's end;
   3. any `TxJob` it queues is rendered (`tx::renderJob`) and submitted to `audio::Playout`;
   4. the playout fills `played`.
@@ -111,8 +111,13 @@ it (`Playout::readyToKey`: the transmitter busy, or PTT's low period after a rel
 
 **The threadings differ only in latency, and Inline models it.** Threaded, control sees a frame's
 event when the receiver has decoded it: within the design bound `C_max` of the frame's last
-sample. Inline holds each event `decode_bound` before control sees it, so a reply timed for a
-receiver faster than the bound fails in the simulator, not first on a rig. A reply's instant is
+sample. Inline holds what the receiver reports `decode_bound` before control sees it, so a reply
+timed for a receiver faster than the bound fails in the simulator, not first on a rig. A robust
+frame's event waits until its candidate's reads have ended at the declared costs instead
+(`RxEvent::read_delay`): on the slowest station a spread control frame read once is held 13 838
+samples, not an OFDM member's 18 144, and longer than the bound when other reads ran before it. Behind
+an earlier event or a tone ACK's outcome it waits for that one, and its time says so. A station
+that declares no costs holds it the bound. A reply's instant is
 set by the protocol (when the peer hears again, from its announced deaf-after), never by how fast
 a thread ran; `not_before` carries it. The real-time gate checks that real decodes stay inside
 `C_max` (SPEC, Real-time gate).
@@ -184,7 +189,8 @@ then). Every period has the first one's size. One `period()`:
   times. A test pins the answer's start on the air to the rule within 64 samples, with a 4800-sample
   capture delay at the answerer.
 - the heard samples go to `rx::RobustReceiver`, zeroed where `Playout::deaf` (air time);
-- its events wait `decode_bound` with the `decidedThrough()` they were emitted at, then reach
+- its events wait `decode_bound` (a robust frame's, until its reads end), and the
+  `decidedThrough()` they were emitted at waits `decode_bound`, then they reach
   `session::CallControl`: a decoded block is opened and parsed with `wire` (`Heard`), a failed one
   is only a `FrameHeard` station event;
 - each `KeyDownReport` becomes a `Sent`; commands (`call`, `hangUp`) run in the order given; the

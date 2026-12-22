@@ -41,4 +41,11 @@ std::optional<OfdmDataShape> ofdmDataShape(const phy::OfdmGeometry& geometry, Ru
     return OfdmDataShape{.shape = *shape, .code = code};
 }
 
+bool decodable(const Expectation& expected, const fec::CodeSpec& code) {
+    const auto is_code = [&code](const fec::CodeSpec& other) { return other == code; };
+    if (std::ranges::any_of(expected.known, is_code, &KnownBlock::code)) return true;
+    return fec::decodesWithoutKnownBits(code) && (!expected.controls || isDataCode(code) ||
+                                                  std::ranges::any_of(*expected.controls, is_code));
+}
+
 }  // namespace ultra::rx

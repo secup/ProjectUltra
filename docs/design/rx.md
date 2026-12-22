@@ -59,7 +59,10 @@ robust receiver; OFDM members (M4) join the same steps.
     shape whose code cannot decode with nothing known (`fec::decodesWithoutKnownBits`: a short
     call's signature, fec.md) is read only while the expectation carries a block for its code.
     Outside those windows the receiver never demodulates it, and every other session's decode time
-    and report lag stay as they were. With the default scope `Hypothesis`, decode first with
+    and report lag stay as they were. The other control codes are the expectation's to list
+    (`Expectation::controls`, `engine::controlCodes`: the ordinary two, and the short call's frame 3
+    or 4 while its code is named); `rx::decodable` is the one test, for the reads and for the time
+    kept for them. No setup frame can pass in a session, so none is read there. With the default scope `Hypothesis`, decode first with
     the known bits pinned, then free, so a crossed Connect can decode while a ConnectAck is
     awaited. Use `Required` only when every acceptable frame of a single-pass turbo control
     code must share those bits. In the short-call study the caller knows the 88 bits of
@@ -2015,8 +2018,26 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   place's end plus decode_bound, `OfdmBurstReader::pending`); a further read (an alternate, a
   re-read, the other CFO's reading, a join, a pass) runs only if it fits its own frame's budget
   and the reserved primaries after it still end by the deadline, or no later than without it (a
-  read in the slack before the next primary's frame arrives delays nothing). The first readings
-  stay unconditional: a robust member's first reading beside the anchor can still delay the
+  read in the slack before the next primary's frame arrives delays nothing). While the chirp may
+  still head a control frame, the first read of each control shape not yet tried is reserved
+  against every further read but the descriptor's the same way, due decode_bound after its own frame's end
+  (`RobustReceiver::controlReads`): the peer's reply window is planned on that bound, and without it
+  a control heard under an anchor waited 82,158 samples at the Pi's costs behind a lost
+  descriptor's and two members' eight reads. The descriptor's own reads are not held back: they
+  settle whether the chirp heads a control frame at all, and one refused can cost the whole burst
+  (one of twelve ITU Poor calls lost 14 s to it). With the setup frames read as well the control
+  waited 35,242 samples, past the bound; at the codes a session lists it waits 15,598. The first decoded descriptor or member drops the
+  reservation (`decideBurst`), so a burst whose descriptor is heard loses no read. A robust
+  DATA frame a lost descriptor opens the chirp to can end just before a control does. Where its
+  whole decode would put that control's first read past its time it is read behind it
+  (`RobustReceiver::postpones`), whole: it heads a burst, whose answer is due frames later. Read
+  at once with all its passes it had put the last control of 33 of 36 calls past the bound; read
+  at once with the passes the control leaves, rung 3 lost up to 6 of 400 first frames near its
+  50 % point. Read behind it, rungs 2 and 3 lose none of 400 at four points each. On fresh
+  seeds rung 3 loses none again, and rung 1 loses 3, 2, 2 and 1 of 400: its burst is one frame, so its passes end
+  decode_bound after it, and on the slowest station the failed members' further reads
+  (55,440 samples in each 61,056) let a read put off by 63,000 samples still queue there. In the
+  one traced it began 2,785 samples late and had one pass left. No later member is lost. The first readings stay unconditional: a robust member's first reading beside the anchor can still delay the
   anchor's last primary, by at most that reading. Tests
   (`test_read_ledger.cpp`): the reservation's rule on numbers; Codex's case at seeds 52016 and
   52017 (descriptor and members 0-10 silent, member 11 cut after six symbols, pushes of 480,
@@ -2039,6 +2060,18 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   passes its budget affords (3, 2, 0, all 7); a station with no time for passes loses the frames
   they decode at -13.25 dB (at most 2 of 10, against 7 or more); in a burst of three under a decode
   bound of one read only the last member runs no pass.
+- **When the reads end, on the event.** `RxEvent::read_delay` is how long after the input a push
+  had taken the candidate's reads end at the declared costs (`ReadLedger::delay`): each starts once
+  its input has arrived and the reads before it have ended, whichever shape's, and an OFDM anchor's
+  too. It counts from the push's input, in the order the receiver runs the reads, as a station's one
+  CPU does: a push that brings more audio may queue more reads before the event. So a frame decoded
+  as the second of two shapes complete at once waits for both, and a refused frame for the last
+  shape tried, however the audio was pushed (`test_read_delay.cpp`). Every candidate with a budget keeps the ledger for this;
+  without an anchor it records and limits no read (`LedgerEntry::limits`). 0 is not stated, never
+  free: an OFDM event, a station that declares no costs, or a frame reported after its reads had
+  ended. The engine's Inline then holds the event the whole decode_bound (engine.md, Threads).
+  Limit: the ledger is per candidate. Two chirps' reads that overlap in time are each timed as if
+  alone, so Inline can then hold an event for less than a real slow station takes.
 - **Open.** The scale's calibration on common raw |L| bins ([0, 4), [4, 8), [8, inf) of |posterior -
   input|, shared by every arm); a map of |L| only if no single scale fits.
 

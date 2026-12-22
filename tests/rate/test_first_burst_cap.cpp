@@ -44,6 +44,13 @@ ULTRA_TEST(theCapIsWhereTheExpectedLossMeetsTheTimeSaved) {
     CHECK(capOf(10.0, times) >= 4);
     times.failed += 2;
     CHECK(capOf(10.0, times) == 0);
+    // The next rung, at its own threshold: a member's time.
+    const double faster = 1.0 - firstBurstOdds(15.0, RungCode{5}).value_or(0.0);
+    times = kTimes;
+    times.failed = static_cast<SampleTime>(static_cast<double>(kTimes.member) / faster) - 1;
+    CHECK(capOf(15.0, times) >= 5);
+    times.failed += 2;
+    CHECK(capOf(15.0, times) == 4);
     times = kTimes;
     times.member = 1;
     CHECK(capOf(20.0, times) == 4);
@@ -63,6 +70,7 @@ ULTRA_TEST(theOddsAllowForTheReadingsSpread) {
         const double spread = firstBurstOdds(snr, rung).value_or(-1.0);
         CHECK(sharp > 0.5 ? spread < sharp : spread > sharp);
     }
+    CHECK(std::abs(firstBurstOdds(10.0, rung).value_or(0.0) - 0.925477) < 1e-6);
     CHECK(std::abs(firstBurstOdds(60.0, rung).value_or(0.0) - 1.0) < 1e-9);  // the weights' sum
 }
 
