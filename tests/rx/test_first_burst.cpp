@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -101,18 +102,18 @@ ULTRA_TEST(aNewCallersLostDescriptorOpensNoMember) {
 }
 
 // The member failed and its resend fails too, each alone: they join when the call the burst made
-// keeps the caller's pool, and not when it is another caller's.
+// keeps that burst's pool, and not when it names another burst or none.
 ULTRA_TEST(aNewCallersFailedMemberJoinsItsResend) {
     auto sent = render(phy::kWideOfdm, kOrder, 1, {.rung = RungCode{4}});
     for (std::size_t i = sent.boundaries[0]; i < sent.boundaries[1]; ++i)
         sent.audio[i] *= kWeak;
     sent.audio.resize(sent.audio.size() + static_cast<std::size_t>(kSampleRateHz), 0.0F);
     const std::size_t turn = sent.audio.size();
-    sent.audio.insert(sent.audio.end(), sent.audio.begin(),
-                      sent.audio.begin() + static_cast<std::ptrdiff_t>(turn));
+    const std::vector<float> once = sent.audio;
+    sent.audio.insert(sent.audio.end(), once.begin(), once.end());
     const auto heard = hear(sent);
     const auto audio = std::span(heard.audio);
-    for (const std::uint32_t caller : {1U, 3U}) {
+    for (const bool named : {true, false}) {
         int opened = 0;
         const auto first = expectAnyone(0, &opened);
         RobustReceiver receiver(sync::ofdmChirp(phy::kWideOfdm), kShapes, first.accepts);
@@ -120,17 +121,49 @@ ULTRA_TEST(aNewCallersFailedMemberJoinsItsResend) {
         std::vector<RxEvent> events;
         receiver.push(audio.first(turn), events);
         CHECK(events.size() == 2 && events.back().kind == RxEventKind::FrameFailed);
+        if (events.size() != 2) return;
+        const FirstBurstId first_burst = events.front().first_burst;
+        CHECK(first_burst != FirstBurstId::None && events.back().first_burst == FirstBurstId::None);
         receiver.setExpectation(expect(phy::kWideOfdm, kOrder, 1), 0);
-        receiver.newSession(0, {caller});
-        CHECK(receiver.channelEvidenceFrames() == (caller == 1 ? 2 : 0));
+        receiver.newSession(0, named ? first_burst : FirstBurstId{99});
+        CHECK(receiver.channelEvidenceFrames() == (named ? 2 : 0));
         events.clear();
         receiver.push(audio.subspan(turn), events);
         receiver.finish(events);
         CHECK(events.size() == 2);
         if (events.size() != 2) return;
-        CHECK((events.back().kind == RxEventKind::FrameDecoded) == (caller == 1));
-        CHECK(events.back().copies == (caller == 1 ? 2 : 1));
+        CHECK((events.back().kind == RxEventKind::FrameDecoded) == (named));
+        CHECK(events.back().copies == (named ? 2 : 1));
     }
+}
+
+// Two callers' bursts decode before either is handled: each call takes its own burst's pool, once.
+ULTRA_TEST(eachCallTakesItsOwnFirstBurstsPool) {
+    const auto pool = [](std::uint32_t from) {
+        return std::make_shared<PriorPool>(
+            PriorPath{.from = {from}, .to = {2}, .carriers = phy::kWideOfdm.carriers});
+    };
+    PathPools pools;
+    const auto a = pool(1);
+    const auto b = pool(3);
+    const FirstBurstId first = pools.open(a);
+    const FirstBurstId second = pools.open(b);
+    CHECK(first != second);
+    pools.newCall(first);
+    CHECK(pools.find(a->path()) == a.get() && pools.find(b->path()) == nullptr);
+    pools.newCall(second);
+    CHECK(pools.find(b->path()) == b.get() && pools.find(a->path()) == nullptr);
+    pools.newCall(second);
+    CHECK(pools.find(b->path()) == nullptr);
+    // One caller twice: the call the second burst makes does not take the first's.
+    const FirstBurstId earlier = pools.open(a);
+    const auto again = pool(1);
+    pools.newCall(pools.open(again));
+    CHECK(pools.find(a->path()) == again.get());
+    for (int k = 0; k < 4; ++k)
+        pools.open(pool(5));
+    pools.newCall(earlier);  // the oldest made room
+    CHECK(pools.find(a->path()) == nullptr);
 }
 
 // One way to accept the members, and a new caller always sends a chirp.
@@ -148,6 +181,14 @@ ULTRA_TEST(aFirstContactStandsAlone) {
     auto window = *expected;
     window.reply_window = ReplyWindow{.from = 0, .to = 100};
     CHECK(!isPreparable(window));
+    auto named = *expected;
+    named.from = {1};
+    CHECK(!isPreparable(named));
+    const auto chirp = sync::ofdmChirp(phy::kWideOfdm);
+    CHECK(prepareOfdmBurst(expected, chirp) != nullptr);
+    CHECK(!prepareOfdmBurst(
+        expected, chirp,
+        std::make_shared<PriorPool>(PriorPath{.from = {1}, .to = {2}, .carriers = 59})));
 }
 
 }  // namespace ultra::rx::burst_test

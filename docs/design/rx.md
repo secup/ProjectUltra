@@ -1661,8 +1661,10 @@ read with the acceptance the decoded descriptor gave.
 
 The burst's channel evidence, CFO and failed members go to a pool of their own, opened under the
 caller's name when its descriptor is accepted: a refused one leaves nothing, and two callers never
-share one. `newSession(from, first_caller)` hands that pool to the call the burst made, so a
-member that failed joins its resend. Without the caller's name the pool is dropped.
+share one. The decoded descriptor's event names the burst (`RxEvent::first_burst`), and
+`newSession(from, first_burst)` hands that burst's pool, once, to the call it made, so a member that
+failed joins its resend. The last four bursts' pools wait: one caller's call takes no other's, nor
+an earlier burst's of the same caller.
 
 The descriptor is read with none of its bits known. A lost one opens no member: the burst closes
 with one `DescriptorLost` event, whose `burst_end` is the descriptor's own end, not the sender's.

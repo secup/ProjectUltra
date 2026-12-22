@@ -33,6 +33,7 @@ std::optional<double> firstBurstOdds(double signature_chirp_snr_db, RungCode run
 }
 
 std::optional<RungCode> firstBurstCap(double signature_chirp_snr_db, const FirstBurstTimes& times) {
+    if (times.setup <= 0 || times.member <= 0 || times.failed <= 0) return std::nullopt;
     std::optional<RungCode> cap;
     for (const Rung& rung : kRungs) {
         if (!isOfdm(rung.code)) continue;

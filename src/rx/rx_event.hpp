@@ -86,6 +86,9 @@ enum class RxEventKind : std::uint8_t {
     DescriptorLost,     // the anchor alone locates the window
 };
 
+// A new caller's burst, named once per receiver (rx.md, A burst from a new caller).
+enum class FirstBurstId : std::uint32_t { None = 0 };
+
 struct RxEvent {
     RxEventKind kind;
     Modulation modulation;  // decoded: the frame's; failed: the shape it read with most carrier
@@ -107,6 +110,9 @@ struct RxEvent {
     // verdicts give the exclusive end on the receiver clock, excluding the filter tail.
     std::optional<wire::Descriptor> descriptor{};
     std::optional<SampleTime> burst_end{};
+    // A new caller's decoded descriptor: names what the burst leaves for its resend, for the call
+    // it makes (RobustReceiver::newSession).
+    FirstBurstId first_burst = FirstBurstId::None;
     // An OFDM burst's last event: its path's CFO tracker as the burst left it (after it taught
     // it), so a thread that does not own the receiver can judge the next window
     // (chirplessEligible). None on other events and when the expectation has no path pool.

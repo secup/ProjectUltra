@@ -112,7 +112,9 @@ std::shared_ptr<PriorPool> OfdmBurstDecoder::firstPool(wire::StationHash caller)
 std::optional<FirstBurst> OfdmBurstDecoder::parse(std::span<const std::uint8_t> info,
                                                   bool anchored) const {
     std::optional<FirstBurst> burst = open(info);
-    if (!burst || !burst->accepts) return std::nullopt;
+    if (!burst || !burst->accepts || burst->from == wire::kNoStation ||
+        burst->from == wire::kEveryStation)
+        return std::nullopt;
     const wire::Descriptor* body = &burst->descriptor;
     // A short transfer's tail may announce fewer members than the window (link.md), never more.
     if (body->full_anchor != anchored || body->frames == 0 || body->frames > places.members)
@@ -129,7 +131,8 @@ std::optional<FirstBurst> OfdmBurstDecoder::parse(std::span<const std::uint8_t> 
 bool isPreparable(const OfdmBurstExpectation& expected) {
     const bool first = static_cast<bool>(expected.first_contact);
     if (!expected.geometry || first == static_cast<bool>(expected.accepts) ||
-        (first && expected.reply_window) || expected.window == 0 || expected.window > kMaxMembers)
+        (first && (expected.reply_window || expected.from != wire::kNoStation)) ||
+        expected.window == 0 || expected.window > kMaxMembers)
         return false;
     const auto& g = *expected.geometry;
     const auto& shape = expected.descriptor_shape;
@@ -144,7 +147,8 @@ bool isPreparable(const OfdmBurstExpectation& expected) {
 std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
     const std::optional<OfdmBurstExpectation>& expected, const sync::ChirpGeometry& chirp,
     std::shared_ptr<PriorPool> pool, std::optional<ReadBudget> budget, FormatCache* formats) {
-    if (!expected || !isPreparable(*expected) ||
+    // A first contact's bursts each open their own pool.
+    if (!expected || !isPreparable(*expected) || (expected->first_contact && pool) ||
         !sameChirp(chirp, sync::ofdmChirp(*expected->geometry)))
         return {};
     const auto data = ofdmDataShape(*expected->geometry, expected->settled_rung);

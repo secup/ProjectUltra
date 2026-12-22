@@ -19,12 +19,13 @@ inline constexpr double kReadingSpreadDb = 4.0;
 struct FirstBurstTimes {
     SampleTime setup;   // saved by leaving out the frames between the signatures and DATA
     SampleTime member;  // saved by a rung that carries the payload in one member fewer
-    SampleTime failed;  // lost when the first burst is not acknowledged
+    SampleTime failed;  // the extra time of a first burst not acknowledged, over one that is
 };
 
 // The highest OFDM rung the first burst may take, from the signature's chirp channel SNR; nullopt:
-// none, and the call goes on with its setup frames (also without a reading). The slowest rung is
-// allowed when its expected loss is under `setup`, each faster one when its own is under `member`.
+// none, and the call goes on with its setup frames (also without a reading or with a time that is
+// not positive). The slowest rung is allowed when its expected loss is under `setup`, each faster
+// one when its own is under `member`.
 std::optional<RungCode> firstBurstCap(double signature_chirp_snr_db, const FirstBurstTimes& times);
 
 // One member's decode odds at `rung` on that reading, averaged over kReadingSpreadDb; nullopt as

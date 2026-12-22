@@ -421,7 +421,9 @@ a cap, and the caller takes no more than its payload needs.
 - **The thresholds are times.** Rung 4 is allowed while (1 - odds) x `failed` is under `setup`,
   the frames left out. A faster rung only saves a member's air, so its loss is held to `member`.
   The caller of the function supplies the three from its own timing.
-- **Not yet checked:** whole calls opened this way, and `failed`, which depends on the resend.
+- `failed` is the extra time over a burst that is acknowledged. A time that is not positive allows
+  no first burst.
+- **Not yet checked:** whole calls opened this way, and the value of `failed`, which depends on the resend.
 
 ## Short chirps
 
