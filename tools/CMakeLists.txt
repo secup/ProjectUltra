@@ -484,6 +484,7 @@ peak_probe_expect(refuses_a_clip_under_half 2 "usage" --trials 1 --clip 0.49)
 find_package(Threads REQUIRED)
 add_library(transfer_sweep_calls STATIC transfer_sweep/accounting.cpp transfer_sweep/calls.cpp
                                         transfer_sweep/ack_claims.cpp transfer_sweep/air_timeline.cpp
+                                        transfer_sweep/caller_proof.cpp
                                         transfer_sweep/air_cost.cpp transfer_sweep/member_outcomes.cpp
                                         transfer_sweep/audit.cpp transfer_sweep/sent_data.cpp
                                         transfer_sweep/sent_path.cpp transfer_sweep/write_timeline.cpp
@@ -554,6 +555,7 @@ endforeach()
 add_executable(test_transfer_sweep ../tests/test_main.cpp ../tests/tools/test_accounting.cpp
                                    ../tests/tools/test_jobs.cpp ../tests/tools/test_call_records.cpp
                                    ../tests/tools/test_ack_claims.cpp ../tests/tools/test_air_timeline.cpp
+                                   ../tests/tools/test_caller_proof.cpp
                                    ../tests/tools/test_air_cost.cpp ../tests/tools/test_member_outcomes.cpp
                                    ../tests/tools/test_audit.cpp ../tests/tools/test_sent_data.cpp
                                    ../tests/tools/test_sent_chirp.cpp

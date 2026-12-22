@@ -385,7 +385,7 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::ve
                              {result.receiver_trace, ppm[1]},
                              audit->stream,
                              result.elapsed_s,
-                             setup.identified_at};
+                             setup.identified};
         if (result.delivered && !completeDelivery(call))
             throw std::runtime_error("delivery does not cover the selected stream");
         const auto radios = auditRadios(on_air, configs, air, sender, receiver);

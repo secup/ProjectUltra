@@ -101,6 +101,9 @@ class EvidenceTest(unittest.TestCase):
         self.assertIsNone(evidence.setup(sent, CASE, lost).saved_bytes)
         with self.assertRaisesRegex(ValueError, "without a connected caller"):
             evidence.setup(sent, CASE, replace(lost, early=False))
+        for rung in ("14", "13"):  # no rung, and one with no turn
+            with self.subTest(rung=rung), self.assertRaisesRegex(ValueError, "first DATA"):
+                evidence.setup(dict(sent, first_sent_rung=rung), CASE, lost)
 
     def test_the_record_names_the_planned_costs(self):
         call = replace(result(), elapsed_s=20)

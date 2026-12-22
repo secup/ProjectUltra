@@ -184,6 +184,38 @@ class PairedCalls(unittest.TestCase):
                 self.compare("stream layout disagrees with setup")
                 write(path, calls)
 
+    def test_a_first_burst_carries_the_callsign_and_its_own_rung_however_it_ends(self):
+        for root in (self.a, self.b):
+            self.layouts(root, True)
+            summary = root / "summary.csv"
+            write(summary, [dict(r, initial_rung="auto", raw_bps="") for r in read(summary)])
+            path = root / "calls.csv"
+            # A fallback picks rung 1 after bursts at 4. An unconnected call sent bursts too.
+            write(path, [dict(r, picked_rung="1" if r["connect_s"] else "", first_sent_rung="4",
+                              sent_rungs="4=2 1=1" if r["connect_s"] else "4=2",
+                              stream_bytes=int(r["item_bytes"]) + 18, first_burst=1)
+                         for r in read(path)])
+        path = self.b / "calls.csv"
+        calls = read(path)
+        for change, why in ((dict(first_burst=0), "stream layout disagrees with setup"),
+                            (dict(first_burst="x"), "invalid handshake flags"),
+                            (dict(first_sent_rung=""), "invalid first burst"),
+                            (dict(first_sent_rung="5"), "absent from sent_rungs"),
+                            (dict(stream_bytes=calls[0]["item_bytes"]), "stream layout")):
+            for at in range(len(calls)):
+                with self.subTest(change=change, seed=calls[at]["seed"]):
+                    write(path, calls[:at] + [dict(calls[at], **change)] + calls[at + 1:])
+                    self.compare(why)
+        write(path, calls)
+        # Nothing sent after the fallback's Connect, or the same rung picked again.
+        for sent, pick in (("4=2", "1"), ("4=3", "4")):
+            for root in (self.a, self.b):
+                write(root / "calls.csv", [dict(r, sent_rungs=sent, picked_rung=pick)
+                                           if r["connect_s"] else r
+                                           for r in read(root / "calls.csv")])
+            self.out = self.a.with_name(f"valid{pick}")
+            self.compare()
+
     def test_only_a_verified_change_of_setup_explains_different_auto_picks(self):
         for root, pick in ((self.a, 4), (self.b, 5)):
             self.layouts(root, False)

@@ -187,6 +187,16 @@ class BatchTest(unittest.TestCase):
                 self.edit(4, "last", **change)
                 self.rejected()
 
+    def test_nothing_is_confirmed_without_setup(self):
+        # First bursts nobody answered: DATA went out and may have arrived, unconfirmed.
+        sent = dict(setup="none", picked_rung=0)
+        self.write(4, "last", 11, 21)
+        self.edit(4, "last", **sent)
+        self.rejected()
+        self.write(4, "last", None, None, **sent)
+        self.edit(4, "last", which=0, received=11 * HZ)
+        self.assertEqual(self.stats()[0]["pairs"], "5")
+
     def test_plan_must_be_complete_and_have_distinct_file_seeds(self):
         for cases in (self.cases[:4], self.cases[:-1] + self.cases[:1],
                       [["status", *row[1:]] for row in self.cases],

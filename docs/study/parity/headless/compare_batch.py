@@ -128,6 +128,8 @@ def read_arm(folder, arm, case):
     require(body == case.size or 4 < body < case.size, "wrong file encoding")
     received = stamps(rows, "received", case.limit)
     confirmed = stamps(rows, "confirmed", case.limit)
+    # Only an ACK confirms, and the first one connects the caller.
+    require(row["setup"] != "none" or not any(confirmed), "confirmation without setup")
     check_stream(rows, received, case)
     times = []
     for receipt, confirmation in zip(received, confirmed):

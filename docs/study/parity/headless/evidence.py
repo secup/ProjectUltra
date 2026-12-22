@@ -167,8 +167,8 @@ def setup(row, case, result):
         require(0 < stream <= 2**24 and (payload == case.size or 4 < payload < case.size),
                 "impossible stream length")
         saved = case.size - payload
-        require(sent in (0,) + RUNGS and bool(sent) == any(counts), "first DATA rung")
-        require(not sent or counts[sent - 1] > 0, "missing first DATA turn")
+    require(sent in (0,) + RUNGS and bool(sent) == any(counts), "first DATA rung")
+    require(not sent or counts[sent - 1] > 0, "missing first DATA turn")
     bound = shannon(case.snr_db)
     require(float(row["occupied_hz"]) == BAND and
             math.isclose(float(row["shannon_bps"]), bound, rel_tol=1e-12), "channel bound")
