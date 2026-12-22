@@ -101,6 +101,11 @@ std::vector<AdjacentPowers> neighbours(std::span<const float> audio, std::size_t
     return heard;
 }
 
+// The windows that lie whole inside `samples`.
+constexpr std::size_t wholeWindows(std::size_t samples) {
+    return samples < kWindow ? 0 : (samples - kWindow) / kHop + 1;
+}
+
 // A stop against the burst it cut, the worse neighbour's of each: the energy over the windows that
 // lie whole inside both, and the loudest window the stop changed over the burst's loudest. Both are
 // read at the same places, so neither gains from a finer look.
@@ -114,6 +119,11 @@ StopHeard compareStop(const std::vector<AdjacentPowers>& whole,
                       const std::vector<AdjacentPowers>& changed, std::size_t first,
                       std::size_t common) {
     StopHeard worse;
+    // A cut under one window has none in common; one that changed nothing, nothing to compare.
+    const bool comparable = common > 0 && common <= whole.size() && !changed.empty() &&
+                            common <= first + changed.size();
+    CHECK(comparable);
+    if (!comparable) return worse;
     for (const auto side : {&AdjacentPowers::below, &AdjacentPowers::above}) {
         double stopped = 0.0;
         double unstopped = 0.0;
@@ -138,8 +148,7 @@ StopHeard stopHeard(std::span<const float> cut, std::size_t boundary,
                     const std::vector<AdjacentPowers>& whole, const phy::OfdmGeometry& g) {
     // The windows before `first` end by the boundary: the cut's are the whole burst's.
     const std::size_t first = boundary < kWindow ? 0 : (boundary - kWindow) / kHop + 1;
-    CHECK(cut.size() >= kWindow);
-    return compareStop(whole, neighbours(cut, first, g), first, (cut.size() - kWindow) / kHop + 1);
+    return compareStop(whole, neighbours(cut, first, g), first, wholeWindows(cut.size()));
 }
 
 // The PEP every sent sample keeps, with the limit's tolerance.
@@ -193,7 +202,7 @@ RungStop stopRung(const phy::OfdmGeometry& g, RungCode rung, std::uint64_t seed)
         // a transmission's average, is not asked of it: SPEC's mask is, and that the stop adds the
         // neighbours nothing over the same span and clicks no louder than the burst itself.
         const StopHeard heard = stopHeard(cut, s.boundary, whole, g);
-        std::printf("    neighbours' energy %.3f of the unstopped span's, loudest 50 ms %.3f\n",
+        std::printf("    neighbours' energy %.6f of the unstopped span's, loudest 50 ms %.3f\n",
                     heard.energy, heard.loudest);
         CHECK(margin >= 0.0);
         CHECK(heard.energy <= 1.0 + kStopAdds);
@@ -231,6 +240,12 @@ ULTRA_TEST(aStopIsComparedOneNeighbourAtATime) {
     const StopHeard both = compareStop(whole, stopped, 0, 2);
     CHECK_NEAR(both.energy, 1.1, 1e-12);
     CHECK_NEAR(both.loudest, 1.0, 1e-12);
+    // A rise too small for three decimals is a rise all the same.
+    const std::vector<AdjacentPowers> slight{{.below = 900.0, .above = 1.004},
+                                             {.below = 900.0, .above = 9.0}};
+    CHECK_NEAR(compareStop(whole, slight, 0, 2).energy, 1.0004, 1e-9);
+    static_assert(wholeWindows(kWindow - 1) == 0 && wholeWindows(kWindow) == 1 &&
+                  wholeWindows(kWindow + 1) == 1 && wholeWindows(kWindow + kHop) == 2);
     std::vector<AdjacentPowers> longer = stopped;
     longer.push_back({.below = 1.0, .above = 10.0});
     const StopHeard past = compareStop(whole, longer, 0, 2);
