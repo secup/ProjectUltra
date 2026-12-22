@@ -61,6 +61,18 @@ ULTRA_TEST(aCallsSeqComesFromTheRunsSeed) {
     CHECK(seqs.size() == 16);
 }
 
+// Each later one is the next: a peer still holding an earlier call never meets its seq again.
+ULTRA_TEST(aStationsSeqsCountUp) {
+    Station a = stationOf("VE2ABC", 1);
+    std::uint16_t last = 0;
+    for (int call = 0; call < 5; ++call) {
+        CHECK(a.control.call(callsignOf("W1AW")));
+        if (call > 0) CHECK(a.control.callSeq() == static_cast<std::uint16_t>(last + 1));
+        last = a.control.callSeq();
+        a.control.hangUp();
+    }
+}
+
 ULTRA_TEST(aMissedAnswerIsRepeatedIdentically) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);

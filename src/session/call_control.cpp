@@ -122,12 +122,13 @@ void CallControl::hangUp() {
     emit(CallEventKind::Disconnected);
 }
 
-// A new call takes a new seq, never the last exchange's: a late answer to it opens nothing.
+// A new call takes a new seq, never the last exchange's: a late answer to it opens nothing. They
+// count up from a random start, so none comes back while a peer that missed the Disconnect still
+// holds its call: it would take the Connect as a retry and answer with that call's frames.
 void CallControl::drawSeq() {
-    const std::uint16_t previous = seq_;
-    do {
-        seq_ = static_cast<std::uint16_t>(splitmix64Next(rng_));
-    } while (seq_ == previous);
+    if (!own_seq_) own_seq_ = static_cast<std::uint16_t>(splitmix64Next(rng_));
+    if (*own_seq_ == seq_) ++*own_seq_;
+    seq_ = *own_seq_;
 }
 
 void CallControl::sendConnect(SampleTime not_before) {

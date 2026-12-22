@@ -278,7 +278,8 @@ class CallControl {
     CallState state_ = CallState::Idle;
     std::uint32_t exchange_ = 0;  // a call or an answer; reports of earlier ones change nothing
     wire::StationHash peer_ = wire::kNoStation;
-    std::uint16_t seq_ = 0;
+    std::uint16_t seq_ = 0;                 // the exchange's, ours or the peer's
+    std::optional<std::uint16_t> own_seq_;  // the last this station drew
     int attempt_ = 0;
     std::optional<SampleTime> deadline_;  // Calling: the ConnectAck's chirp starts by then
     std::optional<SampleTime> retry_at_;  // Calling: the back-off's retry, not yet queued
