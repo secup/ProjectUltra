@@ -280,9 +280,11 @@ class CallControl {
     wire::StationHash peer_ = wire::kNoStation;
     std::uint16_t seq_ = 0;
     int attempt_ = 0;
-    std::optional<SampleTime> deadline_;     // Calling: the ConnectAck's chirp starts by then
-    std::optional<SampleTime> retry_at_;     // Calling: the back-off's retry, not yet queued
-    SampleTime last_peer_start_ = -1;        // the latest frame heard from the peer this exchange
+    std::optional<SampleTime> deadline_;  // Calling: the ConnectAck's chirp starts by then
+    std::optional<SampleTime> retry_at_;  // Calling: the back-off's retry, not yet queued
+    SampleTime last_peer_start_ = -1;     // the latest frame heard from the peer this exchange
+    double last_peer_snr_db_ =
+        -std::numeric_limits<double>::infinity();  // and its chirp's channel SNR
     SampleTime peer_free_at_ = 0;            // the peer hears again (its last frame + deaf-after)
     SampleTime air_free_at_ = 0;             // independent of the current peer, exchange and queue
     SampleTime callee_ident_until_ = 0;      // only if abandoning a short attempt

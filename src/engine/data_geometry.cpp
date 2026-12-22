@@ -139,7 +139,8 @@ link::SenderRungs senderRungs(Band band, RungCode first) {
                          return tailFloor(
                              band, rung, due,
                              short_chirp ? sync::ChirpLength::Short : sync::ChirpLength::Full);
-                     }}};
+                     }},
+    };
 }
 
 SampleTime fullBurstSamples(Band band, RungCode rung) {

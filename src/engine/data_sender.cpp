@@ -9,8 +9,10 @@
 #include <utility>
 #include <vector>
 
+#include "base/sample_time.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/first_burst.hpp"
+#include "engine/opening.hpp"
 #include "fec/codec.hpp"
 #include "link/callsign_item.hpp"
 #include "link/file_stream.hpp"
@@ -68,6 +70,7 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
         arq_.push(std::move(piece));
     const link::PeerTiming timing{.my_deaf_after = setup.deaf_after,
                                   .peer_deaf_after = setup.peer_deaf_after};
+    rungs.opening = openingSlots(band_, setup.first_rung, setup.peer_snr_db, timing);
     turns_ = std::make_unique<link::SenderTurns>(
         arq_, timing, std::move(rungs),
         [band = band_](RungCode rung) { return dataWindow(band, rung); }, setup.peer_free_at);

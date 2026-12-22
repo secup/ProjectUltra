@@ -65,6 +65,7 @@ void CallControl::endExchange() {
     by_burst_ = false;
     endShort();
     last_peer_start_ = -1;
+    last_peer_snr_db_ = -std::numeric_limits<double>::infinity();
     identified_ = false;
     setup_published_ = false;
     setup_.reset();  // a setup not yet taken belongs to the exchange that ended
@@ -172,6 +173,7 @@ void CallControl::onIdent(const Heard& heard) {
 
 void CallControl::notePeer(const Heard& heard, std::uint16_t deaf_after_ms) {
     last_peer_start_ = std::max(last_peer_start_, heard.start);
+    last_peer_snr_db_ = heard.channel_snr_db;
     peer_deaf_after_ = samplesFromMs(deaf_after_ms);
     peer_free_at_ = peerFreeAfter(heard.start + heard.samples);
 }

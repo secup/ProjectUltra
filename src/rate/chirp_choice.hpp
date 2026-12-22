@@ -51,18 +51,17 @@ inline constexpr std::array<ExtraMiss, 3> kDqpskDataExtraMiss{{
     {.reading_db = 3.0, .share = 0.0379},
 }};
 
-// An OFDM burst behind the short anchor, from a reading of 10 dB (the user's rule: the short
-// chirp speeds up a good link). What it loses beyond the full anchor is the anchor: a missed
-// chirp loses the burst. Its lock is worse too, but does not place the burst: the descriptor's LTS
-// pair does (sync::LtsPlacement; placed by the chirp alone, Poor lost up to 1 frame in 5 more). Its
-// members are read at the station's prior from the frame before, its LTS correcting within the
-// bound, as behind the full one; a fade is the same either way. So the share is the short chirp's
-// own measured miss: chirp_probe (sync.md, Short chirps), the 0.125 s sweep found 199 and 197 of
-// 200 at +3 dB on Good and Poor, 3 of 200 the worst: the one share at every reading from 10 dB up
-// (the table's last point, held above it, by intent). Below 10 dB an OFDM burst keeps the full
-// anchor. Against a lost burst's retry (some 20 s) it pays at once.
+// An OFDM burst behind the short anchor. What it loses beyond the full anchor is the anchor: a
+// missed chirp loses the burst. Its lock is worse too, but does not place the burst: the
+// descriptor's LTS pair does (sync::LtsPlacement; placed by the chirp alone, Poor lost up to 1
+// frame in 5 more). Its members are read at the station's prior from the frame before, its LTS
+// correcting within the bound, as behind the full one; a fade is the same either way. So the share
+// is the short chirp's own measured miss at +3 dB: chirp_probe (sync.md, Short chirps), the 0.125 s
+// sweep found 199 and 197 of 200 on Good and Poor, 3 of 200 the worst. It is held above, and below
+// 3 dB, unmeasured, an OFDM burst keeps the full anchor. Against a lost burst's retry (some 20 s)
+// it pays at once: whole calls at 3 to 10 dB are faster for it (rate.md, Short chirps).
 inline constexpr std::array<ExtraMiss, 1> kOfdmAnchorExtraMiss{{
-    {.reading_db = 10.0, .share = 0.015},
+    {.reading_db = 3.0, .share = 0.015},
 }};
 
 // The short call's frames 3 and 4, whose shape their code gives: 160 information bits in 224 or 336

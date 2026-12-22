@@ -476,16 +476,18 @@ chirp's cost less in expected retries than the airtime it saves:
   noise shows. At a 10 s retry against 0.82 s saved (8.2 %) the short chirp pays from about
   -0.6 dB; at a 30 s retry (2.73 %) never, the held 3.79 % above it.
 - OFDM's bursts (`kOfdmAnchorExtraMiss`, every OFDM rung's row; one row per DATA rung through
-  `rx::dataShapeOf`) go Short from a 10 dB reading, the user's rule (2026-12-20: the short chirp
-  speeds up a good link), Full below. What the short anchor loses beyond the full one is the
+  `rx::dataShapeOf`) go Short from a 3 dB reading, Full below. What the short anchor loses beyond the full one is the
   anchor: a missed chirp loses the burst. Its worse lock (32 samples' spread on Poor at +3 dB,
   against 24 the window absorbs) does not place the burst: the descriptor's LTS pair does
   (sync.md, The burst's place). Its members are read at the station's prior from the frame before,
   the LTS correcting within the bound, as behind the full anchor, and a fade is the same either way
   in expectation. So the share is the short chirp's own measured miss (chirp_probe, sync.md: 3 of
-  200 the worst at +3 dB, on Poor), held from 10 dB; against a lost burst's retry (some 20 s, 4.1 %
-  to break even) it pays at once. Whole calls with the row in check it before it lands
-  (transfer_sweep, OFDM at 15 and 20 dB on Good and Poor).
+  200 the worst at +3 dB, on Poor), held above; against a lost burst's retry (some 20 s, 4.1 % to
+  break even) it pays at once. Whole calls against a limit of 10 dB, registered on #368, AWGN,
+  Good, Moderate and Poor at 3, 5, 8 and 10 dB behind a 100-2900 Hz IF filter, slowest station
+  costs: 40-byte messages 0.97 s faster (standard error 0.32, seeds 100201-100248), 5,000-byte
+  files 2.50 s (0.73, seeds 100301-100324), every call delivered. At a true 10 dB half the calls
+  read under 10.
 - A table holds only at the priors rx reads its frames at (`shortChirpReadable`;
   `shortChirpPays` takes the bound of the prior the station's receiver would read the named frame
   at). rx reads a short chirp's frame at its prior while the prior's bound is under the short

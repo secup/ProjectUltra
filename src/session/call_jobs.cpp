@@ -116,6 +116,7 @@ void CallControl::publishSetup(CallRole role, std::uint16_t payload_bytes) {
                        .peer_deaf_after = peer_deaf_after_,
                        .peer_free_at = peer_free_at_,
                        .peer_frame_start = last_peer_start_,
+                       .peer_snr_db = last_peer_snr_db_,
                        .keys = keys(),
                        .callsign_item = callsign_item_,
                        .payload_bytes = payload_bytes,

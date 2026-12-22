@@ -77,6 +77,7 @@ SenderTurns::SenderTurns(ArqSender& arq, PeerTiming timing, SenderRungs rungs,
       capacity_(std::move(rungs.capacity)),
       tail_(std::move(rungs.tail)),
       window_for_(std::move(window_for)),
+      opening_(rungs.opening),
       free_at_(peer_free_at) {
     arq_.setWindow(window_for_(rung_));
 }
@@ -102,7 +103,8 @@ std::optional<BurstPlan> SenderTurns::next(SampleTime now, bool alone_short) {
 std::size_t SenderTurns::slotsOfNext(bool short_chirp) const {
     const std::size_t window = arq_.window();
     const std::optional<std::size_t> due = arq_.tailDue();
-    if (!tail_.burst || !due) return window;
+    if (!tail_.burst) return window;
+    if (!due) return answered_ || !isOfdm(rung_) ? window : std::min(window, opening_);
     const TailBounds bounds{
         .due = *due, .window = window, .floor = tail_.floor(rung_, *due, short_chirp)};
     return planTail(rung_, tail_, timing_, bounds, loss_.chain(window)).slots;
@@ -186,6 +188,7 @@ bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
         unheard();
         return true;
     }
+    answered_ = true;
     fate_ = AckFate::Applied;
     anchor_optional_ = word.anchor_optional;
     short_chirp_ = word.next_short;

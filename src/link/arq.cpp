@@ -127,6 +127,7 @@ std::vector<std::uint16_t> ArqSender::nextBurst(std::size_t slots) {
         return {};
     }
     std::vector<std::uint16_t> burst = due();
+    if (burst.size() > slots) burst.resize(slots);  // the opening: the oldest due
     for (const std::uint16_t seq : burst) {
         const std::size_t at = offset(seq, base_);
         ++frames_[at].sends;

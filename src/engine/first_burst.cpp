@@ -7,6 +7,7 @@
 #include <variant>
 
 #include "engine/data_geometry.hpp"
+#include "engine/opening.hpp"
 #include "fec/codec.hpp"
 #include "link/turn_timing.hpp"
 #include "link/turns.hpp"
@@ -56,10 +57,11 @@ namespace {
 std::size_t firstBurstSlots(Band band, RungCode rung, const session::FirstBurstOffer& offer,
                             SampleTime caller_deaf_after) {
     const std::size_t window = dataWindow(band, rung);
+    const link::PeerTiming timing{caller_deaf_after, offer.callee_deaf_after};
     const link::DeliveryCost burst = link::deliveryCost(
-        offer.bytes, senderRungs(band, rung), window, {caller_deaf_after, offer.callee_deaf_after},
-        {.full_turn = 0, .member_loss = 0.0});
-    return burst.rounds > 1 ? window : burst.last_slots;
+        offer.bytes, senderRungs(band, rung), window, timing, {.full_turn = 0, .member_loss = 0.0});
+    return burst.rounds > 1 ? openingSlots(band, rung, offer.channel_snr_db, timing)
+                            : burst.last_slots;
 }
 
 }  // namespace

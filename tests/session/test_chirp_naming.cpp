@@ -24,7 +24,7 @@ constexpr SampleTime kTurn = 480'000;
 }  // namespace
 
 // A DATA rung (spread 1 and 2, DQPSK 3, OFDM 5) on a strong reading goes Short on the wideband,
-// Full below its table (OFDM below 10 dB), on the 500 Hz band (no short chirp) and with no rung.
+// Full below its table (OFDM below 3 dB), on the 500 Hz band (no short chirp) and with no rung.
 ULTRA_TEST(aDataAnchorIsShortOnlyWhereTheBandAndTheMeasurementAllowIt) {
     using sync::ChirpLength;
     for (const RungCode spread : {RungCode{1}, RungCode{2}, RungCode{3}}) {
@@ -33,7 +33,7 @@ ULTRA_TEST(aDataAnchorIsShortOnlyWhereTheBandAndTheMeasurementAllowIt) {
         CHECK(dataChirpFor(Band::Narrow, spread, kStrong, kTurn) == ChirpLength::Full);
     }
     CHECK(dataChirpFor(Band::Wide, RungCode{5}, kStrong, kTurn) == ChirpLength::Short);
-    CHECK(dataChirpFor(Band::Wide, RungCode{5}, {.channel_snr_db = 9.0, .prior_bound_hz = 1.0},
+    CHECK(dataChirpFor(Band::Wide, RungCode{5}, {.channel_snr_db = 2.0, .prior_bound_hz = 1.0},
                        kTurn) == ChirpLength::Full);
     CHECK(dataChirpFor(Band::Narrow, RungCode{5}, kStrong, kTurn) == ChirpLength::Full);
     CHECK(dataChirpFor(Band::Wide, kNoRung, kStrong, kTurn) == ChirpLength::Full);
