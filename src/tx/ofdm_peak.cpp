@@ -48,43 +48,48 @@ struct Symbol {
     std::vector<Complex> wanted;  // the analytic spectrum phy built
 };
 
-// One pass on `spectrum`: clip its envelope at `level`, keep the carriers, put back the known
-// cells and (unit gain) the data cells' coherent gain.
-void clipAndProject(const Symbol& symbol, float level, bool unit_gain,
+// One pass on `spectrum`: each envelope sample over `level` is pulled in by (level / magnitude)
+// to the power `strength`, then only the carriers are kept, the pilots among them as clipped.
+void clipAndProject(const Symbol& symbol, float level, float strength,
                     std::vector<Complex>& spectrum) {
     const phy::OfdmGeometry& geometry = symbol.tables.shape.geometry;
     symbol.fft.inverse(spectrum);
     for (Complex& z : spectrum) {
         const float magnitude = std::abs(z);
-        if (magnitude > level) z *= level / magnitude;
+        if (magnitude > level) z *= std::pow(level / magnitude, strength);
     }
     symbol.fft.forward(spectrum);
     std::vector<Complex> kept(geometry.fft_size);
-    std::complex<double> cross = 0.0;
-    double power = 0.0;
     for (std::size_t c = 0; c < geometry.carriers; ++c) {
         const std::size_t bin = phy::carrierBin(geometry, c);
-        const bool data = symbol.tables.roles[symbol.index * geometry.carriers + c] >= 0;
-        kept[bin] = data ? spectrum[bin] : symbol.wanted[bin];
-        if (!data) continue;
-        cross += std::conj(std::complex<double>(symbol.wanted[bin])) *
-                 std::complex<double>(spectrum[bin]);
-        power += static_cast<double>(std::norm(symbol.wanted[bin]));
-    }
-    if (unit_gain && power > 0.0) {
-        // A diagnostic, not a proof (Codex on 862073ab): the clip keeps each sample's phase, so the
-        // clipped signal correlates positively with the whole symbol it clipped; the projection
-        // here is on the original data cells alone, after pilots are restored and over passes,
-        // which that identity does not cover. No supported payload has failed it; it is never
-        // skipped silently.
-        assert(std::abs(cross) > 0.0);
-        const auto inverse = static_cast<Complex>(power / cross);
-        for (std::size_t c = 0; c < geometry.carriers; ++c) {
-            if (symbol.tables.roles[symbol.index * geometry.carriers + c] < 0) continue;
-            kept[phy::carrierBin(geometry, c)] *= inverse;
-        }
+        kept[bin] = spectrum[bin];
     }
     spectrum = std::move(kept);
+}
+
+// The whole symbol scaled by 1 / a, a its coherent gain on the wanted cells.
+void restoreGain(const Symbol& symbol, std::vector<Complex>& spectrum) {
+    std::complex<double> cross = 0.0;
+    double power = 0.0;
+    for (std::size_t n = 0; n < spectrum.size(); ++n) {
+        cross +=
+            std::conj(std::complex<double>(symbol.wanted[n])) * std::complex<double>(spectrum[n]);
+        power += static_cast<double>(std::norm(symbol.wanted[n]));
+    }
+    if (power <= 0.0) return;
+    // The clip keeps each sample's phase, so the clipped symbol correlates positively with the
+    // wanted one.
+    assert(std::abs(cross) > 0.0);
+    const auto inverse = static_cast<Complex>(power / cross);
+    for (Complex& z : spectrum)
+        z *= inverse;
+}
+
+// The pull's exponent on pass `pass` of `passes`: 1 (onto the level) rising to kLastPassStrength.
+float passStrength(int pass, int passes) {
+    if (passes < 2) return 1.0F;
+    return 1.0F +
+           (kLastPassStrength - 1.0F) * static_cast<float>(pass) / static_cast<float>(passes - 1);
 }
 
 }  // namespace
@@ -125,7 +130,8 @@ std::vector<float> controlOfdmPeaks(const phy::OfdmTables& tables, std::span<con
         const float level = static_cast<float>(control.clip_ratio) * envelopeRms(spectrum);
         spectrum = symbol.wanted;
         for (int i = 0; i < control.iterations; ++i)
-            clipAndProject(symbol, level, control.unit_data_gain, spectrum);
+            clipAndProject(symbol, level, passStrength(i, control.iterations), spectrum);
+        if (control.unit_gain) restoreGain(symbol, spectrum);
         fft.inverse(spectrum);
         // The body, then its last cp_samples copied in front: the CP is the processed symbol's.
         for (std::size_t n = 0; n < geometry.fft_size; ++n)

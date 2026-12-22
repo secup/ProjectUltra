@@ -33,15 +33,14 @@ std::optional<JoinedMember> BurstCopies::join(std::span<const float> llrs) const
     std::optional<JoinedMember> joined;
     const SoftSigns signs(llrs);
     const auto add = [&](const HeldMember& held) {
-        if (held.llrs.size() != llrs.size() ||
-            !sameCodeword(signs, held.signs, CopyCombiner::kUnrelated))
-            return;
+        if (held.llrs.size() != llrs.size() || !sameMember(signs, held.signs)) return;
         if (!joined) joined = JoinedMember{.llrs = {llrs.begin(), llrs.end()}};
         std::ranges::transform(joined->llrs, held.llrs, joined->llrs.begin(), std::plus<>{});
         ++joined->copies;
     };
-    for (const MemberCopies::Held& held : call_->held_)
-        if (sameCut(held.cut, cut_)) add(held.member);
+    if (cleared_ == call_->cleared_)
+        for (const MemberCopies::Held& held : call_->held_)
+            if (sameCut(held.cut, cut_)) add(held.member);
     for (const HeldMember& held : failed_)
         add(held);
     return joined;
@@ -74,11 +73,11 @@ void MemberCopies::clear() {
 }
 
 void MemberCopies::close(bool proven, BurstCopies burst) {
+    if (burst.cleared_ != cleared_) return;  // of frames re-cut since: it says nothing of the held
     std::erase_if(held_, [&](const Held& held) {
         return (proven && ended(held.cut, burst.cut_)) ||
                std::ranges::find(burst.done_, held.id) != burst.done_.end();
     });
-    if (burst.cleared_ != cleared_) burst.failed_.clear();
     for (HeldMember& member : burst.failed_)
         held_.push_back({.id = next_id_++,
                          .cut = burst.cut_,

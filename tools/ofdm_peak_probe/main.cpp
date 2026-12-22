@@ -176,7 +176,7 @@ int run(const Options& options) {
                              .pilot_spacing = spacing,
                              .control = {.clip_ratio = options.clip,
                                          .iterations = controlled ? options.iterations : 0,
-                                         .unit_data_gain = controlled},
+                                         .unit_gain = controlled},
                              .trials = options.trials,
                              .seed = options.seed,
                              .transition_hz = options.transition_hz,

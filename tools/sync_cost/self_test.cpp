@@ -238,7 +238,7 @@ void cleanCapture(const phy::OfdmGeometry& g, sync::ChirpOrder order, double ppm
     const Setup setup{.rung = *rungOfCode({5}),
                       .geometry = g,
                       .fading = std::nullopt,
-                      .control = {.clip_ratio = 1.0, .iterations = 0, .unit_data_gain = true},
+                      .control = {.clip_ratio = 1.0, .iterations = 0, .unit_gain = true},
                       .order = order,
                       .dial_hz = 7.3,
                       .clock_ppm = ppm};

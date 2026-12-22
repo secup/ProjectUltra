@@ -48,7 +48,7 @@ inline std::optional<BurstCase> burstCase(const phy::OfdmGeometry& g, RungCode r
                      .settings = {.peak = kBurstPeak,
                                   .control = {.clip_ratio = clip->clip_ratio,
                                               .iterations = kClipPasses,
-                                              .unit_data_gain = true},
+                                              .unit_gain = true},
                                   .taps = {},
                                   .final_limit = clip->limit},
                      .taps = std::move(taps)};

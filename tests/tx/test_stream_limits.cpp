@@ -1,4 +1,4 @@
-// The last phase correction and the certified stop after a join runs out of corrections.
+// The certified stop at a join the limit cannot bring to the PEP.
 
 #include <algorithm>
 #include <array>
@@ -26,27 +26,8 @@
 namespace ultra::tx {
 namespace {
 
-// Each isolated copy of the analytic taps needs one radial correction. Decreasing heights
-// make every step strictly improve the peak, with even the smallest above tolerance.
-detail::PhaseResult phaseTrain(int count) {
-    const double level = limitLevel(phy::kWideOfdm, kBurstPeak);
-    const auto taps = detail::analyticTaps(ofdmBurstTaps(phy::kWideOfdm));
-    const float centre = std::abs(taps[taps.size() / 2]);
-    std::vector<dsp::Complex> analytic;
-    std::vector<float> audio;
-    for (int i = count; i > 0; --i) {
-        const auto scale = static_cast<float>(level * (1.0 + 2.0 * i * kLimitTolerance)) / centre;
-        for (const auto tap : taps) {
-            analytic.push_back(tap * scale);
-            audio.push_back(analytic.back().real());
-        }
-    }
-    const std::vector<bool> reference(audio.size(), false);
-    return detail::correctPhase({taps, reference, 0, 0, level}, audio, analytic);
-}
-
-// Synthetic overload, not an OFDM payload. The two tails sum at one more peak than there
-// are phase corrections. Each contribution alone is below the level (90% down towards 75%).
+// Synthetic overload, not an OFDM payload: the two tails carry one tone far outside the band, each
+// below the level and their sum far over it. The limit's pulses are in band, so no run removes it.
 // A quiet in-band tone makes the released prefix sensitive to any whole-burst gain.
 std::array<OfdmFrameOnAir, 2> overloadedJoin(std::size_t length, std::size_t reach, double level) {
     std::array<OfdmFrameOnAir, 2> frames{};
@@ -59,27 +40,18 @@ std::array<OfdmFrameOnAir, 2> overloadedJoin(std::size_t length, std::size_t rea
             frame.samples[i] =
                 static_cast<float>(level * 0.05 * std::sin(step * static_cast<double>(i)));
     }
-    constexpr std::size_t kPeaks = kLimitRuns + 1;
-    for (std::size_t k = 0; k < kPeaks; ++k) {
-        const std::size_t at = (k + 1) * reach / (kPeaks + 1);
-        const auto sample =
-            static_cast<float>(level * (0.9 - 0.15 * static_cast<double>(k) / kPeaks));
-        frames[0].samples[length + at] = sample;
-        frames[1].samples[at] = sample;
+    constexpr double kOutsideHz = 9000.0;
+    for (std::size_t n = 0; n < reach; ++n) {
+        const double angle =
+            2.0 * std::numbers::pi * kOutsideHz * static_cast<double>(n) / kSampleRateHz;
+        const auto sample = static_cast<float>(level * 0.9 * std::sin(angle));
+        frames[0].samples[length + n] = sample;
+        frames[1].samples[n] = sample;
     }
     return frames;
 }
 
 }  // namespace
-
-ULTRA_TEST(theLastPhasePulseCanFinishButCannotCorrectOneMorePeak) {
-    const auto last = phaseTrain(kLimitRuns);
-    CHECK(!last.refused && last.corrections == kLimitRuns);
-    CHECK(last.peak_over_level <= 1.0 + kLimitTolerance);
-    const auto exhausted = phaseTrain(kLimitRuns + 1);
-    CHECK(!exhausted.refused && exhausted.corrections == kLimitRuns);
-    CHECK(exhausted.peak_over_level > 1.0 + kLimitTolerance);
-}
 
 ULTRA_TEST(anUncertifiableJoinStopsAtTheLastCertifiedPrefix) {
     const auto& geometry = phy::kWideOfdm;
@@ -92,7 +64,7 @@ ULTRA_TEST(anUncertifiableJoinStopsAtTheLastCertifiedPrefix) {
     const auto frames = overloadedJoin(length, taps.size() - 1, level);
     // assembleMembers is the batch sum before any gain applied by holdPeak.
     const auto batch = assembleMembers(frames, level, taps);
-    CHECK(batch.join.runs == kLimitRuns && batch.join.phase_corrections == kLimitRuns);
+    CHECK(batch.join.runs == kLimitRuns);
     CHECK(!batch.join.reached && batch.join.peak_over_level > 1.0 + kLimitTolerance);
     CHECK(!certifyBurst(batch.samples, kBurstPeak).certified);
 
@@ -115,6 +87,7 @@ ULTRA_TEST(anUncertifiableJoinStopsAtTheLastCertifiedPrefix) {
     CHECK(next.samples == stopTail(batch.samples, sent.size(), taps));
     sent.insert(sent.end(), next.samples.begin(), next.samples.end());
     CHECK(certifyBurst(sent, kBurstPeak).certified);
+    CHECK(envelopePeak(sent) <= kBurstPeak * (1.0 + kLimitTolerance));
     CHECK(stream.next().step == BurstStream::Step::End);
 }
 

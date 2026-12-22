@@ -120,6 +120,24 @@ ULTRA_TEST(decodeCostsAreCheckedAgainstTheDecodeBound) {
     }
 }
 
+// A member's worst chain of reads must fit in its own air, which rx asserts of every burst it
+// prepares: a station past it is refused, not built.
+ULTRA_TEST(aMembersReadsMustFitInItsOwnAir) {
+    const RungCode rung = kOfdmRungCodes.front();
+    const SampleTime air =
+        dataBurstSamples(Band::Wide, rung, 2) - dataBurstSamples(Band::Wide, rung, 1);
+    StationSettings station = station_pair::settingsFor("W1AW", 1);
+    constexpr SampleTime kRead = 18'144;
+    station.decode_costs.ofdm = {.read = kRead, .reread = air - 2 * kRead};
+    station.decode_bound = kRead;
+    CHECK(validStationSettings(station));
+    ++station.decode_costs.ofdm.reread;
+    CHECK(!validStationSettings(station));
+    station.decode_costs.ofdm = {.read = air / 2 + 1, .reread = 0};
+    station.decode_bound = station.decode_costs.ofdm.read;
+    CHECK(!validStationSettings(station));
+}
+
 // Each robust modem's first read is a read the bound covers: the slowest one sets it when the
 // OFDM read costs nothing, whichever row it is in.
 ULTRA_TEST(theSlowestRobustReadSetsTheDecodeBound) {

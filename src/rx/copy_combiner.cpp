@@ -62,6 +62,12 @@ bool sameCodeword(std::span<const float> a, std::span<const float> b, double rel
     return same(agreementOf(a, b), related);
 }
 
+bool sameMember(const SoftSigns& a, const SoftSigns& b) {
+    const Agreement sums = agreementOf(a, b);
+    return sums.m >= CopyCombiner::kMatchZ * CopyCombiner::kMatchZ &&
+           same(sums, CopyCombiner::kUnrelated);
+}
+
 bool sameCodeword(const SoftSigns& a, const SoftSigns& b, double related) {
     return same(agreementOf(a, b), related);
 }

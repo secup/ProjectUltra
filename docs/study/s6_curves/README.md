@@ -79,5 +79,8 @@ to 30 dB by 2, seeds 78001-78090 (fit) and 78101-78190 (held out); checked by `p
 --from 2/station --to 1/station` under the rule above. Failing it, the pick holds rung 1
 unvalidated (it is the pick's floor when nothing reads better). About 40 minutes at `--jobs 2`.
 
+To repeat a fit, put rung 1's fit file beside rung 2's: the spread modem pools both. Without it
+OFDM to spread reads up to 4 points more off (measured on amendment 4's held-out files).
+
 Results: `docs/study/s6_curves/RESULTS.md` (tables and the commit; raw files stay off GitHub), then
 the values in `decode_odds.hpp`.

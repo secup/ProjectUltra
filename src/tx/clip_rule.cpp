@@ -32,28 +32,28 @@ constexpr std::size_t kNarrowMeasureFrames = 4;
 // The table: the rule's pick per OFDM rung, in kOfdmRungCodes' order, at each rung's AWGN 50 %
 // point (theClipTableIsTheRulesPick re-derives it and prints it when the chain moves it).
 constexpr auto kWideClips = std::to_array<OfdmClip>({
-    {1.2, 1.6},
+    {1.3, 1.6},
     {1.4, 1.6},
     {1.4, 1.6},
-    {1.6, 1.8},
-    {1.6, 1.8},
-    {1.8, 2.0},
-    {1.8, 2.0},
-    {2.0, 2.2},
-    {2.0, 2.2},
-    {2.0, 2.2},
+    {1.4, 1.6},
+    {1.4, 1.6},
+    {3.0, 1.6},
+    {1.8, 1.7},
+    {3.0, 1.8},
+    {3.0, 1.9},
+    {3.0, 2.0},
 });
 constexpr auto kNarrowClips = std::to_array<OfdmClip>({
-    {1.2, 1.2},
-    {1.4, 1.4},
-    {1.6, 1.4},
-    {1.6, 1.4},
-    {2.2, 1.6},
-    {2.0, 1.8},
-    {2.2, 1.8},
-    {2.5, 2.0},
-    {2.5, 2.0},
-    {2.5, 2.2},
+    {1.0, 1.2},
+    {1.1, 1.2},
+    {1.2, 1.3},
+    {3.0, 1.2},
+    {3.0, 1.4},
+    {3.0, 1.5},
+    {3.0, 1.6},
+    {3.0, 1.8},
+    {3.0, 1.9},
+    {3.0, 2.0},
 });
 static_assert(kWideClips.size() == kOfdmRungCodes.size() &&
               kNarrowClips.size() == kOfdmRungCodes.size());
@@ -129,9 +129,9 @@ void addFrame(const MeasuringFrame& m, std::span<const float> reference, bool fi
     const std::size_t lts_samples = ltsSamples(m.geometry);
     std::size_t pair = 0;
     for (const double clip : kClipRatios) {
-        std::vector<float> controlled = controlOfdmPeaks(
-            m.tables, reference,
-            {.clip_ratio = clip, .iterations = kClipPasses, .unit_data_gain = true});
+        std::vector<float> controlled =
+            controlOfdmPeaks(m.tables, reference,
+                             {.clip_ratio = clip, .iterations = kClipPasses, .unit_gain = true});
         const BandFiltered frame = filterBand(controlled, m.taps);
         const double rms = dataEnvelopeRms(frame.samples, frame.lead + lts_samples, data_samples);
         const double lts_peak = isolatedLtsPeak(std::move(controlled), lts_samples, m.taps) / rms;

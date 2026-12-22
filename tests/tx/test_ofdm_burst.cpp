@@ -221,8 +221,8 @@ ULTRA_TEST(aJoinKeepsTheLtsToDataScale) {
 // How far the limiter's local peak read may sit from the transform's (test_ofdm_mask.cpp).
 constexpr double kBurstPeakReadTolerance = 1e-3;
 
-// tx.md's six fixed wideband checks (13 members, rungs 4 and 5, seeds 7, 11 and 23): after the
-// runs, the phase correction takes every join to the PEP, so no whole-burst gain is needed (a
+// tx.md's six fixed wideband checks (13 members, rungs 4 and 5, seeds 7, 11 and 23): the runs take
+// every join to the PEP, so no whole-burst gain is needed (a
 // stream cannot apply one to samples already sent). Read with the production fourfold transform;
 // the band stays inside the six bursts' measured -50 dBc.
 ULTRA_TEST(everyJoinReachesThePepWithoutAWholeBurstGain) {
@@ -238,10 +238,8 @@ ULTRA_TEST(everyJoinReachesThePepWithoutAWholeBurstGain) {
             const OfdmMembers joined = assembleMembers(j.members, kBurstPeak, made->taps);
             const double peak = envelopePeak(joined.samples) / kBurstPeak;
             const double adjacent = adjacentChannelDbc(joined.samples, phy::kWideOfdm);
-            std::printf(
-                "rung %d seed %llu: PEP %.8f x the peak, %d runs, %d phase pulses, %.3f dBc\n", r,
-                static_cast<unsigned long long>(seed), peak, joined.join.runs,
-                joined.join.phase_corrections, adjacent);
+            std::printf("rung %d seed %llu: PEP %.8f x the peak, %d runs, %.3f dBc\n", r,
+                        static_cast<unsigned long long>(seed), peak, joined.join.runs, adjacent);
             // The limiter stops on its own local read; the production read of the same samples
             // sits within kBurstPeakReadTolerance of it (theLocalPeakReadMatchesTheTransform).
             CHECK(joined.join.reached && joined.join.peak_over_level <= 1.0 + kLimitTolerance);

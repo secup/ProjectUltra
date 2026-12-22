@@ -56,12 +56,11 @@ std::vector<Pair> hardestPairs() {
 }
 
 OfdmAirSettings airSettings(double peak, Pair pair, std::span<const float> taps) {
-    return {.peak = peak,
-            .control = {.clip_ratio = pair.clip_ratio,
-                        .iterations = kClipPasses,
-                        .unit_data_gain = true},
-            .taps = taps,
-            .final_limit = pair.limit};
+    return {
+        .peak = peak,
+        .control = {.clip_ratio = pair.clip_ratio, .iterations = kClipPasses, .unit_gain = true},
+        .taps = taps,
+        .final_limit = pair.limit};
 }
 
 // One frame limited at one pair: what the limiter did to it.
@@ -82,7 +81,7 @@ LimitReading limitOnce(const BuiltFrame& built, std::span<const float> reference
     const std::size_t lts = phy::kLtsSymbols * phy::symbolSamples(g);
     const std::vector<float> controlled = controlOfdmPeaks(
         built.tables, reference,
-        {.clip_ratio = pair.clip_ratio, .iterations = kClipPasses, .unit_data_gain = true});
+        {.clip_ratio = pair.clip_ratio, .iterations = kClipPasses, .unit_gain = true});
     BandFiltered frame = filterBand(controlled, taps);
     const double rms = dataEnvelopeRms(frame.samples, frame.lead + lts, controlled.size() - lts);
     // A limit under the LTS's own peak is no candidate (the clip rule's screen): the lowest that
@@ -202,13 +201,11 @@ JoinReading joinOnce(const BuiltFrame& built, Pair pair, std::span<const float> 
 // reaches its level within kLimitTolerance in fewer than kLimitRuns runs. The worst frame's mask is
 // the tail diagnostic, printed, not bounded: these pairs are no picks (no row of either table holds
 // L 1.0), and the requirement is the held picks' power average (test_mask_ensemble.cpp; wide L 1.0
-// reads -46.7 dBc on one frame at T 100). The junction case (Mac): frames whose data head lifts
-// the LTS's last samples over the level, a cut of a few samples inside the filter's main lobe
-// that the ratio step lowered only 1.016 -> 1.011 over all 16 runs; the references' secant step
-// reaches it. At CP 128 and wide T 100 no wideband frame here is cut; the 500 Hz sweep is (QAM32
-// seed 1 at C 1.2: 17 samples), and is required to be, so the secant path stays exercised. Its
+// reads -46.7 dBc on one frame at T 100). Frames whose
+// data head lifts the LTS's last samples over the level are counted; an over-level reference's cut
+// is test_limit_references.cpp's. Its
 // in-band cost is printed, not bounded: the rule prices it (ClipEffect is read after the limit).
-// A debug or sanitizer build limits seed 1 alone: every modulation and pair, the junction case too.
+// A debug or sanitizer build limits seed 1 alone: every modulation and pair.
 ULTRA_TEST(theFinalLimitHoldsThePepInsideTheBand) {
     const std::uint64_t seeds = test::kMeasuringBuild ? 3 : 1;
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
@@ -234,7 +231,6 @@ ULTRA_TEST(theFinalLimitHoldsThePepInsideTheBand) {
             "junction\n",
             g.fft_size, worst.runs, worst.peak, worst.air_peak, worst.mask_dbc, worst.sdr_loss_db,
             worst.junctions);
-        if (g == phy::kNarrowOfdm) CHECK(worst.junctions > 0);
     }
 }
 
