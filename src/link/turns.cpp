@@ -191,6 +191,7 @@ bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
     short_chirp_ = word.next_short;
     anchor_deadline_ = replyNotBefore(ack_end, timing_.peer_deaf_after) + wire::kMaxAnswerLateness;
     unheard_ = 0;
+    stepped_unheard_ = false;
     probation_.reset();
     // The peer heard us and moved the call (a fade at an up step ends in a command back).
     if (word.rung != kNoRung) (void)changeRung(word.rung, MoveCause::Command);
@@ -240,9 +241,21 @@ void SenderTurns::unheard() {
         return;
     }
     if (unheard_ >= kUnheardTurnsToStepDown)
-        stepDown(MoveCause::Unheard);
+        stepDownUnheard();
     else if (arq_.sendsSpent())
         stepDown(MoveCause::SendsSpent);
+}
+
+// The first step is one rung. Unheard there as well, the OFDM rungs below it are not tried one by
+// one: each costs two whole turns, and the epoch bound refuses a fourth unconfirmed change. The
+// last change that bound allows goes to the robust rungs too, whatever used the others.
+void SenderTurns::stepDownUnheard() {
+    const bool last_change = arq_.openEpochs() + 1 == kMaxOpenEpochs;
+    if (isOfdm(rung_) && (stepped_unheard_ || last_change))
+        (void)changeRung(kRobustRungCodes.back(), MoveCause::Unheard);
+    else
+        stepDown(MoveCause::Unheard);
+    stepped_unheard_ = true;
 }
 
 void SenderTurns::stepDown(MoveCause cause) {

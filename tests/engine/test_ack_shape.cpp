@@ -352,26 +352,30 @@ ULTRA_TEST(aHeardAckBreaksTheStreakAndTheNextTwoMissesStepDownOnce) {
 }
 
 ULTRA_TEST(aBlockedRecutKeepsTheUnconfirmedBurstsAckLength) {
-    // Without an epoch confirmation the sender can move 9 -> 8 -> 7 -> 6.
-    // The fourth change cannot open another epoch. Even a command does not admit it.
+    // Commanded 9 -> 8 -> 7 -> 6 by words that confirm no epoch, the sender cannot open another:
+    // neither its own step nor a command moves it.
     DataSender sender(setupFor(RungCode{9}, session::CallRole::Caller), kSender,
                       call_fixture::streamOf(100000));
-    for (const RungCode rung : {RungCode{9}, RungCode{8}, RungCode{7}, kUpper}) {
-        for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n)
-            miss(sender, rung);
+    for (const RungCode rung : {RungCode{9}, RungCode{8}, RungCode{7}}) {
+        const RungCode below{static_cast<std::uint8_t>(rung.value - 1)};
+        answer(sender, rung, link::ArqReceiver{}.ack(below, wire::DriveAdvice::Hold));
         const auto move = sender.takeMove();
-        CHECK(move && move->accepted == (rung != kUpper));
+        CHECK(move && move->accepted && move->rung == below);
     }
+    for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n)
+        miss(sender, kUpper);
+    const auto refused = sender.takeMove();
+    CHECK(refused && !refused->accepted);
     answer(sender, kUpper, link::ArqReceiver{}.ack(kLower, wire::DriveAdvice::Hold));
     const auto blocked = sender.takeMove();
     CHECK(blocked && !blocked->accepted && blocked->requested == kLower && blocked->rung == kUpper);
     miss(sender, kUpper);
 }
 
-// A drop of two rungs whose command is lost: the sender steps through every rung between on its
-// own, each with its own reply, across to the robust rungs and down to rung 1, the floor of every
-// call, where its sends run out.
-ULTRA_TEST(aLostMultiRungDropDoesNotSkipTheIntermediateReply) {
+// A drop of two rungs whose command is lost: the sender goes down on its own, one rung, then across
+// to the robust ones and down to rung 1, the floor of every call, where its sends run out. Each
+// turn waits for its own rung's reply.
+ULTRA_TEST(aLostMultiRungDropWaitsForEachRungsOwnReply) {
     constexpr RungCode kDropped{4};
     DataReceiver receiver(setupFor(kUpper, session::CallRole::Answerer), kPeer, nullptr,
                           requestMove(kDropped));
@@ -380,7 +384,7 @@ ULTRA_TEST(aLostMultiRungDropDoesNotSkipTheIntermediateReply) {
     CHECK(dropped && dropped->shape && dropped->shape->code == tx::ackShapeFor(kUpper).code);
     DataSender sender(setupFor(kUpper, session::CallRole::Caller), kSender,
                       link_fixture::encodedFile(std::vector<std::uint8_t>(16)));
-    for (const RungCode rung : {kUpper, kLower, kDropped, RungCode{3}, RungCode{2}})
+    for (const RungCode rung : {kUpper, kLower, RungCode{3}, RungCode{2}})
         for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n)
             miss(sender, rung);
     for (int n = 0; n < link::kMaxSends; ++n)

@@ -2,7 +2,8 @@
 
 It mirrors src/link/rung_command.cpp (the receiver's RungCommander) and the sender's rule in
 src/link/turns.cpp (obey a command heard; step down one rung after kUnheardTurnsToStepDown
-windows in a row with no usable answer, or with one commanding its own rung) in a few lines.
+windows in a row with no usable answer, or with one commanding its own rung) in a few lines,
+at the robust rungs: from an OFDM rung the sender's walk crosses to rung 3 (test_walk_down.cpp).
 
 Each run draws its per-turn variates first, so every design meets the same channel and faults:
 - the channel carries rungs 1..best (a channel that carries a rung carries every slower one),

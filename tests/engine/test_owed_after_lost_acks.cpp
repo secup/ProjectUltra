@@ -124,6 +124,23 @@ ULTRA_TEST(aStepDownOnLostAcksLeavesTheReceiverCountingTooLittle) {
     CHECK(call.file.status() == link::FileAssembler::Status::Complete);
 }
 
+// Two more ACKs lost and the sender crosses to rung 3, its frames cut again far smaller. The
+// receiver keeps every byte it has placed, and the file completes in order.
+ULTRA_TEST(aJumpToTheRobustRungsKeepsWhatTheReceiverHolds) {
+    Transfer call(streamBytes());
+    stepDownOnLostAcks(call);
+    CHECK(call.turn(false) == kStepped);
+    CHECK(call.turn(false) == kStepped);
+    CHECK(call.turns.rung() == kRobustRungCodes.back() && call.tx.epoch() == 2);
+    CHECK(call.file.missingBytes(call.rx.claimed()) == 1U);
+    for (std::size_t n = 0; !call.tx.done() && n < call.stream_bytes; ++n) {
+        CHECK(call.turn(true) == kRobustRungCodes.back());
+        CHECK(call.file.missingBytes(call.rx.claimed()).value_or(2U) <= 1U);
+    }
+    CHECK(call.owed() == 0 && call.tx.done() && !call.tx.failed());
+    CHECK(call.file.status() == link::FileAssembler::Status::Complete);
+}
+
 // The first ACK heard after that step commands a change. The mask hides nothing, yet the change
 // does not clear what the step left: only ACKs that cover those bytes do.
 ULTRA_TEST(aCommandedChangeKeepsWhatAnEarlierStepLeftOwed) {
