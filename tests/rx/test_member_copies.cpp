@@ -188,6 +188,28 @@ ULTRA_TEST(aCopyOfAnEarlierEpochDoesNotJoin) {
     CHECK(copies.size() == 0);
 }
 
+// A copy whose burst never named its epoch may be of any: the first burst that names one tries it,
+// and proven, ends it.
+ULTRA_TEST(aCopyOfNoEpochEndsAtTheFirstNamedOne) {
+    MemberCopies copies;
+    const auto word = softWord(1, 0.5F, 3);
+    copies.close(true, failing(copies, word));
+    CHECK(joins(copies, {kRung, 2}, word));
+    copies.close(true, BurstCopies(copies, {kRung, {}}));
+    CHECK(copies.size() == 1);
+    copies.close(true, BurstCopies(copies, {kRung, 2}));
+    CHECK(copies.size() == 0);
+}
+
+// A reading open when the call's copies were cleared brings none back.
+ULTRA_TEST(aClearedCallTakesNoOlderReadingsFailures) {
+    MemberCopies copies;
+    BurstCopies open = failing(copies, softWord(1, 0.5F, 3));
+    copies.clear();
+    copies.close(true, std::move(open));
+    CHECK(copies.size() == 0);
+}
+
 // A repeated tail sends its frames again within the burst: two failures and the join that decodes
 // leave nothing held, and a repeat that fails after its frame decoded is not kept.
 ULTRA_TEST(aDecodedRepeatLeavesNoCopyOfItsBurst) {

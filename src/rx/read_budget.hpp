@@ -86,14 +86,17 @@ struct Reservation {
 class ReadLedger {
    public:
     void run(SampleTime ready, SampleTime cost) { busy_ = std::max(busy_, ready) + cost; }
-    bool tryRun(SampleTime ready, SampleTime cost, SampleTime limit, const Reservation& reserved) {
+    bool canRun(SampleTime ready, SampleTime cost, SampleTime limit,
+                const Reservation& reserved) const {
         const SampleTime end = std::max(busy_, ready) + cost;
         if (end > limit) return false;
-        if (!reserved.reads.empty()) {
-            const SampleTime with = finish(end, reserved);
-            if (with > reserved.deadline && with > finish(busy_, reserved)) return false;
-        }
-        busy_ = end;
+        if (reserved.reads.empty()) return true;
+        const SampleTime with = finish(end, reserved);
+        return with <= reserved.deadline || with <= finish(busy_, reserved);
+    }
+    bool tryRun(SampleTime ready, SampleTime cost, SampleTime limit, const Reservation& reserved) {
+        if (!canRun(ready, cost, limit, reserved)) return false;
+        run(ready, cost);
         return true;
     }
 
@@ -129,16 +132,16 @@ class FrameAllowance {
         spent_ += cost;
         if (entry_) entry_->ledger->run(entry_->ready, cost);
     }
-    // Whether the frame's own budget still holds `cost`; its ledger may refuse it yet.
-    bool affords(SampleTime cost) const { return !budget_ || spent_ + cost <= *budget_; }
+    // Whether trySpend would take `cost` now.
+    bool affords(SampleTime cost) const {
+        if (!budget_) return true;
+        return spent_ + cost <= *budget_ &&
+               (!entry_ || entry_->ledger->canRun(entry_->ready, cost, entry_->ready + *budget_,
+                                                  entry_->reserved));
+    }
     bool trySpend(SampleTime cost) {
-        if (budget_) {
-            if (!affords(cost)) return false;
-            if (entry_ && !entry_->ledger->tryRun(entry_->ready, cost, entry_->ready + *budget_,
-                                                  entry_->reserved))
-                return false;
-        }
-        spent_ += cost;
+        if (!affords(cost)) return false;
+        charge(cost);
         return true;
     }
 

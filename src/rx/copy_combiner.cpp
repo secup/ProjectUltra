@@ -20,16 +20,36 @@ struct Agreement {
     double m = 0.0;
 };
 
-Agreement agreementOf(const SoftSigns& a, const SoftSigns& b) {
-    const std::span<const float> x = a.bits();
-    const std::span<const float> y = b.bits();
+void add(Agreement& sums, double t_a, double t_b) {
+    const double product = t_a * t_b;
+    sums.s += product;
+    sums.m += product * product;
+}
+
+Agreement agreementOf(std::span<const float> a, std::span<const float> b) {
     Agreement sums;
-    for (std::size_t i = 0; i < std::min(x.size(), y.size()); ++i) {
-        const double product = static_cast<double>(x[i]) * static_cast<double>(y[i]);
-        sums.s += product;
-        sums.m += product * product;
-    }
+    for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i)
+        add(sums, std::tanh(0.5 * a[i]), std::tanh(0.5 * b[i]));
     return sums;
+}
+
+Agreement agreementOf(const SoftSigns& a, const SoftSigns& b) {
+    const std::span<const float> t_a = a.bits();
+    const std::span<const float> t_b = b.bits();
+    Agreement sums;
+    for (std::size_t i = 0; i < std::min(t_a.size(), t_b.size()); ++i)
+        add(sums, t_a[i], t_b[i]);
+    return sums;
+}
+
+bool same(const Agreement& sums, double related) {
+    return sums.m > 0.0 && sums.s >= CopyCombiner::kMatchZ * std::sqrt(sums.m) &&
+           sums.s >= related * sums.m;
+}
+
+bool provenSame(const Agreement& sums, double related) {
+    return sums.m >= proofFloor(related) &&
+           sums.s >= related * sums.m + CopyCombiner::kMatchZ * std::sqrt(sums.m);
 }
 
 }  // namespace
@@ -39,23 +59,19 @@ SoftSigns::SoftSigns(std::span<const float> llrs) : bits_(llrs.size()) {
 }
 
 bool sameCodeword(std::span<const float> a, std::span<const float> b, double related) {
-    return sameCodeword(SoftSigns(a), SoftSigns(b), related);
+    return same(agreementOf(a, b), related);
 }
 
 bool sameCodeword(const SoftSigns& a, const SoftSigns& b, double related) {
-    const Agreement sums = agreementOf(a, b);
-    return sums.m > 0.0 && sums.s >= CopyCombiner::kMatchZ * std::sqrt(sums.m) &&
-           sums.s >= related * sums.m;
+    return same(agreementOf(a, b), related);
 }
 
 bool provenSameCodeword(std::span<const float> a, std::span<const float> b, double related) {
-    return provenSameCodeword(SoftSigns(a), SoftSigns(b), related);
+    return provenSame(agreementOf(a, b), related);
 }
 
 bool provenSameCodeword(const SoftSigns& a, const SoftSigns& b, double related) {
-    const Agreement sums = agreementOf(a, b);
-    return sums.m >= proofFloor(related) &&
-           sums.s >= related * sums.m + CopyCombiner::kMatchZ * std::sqrt(sums.m);
+    return provenSame(agreementOf(a, b), related);
 }
 
 double proofFloor(double related) {

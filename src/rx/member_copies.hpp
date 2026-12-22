@@ -51,7 +51,7 @@ class MemberCopies;
 class BurstCopies {
    public:
     // Borrowed: the call's, which outlives the burst.
-    BurstCopies(const MemberCopies& call, FrameCut cut) : call_(&call), cut_(cut) {}
+    BurstCopies(const MemberCopies& call, FrameCut cut);
 
     // `llrs`, a member, plus every copy that reads as its codeword; nullopt when none does.
     std::optional<JoinedMember> join(std::span<const float> llrs) const;
@@ -70,6 +70,7 @@ class BurstCopies {
 
     const MemberCopies* call_;
     FrameCut cut_;
+    std::size_t cleared_;  // the call's clears when the reading began
     std::vector<HeldMember> failed_;
     std::vector<Codeword> decoded_;
     std::vector<std::size_t> done_;  // the call's copies a decoded member was
@@ -83,13 +84,15 @@ class MemberCopies {
 
     // A burst is over: holds its failed members and drops the copies its decoded ones were.
     // `proven`: its descriptor or a member decoded. Such a burst has re-cut every frame in flight
-    // to its own cut, so the copies of any other are done, and it ages the rest: a copy goes at the
+    // to its own cut, so the copies of any other are done, and those of an epoch
+    // never heard once a burst names its own, and it ages the rest: a copy goes at the
     // kMaxSends-th proven burst from its own, inclusive (every burst carries every unacknowledged
     // frame), or CopyCombiner::kHoldDecodes decoded frames later, before its seq can come round
     // again.
     void close(bool proven, BurstCopies burst);
-    // The sender's DATA came on another waveform: every frame in flight was re-cut.
-    void clear() { held_.clear(); }
+    // The sender's DATA came on another waveform: every frame in flight was re-cut, an open
+    // reading's among them.
+    void clear();
     std::size_t size() const { return held_.size(); }
 
    private:
@@ -104,6 +107,7 @@ class MemberCopies {
 
     std::deque<Held> held_;  // oldest first
     std::size_t next_id_ = 0;
+    std::size_t cleared_ = 0;  // clears
     std::size_t bursts_ = 0;   // proven bursts closed
     std::size_t decoded_ = 0;  // members decoded
 };
