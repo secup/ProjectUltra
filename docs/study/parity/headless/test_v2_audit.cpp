@@ -162,7 +162,10 @@ ULTRA_TEST(aShortCallNeedsTheCurrentCallersNameAndMatchingSetups) {
     reject([](StationAudit& s) { s.identified = -1; });
     reject([](StationAudit& s) { s.identified = 20; });
     reject([](StationAudit& s) { s.ack_starts = {100}; });
-    reject([](StationAudit& s) { s.ack_starts.insert(s.ack_starts.begin(), 100); });
+    // An ACK before the name asks for it again. It backs no content, and spoils none.
+    auto asked = e;
+    asked.peer.ack_starts.insert(asked.peer.ack_starts.begin(), 100);
+    asked.check();
     CHECK(rejects([&] { e.peer.observe(connect(kPeer, true, 20), e.result.receiver, kLimit); }));
     auto wrong = event(Kind::FileReceived, kCaller, kLimit);
     wrong.item_end = 123;

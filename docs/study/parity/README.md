@@ -113,7 +113,8 @@ For each v2 item confirmed by the cutoff, the peer must have keyed an ACK
 between the item's receipt and its confirmation. One ACK can cover several
 items. During full setup the answerer can already be listening for DATA while
 the caller is still repeating CONNECT. An empty ACK then cannot confirm a
-later item. The peer must still have identified the caller before its first ACK.
+later item. The peer must have identified the caller before it receives an item.
+An ACK before that asks for the name again.
 
 ## Read the paired records
 
