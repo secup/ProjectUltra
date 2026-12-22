@@ -562,6 +562,23 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   first's decision fails; the gap between them is never searched (rx.md). One miss is charged,
   at the late window's event, and the peer is free only past its latest start
   (`SenderTurns::sent(end, w_end)`).
+- **A short message, whole calls.** Three builds on the same channels: `0cbe74ee` (five slots for one
+  last frame, frames 3 and 4 behind the full chirp), `9e72e545` (the tail of two) and `79a75e1d`
+  (with the short frames 3 and 4 too). `transfer_sweep --arm commands --rung auto --file-bytes 20
+  --seeds 20 --timeout-s 900 --dial-hz 7.3 --clock-ppm 100 --short-attempts 1,1`, from the first
+  seed named. Means in seconds; the gain is paired, its standard error in brackets.
+
+  | Channel (`--fading`, first seed) | SNR | Call: before | tail | both | Gain | Transfer: before | tail | both |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|
+  | awgn, 81001 | 5 dB | 21.48 | 17.66 | 16.04 | 5.44 (0.00) | 10.62 | 6.80 | 6.80 |
+  | awgn, 81001 | 20 dB | 20.91 | 17.11 | 15.49 | 5.42 (0.00) | 10.05 | 6.25 | 6.25 |
+  | good, 81101 | 10 dB | 21.76 | 19.65 | 16.78 | 4.98 (0.45) | 10.90 | 8.79 | 7.54 |
+  | good, 81101 | 20 dB | 20.91 | 17.11 | 15.49 | 5.42 (0.00) | 10.05 | 6.25 | 6.25 |
+  | poor, 81201 | 15 dB | 21.21 | 17.35 | 15.75 | 5.46 (0.12) | 10.28 | 6.42 | 6.38 |
+  | poor, 81201 | 20 dB | 21.11 | 17.33 | 15.72 | 5.39 (0.10) | 10.17 | 6.39 | 6.35 |
+
+  The tail shortens the transfer, the short frames the call's setup. Every call was delivered with
+  no fallback, in all three builds.
 
 ### Rung changes and crossings
 
