@@ -313,8 +313,9 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
   - Each run puts one pulse on every local maximum of the envelope over L: the filter's analytic taps
     centred on that sample, times the complex gain that brings it onto L at its own phase. The next
     run reads the last one's output, so it corrects only what overlapping pulses left or overdid.
-    When only a peak between samples is left, the aim drops under L by that peak's excess. It stops
-    within 0.5 % of L (at most 16 runs; 1 to 4 measured, at L 1.0 on every modulation).
+    A band of half-width W peaks between samples at most 1 / cos(pi W / fs) over them: 1.0049 at the
+    wideband filter's 1506 Hz, so samples at L leave the envelope within the 0.5 % the limit stops
+    at (at most 16 runs; 1 to 4 measured, at L 1.0 on every modulation).
   - The form before it corrected every sample over the level and restarted from the input at a lower
     level until the regrowth fit. The filter smears such a wide cut back over the peak, so the level
     ended far under L, and with it the power.
@@ -463,8 +464,10 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
   - The candidate screen reads the LTS alone through the filter (the data zeroed), whose peak is
     the same in every frame, against each measuring frame's own data RMS; the junction is the
     limit's to cut, not the screen's to read.
-  - A reference sample takes a pulse only where it is itself over the PEP, and is brought to the PEP,
-    whatever level the data aims at.
+  - A sample, reference or data, takes a pulse only where it is itself over the PEP, and is brought
+    to the PEP. The outcome counts the pulses centred on a reference; a data pulse's ends that
+    spill into one (up to the filter's half-length away) are not in it, and are what The LTS pair's
+    reading measures.
   - Every candidate of the clip tables reaches the PEP (`test_clip_rule.cpp`: 0 of 1687 wideband
     and 0 of 2160 at 500 Hz over, worst x1.0050).
   - The chirp is placed by its isolated filtered crest: its plateau is set so that its filtered

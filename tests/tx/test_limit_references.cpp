@@ -68,8 +68,7 @@ double spanChange(const std::vector<float>& a, const std::vector<float>& b, Samp
 }  // namespace
 
 // The limiter never corrects a reference below the level (ofdm_air.hpp, limitEnvelope): a
-// reference under it, far from data that needs several runs (each lowering the data's level under
-// the reference's peak), comes out exactly as it went in; unprotected, those runs cut it. A
+// reference under it, far from data that needs several runs, comes out exactly as it went in. A
 // reference over the level is cut to it, and the outcome counts the samples (Mac, Codex's
 // counterexample on #201).
 ULTRA_TEST(theLimiterNeverCorrectsAReferenceBelowTheLevel) {

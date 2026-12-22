@@ -2583,8 +2583,9 @@ Hold the design prior fixed across these two measurements.
 
 For the reader replay, call `phy::choosePrior` once on the received grid
 with the training noise. Use that prior for every residual pass and the
-final channel estimate. On this draw the combiner retains the training
-reading on every carrier. Check both the first pass and the final noise. Recompute
+final channel estimate. On this draw the residuals read under the training
+pair, too close to be told apart from it, and the two are pooled. Check that every
+pass lands between the added noise and the pair's reading. Recompute
 the bit information on that grid and require the primary to deliver the
 original bytes in one attempt, within the reference decode's five iterations.
 

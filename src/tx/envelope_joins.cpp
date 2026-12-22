@@ -70,8 +70,8 @@ LimitOutcome limitJoins(std::vector<float>& audio, double level, std::span<const
                          .reference_samples_cut = 0,
                          .reference_cut_db = -std::numeric_limits<double>::infinity()};
     double cut = 0.0;
-    // Outside the stretches the audio is the members' own: its PEP is read once, on its input, and
-    // the stretches' outermost samples with it.
+    // Outside the stretches the audio is the members' own: its PEP is read once, after them, with
+    // the stretches' outermost samples, which a pulse's ends may reach.
     std::vector<bool> inside(audio.size(), false);
     for (const detail::Stretch& s : detail::joinStretches(audio.size(), joins, reach)) {
         const std::size_t edge = detail::stretchEdge(s.end - s.start);
@@ -86,7 +86,7 @@ LimitOutcome limitJoins(std::vector<float>& audio, double level, std::span<const
         cut += r.reference_cut_energy;
     }
     outcome.peak_over_level =
-        std::max(outcome.peak_over_level, detail::gapsPeak(original, inside) / level);
+        std::max(outcome.peak_over_level, detail::gapsPeak(audio, inside) / level);
     outcome.reached = outcome.peak_over_level <= 1.0 + kLimitTolerance;
     outcome.reference_cut_db = detail::cutDb(cut, detail::referencePower(original, reference));
     return outcome;

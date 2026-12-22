@@ -45,11 +45,11 @@ struct Pulse {
     dsp::Complex gain;
 };
 
-// A pulse for each of the envelope's local maxima over `target` where a correction may stand: the
-// gain that brings that sample onto the target at its own phase. A reference is cut only where it
-// is over the level, and to the level, whatever the data's target. Peaks closer than the pulse's
-// main lobe (~2 fs / B) overlap; what that leaves or overdoes is the next run's.
-void findPulses(const RunInput& in, std::span<const dsp::Complex> analytic, double target,
+// A pulse for each of the envelope's local maxima over the level where a correction may stand: the
+// gain that brings that sample onto the level at its own phase, so nothing under the level is the
+// centre of one. Peaks closer than the pulse's main lobe (~2 fs / B) overlap; what that leaves or
+// overdoes is the next run's.
+void findPulses(const RunInput& in, std::span<const dsp::Complex> analytic,
                 std::vector<Pulse>& pulses) {
     pulses.clear();
     const dsp::Complex centre = in.htaps[(in.htaps.size() - 1) / 2];
@@ -57,12 +57,12 @@ void findPulses(const RunInput& in, std::span<const dsp::Complex> analytic, doub
     const std::size_t last = analytic.size() - std::max<std::size_t>(in.fixed_after, 1);
     for (std::size_t n = first; n < last; ++n) {
         const double magnitude = std::abs(analytic[n]);
-        const double limit = in.reference[n] ? in.level : target;
-        if (magnitude <= limit || magnitude < std::abs(analytic[n - 1]) ||
+        if (magnitude <= in.level || magnitude < std::abs(analytic[n - 1]) ||
             magnitude <= std::abs(analytic[n + 1]))
             continue;
         pulses.push_back(
-            {.at = n, .gain = analytic[n] * static_cast<float>(limit / magnitude - 1.0) / centre});
+            {.at = n,
+             .gain = analytic[n] * static_cast<float>(in.level / magnitude - 1.0) / centre});
     }
 }
 
@@ -116,7 +116,6 @@ RunResult limitRuns(const RunInput& in, std::span<float> audio) {
     std::vector<Pulse> pulses;
     RunResult result{};
     result.outcome.reference_cut_db = -std::numeric_limits<double>::infinity();
-    double target = in.level;
     double kept = std::numeric_limits<double>::infinity();
     for (int run = 0;; ++run) {
         const double peak = localPeakOf(now.analytic, skip) / in.level;
@@ -126,13 +125,11 @@ RunResult limitRuns(const RunInput& in, std::span<float> audio) {
             keepRun(now, peak, audio, result);
         }
         if (kept <= 1.0 + kLimitTolerance || run == kLimitRuns) break;
-        findPulses(in, now.analytic, target, pulses);
-        if (pulses.empty()) {
-            // Only a peak between samples is left over the level: aim under it by that much.
-            target /= peak;
-            findPulses(in, now.analytic, target, pulses);
-            if (pulses.empty()) break;
-        }
+        findPulses(in, now.analytic, pulses);
+        // Every sample is under the level and the peak between two of them is not. In-band audio
+        // stays within the tolerance there: half a band of W reaches at most 1 / cos(pi W / fs)
+        // of its samples, 1.0049 at the wideband filter's W = 1506 Hz.
+        if (pulses.empty()) break;
         addPulses(in, pulses, now);
     }
     result.outcome.reached = kept <= 1.0 + kLimitTolerance;
