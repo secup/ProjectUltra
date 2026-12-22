@@ -16,6 +16,12 @@ bool sameCut(const FrameCut& a, const FrameCut& b) {
     return a.rung == b.rung && (!a.epoch || !b.epoch || *a.epoch == *b.epoch);
 }
 
+// Whether a proven burst of cut `now` ended a held copy's frames: another cut, or one of no epoch
+// heard, which a burst that names its own cannot vouch for.
+bool ended(const FrameCut& held, const FrameCut& now) {
+    return !sameCut(held, now) || (now.epoch && !held.epoch);
+}
+
 bool isFrame(const HeldMember& held, const SoftSigns& codeword, double related) {
     return held.llrs.size() == codeword.bits().size() &&
            provenSameCodeword(codeword, held.signs, related);
@@ -59,11 +65,20 @@ void BurstCopies::decoded(std::span<const float> codeword, double related) {
     decoded_.push_back(frame);
 }
 
+BurstCopies::BurstCopies(const MemberCopies& call, FrameCut cut)
+    : call_(&call), cut_(cut), cleared_(call.cleared_) {}
+
+void MemberCopies::clear() {
+    held_.clear();
+    ++cleared_;
+}
+
 void MemberCopies::close(bool proven, BurstCopies burst) {
     std::erase_if(held_, [&](const Held& held) {
-        return (proven && !sameCut(held.cut, burst.cut_)) ||
+        return (proven && ended(held.cut, burst.cut_)) ||
                std::ranges::find(burst.done_, held.id) != burst.done_.end();
     });
+    if (burst.cleared_ != cleared_) burst.failed_.clear();
     for (HeldMember& member : burst.failed_)
         held_.push_back({.id = next_id_++,
                          .cut = burst.cut_,

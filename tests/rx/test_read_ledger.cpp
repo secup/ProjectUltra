@@ -55,7 +55,8 @@ ULTRA_TEST(aFrameWithoutABudgetKeepsNoLedger) {
     CHECK(unbounded.trySpend(1'000'000));
     FrameAllowance bounded(100, LedgerEntry{.ledger = ledger, .reserved = tight});
     bounded.charge(50);
-    CHECK(!bounded.trySpend(10));  // within its 100, but the primary would end later still
+    CHECK(!bounded.affords(10));  // within its 100, but the primary would end later still
+    CHECK(!bounded.trySpend(10));
 }
 
 namespace burst_test {
