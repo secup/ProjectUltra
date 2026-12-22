@@ -63,4 +63,28 @@ ULTRA_TEST(intersectingJoinsChargeTheSharedReferenceOnce) {
     CHECK(result.peak_over_level == once.outcome.peak_over_level);
 }
 
+// A peak in a fixed margin, past the outermost samples the reading skips, may take no correction:
+// no run is applied, the audio stays as it was and the outcome says the level was not reached.
+ULTRA_TEST(aPeakInAFixedMarginIsReportedAndLeftAlone) {
+    const auto htaps = detail::analyticTaps(ofdmBurstTaps(phy::kWideOfdm));
+    const auto r = (htaps.size() - 1) / 2;
+    const double level = limitLevel(phy::kWideOfdm, kBurstPeak);
+    constexpr std::size_t kPastTheSkipped = 20;
+    CHECK(kPastTheSkipped < r);
+    const detail::Stretch stretch{r, 2 * r, 4 * r, 5 * r};
+    for (const std::size_t at :
+         {stretch.start + kPastTheSkipped, stretch.end - 1 - kPastTheSkipped}) {
+        std::vector<float> input(6 * r);
+        input[at] = static_cast<float>(1.5 * level);
+        const std::vector<bool> no_reference(input.size(), false);
+        auto audio = input;
+        const auto result =
+            detail::limitStretch({input, no_reference, htaps, level}, stretch, audio);
+        CHECK(audio == input);
+        CHECK(result.outcome.runs == 0 && !result.outcome.reached);
+        // Read without the spike's DC bin, one of the transform's.
+        CHECK_NEAR(result.outcome.peak_over_level, 1.5, 1e-3);
+    }
+}
+
 }  // namespace ultra::tx

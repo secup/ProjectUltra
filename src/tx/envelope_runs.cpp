@@ -126,9 +126,8 @@ RunResult limitRuns(const RunInput& in, std::span<float> audio) {
         }
         if (kept <= 1.0 + kLimitTolerance || run == kLimitRuns) break;
         findPulses(in, now.analytic, pulses);
-        // Every sample is under the level and the peak between two of them is not. In-band audio
-        // stays within the tolerance there: half a band of W reaches at most 1 / cos(pi W / fs)
-        // of its samples, 1.0049 at the wideband filter's W = 1506 Hz.
+        // No place is left where a pulse may stand: the peak is between samples or in a fixed
+        // margin. The measured peak decides whether the level was reached.
         if (pulses.empty()) break;
         addPulses(in, pulses, now);
     }
