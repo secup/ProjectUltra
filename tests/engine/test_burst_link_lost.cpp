@@ -47,17 +47,19 @@ void checkExpiry(const Station& station, SampleTime last, SampleTime reported,
     CHECK(reported < step + decode_bound + kCard);
 }
 
-// After one good exchange pass only each burst's first `audible` samples: its two sweeps, or its
-// descriptor too. A's key-down report separates bursts even when it changes rung. Leave room for a
-// complete read before the timer expires.
+// After one good exchange pass only each burst's first `audible` samples, the first burst's own
+// `first` where given: its two sweeps, or its descriptor too. A's key-down report separates bursts
+// even when it changes rung. Leave room for a complete read before the timer expires.
 struct HeadsOnly {
     SampleTime deadline;
     SampleTime audible = 2 * sync::sweepSpacingSamples(sync::kWideChirp);
+    SampleTime first = audible;
     int sent = 0;
     SampleTime start = -1;
 
     void advance(Station& a, Station& b, Air& air) {
         if (sent != a.sent) {
+            if (start >= 0) first = audible;
             sent = a.sent;
             start = -1;
         }
@@ -67,7 +69,7 @@ struct HeadsOnly {
             const SampleTime t = air.at + static_cast<SampleTime>(i) - b.keying.input_latency;
             const float sample = a.airAt(t);
             if (start < 0 && sample != 0.0F) start = t;
-            if (start >= 0 && start + kMaxBurstSamples < deadline && t < start + audible)
+            if (start >= 0 && start + kMaxBurstSamples < deadline && t < start + first)
                 b.heard[i] += static_cast<float>(kPathGain * sample);
         }
         playCaptured(a, b, air);
@@ -163,37 +165,62 @@ ULTRA_TEST(chirpsAloneDoNotRenewTheDataTimer) {
     checkExpiry(b, call.data, call.air.at, call.answerer.decode_bound);
 }
 
+namespace {
+
+// Where a burst's first member starts, from its first sample.
+SampleTime descriptorEnd(sync::ChirpLength anchor) {
+    const auto head = tx::ofdmDescriptorShape(phy::kWideOfdm).shape;
+    const auto places = tx::ofdmBurstLayout(head, 2, true, true, anchor).places;
+    return static_cast<SampleTime>(places.memberStart(0));
+}
+
+// The starts of the descriptors B decoded after `after`, on the air.
+std::vector<SampleTime> descriptorsAfter(const Station& b, SampleTime after) {
+    std::vector<SampleTime> starts;
+    for (const StationEvent& event : b.frames_heard) {
+        const SampleTime start = event.evidence.start - b.keying.input_latency;
+        if (event.frame_kind == rx::RxEventKind::DescriptorDecoded && start > after)
+            starts.push_back(start);
+    }
+    return starts;
+}
+
+}  // namespace
+
 // Every member lost and every descriptor read: the peer is there, and may still walk down to a rung
-// that carries. B's timer runs from the last descriptor.
-ULTRA_TEST(aDecodedDescriptorRenewsTheDataTimer) {
+// that carries. Each descriptor renews B's timer, which runs out from the last.
+ULTRA_TEST(everyDecodedDescriptorRenewsTheDataTimer) {
     constexpr RungCode kOfdm{5};
-    Transfer call(ofdmSettingsFor("VE2ABC", 13, kOfdm), ofdmSettingsFor("W1AW", 14, kOfdm));
+    auto from = ofdmSettingsFor("VE2ABC", 13, kOfdm);
+    from.trace_capacity = 256;
+    Transfer call(from, ofdmSettingsFor("W1AW", 14, kOfdm));
     const bool ready = call.exchange();
     CHECK(ready);
     if (!ready) return;
     auto& a = call.a;
     auto& b = call.b;
     const int decoded = b.decoded;
-    // Each answered burst's ACK names the Short chirp for the next.
-    const auto head = tx::ofdmDescriptorShape(phy::kWideOfdm).shape;
-    const auto places = tx::ofdmBurstLayout(head, dataWindow(Band::Wide, kOfdm), true, true,
-                                            sync::ChirpLength::Short)
-                            .places;
-    const SampleTime past = call.data + kLinkLost + samplesFromMs(20'000);
-    HeadsOnly path{past, static_cast<SampleTime>(places.memberStart(0))};
-    while (call.air.at < past)
+    static_cast<void>(takeDataChirps(a));
+    // The good burst's ACK names Short for the next one; an ACK of no member names none.
+    HeadsOnly path{call.data + 3 * kLinkLost, descriptorEnd(sync::ChirpLength::Full),
+                   descriptorEnd(sync::ChirpLength::Short)};
+    // Past the expiry of the first renewal alone.
+    const auto renewed = [&] {
+        const auto heads = descriptorsAfter(b, call.data);
+        return heads.size() > 1 && call.air.at > heads.front() + kLinkLost + samplesFromMs(5000);
+    };
+    while (call.air.at < path.deadline && !renewed() && !b.saw(Event::TransferFailed))
         path.advance(a, b, call.air);
-    CHECK(b.decoded == decoded && !b.saw(Event::TransferFailed));
-    SampleTime last = -1;
-    for (const StationEvent& event : b.frames_heard)
-        if (event.frame_kind == rx::RxEventKind::DescriptorDecoded)
-            last = event.evidence.start - b.keying.input_latency;
-    CHECK(last > call.data);
-    const SampleTime limit = last + kLinkLost + kMaxBurstSamples;
-    while (call.air.at < limit && !b.saw(Event::TransferFailed))
+    CHECK(renewed() && b.decoded == decoded && !b.saw(Event::TransferFailed));
+    const auto chirps = takeDataChirps(a);
+    CHECK(chirps.size() > 1 && chirps[0] == sync::ChirpLength::Short &&
+          chirps[1] == sync::ChirpLength::Full);
+    b.deaf_to_peer = true;
+    while (call.air.at < path.deadline && !b.saw(Event::TransferFailed))
         step(a, b, call.air, call.air.level);
-    CHECK(b.failed_why == std::vector<TransferEnd>{TransferEnd::LinkLost});
-    CHECK(b.timeOf(Event::TransferFailed) > last + kLinkLost);
+    const auto heads = descriptorsAfter(b, call.data);
+    CHECK(!heads.empty());
+    if (!heads.empty()) checkExpiry(b, heads.back(), call.air.at, call.answerer.decode_bound);
 }
 
 }  // namespace ultra::engine
