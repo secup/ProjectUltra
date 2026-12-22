@@ -135,9 +135,9 @@ class DataSender {
         sync::ChirpLength chirp = sync::ChirpLength::Full;
         SampleTime chirp_lead = 0;  // the key-down's frames' first sample to its first frame
         std::vector<SentSlot> slots;
-        // A first burst's first send: a peer that lost its header is in no call and answers
-        // nothing, where one in the call answers a lost header late (lateBy).
-        bool peer_in_call = true;
+        // A first burst: unanswered, its caller moves on without waiting for the late answer of a
+        // callee that lost this header (lateBy).
+        bool opening = false;
     };
     const SentBurst& lastBurst() const { return last_burst_; }
     Band band() const { return band_; }  // the call's
@@ -189,7 +189,6 @@ class DataSender {
     // Until a burst is answered, where the first opens the call (DataSetup::by_burst): its head
     // but for the members and the rung, at the call's seq.
     std::optional<wire::ControlFrame> opening_;
-    bool opened_ = false;  // that burst has gone once
     std::uint32_t callee_key_;
     SentBurst last_burst_;
     TraceDisposition disposition_ = TraceDisposition::None;

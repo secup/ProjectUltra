@@ -15,6 +15,7 @@
 #include "engine/data_receiver.hpp"
 #include "engine/data_sender.hpp"
 #include "engine/first_burst.hpp"
+#include "rate/first_burst.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
 #include "sync/chirp.hpp"
@@ -71,8 +72,8 @@ ULTRA_TEST(aFirstBurstIsExpectedAgainUntilTheCallsOwnDescriptor) {
 }
 
 // Once behind the Short chirp the call named, twice behind a Full one: a resend's, or the first's
-// where this station cannot render the Short one in time. The send that opens a call waits for no
-// answer from a full burst's end; its resend does.
+// where this station cannot render the Short one in time. A burst that opens a call waits for no
+// answer from a full burst's end, first send or second.
 ULTRA_TEST(oneFrameGoesAloneOnlyBehindAShortChirp) {
     using enum sync::ChirpLength;
     session::DataSetup setup = setupAt(session::CallRole::Caller, kFirst);
@@ -91,7 +92,7 @@ ULTRA_TEST(oneFrameGoesAloneOnlyBehindAShortChirp) {
     CHECK(!opener.sent(1'200'000, 0, 0.0).late.has_value());
     CHECK(!opener.answered(rx::AckEvent{}, 0));
     CHECK(opener.nextJob(0).has_value());
-    CHECK(opener.sent(2'400'000, 0, 0.0).late.has_value());
+    CHECK(!opener.sent(2'400'000, 0, 0.0).late.has_value());
 
     setup.by_burst = false;
     engine::DataSender slow(setup, kA, streamOf(20));
@@ -116,4 +117,19 @@ ULTRA_TEST(aLongFirstBurstIsWeighedByItsCaller) {
     CHECK(!chosen(kLong, 0.0));
     const auto middle = chosen(kLong, 16.0);
     CHECK(middle && middle->value < kCap.value);
+}
+
+// A lower rung needs more slots for the same bytes: rung 5 passes at rung 8's five, not at the ten
+// it takes itself, and rung 4 passes at its thirteen.
+ULTRA_TEST(aLowerRungIsWeighedAtItsOwnLength) {
+    constexpr SampleTime kDeaf = 8'160;
+    constexpr double kReading = 14.0;
+    constexpr RungCode kCap{8};
+    const auto cap_at = [](std::size_t slots) {
+        return rate::firstBurstCap(kReading,
+                                   engine::firstBurstTimes(Band::Wide, kDeaf, kDeaf, slots));
+    };
+    CHECK(cap_at(5) == RungCode{5} && cap_at(10) == RungCode{4} && cap_at(13) == RungCode{4});
+    CHECK(engine::chosenFirstBurst(Band::Wide, {kCap, 3'000, kReading, kDeaf}, kDeaf) ==
+          RungCode{4});
 }

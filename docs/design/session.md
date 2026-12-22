@@ -407,19 +407,21 @@ signature. Wideband only.
   the cap does (`engine::firstBurstRung`). The cap is priced for a lone frame, two members when it
   goes again. A caller whose burst is longer runs the same rule at its own length and its own
   reading of the answer's chirp (`engine::chosenFirstBurst`): a lower rung than the cap wins, and
-  with none it declines. With no content, or a rung its operator chose, it
-  declines: frame 3 goes behind the full chirp in the other order (DownUp), so neither end can take
-  one for the other.
+  with none it declines. A lower rung can need more slots, so each is checked at its own length.
+  With no content, or a rung its operator chose, it declines: frame 3 goes behind the full chirp
+  in the other order (DownUp), so neither end can take one for the other.
 - **The burst.** Its descriptor's place carries a CallBurst (wire.md): both stations, the call's
   seq, the members, the rung, the caller's deaf-after and the bytes it announces, sealed to the
   callee's callsign as a Connect is. The members are ordinary DATA under the call's key, and the
   stream begins with the caller's callsign item.
 - **The callee** makes the call when it reads the header, before the members come, and answers with
   the ordinary tone ACK. A header it cannot read gets no answer.
-- **The wait for the answer.** After the first send the caller waits only for an answer timed from
-  that burst's own length. A callee that read the header knows the length; one that lost it has no
-  call and answers nothing. The resend waits as any tail does (link.md, The tail): the callee may
-  by then be in the call, lose this header, and answer from where a full burst would have ended.
+- **The wait for the answer.** After each send the caller waits only for an answer timed from that
+  burst's own length. A callee that read the header knows the length; one that read neither has no
+  call and answers nothing. One already in the call that loses the second header would answer from
+  where a full burst would have ended. The Connect reaches it before that and ends the burst's
+  turn: an answer to a burst is dropped once the peer has sent a control frame since. If the
+  Connect is lost too, that answer still goes out, and the Connect's retry starts after it.
 - **Unanswered,** the burst goes once more under the same seq (`kFirstBurstSends` = 2), then the
   full Connect, still under that seq. A callee that had read the burst takes this Connect as a
   repeat of its own call and keeps what it received; one that never heard it starts the call from

@@ -429,7 +429,8 @@ a cap, and the caller takes no more than its payload needs.
 - **The caller's own check.** Its payload sets the burst's length, which the callee could not
   know. A burst of more than two slots costs more when it is lost, so the caller asks
   `firstBurstCap` again at its own times and its own reading, and takes the lower of the two
-  rungs, or the setup frames when its own answer is none.
+  rungs, or the setup frames when its own answer is none. A lower rung can need more slots for
+  the same payload, so the caller asks again at that length until the rung it holds passes.
 
 ## Short chirps
 

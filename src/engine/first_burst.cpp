@@ -48,20 +48,34 @@ rate::FirstBurstTimes firstBurstTimes(Band band, SampleTime caller_deaf_after,
             .failed = wait + dataBurstSamples(band, rung, members)};
 }
 
-std::optional<RungCode> chosenFirstBurst(Band band, const session::FirstBurstOffer& offer,
-                                         SampleTime caller_deaf_after) {
-    const RungCode rung = firstBurstRung(band, offer.cap, offer.bytes);
+namespace {
+
+// The slots a first burst of `bytes` puts on the air at `rung`.
+std::size_t firstBurstSlots(Band band, RungCode rung, const session::FirstBurstOffer& offer,
+                            SampleTime caller_deaf_after) {
     const std::size_t window = dataWindow(band, rung);
     const link::DeliveryCost burst = link::deliveryCost(
         offer.bytes, senderRungs(band, rung), window, {caller_deaf_after, offer.callee_deaf_after},
         {.full_turn = 0, .member_loss = 0.0});
-    const std::size_t members = burst.rounds > 1 ? window : burst.last_slots;
-    if (members <= kWideOfdmLastFrameFloor) return rung;
-    const std::optional<RungCode> own = rate::firstBurstCap(
-        offer.channel_snr_db,
-        firstBurstTimes(band, caller_deaf_after, offer.callee_deaf_after, members));
-    if (!own) return std::nullopt;
-    return firstBurstRung(band, own->value < offer.cap.value ? *own : offer.cap, offer.bytes);
+    return burst.rounds > 1 ? window : burst.last_slots;
+}
+
+}  // namespace
+
+std::optional<RungCode> chosenFirstBurst(Band band, const session::FirstBurstOffer& offer,
+                                         SampleTime caller_deaf_after) {
+    // A lower rung can need more slots, whose loss costs more: each is checked at its own.
+    std::optional<RungCode> cap = offer.cap;
+    while (cap) {
+        const RungCode rung = firstBurstRung(band, *cap, offer.bytes);
+        const std::size_t slots = firstBurstSlots(band, rung, offer, caller_deaf_after);
+        if (slots <= kWideOfdmLastFrameFloor) return rung;
+        cap = rate::firstBurstCap(
+            offer.channel_snr_db,
+            firstBurstTimes(band, caller_deaf_after, offer.callee_deaf_after, slots));
+        if (cap && cap->value >= rung.value) return rung;
+    }
+    return std::nullopt;
 }
 
 rx::FirstContact firstBurstOpener(Band band, RungCode cap, const wire::CalledStation& called) {
