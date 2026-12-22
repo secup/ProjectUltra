@@ -6,7 +6,7 @@
 
 #include "base/band.hpp"
 #include "base/rung.hpp"
-#include "link/turn_timing.hpp"
+#include "link/turns.hpp"
 
 namespace ultra::engine {
 

@@ -82,7 +82,7 @@ struct TailCosts {
 // The slots of an OFDM burst before the peer's first usable word, when more is owed than one burst
 // carries (link.md, The opening). The first rung is chosen on the call's few readings and with
 // margin; the answer to these frames names the rung the rest goes at.
-inline constexpr std::size_t kOpeningSlots = 4;
+inline constexpr std::size_t kOpeningSlots = 2;
 
 // A call's data rungs as the sender may run them: `first`, its first burst's. A call has no type:
 // any catalog rung may be commanded, and unheard turns step down to the slowest rung, crossing

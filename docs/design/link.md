@@ -537,7 +537,11 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
 ### The opening
 
 - **When.** From the call's first burst until the peer's first usable answer, an OFDM burst that
-  cannot carry all the transfer owes takes `kOpeningSlots` slots, not W, the oldest frames first.
+  cannot carry all the transfer owes takes `kOpeningSlots` slots, not W, the oldest frames first,
+  where that should pay (`engine::openingSlots`): one more member at the first rung moves fewer
+  bytes in its air than rate's pick on the sender's own reading of the peer moves in the same
+  time, its turns counted. Without a reading, or already near the rung the reading predicts, it
+  fills W, since an early answer would then only cost a turn.
   Where one burst can carry it all, the tail rule below sizes it. A robust burst keeps its W: it
   has no descriptor to announce fewer.
 - **Why.** The first rung is chosen with margin on the setup's few readings, and the measured
