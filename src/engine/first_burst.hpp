@@ -10,6 +10,7 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "engine/data_geometry.hpp"
+#include "link/turns.hpp"
 #include "rate/first_burst.hpp"
 #include "rx/ofdm_burst_reader.hpp"
 #include "session/call_settings.hpp"
@@ -33,6 +34,12 @@ rate::FirstBurstTimes firstBurstTimes(Band band, SampleTime caller_deaf_after,
 // its own reading, which can only lower the rung or decline.
 std::optional<RungCode> chosenFirstBurst(Band band, const session::FirstBurstOffer& offer,
                                          SampleTime caller_deaf_after);
+
+// Whether the Connect that replaces a first burst sent at `rung` is read before the callee's late
+// answer to it is due, `late_by` after an answer timed from the burst's own end. Both stations may
+// be as late as the protocol allows: the caller in keying the Connect, the callee in reading it.
+bool connectBeatsLateAnswer(Band band, RungCode rung, const link::PeerTiming& timing,
+                            SampleTime late_by);
 
 // Opens a CallBurst to `called` at a rung up to `cap`: a call request, sealed as a Connect is,
 // whose claimed sender and seq give its members' key.

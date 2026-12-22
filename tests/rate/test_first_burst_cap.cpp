@@ -56,9 +56,11 @@ ULTRA_TEST(theCapIsWhereTheExpectedLossMeetsTheTimeSaved) {
     CHECK(capOf(20.0, times) == 4);
     for (const auto field :
          {&FirstBurstTimes::setup, &FirstBurstTimes::member, &FirstBurstTimes::failed}) {
-        times = kTimes;
-        times.*field = 0;
-        CHECK(capOf(30.0, times) == 0);
+        for (const SampleTime none : {0, -1}) {
+            times = kTimes;
+            times.*field = none;
+            CHECK(capOf(30.0, times) == 0);
+        }
     }
 }
 
@@ -77,6 +79,7 @@ ULTRA_TEST(theOddsAllowForTheReadingsSpread) {
 ULTRA_TEST(noSignatureReadingNoFirstBurst) {
     CHECK(capOf(std::numeric_limits<double>::quiet_NaN()) == 0);
     CHECK(capOf(std::numeric_limits<double>::infinity()) == 0);
+    CHECK(capOf(-std::numeric_limits<double>::infinity()) == 0);
 }
 
 }  // namespace ultra::rate

@@ -17,7 +17,6 @@ from typing import Optional
 from v1_evidence import Ledger, ledger
 
 HZ = 48_000
-IF_FILTER = r"\d+/\d+(/\d+(/-?\d+(\.\d+)?)?)?"
 HEADER = """generation kind bytes seed fading snr_db dial_hz if_filter costs limit caller_up
 peer_up caller_down peer_down confirmed received caller_failed peer_failed
 confirmations receipts matches elapsed timeout delivered filter_outside_a
@@ -34,6 +33,23 @@ def regular(path, directory=False):
     linked = os.name == "nt" and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
     check = stat.S_ISDIR if directory else stat.S_ISREG
     require(not linked and check(info.st_mode), f"unexpected file type: {path}")
+
+
+def one_filter(text):
+    """LOW/HIGH[/SKIRT[/TILT]] the simulator can design, spelled the one way: cells are keyed by
+    the text, so each value is written shortest and a default at the end is left out."""
+    parts = text.split("/")
+    if not 2 <= len(parts) <= 4 or not all(re.fullmatch(r"-?\d+(\.\d+)?", p) for p in parts):
+        return False
+    values = [float(p) for p in parts]
+    if any(p != f"{v + 0.0:.15g}" for p, v in zip(parts, values)):
+        return False
+    default = (100, 0)  # sim::IfFilterConfig's skirt and tilt
+    if len(parts) > 2 and values[-1] == default[len(parts) - 3]:
+        return False
+    low, high, skirt, tilt = values + list(default[len(parts) - 2:])
+    return (skirt >= 5 and low > skirt / 2 and high - low > skirt and
+            high + skirt / 2 < HZ / 2 and abs(tilt) <= 12)
 
 
 @dataclass(frozen=True)
@@ -54,7 +70,7 @@ class Case:
         require(0 < self.seed < 2**64 and not 54201 <= self.seed <= 55400, "seed")
         require(self.fading in ("awgn", "good", "moderate", "poor"), "fading")
         require(-30 <= self.snr_db <= 40 and abs(self.dial_hz) <= 100, "channel")
-        require(self.if_filter == "none" or re.fullmatch(IF_FILTER, self.if_filter), "IF filter")
+        require(self.if_filter == "none" or one_filter(self.if_filter), "IF filter")
         require(self.costs in ("slowest", "free"), "costs")
         require(0 < self.limit <= 86400 * HZ and self.limit % HZ == 0, "cutoff")
 

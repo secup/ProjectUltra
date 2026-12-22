@@ -11,6 +11,7 @@
 #include "air.hpp"
 #include "check.hpp"
 #include "dsp/analytic.hpp"
+#include "first_burst_scene.hpp"
 #include "ofdm_burst_air.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/analytic_design.hpp"
@@ -24,39 +25,7 @@ namespace ultra::rx::burst_test {
 
 namespace {
 
-constexpr auto kOrder = sync::ChirpOrder::UpDown;
 constexpr float kWeak = 0.1F;  // one send fails, two joined decode
-
-// Opens a descriptor to station 2 by its own claimed sender, sealed under their pair key and
-// `twist` (0: the key the fixture's sender used).
-FirstContact contact(std::uint32_t twist, int* opened) {
-    return [twist, opened](std::span<const std::uint8_t> info) -> std::optional<FirstBurst> {
-        std::vector<std::uint8_t> content(wire::kShortContentBytes);
-        wire::openInfoBlock(info, content);
-        const auto frame = wire::parseControl(content);
-        if (!frame || frame->to != wire::StationHash{2}) return std::nullopt;
-        const std::uint32_t key = wire::pairKey(frame->from, frame->to) ^ twist;
-        const auto* body = std::get_if<wire::Descriptor>(&frame->body);
-        if (!body || !wire::infoBlockAccepts(info, &key)) return std::nullopt;
-        ++*opened;
-        return FirstBurst{.from = frame->from,
-                          .descriptor = *body,
-                          .accepts = [data = keyFor(kCall)](std::span<const std::uint8_t> block,
-                                                            const fec::CodeSpec&) {
-                              return wire::infoBlockAccepts(block, &data);
-                          }};
-    };
-}
-
-Expectation expectAnyone(std::uint32_t twist, int* opened) {
-    auto expected = expect(phy::kWideOfdm, kOrder, 13);
-    if (expected.ofdm_burst) {
-        expected.ofdm_burst->from = wire::kNoStation;
-        expected.ofdm_burst->accepts = {};
-        expected.ofdm_burst->first_contact = contact(twist, opened);
-    }
-    return expected;
-}
 
 // The head of the header the fixture sends for one member at rung 4.
 wire::KnownBits knownHead() {
@@ -79,10 +48,6 @@ std::shared_ptr<OfdmBurstDecoder> expectRepeat(int* opened) {
     return prepareOfdmBurst(
         expected, sync::ofdmChirp(phy::kWideOfdm), nullptr,
         ReadBudget{.decode_bound = kRead, .ofdm = {.read = kRead, .reread = kRead}});
-}
-
-test::Heard hear(const Burst& sent) {
-    return test::overTheAir(sent.audio, {.snr_db = 20.0, .dial_offset_hz = 7.3, .seed = 52011});
 }
 
 void checkOpened(const Burst& sent, const std::vector<RxEvent>& events) {
