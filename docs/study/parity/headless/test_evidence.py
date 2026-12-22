@@ -9,12 +9,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import evidence
 
 
-CASE = evidence.Case("file", 100, 21, "good", 5, 0, "slowest", evidence.HZ)
-HEADER = ("generation,kind,bytes,seed,fading,snr_db,dial_hz,costs,limit,caller_up,peer_up,"
+CASE = evidence.Case("file", 100, 21, "good", 5, 0, "none", "slowest", evidence.HZ)
+HEADER = ("generation,kind,bytes,seed,fading,snr_db,dial_hz,if_filter,costs,limit,caller_up,peer_up,"
           "caller_down,peer_down,confirmed,received,caller_failed,peer_failed,"
           "confirmations,receipts,matches,elapsed,timeout,delivered,filter_outside_a,"
           "filter_outside_b,first_data").split(",")
-ROW = dict(zip(HEADER, ("v1,file,100,21,good,5,0,none,48000,20,25,-1,-1,"
+ROW = dict(zip(HEADER, ("v1,file,100,21,good,5,0,none,none,48000,20,25,-1,-1,"
                         "80,100,-1,-1,1,1,1,100,0,1,0,0,-1").split(",")))
 
 
@@ -63,6 +63,16 @@ class EvidenceTest(unittest.TestCase):
                             evidence.setup(row, case, call)
         with self.assertRaises(ValueError):
             replace(CASE, kind="other")
+
+    def test_the_record_names_the_planned_if_filter(self):
+        for text in ("100/2900", "300/2700/150", "100/2900/100/-3.5"):
+            case = replace(CASE, if_filter=text)
+            evidence.check(dict(ROW, if_filter=text), "v1", case)
+            with self.assertRaises(ValueError):
+                evidence.check(ROW, "v1", case)
+        for text in ("", "100", "100,2900", "100/2900/", "ssb"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                replace(CASE, if_filter=text)
 
     def test_a_first_burst_starts_the_transfer_before_the_connection(self):
         v2 = dict(ROW, generation="v2", costs="slowest", first_data="30", caller_up="100",
@@ -279,7 +289,7 @@ class EvidenceTest(unittest.TestCase):
                         dict(received=48001, matches=0), dict(confirmations=2), dict(receipts=0),
                         dict(elapsed=80), dict(delivered=0), dict(timeout=1), dict(matches=0),
                         dict(generation="v2"), dict(seed=20), dict(filter_outside_a=48001),
-                        dict(dial_hz="nan"), dict(bytes=99), dict(snr_db="inf")):
+                        dict(dial_hz="nan"), dict(if_filter="100/2900"), dict(bytes=99), dict(snr_db="inf")):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 result(**changes)
 

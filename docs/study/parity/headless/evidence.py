@@ -10,13 +10,15 @@ import csv
 from dataclasses import dataclass, replace
 import math
 import os
+import re
 import stat
 from typing import Optional
 
 from v1_evidence import Ledger, ledger
 
 HZ = 48_000
-HEADER = """generation kind bytes seed fading snr_db dial_hz costs limit caller_up
+IF_FILTER = r"\d+/\d+(/\d+(/-?\d+(\.\d+)?)?)?"
+HEADER = """generation kind bytes seed fading snr_db dial_hz if_filter costs limit caller_up
 peer_up caller_down peer_down confirmed received caller_failed peer_failed
 confirmations receipts matches elapsed timeout delivered filter_outside_a
 filter_outside_b first_data""".split()
@@ -42,6 +44,7 @@ class Case:
     fading: str
     snr_db: float
     dial_hz: float
+    if_filter: str  # LOW/HIGH[/SKIRT[/TILT]] in Hz and dB, or none: both radios receive through it
     costs: str  # what v2's own computing takes
     limit: int  # samples
 
@@ -51,6 +54,7 @@ class Case:
         require(0 < self.seed < 2**64 and not 54201 <= self.seed <= 55400, "seed")
         require(self.fading in ("awgn", "good", "moderate", "poor"), "fading")
         require(-30 <= self.snr_db <= 40 and abs(self.dial_hz) <= 100, "channel")
+        require(self.if_filter == "none" or re.fullmatch(IF_FILTER, self.if_filter), "IF filter")
         require(self.costs in ("slowest", "free"), "costs")
         require(0 < self.limit <= 86400 * HZ and self.limit % HZ == 0, "cutoff")
 
@@ -202,7 +206,8 @@ def endpoint(number, limit, side, event, count, early):
 
 def check(row, generation, case):
     require(generation in ("v1", "v2") and row["generation"] == generation, "generation")
-    require((row["kind"], row["fading"]) == (case.kind, case.fading), "scene")
+    require((row["kind"], row["fading"], row["if_filter"]) ==
+            (case.kind, case.fading, case.if_filter), "scene")
     for field, value in (("snr_db", case.snr_db), ("dial_hz", case.dial_hz)):
         measured = float(row[field])
         require(math.isfinite(measured) and measured == value, field)

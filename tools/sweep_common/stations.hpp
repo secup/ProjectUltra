@@ -14,6 +14,7 @@
 #include "engine/station_core.hpp"
 #include "sim/air.hpp"
 #include "sim/card.hpp"
+#include "sim/if_filter.hpp"
 #include "sim/keying.hpp"
 #include "sim/path.hpp"
 
@@ -27,11 +28,13 @@ inline constexpr SampleTime kPttTail = 480;  // the modem holds PTT 10 ms past i
 // opposite directions; VOX with a 500 ms hang, or PTT by CAT. B's side's dials (B, D) may move
 // over air time while A's side's hold (sim::StationConfig::dial_change): one radio's clock
 // jumping or drifting. Only tests set it; no sweep's command line has it, so no record shows it.
+// Both receive through if_filter; the v1 comparison sets it (docs/study/parity).
 struct Radios {
     double dial_hz = 0.0;
     double clock_ppm = 0.0;
     bool vox = false;
     sim::DialProfile dial_change{};
+    std::optional<sim::IfFilter> if_filter = std::nullopt;
 };
 
 SampleTime samplesOf(double seconds);
@@ -51,7 +54,8 @@ std::optional<std::optional<sim::FadingProfile>> fadingOf(const std::string& nam
 sim::KeyingConfig radioKeying(bool vox);
 
 // What the station is told of its radio and card: the same keying, in samples, and the card's
-// own buffering each way, read from the card (no IF filter here).
+// own buffering each way, read from the card. An IF filter's delay is not in it: no operator
+// knows it.
 audio::KeyingTiming stationKeying(const sim::KeyingConfig& radio, const sim::CardConfig& card);
 
 // Station A (sign -1) or B (+1) on the air.

@@ -69,12 +69,25 @@ ULTRA_TEST(aMixedQueueRequiresTheNamedItem) {
     CHECK(rejected);
 }
 
+ULTRA_TEST(bothStationsReceiveThroughTheRadiosFilter) {
+    auto c = smallFile();
+    for (const auto& station : sweep::configsOf(c.cell, 2))
+        CHECK(!station.receiver.if_filter);
+    c.cell.radios.if_filter = sim::IfFilter::design({.low_hz = 100.0, .high_hz = 2900.0});
+    CHECK(c.cell.radios.if_filter.has_value());
+    for (const auto& station : sweep::configsOf(c.cell, 2)) {
+        const auto& filter = station.receiver.if_filter;
+        CHECK(filter && filter->config().high_hz == 2900.0);
+    }
+}
+
 ULTRA_TEST(mixedEvidenceKeepsTheConfirmedPrefixAndTheUnconfirmedReceipt) {
-    const auto c = smallFile();
+    auto c = smallFile();
+    c.if_filter = "100/2900";
     const auto items = prepareQueue(c, QueueOrder::StatusFirst);
     std::ostringstream out;
     writeBatch(out, c, items, partialCall(), {"file", "good"});
-    const std::string details = "7,good,20,0,slowest,2880000,short,0,2,2,2,2,2880000,1,0,";
+    const std::string details = "7,good,20,0,100/2900,slowest,2880000,short,0,2,2,2,2,2880000,1,0,";
     const auto expected =
         details + "0,status,20,28,1000000,1200000\n" + details + "1,file,1,29,2860000,-1\n";
     CHECK(out.str().ends_with(expected));

@@ -1,11 +1,14 @@
 // One generation per process. Two production stations share a single simulation
 // of the air. Only synthetic content is generated, in a fresh working directory.
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -15,6 +18,7 @@
 #include "case_contract.hpp"
 #include "parity_call.hpp"
 #include "payload.hpp"
+#include "sweep_common/if_filter.hpp"
 #include "transfer_sweep/calls.hpp"
 #include "v2_bounds.hpp"
 
@@ -33,6 +37,17 @@ T number(std::string_view field) {
     return value;
 }
 
+// LOW/HIGH[/SKIRT[/TILT]]: sweep::parseIfFilter's text with slashes, so a plan's CSV field can
+// carry it. "none" is no filter.
+std::optional<sim::IfFilter> filterOf(std::string text) {
+    if (text == "none") return std::nullopt;
+    if (text.find(',') != std::string::npos) throw std::invalid_argument("invalid IF filter");
+    std::ranges::replace(text, '/', ',');
+    auto filter = sweep::parseIfFilter(text);
+    if (!filter) throw std::invalid_argument("invalid IF filter");
+    return filter;
+}
+
 Case parse(char** argv) {
     const std::string_view generation = argv[1];
     const std::string_view kind = argv[2];
@@ -41,8 +56,8 @@ Case parse(char** argv) {
     const auto fading = sweep::fadingOf(argv[5]);
     const double snr = number<double>(argv[6]);
     const double dial = number<double>(argv[7]);
-    const auto* costs = costProfile(argv[8]);
-    const auto timeout = number<unsigned>(argv[9]);
+    const auto* costs = costProfile(argv[9]);
+    const auto timeout = number<unsigned>(argv[10]);
     const bool mixed = generation == "v2-first" || generation == "v2-last";
     if ((mixed ? kind != "file" && kind != "log" : generation != "v1" && generation != "v2") ||
         !seed || (seed >= 54201 && seed <= 55400) || !fading || snr < -30.0 || snr > 40.0 ||
@@ -58,12 +73,14 @@ Case parse(char** argv) {
     cell.paths[0].snr_db = cell.paths[1].snr_db = snr;
     cell.fading = *fading;
     cell.radios.dial_hz = dial;
+    cell.radios.if_filter = filterOf(argv[8]);
+    request.if_filter = argv[8];
     cell.file_bytes = bytes;
     cell.timeout_s = static_cast<double>(timeout);
     cell.first_rung = kNoRung;
     cell.short_attempts = {1, 1};
     cell.ofdm_rate = sweep::provisionalOfdmPolicy();
-    request.directory = std::filesystem::absolute(argv[10]);
+    request.directory = std::filesystem::absolute(argv[11]);
     if (!std::filesystem::create_directory(request.directory))
         throw std::runtime_error("require a new output directory");
     return request;
@@ -111,14 +128,13 @@ void report(const Case& c, const Result& r, char** argv) {
     const auto pending = c.directory / "call.partial";
     std::ofstream out(pending);
     out.precision(17);
-    out << "generation,kind,bytes,seed,fading,snr_db,dial_hz,costs,limit,caller_up,peer_up,caller_"
-           "down,"
-           "peer_down,"
+    out << "generation,kind,bytes,seed,fading,snr_db,dial_hz,if_filter,costs,limit,caller_up,peer_"
+           "up,caller_down,peer_down,"
            "confirmed,received,caller_failed,peer_failed,confirmations,receipts,matches,elapsed,"
            "timeout,delivered,filter_outside_a,filter_outside_b,first_data\n"
         << argv[1] << ',' << argv[2] << ',' << c.payload.size() << ',' << c.seed << ',' << argv[5]
-        << ',' << c.cell.paths[0].snr_db << ',' << c.cell.radios.dial_hz << ','
-        << (r.v2 ? r.v2->costs : "none") << ',' << timeoutSamples(c.cell.timeout_s) << ','
+        << ',' << c.cell.paths[0].snr_db << ',' << c.cell.radios.dial_hz << ',' << c.if_filter
+        << ',' << (r.v2 ? r.v2->costs : "none") << ',' << timeoutSamples(c.cell.timeout_s) << ','
         << r.sender.connected << ',' << r.receiver.connected << ',' << r.sender.disconnected << ','
         << r.receiver.disconnected << ',' << r.sender.success << ',' << r.receiver.success << ','
         << r.sender.failed << ',' << r.receiver.failed << ',' << r.sender.successes << ','
@@ -150,12 +166,12 @@ int execute(char** argv) {
 }  // namespace ultra::parity
 
 int main(int argc, char** argv, char** environment) {
-    if (argc != 11) {
+    if (argc != 12) {
         std::fputs(
             "parity_call v1|v2 file|message|status|log BYTES SEED awgn|good|moderate|poor "
-            "SNR_DB DIAL_HZ slowest|free TIMEOUT_S FRESH_DIR\n"
+            "SNR_DB DIAL_HZ IF_FILTER slowest|free TIMEOUT_S FRESH_DIR\n"
             "parity_call v2-first|v2-last file|log BYTES SEED awgn|good|moderate|poor "
-            "SNR_DB DIAL_HZ slowest|free TIMEOUT_S FRESH_DIR\n",
+            "SNR_DB DIAL_HZ IF_FILTER slowest|free TIMEOUT_S FRESH_DIR\n",
             stderr);
         return 2;
     }

@@ -19,6 +19,7 @@ struct Case {
     sweep::TransferCell cell;
     std::uint64_t seed;
     const CostProfile* costs = &kCostProfiles.front();
+    std::string_view if_filter = "none";  // the plan's text for cell.radios.if_filter
     bool file;
     std::vector<std::uint8_t> payload;
     std::filesystem::path directory;

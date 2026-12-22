@@ -36,10 +36,10 @@ and keep their logs outside the results tree.
 Use a separate UTF-8 CSV plan. Each row requests a pair. The header is
 
 ```csv
-kind,bytes,fading,snr_db,dial_hz,costs,timeout_s,seed
+kind,bytes,fading,snr_db,dial_hz,if_filter,costs,timeout_s,seed
 ```
 
-Use at least five distinct seeds for each combination of the first seven fields.
+Use at least five distinct seeds for each combination of the first eight fields.
 Seeds are positive unsigned 64-bit integers. The range 54201 through 55400 is
 reserved. Each profile is its own comparison cell. The two generations
 receive identical application bytes within a pair. `costs` is what v2's own
@@ -67,6 +67,11 @@ frame boundary. Keep these effects distinct from waveform speed.
 Report compressibility alongside the application size. Use equal forward
 and reverse SNR from −30 to 40 dB, dial offset from −100 to 100 Hz, zero
 clock offset and a timeout of 1 to 86,400 whole seconds.
+
+`if_filter` is the radio both stations of either generation receive through:
+`LOW/HIGH[/SKIRT[/TILT]]`, the −6 dB edges and skirt in Hz and the tilt in dB
+([sim](../../design/sim.md)), or `none`. The noise passes it too. The wide mode
+requires 2.8 kHz, for example `100/2900`. There is no transmit filter.
 
 Choose two fresh sibling directories outside both source trees and substitute
 the three independently recorded SHA-256 values. Use the executable from the
@@ -97,7 +102,7 @@ The runner creates the parent `../RESULTS/0` for the first row, then
 ending in `v1` or `v2` and the seed immediately after the byte count.
 
 ```text
-parity_call v1|v2 file|message|status|log BYTES SEED awgn|good|moderate|poor SNR_DB DIAL_HZ slowest|free TIMEOUT_S FRESH_DIR
+parity_call v1|v2 file|message|status|log BYTES SEED awgn|good|moderate|poor SNR_DB DIAL_HZ IF_FILTER slowest|free TIMEOUT_S FRESH_DIR
 ```
 
 A failed delivery is a valid observation. Keep it. A nonzero exit, incomplete

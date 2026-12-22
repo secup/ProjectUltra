@@ -22,7 +22,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from evidence import Case, HZ, read_pair, require
 
-CELL = "kind bytes fading snr_db dial_hz costs timeout_s".split()
+CELL = "kind bytes fading snr_db dial_hz if_filter costs timeout_s".split()
 PLAN = CELL + ["seed"]
 
 
@@ -33,10 +33,10 @@ def plan(path):
         require(next(rows, None) == PLAN, "wrong plan header")
         for index, row in enumerate(rows):
             require(len(row) == len(PLAN), f"wrong plan row {index}")
-            kind, size, fading, snr, dial, costs, timeout, seed = row
+            kind, size, fading, snr, dial, if_filter, costs, timeout, seed = row
             case = Case(kind, int(size), int(seed), fading, float(snr), float(dial),
-                        costs, int(timeout) * HZ)
-            key = (kind, case.size, fading, case.snr_db, case.dial_hz, costs,
+                        if_filter, costs, int(timeout) * HZ)
+            key = (kind, case.size, fading, case.snr_db, case.dial_hz, if_filter, costs,
                    case.limit // HZ)
             group = cells.setdefault(key, {})
             require(case.seed not in group, f"duplicate seed in cell at row {index}")
