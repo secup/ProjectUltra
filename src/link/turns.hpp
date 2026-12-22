@@ -106,7 +106,7 @@ struct DeliveryInputs {
 struct DeliveryCost {
     std::size_t rounds;      // bursts before resends
     std::size_t last_slots;  // the caller's tail choice at its fresh loss prior
-    double samples;          // expected time through the final burst, including priced resends
+    double samples;          // expected time through the final burst, priced resends included
 };
 
 // Price a known nonempty stream at rungs.first, its last burst behind a Full chirp: the rung is

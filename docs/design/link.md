@@ -1148,7 +1148,14 @@ Let `P(d, n) = tailLoss(d, n, {p, p})` for independent member losses. A retry co
 The tail, with its floor bounded by W. The full turn T includes the wait to start another
 burst. Delivery ends at the final burst, so the estimate charges that wait only between bursts.
 
-`f × (T + P(W, W) × R(W)) + burst(n) + P(d, n) × R(d)`, R(d) at the floor for d frames due.
+`f × (T + P(W, W) × R(W)) + burst(n) + P(d, n) × R(d) + p^n × (burst(W) - burst(n))`, R(d) at the
+floor for d frames due.
+
+The last term is the wait for a late answer: a burst lost whole is taken to have lost its descriptor,
+and both stations then wait for W's end (The tail). Without it a 40-byte message at 0 dB went at rung
+4, whose one member decodes 8 % of the time there, instead of rung 2: 45 s against 29 on AWGN and 49
+to 54 against 33 to 36 on fading (transfer_sweep `--rung 4` and `--rung 2`, 40 bytes, 40 seeds from
+12199301).
 
 With each frame sent once, every member must survive and `P(W, W) = 1 - (1 - p)^W`.
 The loss calculation follows that single path without allocating a table of received subsets.

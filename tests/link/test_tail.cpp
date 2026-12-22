@@ -119,7 +119,8 @@ ULTRA_TEST(theReceiverPricesTheSendersActualFirstTailAtItsOwnOdds) {
     CHECK(link::tailSlots({.due = 3, .window = 13, .floor = 5}, {.p = 0.25, .q = 0.25}, wideBurst,
                           kRetry) == 6);
     const double failed = 1.0 - std::pow(1.0 - 0.25 * 0.25, 2) * 0.75;
-    CHECK(near(cost.samples, wideBurst(5) + failed * kRetry));
+    const double late = std::pow(0.25, 5) * (wideBurst(13) - wideBurst(5));  // lost whole
+    CHECK(near(cost.samples, wideBurst(5) + failed * kRetry + late));
 }
 
 ULTRA_TEST(onlyBurstsBeforeTheLastPayTheWaitForTheNextTurn) {
@@ -134,10 +135,10 @@ ULTRA_TEST(onlyBurstsBeforeTheLastPayTheWaitForTheNextTurn) {
     const auto two = cost(52);
     CHECK(two.rounds == 2 && two.last_slots == 13);
     CHECK(near(two.samples, kEstimate.full_turn + resend + one.samples));
-    // The next byte opens one more turn, whose only frame goes five times.
+    // The next byte's turn: its one frame five times, waiting for W's end if all are lost.
     const auto three = cost(53);
     CHECK(three.rounds == 3 && three.last_slots == 5);
-    const double last = wideBurst(5) + std::pow(0.25, 5) * (wideBurst(5) + kWait);
+    const double last = wideBurst(5) + std::pow(0.25, 5) * (wideBurst(13) + kWait);
     CHECK(near(three.samples, 2 * (kEstimate.full_turn + resend) + last));
 }
 

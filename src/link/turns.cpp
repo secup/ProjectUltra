@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <utility>
 
 #include "wire/reply_timing.hpp"
@@ -53,8 +54,13 @@ DeliveryCost deliveryCost(std::size_t stream_bytes, const SenderRungs& rungs, st
     // its independent member loss estimate. Only preceding bursts wait for the next turn.
     const LossChain loss{.p = inputs.member_loss, .q = inputs.member_loss};
     const double retry = static_cast<double>(tail.retry);
+    // A burst lost whole is taken to have lost its descriptor: a receiver without its count answers
+    // from W's end, and the sender waits that out before the resend (DataSender::lateBy).
+    const double lost_whole = std::pow(inputs.member_loss, static_cast<double>(tail.slots));
+    const auto late =
+        static_cast<double>(costs.burst(rung, window) - costs.burst(rung, tail.slots));
     double samples = static_cast<double>(costs.burst(rung, tail.slots)) +
-                     tailLoss(due, tail.slots, loss) * retry;
+                     tailLoss(due, tail.slots, loss) * retry + lost_whole * late;
     // A full burst's retry is its own, whatever the last burst owes.
     const SampleTime full_retry =
         retryCost(rung, costs, timing, std::min(costs.floor(rung, window, false), window));
