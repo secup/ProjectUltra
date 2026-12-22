@@ -1,0 +1,27 @@
+#pragma once
+
+// The sends a frame takes when its failed copies are joined (docs/design/rate.md, Sends a frame
+// takes): a frame lost once is not lost, since the next copy adds to the one held.
+
+#include <algorithm>
+#include <limits>
+
+namespace ultra::rate {
+
+struct FrameSends {
+    double mean;           // expected sends until it decodes; +inf where joining brings nothing
+    double saved_by_copy;  // of them, how many one failed copy held at the receiver saves
+};
+
+// From the chance one copy fails and the chance two joined still fail: 1 + F1 + F2 + F3 + ... with
+// each later term falling no slower than F2 / F1, so the geometric tail bounds the mean above.
+inline FrameSends frameSends(double one_fails, double two_fail) {
+    if (one_fails <= 0.0) return {.mean = 1.0, .saved_by_copy = 0.0};
+    if (two_fail >= one_fails)
+        return {.mean = std::numeric_limits<double>::infinity(), .saved_by_copy = 0.0};
+    const double after_failure = 1.0 / (1.0 - two_fail / one_fails);
+    const double mean = 1.0 + one_fails * after_failure;
+    return {.mean = mean, .saved_by_copy = std::max(0.0, mean - after_failure)};
+}
+
+}  // namespace ultra::rate

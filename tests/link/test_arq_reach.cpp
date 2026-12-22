@@ -89,6 +89,21 @@ ULTRA_TEST(anUnreportedFrameOnceNamedMissingGoesBeforeNewOnes) {
     CHECK(next[0] == 20 && next[1] == 25 && next[2] == 26);
 }
 
+// What a re-cut would send again: the bytes held past the mask, apart from those the ACK claims.
+ULTRA_TEST(theReceiverTellsClaimedBytesFromUnreportedOnes) {
+    ArqReceiver rx;
+    const auto hold = [&](std::uint16_t seq, std::size_t bytes) {
+        rx.receive(seq, {.offset = 100U * seq, .bytes = std::vector<std::uint8_t>(bytes)});
+    };
+    hold(1, 3);
+    hold(15, 5);
+    hold(16, 7);
+    hold(31, 11);
+    CHECK(rx.ahead().claimed == 8 && rx.ahead().unreported == 18);
+    hold(0, 1);  // next is 2: 16 comes within the mask
+    CHECK(rx.ahead().claimed == 12 && rx.ahead().unreported == 11);
+}
+
 ULTRA_TEST(theTailWaitsForWhatOneBurstCannotCarry) {
     ArqSender tx = senderOf(26);
     ArqReceiver rx;

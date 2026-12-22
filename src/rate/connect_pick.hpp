@@ -12,9 +12,9 @@
 
 namespace ultra::rate {
 
-// The rung of most expected goodput (full_rate times its odds) on the request's chirp channel SNR
-// (rx's FrameEvidence::channel_snr_db at the spread control frame), over every rung with a carrier
-// curve and a chirp shift; the most robust when none does better. nullopt without a reading (not a
+// The rung of most expected goodput (full_rate over the sends a frame takes, frame_sends.hpp) on
+// the request's chirp channel SNR (rx's FrameEvidence::channel_snr_db at the spread control frame),
+// over every rung with a carrier curve and a chirp shift; the most robust when none does better. nullopt without a reading (not a
 // finite number). Session handles that fallback.
 std::optional<RungCode> connectPick(double connect_chirp_snr_db, const LadderRate& full_rate);
 

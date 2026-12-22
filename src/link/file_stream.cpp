@@ -137,6 +137,14 @@ bool FileAssembler::place(std::size_t offset, std::span<const std::uint8_t> byte
     return true;
 }
 
+std::optional<std::size_t> FileAssembler::missingBytes() const {
+    if (advertised_ == 0 || advertised_ == kSaturated) return std::nullopt;
+    std::size_t placed = 0;
+    for (const auto& [start, end] : held_)
+        placed += end - start;
+    return advertised_ - std::min<std::size_t>(placed, advertised_);
+}
+
 std::size_t FileAssembler::limit() const {
     if (advertised_ == 0 || advertised_ == kSaturated) return wire::kStreamLimit;
     return advertised_;

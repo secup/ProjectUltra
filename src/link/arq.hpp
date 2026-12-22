@@ -222,6 +222,13 @@ class ArqReceiver {
     std::vector<Accepted> takeAccepted();
 
     std::uint16_t next() const { return next_; }
+    // The bytes held ahead of next: those ack() claims, and those past its mask, which the sender
+    // sends again after a re-cut.
+    struct Ahead {
+        std::size_t claimed = 0;
+        std::size_t unreported = 0;
+    };
+    Ahead ahead() const;
     // Nothing of the adopted epoch arrived in order: ack() claims none of its bytes up to the
     // first hole, and the sender's oldest due piece is the epoch's first. False once a repeat of
     // the epoch named another base: one of the two is not this sender's.

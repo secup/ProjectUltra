@@ -79,6 +79,7 @@ std::optional<rate::OfdmController> controllerAt(RungCode first) {
         *reducer, {.geometry = phy::kWideOfdm,
                    .first = first,
                    .full_rate = full_rate,
+                   .frame_bytes = {},
                    .policy = {.horizon_s = 60.0,
                               .cost = {.up_s = 1.0, .down_s = 1.0, .retry_up_s = 1.0},
                               .bound = {0.0, 0.0, 0.0, 0.0}}});

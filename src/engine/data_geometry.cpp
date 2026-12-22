@@ -176,6 +176,10 @@ const tx::AckShape* unprovenAckShape(Band band, RungCode highest) {
     return &shape;
 }
 
+double frameBytes(Band band, RungCode rung) {
+    return static_cast<double>(capacityOf(band, rung));
+}
+
 double fullRate(Band band, RungCode rung, SampleTime sender_deaf_after,
                 SampleTime acker_deaf_after) {
     const std::size_t frame_bytes = capacityOf(band, rung);

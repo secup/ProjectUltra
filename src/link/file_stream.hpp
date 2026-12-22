@@ -60,6 +60,9 @@ class FileAssembler {
     // A held or staged frame can prove the stream continues past a completed item.
     // Record only its extent. ARQ still decides when add() may see the bytes.
     void observeEnd(std::size_t end);
+    // The announced stream's bytes not placed yet; nullopt where the announcement names no end
+    // (absent or saturated). A frame staged for an epoch not yet adopted still counts as missing.
+    std::optional<std::size_t> missingBytes() const;
     Status status() const {
         return status_ == Status::Complete && cursor_ < observed_end_ ? Status::Receiving : status_;
     }
