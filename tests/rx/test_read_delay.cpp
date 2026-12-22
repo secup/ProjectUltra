@@ -201,9 +201,11 @@ ULTRA_TEST(aRobustFramePutBehindAControlKeepsItsPasses) {
         });
     };
     CHECK(first_decoded(air.expected));
-    // It needs them: with time for its first reading alone it is lost.
+    // It needs them: as a frame that heads no burst, at the slowest passes a station may declare,
+    // it is lost.
     Expectation hurried = air.expected;
-    if (hurried.read_budget) hurried.read_budget->robust[0].pass = 10'000'000;
+    for (auto& burst : hurried.other_bursts) burst.members = 1;
+    if (hurried.read_budget) hurried.read_budget->robust[0].pass = 5'376;
     CHECK(!first_decoded(hurried));
 }
 

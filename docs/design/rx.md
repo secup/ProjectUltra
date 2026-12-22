@@ -2011,9 +2011,11 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   (`RobustReceiver::postpones`), whole: it heads a burst, whose answer is due frames later. Read
   at once with all its passes it had put the last control of 33 of 36 calls past the bound; read
   at once with the passes the control leaves, rung 3 lost up to 6 of 400 first frames near its
-  50 % point. Read behind it, rungs 2 and 3 lose none of 400 at four points each; rung 1, whose
-  end the shorter frames' reads now come nearer to, loses 3 and 1 of 400 at its two hardest and
-  none at the other two. No later member is lost. The first readings stay unconditional: a robust member's first reading beside the anchor can still delay the
+  50 % point. Read behind it, rungs 2 and 3 lose none of 400 at four points each. On fresh
+  seeds rung 3 loses none again, and rung 1 loses 3, 2, 2 and 1 of 400: its burst is one frame, so its passes end
+  decode_bound after it, and on the slowest station the failed members' further reads
+  (55,440 samples in each 61,056) let a read put off by 63,000 samples still queue there. In the
+  one traced it began 2,785 samples late and had one pass left. No later member is lost. The first readings stay unconditional: a robust member's first reading beside the anchor can still delay the
   anchor's last primary, by at most that reading. Tests
   (`test_read_ledger.cpp`): the reservation's rule on numbers; Codex's case at seeds 52016 and
   52017 (descriptor and members 0-10 silent, member 11 cut after six symbols, pushes of 480,
