@@ -70,7 +70,12 @@ class EvidenceTest(unittest.TestCase):
             evidence.check(dict(ROW, if_filter=text), "v1", case)
             with self.assertRaises(ValueError):
                 evidence.check(ROW, "v1", case)
-        for text in ("", "100", "100,2900", "100/2900/", "ssb"):
+        for text in ("300/2700/100/-3.5", "100.5/2900.5"):
+            replace(CASE, if_filter=text)
+        # A second spelling would be a second cell; the rest the simulator cannot design.
+        for text in ("100/2900/100", "100/2900/100/0", "300/2700/150/0", "100.0/2900", "0100/2900",
+                     "100/2900/100/-0", "2900/100", "100/150", "50/2900", "100/24000",
+                     "100/2900/0", "100/2900/100/13", "", "100", "100,2900", "100/2900/", "ssb"):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 replace(CASE, if_filter=text)
 
