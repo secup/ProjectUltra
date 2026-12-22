@@ -103,8 +103,9 @@ class DataSender {
     void partlyAired() { turns_->partlyAired(); }
     // How much later than its own end the last burst's answer may key: a tail burst shorter than
     // W with a descriptor is answered from where W would have ended by a receiver that lost the
-    // descriptor (link.md, The tail); zero for any other burst, and for the send that opens the
-    // call: a peer that lost that header has no call to answer in. Its window (sent) and a held
+    // descriptor (link.md, The tail); zero for any other burst, for a first burst's first send (a
+    // peer that lost that header has no call to answer in), and for its last where the Connect
+    // that follows ends that answer's turn (connectBeatsLateAnswer). Its window (sent) and a held
     // teardown's Disconnect (the station's) both reach that far.
     SampleTime lateBy() const;
 
@@ -135,9 +136,7 @@ class DataSender {
         sync::ChirpLength chirp = sync::ChirpLength::Full;
         SampleTime chirp_lead = 0;  // the key-down's frames' first sample to its first frame
         std::vector<SentSlot> slots;
-        // A first burst: unanswered, its caller moves on without waiting for the late answer of a
-        // callee that lost this header (lateBy).
-        bool opening = false;
+        int opening = 0;  // which send of a first burst this is, from 1; 0 for any other burst
     };
     const SentBurst& lastBurst() const { return last_burst_; }
     Band band() const { return band_; }  // the call's

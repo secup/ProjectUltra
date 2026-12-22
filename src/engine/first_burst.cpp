@@ -8,8 +8,10 @@
 
 #include "engine/data_geometry.hpp"
 #include "fec/codec.hpp"
+#include "link/turn_timing.hpp"
 #include "link/turns.hpp"
 #include "rx/data_shape.hpp"
+#include "session/call_control.hpp"
 #include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/control_tx.hpp"
@@ -76,6 +78,17 @@ std::optional<RungCode> chosenFirstBurst(Band band, const session::FirstBurstOff
         if (cap && cap->value >= rung.value) return rung;
     }
     return std::nullopt;
+}
+
+bool connectBeatsLateAnswer(Band band, RungCode rung, const link::PeerTiming& timing,
+                            SampleTime late_by) {
+    // From the burst's end. The path delays both ends' view of the other alike, so it cancels.
+    const SampleTime keyed =
+        link::afterLatestAnswer(link::replyWindow(0, timing.my_deaf_after),
+                                tx::ackShapeFor(rung).rendered_samples, timing.peer_deaf_after);
+    const SampleTime read =
+        keyed + session::CallControl::longFrameSamples(band) + 2 * wire::kMaxAnswerLateness;
+    return read <= link::replyNotBefore(late_by, timing.my_deaf_after);
 }
 
 rx::FirstContact firstBurstOpener(Band band, RungCode cap, const wire::CalledStation& called) {

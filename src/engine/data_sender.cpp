@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "engine/data_geometry.hpp"
+#include "engine/first_burst.hpp"
 #include "fec/codec.hpp"
 #include "link/callsign_item.hpp"
 #include "link/file_stream.hpp"
@@ -17,6 +18,7 @@
 #include "phy/ofdm.hpp"
 #include "rate/decode_odds.hpp"
 #include "rx/data_shape.hpp"
+#include "session/call_settings.hpp"
 #include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/control_tx.hpp"
@@ -202,7 +204,7 @@ void DataSender::noteBurst(const link::BurstPlan& plan, const std::optional<phy:
     last_burst_.descriptor = shape.has_value();
     last_burst_.anchor = anchor;
     last_burst_.chirp = chirp;
-    last_burst_.opening = opening_.has_value();
+    last_burst_.opening = opening_ ? last_burst_.opening + 1 : 0;
     last_burst_.chirp_lead =
         shape ? static_cast<SampleTime>(tx::ofdmBurstLayout(*shape, plan.seqs.size(), true).lead)
               : 0;
@@ -270,11 +272,15 @@ tx::TxFrame DataSender::frameOf(std::uint16_t seq, const Rung& rung,
 SampleTime DataSender::lateBy() const {
     const std::size_t slots = last_burst_.slots.size();
     const std::size_t window = dataWindow(band_, last_burst_.rung);
-    if (!last_burst_.descriptor || last_burst_.opening || slots >= window) return 0;
+    if (!last_burst_.descriptor || slots >= window) return 0;
+    const int opening = last_burst_.opening;
+    if (opening > 0 && opening < session::kFirstBurstSends) return 0;
     const bool anchored = last_burst_.anchor != TraceAnchor::Omitted;
     const sync::ChirpLength chirp = last_burst_.chirp;
-    return dataBurstSamples(band_, last_burst_.rung, window, anchored, chirp) -
-           dataBurstSamples(band_, last_burst_.rung, slots, anchored, chirp);
+    const SampleTime late_by = dataBurstSamples(band_, last_burst_.rung, window, anchored, chirp) -
+                               dataBurstSamples(band_, last_burst_.rung, slots, anchored, chirp);
+    if (opening > 0 && connectBeatsLateAnswer(band_, last_burst_.rung, timing(), late_by)) return 0;
+    return late_by;
 }
 
 rx::AckWindow DataSender::sent(SampleTime frame_end, SampleTime input_latency, double cfo_hz) {
