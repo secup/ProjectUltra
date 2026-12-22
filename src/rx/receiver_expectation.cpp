@@ -147,13 +147,14 @@ void RobustReceiver::armBurst(Candidate& candidate,
     if (candidate.ofdm) candidate.ahead.clear();
     candidate.ofdm.reset();
     candidate.span_settled = false;
+    if (!candidate.ledger && candidate.expected.read_budget)
+        candidate.ledger = std::make_shared<ReadLedger>();
     const auto& expected = candidate.expected.ofdm_burst;
     // A short chirp anchors a burst only where the burst's band has one (its places).
     const bool anchors = candidate.length == sync::ChirpLength::Full ||
                          (decoder && decoder->short_places.has_value());
     if (decoder && expected && expected->order == candidate.chirp.order && anchors) {
-        if (!candidate.ledger && candidate.expected.read_budget)
-            candidate.ledger = std::make_shared<ReadLedger>();
+        candidate.ledger_limits = true;
         candidate.ofdm.emplace(
             decoder,
             OfdmAnchor{.chirp = candidate.chirp,
@@ -184,24 +185,35 @@ bool RobustReceiver::readableUnderAnchor(const Candidate& candidate,
 // with the stream while a longer control frame is possible.
 void RobustReceiver::readOfdm(Candidate& candidate, bool ended) {
     if (!candidate.ofdm) return;
+    // Held against the members' further reads alone: the descriptor's settle whether the chirp
+    // heads a control frame at all, and a decoded one saves the whole burst.
+    if (candidate.ledger)
+        candidate.ledger->expectControls(candidate.ahead.empty()
+                                             ? Reservation{}
+                                             : controlReads(candidate, candidate.next_shape));
     while (auto event =
                candidate.ofdm->next(history_, static_cast<std::size_t>(history_start_), ended)) {
         if (auto first = candidate.ofdm->takeFirstPool())
             event->first_burst = pools_.open(std::move(first));
         candidate.ahead.push_back(std::move(*event));
+        decideBurst(candidate);
     }
-    // A decoded frame of the burst (its descriptor or a member) proves the chirp heads it, so no
-    // control frame or robust burst shares the chirp: its own frame is decided without waiting out
-    // the longest control (rx.md, Control arbitration), as a robust burst's decoded member decides
-    // it (readAhead), and the readings held so far were the burst's.
-    const auto proven = [](const RxEvent& event) {
-        return event.kind == RxEventKind::DescriptorDecoded ||
-               event.kind == RxEventKind::FrameDecoded;
-    };
-    if (candidate.first_decided || !std::ranges::any_of(candidate.ahead, proven)) return;
+}
+
+// A decoded frame of the burst (its descriptor or a member) proves the chirp heads it, so no
+// control frame or robust burst shares the chirp: its own frame is decided without waiting out
+// the longest control (rx.md, Control arbitration), as a robust burst's decoded member decides
+// it (readAhead), and the readings held so far were the burst's.
+void RobustReceiver::decideBurst(Candidate& candidate) {
+    const RxEventKind kind = candidate.ahead.back().kind;
+    const bool proven = kind == RxEventKind::DescriptorDecoded || kind == RxEventKind::FrameDecoded;
+    if (candidate.ledger && !proven)
+        candidate.ledger->expectControls(controlReads(candidate, candidate.next_shape));
+    if (candidate.first_decided || !proven) return;
     combiner_.forget(candidate.held);
     candidate.held.clear();
     candidate.first_decided = true;
+    if (candidate.ledger) candidate.ledger->expectControls({});
 }
 
 // The chirp's own frame refused under an anchor whose descriptor was lost: the robust burst the

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <span>
@@ -99,6 +100,39 @@ ULTRA_TEST(aNewCallersLostDescriptorOpensNoMember) {
         if (events.size() != 1) return;
         CHECK(events.front().kind == RxEventKind::DescriptorLost && events.front().last);
     }
+}
+
+// The descriptor opens under a key the members were not sent with: they are read and refused.
+ULTRA_TEST(aNewCallersDescriptorVouchesForNoMember) {
+    const auto sent =
+        render(phy::kWideOfdm, kOrder, 2, {.rung = RungCode{4}, .data_key = keyFor(kCall + 1)});
+    int opened = 0;
+    const auto events = receive(hear(sent).audio, expectAnyone(0, &opened), 1024);
+    CHECK(events.size() == 3);
+    if (events.size() != 3) return;
+    CHECK(events[0].kind == RxEventKind::DescriptorDecoded);
+    CHECK(events[1].kind == RxEventKind::FrameFailed && events[2].kind == RxEventKind::FrameFailed);
+}
+
+// A lost one closes in the stream, at its own end, and leaves nothing for a call.
+ULTRA_TEST(aLostFirstDescriptorClosesAtItsOwnEnd) {
+    const auto sent = render(phy::kWideOfdm, kOrder, 3);
+    const auto heard = hear(sent);
+    int opened = 0;
+    const auto expected = expectAnyone(1, &opened);
+    RobustReceiver receiver(sync::ofdmChirp(phy::kWideOfdm), kShapes, expected.accepts);
+    receiver.setExpectation(expected, 0);
+    std::vector<RxEvent> events;
+    receiver.push(heard.audio, events);  // no finish
+    CHECK(events.size() == 1);
+    if (events.size() != 1) return;
+    const RxEvent& lost = events.front();
+    CHECK(lost.kind == RxEventKind::DescriptorLost && lost.last);
+    const auto end = static_cast<SampleTime>(sent.boundaries.front() + heard.delay);
+    CHECK(lost.burst_end && std::abs(*lost.burst_end - end) <= 3);
+    CHECK(lost.first_burst == kNoFirstBurst && !lost.path_cfo);
+    receiver.newSession(0, FirstBurstId{1});
+    CHECK(receiver.channelEvidenceFrames() == 0);
 }
 
 // The member failed and its resend fails too, each alone: they join when the call the burst made

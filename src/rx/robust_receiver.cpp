@@ -4,9 +4,11 @@
 #include <cassert>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <utility>
 
 #include "base/units.hpp"
+#include "phy/robust_family.hpp"
 #include "phy/soft_bits.hpp"
 #include "rx/analytic_design.hpp"
 #include "rx/data_shape.hpp"
@@ -26,15 +28,6 @@ constexpr double kFalseSweepsPerHour = 1.0;
 // A job's frames go back to back (tx::renderJob), so the next frame's chirp starts at this one's
 // end; its timing errs by the paths' spread and filter tails, which kGapGuardSamples bounds.
 constexpr auto kNextChirpSlack = static_cast<SampleTime>(sync::kGapGuardSamples);
-
-// Whether a frame of `code` can decode under `expected`: a code that cannot decode with nothing
-// known (a signature's, fec/rs16.hpp) only while the expectation knows some of its bits. Outside
-// the short call's windows its shapes are never read, so they cost no decode time.
-bool decodable(const Expectation& expected, const fec::CodeSpec& code) {
-    return fec::decodesWithoutKnownBits(code) ||
-           std::ranges::any_of(expected.known,
-                               [&code](const KnownBlock& known) { return known.code == code; });
-}
 
 }  // namespace
 
@@ -186,7 +179,12 @@ bool RobustReceiver::insideDecodedFrame(SampleTime start) const {
 bool RobustReceiver::advanceClosing(Candidate& candidate, bool ended,
                                     std::vector<RxEvent>& events) {
     const std::size_t before = events.size();
+    if (candidate.ledger) candidate.ledger->arrive(historyEnd());
     const bool done = advance(candidate, ended, events);
+    // An event leaves once every read of this push has ended, another shape's or the anchor's too.
+    if (candidate.ledger)
+        for (RxEvent& event : std::span(events).subspan(before))
+            if (phy::robustModemRow(event.modulation)) event.read_delay = candidate.ledger->delay();
     if (done && events.size() > before) {
         events.back().last = true;
         if (candidate.ofdm) events.back().path_cfo = candidate.ofdm->pathCfo();  // taught by now
@@ -238,9 +236,16 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
         const double length = heard(frameSamples(shape), candidate.clock_ratio);
         const double end = first + length + readTail(candidate, candidate.next_shape, 0);
         if (!ended && end + 1.0 > static_cast<double>(history_.size())) return false;
-        tryFirstShape(candidate, length, events);
-        if (candidate.first_decided) return true;
+        const std::size_t arrived = candidate.next_shape;
+        if (postpones(candidate, arrived)) {
+            ++candidate.next_shape;
+            candidate.postponed.push_back(arrived);
+            continue;
+        }
+        tryFirstShape(candidate, arrived, events);
+        if (candidate.first_decided || tryPostponed(candidate, events)) return true;
     }
+    if (tryPostponed(candidate, events)) return true;
     candidate.first_decided = true;
     // A shared chirp alone cannot rule out a weak control. Its copies stay provisional
     // while the OFDM members are being read, and the robust burst the chirp's order names may
@@ -261,17 +266,18 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
 
 // One complete robust hypothesis. A successful control check supersedes all
 // provisional OFDM reads. A refused control is never a DATA measurement.
-void RobustReceiver::tryFirstShape(Candidate& candidate, double length,
+void RobustReceiver::tryFirstShape(Candidate& candidate, std::size_t tried,
                                    std::vector<RxEvent>& events) {
     ++work_.candidates;
-    selectKnown(candidate, candidate.next_shape);
-    RxEvent event = attempt(candidate, candidate.next_shape, 0);
-    const std::size_t tried = candidate.next_shape++;
+    selectKnown(candidate, tried);
+    RxEvent event = attempt(candidate, tried, 0);
+    candidate.next_shape = std::max(candidate.next_shape, tried + 1);
     if (event.kind == RxEventKind::FrameDecoded) {
         occupied_.push_back({.start = candidate.chirp.start,
                              .end = candidate.chirp.start +
                                     2 * sync::sweepSpacingSamples(geometryOf(candidate.length)) +
-                                    static_cast<SampleTime>(std::ceil(length))});
+                                    static_cast<SampleTime>(std::ceil(heard(
+                                        frameSamples(shapes_[tried]), candidate.clock_ratio)))});
         combiner_.forget(candidate.held);
         candidate.first_decided = true;
         if (candidate.ofdm) {
@@ -297,14 +303,6 @@ void RobustReceiver::tryFirstShape(Candidate& candidate, double length,
     const std::optional<BurstExpectation>& named = namedBurst(candidate);
     if (named ? sameShape(shapes_[tried], named->member) : resembles_more)
         candidate.best = std::move(event);
-}
-
-void RobustReceiver::selectKnown(const Candidate& candidate, std::size_t shape) {
-    accepts_ = &candidate.expected.accepts;
-    known_ = nullptr;
-    for (const KnownBlock& known : candidate.expected.known) {
-        if (known.code == shapes_[shape].code) known_ = &known;
-    }
 }
 
 // One of the candidate's frames (0: its chirp's own; k: its member k) as one shape.

@@ -4,8 +4,11 @@
 
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <limits>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include "base/sample_time.hpp"
 #include "engine/station_core.hpp"
@@ -33,6 +36,19 @@ struct ReceiverGate {
 
     static void deliver(StationCore& core, const rx::RxEvent& event, SampleTime at) {
         core.impl_->deliver(event, at);
+    }
+
+    // Inline's queue: `item` of the push ending at `end` goes in; what control may see by `by`,
+    // out.
+    static void hold(StationCore& core, RxItem item, SampleTime end) {
+        core.impl_->hold(std::move(item), end);
+    }
+    static std::vector<RxItem> release(StationCore& core, SampleTime by) {
+        std::vector<RxItem> out;
+        for (std::deque<RxItem>& held = core.impl_->held; !held.empty() && held.front().at <= by;
+             held.pop_front())
+            out.push_back(std::move(held.front()));
+        return out;
     }
 
     // Control runs normally. The receiver either stays off or waits for the first queued

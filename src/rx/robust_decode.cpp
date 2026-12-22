@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <utility>
 #include <vector>
@@ -68,30 +69,90 @@ void RobustReceiver::startAllowance(const Candidate& candidate, std::size_t shap
     }
     const std::size_t later = members > member ? members - 1 - member : 0;
     // A member's decodes fit its own air, so none waits on the one before (as an OFDM member's).
-    assert(later == 0 || worstWork(shape) <= frameSamples(shapes_[shape]));
+    assert(later == 0 || worstWork(shape, costs_) <= frameSamples(shapes_[shape]));
     const auto after = static_cast<SampleTime>(std::floor(heard(
         static_cast<SampleTime>(later) * frameSamples(shapes_[shape]), candidate.clock_ratio)));
-    // Under an OFDM anchor its reads share the candidate's ledger with the anchor's, timed from
-    // the frame's last sample read (as readMember waits for it), absolute.
+    // Its reads go on the candidate's ledger, which an OFDM anchor's share and limit, and its
+    // further ones leave the control frames still to try their first.
     std::optional<LedgerEntry> entry;
     if (candidate.ledger) {
-        const double end = memberFirst(candidate, member) +
-                           heard(frameSamples(shapes_[shape]), candidate.clock_ratio) +
-                           readTail(candidate, shape, member);
+        candidate.ledger->expectControls(
+            candidate.ofdm ? controlReads(candidate, std::max(shape + 1, candidate.next_shape))
+                           : Reservation{});
         entry = LedgerEntry{.ledger = candidate.ledger,
-                            .ready = history_start_ + static_cast<SampleTime>(std::ceil(end)) -
-                                     static_cast<SampleTime>(analytic_.delaySamples()),
-                            .reserved = candidate.ofdm ? candidate.ofdm->pending() : Reservation{}};
+                            .ready = readyAt(candidate, shape, member),
+                            .reserved = candidate.ofdm ? candidate.ofdm->pending() : Reservation{},
+                            .limits = candidate.ledger_limits};
     }
     allowance_ = FrameAllowance(frameBudget(*budget, after), std::move(entry));
 }
 
-// The most a frame of `shape` decodes at costs_ (its own modem's row), under any budget, with no
+// The last sample a read of the candidate's frame as `shape` takes (as readMember waits for it),
+// absolute: when the read can start.
+SampleTime RobustReceiver::readyAt(const Candidate& candidate, std::size_t shape,
+                                   std::size_t member) const {
+    const double end = memberFirst(candidate, member) +
+                       heard(frameSamples(shapes_[shape]), candidate.clock_ratio) +
+                       readTail(candidate, shape, member);
+    return history_start_ + static_cast<SampleTime>(std::ceil(end)) -
+           static_cast<SampleTime>(analytic_.delaySamples());
+}
+
+// The first read of every control shape from `from` on, still to try as the chirp's own frame:
+// while an OFDM anchor's burst is unproven every further read but its descriptor's leaves them on
+// time (rx.md, Read budget). A DATA shape waits for the descriptor's verdict and has no answer to
+// be late for.
+Reservation RobustReceiver::controlReads(const Candidate& candidate, std::size_t from) const {
+    Reservation reads;
+    const std::optional<ReadBudget>& budget = candidate.expected.read_budget;
+    if (!budget || candidate.first_decided || insideDecodedFrame(candidate.chirp.start))
+        return reads;
+    for (std::size_t shape = from; shape < shapes_.size(); ++shape) {
+        const auto& [modulation, code] = shapes_[shape];
+        if (isDataShape(modulation, code) || !decodable(candidate.expected, code)) continue;
+        const auto costs = robustCosts(budget->robust, modulation).value_or(RobustReadCosts{});
+        const SampleTime ready = readyAt(candidate, shape, 0);
+        reads.push_back(
+            {.ready = ready, .cost = costs.read, .deadline = ready + budget->decode_bound});
+    }
+    std::ranges::sort(reads, {}, &ReservedRead::ready);
+    return reads;
+}
+
+// Whether the robust DATA frame `shape` waits: under an OFDM anchor its whole decode would put a
+// control frame's first read, still to come, past its time. It heads a burst, whose answer is due
+// frames later, so it is read whole behind that control and not at once with fewer passes.
+bool RobustReceiver::postpones(const Candidate& candidate, std::size_t shape) const {
+    const auto& [modulation, code] = shapes_[shape];
+    const std::optional<ReadBudget>& budget = candidate.expected.read_budget;
+    if (!candidate.ofdm || !candidate.ledger || !budget || !isDataShape(modulation, code))
+        return false;
+    Reservation controls = controlReads(candidate, candidate.next_shape);
+    if (controls.empty()) return false;
+    candidate.ledger->expectControls(std::move(controls));
+    const auto costs = robustCosts(budget->robust, modulation).value_or(RobustReadCosts{});
+    return !candidate.ledger->canRun(readyAt(candidate, shape, 0), worstWork(shape, costs),
+                                     std::numeric_limits<SampleTime>::max(),
+                                     candidate.ofdm->pending());
+}
+
+// The postponed shapes no control frame still to come holds back; true once one decodes.
+bool RobustReceiver::tryPostponed(Candidate& candidate, std::vector<RxEvent>& events) {
+    while (!candidate.postponed.empty() && !postpones(candidate, candidate.postponed.front())) {
+        const std::size_t shape = candidate.postponed.front();
+        candidate.postponed.erase(candidate.postponed.begin());
+        tryFirstShape(candidate, shape, events);
+        if (candidate.first_decided) return true;
+    }
+    return false;
+}
+
+// The most a frame of `shape` decodes at `costs` (its own modem's row), under any budget, with no
 // known bits (no DATA frame has any): the chirp's reading and the other one, each a first decode
 // and its later passes, and a join's decode and its later passes.
-SampleTime RobustReceiver::worstWork(std::size_t shape) const {
+SampleTime RobustReceiver::worstWork(std::size_t shape, const RobustReadCosts& costs) const {
     const auto passes = static_cast<SampleTime>(passesOf(shape));
-    return 2 * costs_.read + (3 * passes - 2) * costs_.pass;
+    return 2 * costs.read + (3 * passes - 2) * costs.pass;
 }
 
 // The workspace at its largest before the first frame: every buffer as many soft bits as the
@@ -116,6 +177,14 @@ void RobustReceiver::reserveDemapping() {
 std::array<std::size_t, 5> RobustReceiver::demapCapacities() const {
     return {posterior_.capacity(), pinned_posterior_.capacity(), input_.capacity(),
             next_input_.capacity(), joined_reread_.reserved()};
+}
+
+void RobustReceiver::selectKnown(const Candidate& candidate, std::size_t shape) {
+    accepts_ = &candidate.expected.accepts;
+    known_ = nullptr;
+    for (const KnownBlock& known : candidate.expected.known) {
+        if (known.code == shapes_[shape].code) known_ = &known;
+    }
 }
 
 // Decode with any known bits pinned first. A free decode can recover a different frame of

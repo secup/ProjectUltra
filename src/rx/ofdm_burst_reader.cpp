@@ -117,11 +117,12 @@ std::optional<SampleTime> OfdmBurstReader::readBudget() const {
 Reservation OfdmBurstReader::primariesFrom(std::size_t frame) const {
     const std::optional<ReadBudget>& budget = decoder_->budget;
     if (!budget) return {};
-    const auto& layout = *layout_;
-    Reservation reserved{.deadline = burstEnd() + budget->decode_bound};
+    const SampleTime deadline = burstEnd() + budget->decode_bound;
+    Reservation reserved;
     for (std::size_t k = frame; k <= members_; ++k)
-        reserved.reads.push_back(
-            {.ready = heardBy(layout.memberStart(k)), .cost = budget->ofdm.read});
+        reserved.push_back({.ready = heardBy(layout_->memberStart(k)),
+                            .cost = budget->ofdm.read,
+                            .deadline = deadline});
     return reserved;
 }
 
@@ -248,10 +249,7 @@ std::optional<RxEvent> OfdmBurstReader::next(std::span<const dsp::Complex> strea
         first_access_ = false;
     }
     if (reader_) {
-        if (finish)
-            decision_ = reader_->finish(stream, offset);
-        else
-            decision_ = reader_->advance(stream, offset);
+        decision_ = finish ? reader_->finish(stream, offset) : reader_->advance(stream, offset);
         if (!decision_) return std::nullopt;
         reader_.reset();
     }

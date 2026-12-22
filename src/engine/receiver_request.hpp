@@ -5,9 +5,11 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 #include "base/band.hpp"
 #include "base/sample_time.hpp"
+#include "fec/codec.hpp"
 #include "rx/ack_receiver.hpp"
 #include "rx/read_budget.hpp"
 #include "rx/robust_receiver.hpp"
@@ -72,6 +74,9 @@ struct ReadingStation {
     wire::StationHash me;
     rx::ReadBudget budget{};
 };
+// The control codes a session::ControlCheck at `short_code` can pass: the ordinary two, and the
+// short call's frame it awaits, at its code.
+std::vector<fec::CodeSpec> controlCodes(std::optional<wire::ControlCode> short_code);
 // Outside DATA, the acceptance judges each frame. A signature can name an expected station.
 // Only a caller awaiting the short answer knows its header and padding at the selected code.
 // It uses one constrained read within the same budget as the ordinary read.
