@@ -280,7 +280,8 @@ without copying the entire file to add those bytes. A re-cut keeps their origina
 
 The answerer holds DATA until the prefix is complete. Link checks its layout, CRC, canonical
 callsign and hash. Session checks the generation and any previously heard full name. Only then
-does the engine emit `PeerIdentified` and allow an ordinary ACK. A conflicting name gives
+does the engine emit `PeerIdentified` and may an ACK claim the prefix; until then an ACK owns to
+the hole at offset zero (link.md, The callsign item). A conflicting name gives
 `FileCorrupt` and a timed Close, including on a retry after the Close is lost. A short call with
 no payload keeps its separate Ident. Both approaches retain closing identification.
 

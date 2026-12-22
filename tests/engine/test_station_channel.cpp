@@ -49,8 +49,8 @@ session::DataSetup setup(session::CallRole role, RungCode rung, std::uint16_t se
     return call;
 }
 
-// One frame's file: a tail burst at the floor (link.md, The tail), the descriptor and five members.
-constexpr std::size_t kSlots = kWideOfdmTailFloor;
+// One frame's file: a tail burst at the floor (link.md, The tail), the descriptor and two members.
+constexpr std::size_t kSlots = kWideOfdmLastFrameFloor;
 
 std::vector<float> trainingBurst() {
     DataSender sender(setup(session::CallRole::Caller, kFirst, kSeq), kCaller,

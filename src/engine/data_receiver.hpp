@@ -162,6 +162,7 @@ class DataReceiver {
 
     link::FileAssembler::Status status() const { return file_.status(); }
     std::optional<wire::Callsign> caller() const { return file_.caller(); }
+    bool namesCaller() const { return file_.namesCaller(); }
     std::vector<link::DeliveredItem> finishBurst() { return file_.finishBurst(); }
     std::span<const std::uint8_t> file() const { return file_.file(); }
 

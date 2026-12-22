@@ -124,11 +124,12 @@ ULTRA_TEST(everyRungABandCarriesFitsOneMember) {
             CHECK(window >= 1);
             if (band == Band::Narrow) CHECK(window == 2);
             // Only wideband OFDM may send fewer slots than the window.
-            const auto floor = engine::senderRungs(band, rung.code).tail.floor(rung.code);
-            if (band == Band::Wide && isOfdm(rung))
-                CHECK(floor == engine::kWideOfdmTailFloor && floor < window);
-            else
-                CHECK(floor == window);
+            const auto floor = engine::senderRungs(band, rung.code).tail.floor;
+            const bool shortens = band == Band::Wide && isOfdm(rung);
+            CHECK(floor(rung.code, 1) == (shortens ? engine::kWideOfdmLastFrameFloor : window));
+            for (std::size_t due = 2; due <= window; ++due)
+                CHECK(floor(rung.code, due) == (shortens ? engine::kWideOfdmTailFloor : window));
+            CHECK(!shortens || engine::kWideOfdmTailFloor < window);
         }
 }
 
@@ -216,7 +217,7 @@ ULTRA_TEST(theSenderReceiverAndRateUseTheSameFullOfdmWindow) {
         CHECK(full.rounds == 1 && full.last_slots == window);
         CHECK(full.samples == static_cast<double>(engine::fullBurstSamples(peer.band, rung)));
         const auto extra = price(stream.bytes.size() + 1);
-        CHECK(extra.rounds == 2 && extra.last_slots == engine::kWideOfdmTailFloor);
+        CHECK(extra.rounds == 2 && extra.last_slots == engine::kWideOfdmLastFrameFloor);
     }
 }
 

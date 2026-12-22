@@ -76,12 +76,12 @@ using CapacityRule = std::function<std::size_t(RungCode)>;
 // bytes at a change between rungs of different capacities (ArqSender::recut); unset, every rung
 // carries the same frames.
 // What the tail rule weighs (link::tailSlots), the engine's per rung: a burst's air at n slots,
-// its ACK's, and the fewest slots a burst may carry (what the receiver can answer in time; W where
-// a burst never shortens). Unset, every burst fills its W slots.
+// its ACK's, and the fewest slots a tail of so many frames may carry (W where a burst never
+// shortens). Unset, every burst fills its W slots.
 struct TailCosts {
     std::function<SampleTime(RungCode, std::size_t)> burst{};
     std::function<SampleTime(RungCode)> ack{};
-    std::function<std::size_t(RungCode)> floor{};
+    std::function<std::size_t(RungCode, std::size_t)> floor{};
 };
 
 struct SenderRungs {

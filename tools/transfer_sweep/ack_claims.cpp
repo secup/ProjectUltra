@@ -169,11 +169,24 @@ std::vector<Ranges> matchClaims(AckChecks& result, const AuditCall& call) {
     return uses;
 }
 
+// The callee may accept the caller's name only once all of its bytes arrived.
+void checkProof(AckChecks& result, const AuditCall& call) {
+    const auto prefix = call.stream.callsignBytes();
+    if (prefix == 0 || !call.identified_at) return;
+    FileCoverage held(call.stream);
+    for (const auto& row : call.receiver.records)
+        if (row.kind == TraceKind::Accepted && row.at <= *call.identified_at)
+            (void)held.acknowledge(row.offset, row.length);
+    if (!held.holds(0, prefix))
+        fail(result, airSeconds(*call.identified_at, call.receiver.clock_ppm));
+}
+
 }  // namespace
 
 AckChecks checkAcks(const AuditCall& call, const SentData& data) {
     AckChecks result;
     result.claims = replies(call);
+    checkProof(result, call);
     const auto uses = matchClaims(result, call);
     FileCoverage held(call.stream);
     History sent;
@@ -195,11 +208,11 @@ AckChecks checkAcks(const AuditCall& call, const SentData& data) {
         }
         const auto& word = call.receiver.records[claim.record].word;
         if (claim.valid && word.type == wire::AckType::Ack) {
-            // Even an empty mask must wait for this call's validated prefix.
+            // Once the caller's name arrived, no ACK precedes its acceptance; until then the word
+            // must own to the hole at offset zero, which the epoch's check compares with `held`.
             const auto prefix = call.stream.callsignBytes();
-            const bool identified =
-                prefix == 0 ||
-                (call.identified_at && *call.identified_at < claim.begin && held.holds(0, prefix));
+            const bool identified = prefix == 0 || !held.holds(0, prefix) ||
+                                    (call.identified_at && *call.identified_at < claim.begin);
             claim.valid = identified && word.move_epoch < wire::kEpochs &&
                           !sent.epochs[word.move_epoch].frames.empty() &&
                           sent.epochs[word.move_epoch].check(word, held, uses[i]);

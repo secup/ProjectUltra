@@ -239,8 +239,11 @@ bool ArqReceiver::receiveIn(std::uint8_t epoch, std::uint16_t seq, const StreamP
 
 bool ArqReceiver::adopt(std::uint8_t epoch, std::uint16_t base_field, unsigned bits) {
     assert(bits >= 1 && bits <= 16);
-    if (epoch == epoch_) return false;  // a repeat: its base is not read
     const std::uint32_t modulus = 1U << bits;
+    if (epoch == epoch_) {  // a repeat: its base moves nothing
+        origin_disputed_ = origin_disputed_ || ((base_field ^ origin_) & (modulus - 1U)) != 0;
+        return false;
+    }
     const std::uint32_t ahead = (base_field - next_) & (modulus - 1U);
     if (ahead > kMaxSpan) return false;
     const auto base = static_cast<std::uint16_t>(next_ + ahead);
@@ -254,6 +257,8 @@ bool ArqReceiver::adopt(std::uint8_t epoch, std::uint16_t base_field, unsigned b
         present_[slot] = false;
     }
     next_ = base;
+    origin_ = base;
+    origin_disputed_ = false;
     epoch_ = epoch;
     if (staged_epoch_ == epoch)
         for (const Staged& kept : staged_)

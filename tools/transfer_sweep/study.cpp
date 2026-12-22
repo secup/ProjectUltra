@@ -199,19 +199,22 @@ bool sameSetup(const Event& one, const Event& other) {
 }
 
 // The callee's proof of the caller in this call (its seq: a renewed call's proof can come ahead
-// of the old call's Disconnected), at or before its first link key-down after `connected` (on its
-// clock; the key-down's report comes after it ends).
-std::optional<SampleTime> identifiedBeforeAck(const StationRun& callee, std::size_t connected,
-                                              wire::StationHash caller) {
+// of the old call's Disconnected), on its clock: at or before the first file it takes where the
+// stream carries the proof (`in_stream`), else at or before its first link key-down after
+// `connected` (the key-down's report comes after it ends).
+std::optional<SampleTime> identifiedInTime(const StationRun& callee, std::size_t connected,
+                                           wire::StationHash caller, bool in_stream) {
     const auto& setup = callee.events[connected];
-    std::optional<SampleTime> ack;
-    for (std::size_t i = connected + 1; !ack && i < callee.events.size(); ++i) {
+    std::optional<SampleTime> by;
+    for (std::size_t i = connected + 1; !by && i < callee.events.size(); ++i) {
         if (callee.events[i].kind == Kind::Disconnected) break;
-        if (linkKeyDown(callee, i)) ack = callee.events[i].at;
+        const bool due =
+            in_stream ? callee.events[i].kind == Kind::FileReceived : linkKeyDown(callee, i);
+        if (due) by = callee.events[i].at;
     }
     for (const auto& event : callee.events)
         if (event.kind == Kind::PeerIdentified && event.peer == caller && event.seq == setup.seq &&
-            (!setup.short_call || event.at >= setup.at) && (!ack || event.at <= *ack))
+            (!setup.short_call || event.at >= setup.at) && (!by || event.at <= *by))
             return event.at;
     return std::nullopt;
 }
@@ -247,7 +250,8 @@ void addConnection(std::span<const StationRun> stations, const SceneCall& call, 
         if (s != call.caller && s != call.callee)
             others_connected = others_connected || connectedTo(stations[s], caller.hash);
     out.reached_intended = !others_connected;
-    out.identified_at = identifiedBeforeAck(callee, *callee_up, caller.hash);
+    out.identified_at =
+        identifiedInTime(callee, *callee_up, caller.hash, setup.short_call && !out.transfer_ident);
     out.caller_identified = out.identified_at.has_value();
 }
 

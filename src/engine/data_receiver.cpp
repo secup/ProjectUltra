@@ -230,10 +230,14 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     // later, unrelated ACK carries (Codex on v2-engine-data). Nothing is answered or learned.
     if (!end) return std::nullopt;
     if (proven) settle(*proven, outcome.settled->decoded > 0);
+    const bool nameless = namesCaller() && !caller();
     const tx::AckShape* shape = ackShapeOf(band_, proven, highest);
     wish(events, refused, *read_at, proven, outcome);
     side_.commanded(commander_.ackRung());
     if (shape == nullptr) return std::nullopt;
+    // While the caller's name is owed, only a proven burst is answered, and only by a word that
+    // owns to the hole at offset zero (link.md, The callsign item).
+    if (nameless && !mustClose() && !(proven && arq_.atOrigin())) return std::nullopt;
     return answer(*shape, *end, closed, proven.value_or(*read_at));
 }
 

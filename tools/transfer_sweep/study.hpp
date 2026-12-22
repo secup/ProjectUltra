@@ -60,7 +60,7 @@ struct StudyCall {
     bool fallback = false;           // a short attempt failed and the full Connect went out
     bool short_done = false;         // the caller connected through the short exchange
     bool same_setup = false;         // both ends' Connected agree on seq, first rung and code
-    bool caller_identified = false;  // the callee had the caller's proof before its first ACK
+    bool caller_identified = false;  // the callee had the caller's proof in time (identifiedInTime)
     std::optional<SampleTime> identified_at;  // that call's proof on the callee's clock
     bool transfer_ident = false;       // a public caller Ident while the file is still in flight
     bool reached_intended = false;     // only the callee connected to the caller

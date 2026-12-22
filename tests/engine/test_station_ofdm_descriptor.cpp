@@ -1,4 +1,4 @@
-// M5 S3. A single-frame file goes as a tail burst (link.md, The tail): its frame and copies of it,
+// M5 S3. A two-frame file goes as a tail burst (link.md, The tail): its frames and copies of them,
 // the floor's five slots. Exercise the descriptor, epoch guard and ACK timing through two inline
 // stations: a receiver that hears the descriptor answers from the burst's own end, one that lost
 // it reads all W places and answers from where W would have ended, and the sender hears both.
@@ -43,7 +43,7 @@ using namespace station_pair;  // NOLINT(google-build-using-namespace)
 
 namespace {
 
-// One file fits in a single member. Rung 8 is the only 8PSK rung, distinct from
+// One file fits in two members. Rung 8 is the only 8PSK rung, distinct from
 // the descriptor's QPSK even when all a station reports is the modulation.
 constexpr SampleTime kSecond = samplesFromMs(1000);
 constexpr RungCode kSettled{8};
@@ -77,24 +77,28 @@ std::vector<float> otherEpochAudio(const StationSettings& a, const wire::Callsig
     std::vector<std::uint8_t> block(dataBlockBytes(Band::Wide, kSettled));
     std::vector<std::uint8_t> content(wire::contentBytes(block.size()));
     const auto pieces = link::cutRun(0, stream.bytes, wire::dataCapacityBytes(content.size()));
-    CHECK(pieces.size() == 1);
-    if (pieces.size() != 1) return {};
+    CHECK(pieces.size() == 2);
+    if (pieces.size() != 2) return {};
     const std::uint32_t key =
         wire::dataKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq);
     const fec::Codec codec(rx::ofdmDataCode(*rungOfCode(kSettled)));
     std::vector<std::uint8_t> air(job->frames.front().air.size());
-    const auto encode = [&](std::uint8_t epoch) {
-        wire::packData({.seq = 0, .offset = 0, .epoch_rebase = false, .move_epoch = epoch},
-                       pieces.front().bytes, content);
+    const auto encode = [&](std::size_t piece, std::uint8_t epoch) {
+        const auto seq = static_cast<std::uint16_t>(piece);
+        wire::packData({.seq = seq,
+                        .offset = pieces[piece].offset,
+                        .epoch_rebase = false,
+                        .move_epoch = epoch},
+                       pieces[piece].bytes, content);
         wire::sealInfoBlock(content, key, block);
         codec.encode(block, air);
     };
-    encode(0);
-    for (const tx::TxFrame& frame : job->frames)
-        CHECK(frame.air == air);
-    encode(1);
-    for (tx::TxFrame& frame : job->frames)
-        frame.air = air;
+    for (std::size_t slot = 0; slot < job->frames.size(); ++slot) {
+        encode(slot % pieces.size(), 0);
+        CHECK(job->frames[slot].air == air);
+        encode(slot % pieces.size(), 1);
+        job->frames[slot].air = air;
+    }
     return tx::renderJob(*job, a.peak, 0);
 }
 
@@ -104,6 +108,7 @@ struct FirstWindow {
     FirstBurst loss;
     SampleTime start;
     std::size_t before;  // B's frame count before the descriptor
+    std::size_t slots;   // the tail floor of A's file
 };
 
 struct Erasure {
@@ -187,8 +192,7 @@ void checkFirstAnswer(const Station& a, const Station& b, const FirstWindow& win
     if (a.sent_at.size() != 2 || b.sent_at.size() != 2 || b.frames_heard.size() != before + 1 + w)
         return;
     CHECK(a.sent_at.back() == window.start + static_cast<SampleTime>(layout.total));
-    CHECK(a.data_frames_sent.back() == n && n == kWideOfdmTailFloor &&
-          n < window.full.places.members);
+    CHECK(a.data_frames_sent.back() == n && n == window.slots && n < window.full.places.members);
     const StationEvent& head = b.frames_heard[before];
     CHECK(head.frame_kind ==
           (first || faded ? rx::RxEventKind::DescriptorDecoded : rx::RxEventKind::DescriptorLost));
@@ -299,7 +303,24 @@ SampleTime firstLayoutStart(Station& a, Station& b, Air& air, SampleTime meter_w
     return start;
 }
 
-void checkShortBurst(FirstBurst loss, Seeds seeds = kSeeds) {
+// A short call's file of `frames` data frames at the settled rung, the last one part full.
+std::vector<std::uint8_t> fileOfFrames(std::size_t frames, std::uint64_t seed) {
+    const std::size_t payload =
+        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kSettled)));
+    return fileOf(67 + (frames - 1) * payload, seed);
+}
+
+// The file is delivered once, and every key-down and decode reported its rung.
+void checkDeliveredOnce(const Station& a, Station& b, const std::vector<std::uint8_t>& file,
+                        bool descriptor_heard) {
+    CHECK(a.count(StationEventKind::AckHeard) == a.answered);
+    CHECK(b.count(StationEventKind::FileReceived) == 1);
+    std::vector<std::uint8_t> received;
+    CHECK(b.core.takeFile(received) && received == file);
+    checkReportedRungs(a, b, descriptor_heard);
+}
+
+void checkShortBurst(FirstBurst loss, Seeds seeds = kSeeds, std::size_t frames = 2) {
     StationSettings caller = slowToHear("VE2ABC", seeds.caller);
     caller.duty_window = kSecond;
     caller.data_rung = kSettled;
@@ -308,12 +329,13 @@ void checkShortBurst(FirstBurst loss, Seeds seeds = kSeeds) {
     Station a(caller);
     Station b(answerer);
     Air air{0, seeds.noise_a, seeds.noise_b, 0.014};  // about 20 dB in 3 kHz (test_station_ofdm)
-    const auto file = fileOf(67, seeds.file);
+    const auto file = fileOfFrames(frames, seeds.file);
+    const std::size_t slots = tailFloor(Band::Wide, kSettled, frames);
     const auto shape = rx::ofdmDataShape(phy::kWideOfdm, kSettled);
     CHECK(shape.has_value());
     if (!shape) return;
     const std::size_t w = dataWindow(Band::Wide, kSettled);
-    const auto layout = tx::ofdmBurstLayout(shape->shape, kWideOfdmTailFloor, true);
+    const auto layout = tx::ofdmBurstLayout(shape->shape, slots, true);
     const auto full = tx::ofdmBurstLayout(shape->shape, w, true);
     const bool foreign = loss == FirstBurst::OtherEpoch;
     std::vector<float> replacement;
@@ -326,7 +348,7 @@ void checkShortBurst(FirstBurst loss, Seeds seeds = kSeeds) {
     CHECK(a.core.call(answerer.callsign));
     const SampleTime start = firstLayoutStart(a, b, air, caller.duty_window);
     if (start <= 0) return;
-    const FirstWindow window{layout, full, loss, start, b.frames_heard.size()};
+    const FirstWindow window{layout, full, loss, start, b.frames_heard.size(), slots};
     playFirstBurst(a, b, air, window, replacement);
 
     // An answered ACK at epoch zero with no progress means a retry. The
@@ -342,11 +364,7 @@ void checkShortBurst(FirstBurst loss, Seeds seeds = kSeeds) {
         checkHeldTail(a, b, window);
     else
         CHECK(a.count(StationEventKind::FileSent) == 1 && a.answered == (foreign ? 2 : 1));
-    CHECK(a.count(StationEventKind::AckHeard) == a.answered);
-    CHECK(b.count(StationEventKind::FileReceived) == 1);
-    std::vector<std::uint8_t> received;
-    CHECK(b.core.takeFile(received) && received == file);
-    checkReportedRungs(a, b, loss != FirstBurst::LoseDescriptor && !held);
+    checkDeliveredOnce(a, b, file, loss != FirstBurst::LoseDescriptor && !held);
 }
 
 }  // namespace
@@ -361,6 +379,7 @@ ULTRA_TEST(aFailedOfdmMemberStillReportsItsOwnDataReadings) {
 
 ULTRA_TEST(aLostDescriptorLeavesMembersAtTheSettledRung) {
     checkShortBurst(FirstBurst::LoseDescriptor);
+    checkShortBurst(FirstBurst::LoseDescriptor, kSeeds, 1);
 }
 
 ULTRA_TEST(membersAloneCannotMoveTheOfdmEpoch) {
@@ -370,6 +389,7 @@ ULTRA_TEST(membersAloneCannotMoveTheOfdmEpoch) {
 ULTRA_TEST(aHeldDisconnectClearsTheLateAckAfterALostDescriptor) {
     CHECK(kWideOfdmTailFloor < dataWindow(Band::Wide, kSettled));
     checkShortBurst(FirstBurst::HangUpWithLostDescriptor);
+    checkShortBurst(FirstBurst::HangUpWithLostDescriptor, kSeeds, 1);
 }
 
 }  // namespace ultra::engine
