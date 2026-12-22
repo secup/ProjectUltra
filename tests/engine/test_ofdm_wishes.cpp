@@ -31,6 +31,7 @@ namespace {
 constexpr RungCode kFour{4};
 constexpr RungCode kFive{5};
 constexpr RungCode kSix{6};
+constexpr RungCode kTop = kOfdmRungCodes.back();
 
 link::RungCommander commanderAt(RungCode rung) {
     return link::RungCommander(rung, [](RungCode r) { return SampleTime{1000} * r.value; });
@@ -160,13 +161,14 @@ ULTRA_TEST(aCommandStillOutIgnoresAScriptedWish) {
 }
 
 ULTRA_TEST(withAPolicyTheControllerWishesAndAScriptReplacesItsWish) {
-    // A clean burst at 30 dB with every member accepted: the controller climbs one rung.
+    // A clean burst at 30 dB with every member accepted: the controller climbs to
+    // the fastest rung.
     const phy::MemberInformation clean = flat(30.0);
     {
         link::RungCommander commander = commanderAt(kFive);
         OfdmWishes wishes(controllerAt(kFive), {});
         CHECK(take(wishes, commander, burstAt(kFive, true, true, clean)).empty());
-        CHECK(commander.ackRung() == kSix);
+        CHECK(commander.ackRung() == kTop);
     }
     {
         // The same burst with a script at it: the scripted 4 goes out instead of the climb.
@@ -179,12 +181,12 @@ ULTRA_TEST(withAPolicyTheControllerWishesAndAScriptReplacesItsWish) {
 }
 
 ULTRA_TEST(aDescriptorRetiresTheControllersMissedClimbBeforeItWishesAgain) {
-    // Rule (b): the climb to 6 is missed; the next descriptor at 5 retires it, and the controller's
+    // Rule (b): the climb is missed; the next descriptor at 5 retires it, and the controller's
     // wish from that burst alone decides what the ACK says: a burst with no valid reading holds.
     link::RungCommander commander = commanderAt(kFive);
     OfdmWishes wishes(controllerAt(kFive), {});
     (void)take(wishes, commander, burstAt(kFive, true, true, flat(30.0)));
-    CHECK(commander.ackRung() == kSix);
+    CHECK(commander.ackRung() == kTop);
     (void)take(wishes, commander, burstAt(kFive, true, false));
     CHECK(commander.ackRung() == kNoRung);
 }
