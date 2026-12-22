@@ -92,6 +92,7 @@ bool validStationSettings(const StationSettings& settings) {
     return rate::OfdmController::make(*reducer, {.geometry = geometry,
                                                  .first = kOfdmRungCodes.front(),
                                                  .full_rate = full_rate,
+                                                 .frame_bytes = {},
                                                  .policy = *settings.ofdm_rate})
         .has_value();
 }

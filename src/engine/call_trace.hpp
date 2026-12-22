@@ -36,9 +36,9 @@ enum class TraceKind : std::uint8_t {
     // (its settled_burst), requested (its rung), scripted (what became of it).
     Scripted,
     // A frame ARQ newly held, in order or ahead of a gap, before the event's Covered: rx_burst,
-    // epoch, seq (as on the wire), offset, length. Every later ACK claims it; what an ACK claims is
-    // true iff every byte it covers was accepted before the ACK keyed. A staged frame (an epoch
-    // not yet adopted) is accepted at its adoption.
+    // epoch, seq (as on the wire), offset, length. An ACK claims it once its next or its
+    // mask reaches it; what an ACK claims is true iff every byte it covers was accepted before the
+    // ACK keyed. A staged frame (an epoch not yet adopted) is accepted at its adoption.
     Accepted,
     // One DATA member as the receiver read it, before the event's Accepted: rx_burst, slot (among
     // the burst's members), read; epoch and seq (wire) when decoded.

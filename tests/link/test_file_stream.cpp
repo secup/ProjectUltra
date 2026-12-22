@@ -59,6 +59,24 @@ ULTRA_TEST(aFileCrossesTheArqWithLosses) {
     CHECK(std::vector<std::uint8_t>(assembler.file().begin(), assembler.file().end()) == file);
 }
 
+// What is left of an announced stream, whatever order it comes in; an announcement that names no end
+// (none, or saturated) leaves it unknown, never zero.
+ULTRA_TEST(theBytesMissingAreKnownOnlyForAnAnnouncedEnd) {
+    const std::vector<std::uint8_t> file = noiseFile(100);
+    const auto pieces = piecesOf(file, 40);  // 108 bytes: 40, 40, 28
+    FileAssembler known(wire::kNoStation, 108);
+    CHECK(known.missingBytes() == 108U);
+    known.add(pieces[2].offset, pieces[2].bytes);
+    CHECK(known.missingBytes() == 80U);
+    known.add(pieces[0].offset, pieces[0].bytes);
+    known.add(pieces[0].offset, pieces[0].bytes);  // a repeat
+    CHECK(known.missingBytes() == 40U);
+    known.add(pieces[1].offset, pieces[1].bytes);
+    CHECK(known.missingBytes() == 0U);
+    CHECK(!FileAssembler().missingBytes().has_value());
+    CHECK(!FileAssembler(wire::kNoStation, 0xFFFF).missingBytes().has_value());
+}
+
 ULTRA_TEST(anEmptyFileIsItsHeaderAlone) {
     const auto pieces = piecesOf({}, 52);
     CHECK(pieces.size() == 1 && pieces[0].bytes.size() == link::kFileHeaderBytes);

@@ -21,6 +21,12 @@ struct StreamPiece {
     bool operator==(const StreamPiece&) const = default;
 };
 
+// Where a piece lies in the stream, without its bytes.
+struct StreamInterval {
+    std::uint32_t offset;
+    std::uint32_t length;
+};
+
 // The stream bytes `bytes`, starting at `offset`, cut into pieces of `capacity` bytes (> 0); only
 // the last may be short. The first cut can include a short call's prefix without copying the
 // whole file. On a re-cut the runs already include those bytes at their stream offsets.

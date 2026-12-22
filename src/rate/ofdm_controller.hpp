@@ -1,23 +1,27 @@
 #pragma once
 
 // The receiver's OFDM rung command (docs/design/rate.md, The OFDM controller): after each anchored
-// burst, the rung among hold, one above and every one below that moves the most new file bytes
-// over the next H seconds once the change has paid its cost. Below includes the robust rungs 1-3,
-// read from the members' carrier SNR (rate.md, The crossing and the connect pick). Up one rung,
-// only from a burst whose descriptor settled the rung it was read at and that carried a member, and
-// only when the surplus's lower bound (the window's mean less the bound table's entry times the
-// larger of the two rates) is positive; down as far as a positive mean surplus says. Pure: no
-// allocation after construction, no clock, no I/O.
+// burst, the rung that moves the most new file bytes over the next H seconds, or over what is left
+// of the file, once the change has paid its cost and what its re-cut throws away. A rung's rate
+// counts the sends a frame takes with its failed copies joined (frame_sends.hpp). The candidates
+// include the robust rungs 1-3, read from the members' carrier SNR (rate.md, The crossing and the
+// connect pick). Up only from a burst whose descriptor settled the rung it was read at and that
+// carried a member, and only when the surplus's lower bound (the window's mean less the bound
+// table's entry times the larger of the two rates) is positive; down on a positive mean surplus.
+// Pure: no clock, no I/O.
 
 #include <array>
 #include <cstddef>
+#include <deque>
 #include <optional>
 #include <span>
+#include <vector>
 
 #include "base/rung.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_evidence.hpp"
 #include "rate/decode_odds.hpp"
+#include "rate/frame_sends.hpp"
 #include "rate/ladder_rate.hpp"
 #include "rate/ofdm_anchors.hpp"
 #include "rate/ofdm_reducer.hpp"
@@ -43,6 +47,10 @@ struct OfdmBurstView {
     // The members the decoded descriptor announced; each one rx never reported counts as no
     // delivery at every rung (p = 0). Unused without a descriptor.
     std::size_t announced = 0;
+    // The file's bytes the sender still owes, as this burst's ACK will tell it; nullopt: unknown.
+    std::optional<double> owed_bytes{};
+    // Bytes held past the ACK's mask: a re-cut sends them again.
+    double unreported_bytes = 0.0;
 };
 
 // The switching cost C_sr in seconds at the candidate's rate (rate.md, What a change must earn),
@@ -50,7 +58,7 @@ struct OfdmBurstView {
 struct SwitchCost {
     double up_s;
     double down_s;
-    double retry_up_s;  // up to a rung whose last climb failed (no accepted member)
+    double retry_up_s;  // up to a rung whose last climb failed (no accepted member), or above it
 };
 
 // The surplus's uncertainty: the one-sided 95 % bound below the window's mean surplus, in seconds
@@ -90,6 +98,7 @@ struct OfdmControllerConfig {
     RungCode first;              // the connect pick: the settled rung before any descriptor
     // R_r: every rung's full rate (LadderRate), the robust rungs' for a drop across.
     LadderRate full_rate;
+    LadderRate frame_bytes;  // file bytes in one member of each rung
     OfdmRatePolicy policy;
 };
 
@@ -113,14 +122,20 @@ class OfdmController {
     // OFDM rung, settled, the window empty; a failed climb's rung kept.
     void enter(RungCode rung);
 
-    // U_r over the window, file bytes per second, at any rung of the ladder (NaN: no evidence or
-    // a code the catalog does not hold).
+    // U_r over the window, file bytes per second: R_r over the sends a frame takes there, its
+    // failed copies joined (rate.md, Sends a frame takes), at any rung of the ladder (NaN: no
+    // evidence or a code the catalog does not hold).
     double expected(RungCode rung) const;
 
    private:
+    // One member as evidence at every rung of the ladder: a power ratio on that rung's own scale,
+    // which joined copies add. Zero: nothing usable arrived there.
+    struct Copy {
+        LadderRate power{};
+        bool robust_vote = false;  // the member's LTS was read: it speaks for the robust rungs
+    };
     struct Weighed {
-        LadderRate p{};              // the burst's mean decode probability at every rung
-        bool counted = false;        // a member was read or announced: the burst enters the window
+        std::vector<Copy> copies;    // each member read or announced
         bool valid_reading = false;  // at least one member gave a valid reading
         bool accepted = false;       // at least one member was accepted
     };
@@ -130,19 +145,30 @@ class OfdmController {
 
     Weighed weigh(const OfdmBurstView& burst) const;
     void settle(RungCode rung, bool accepted);
-    void remember(const Weighed& weighed);
+    void remember(Weighed weighed);
     RungCode choose(bool may_climb);
-    double meanRate(std::size_t index) const;  // index: ladderIndex
+    // The chance a frame decodes at the ladder's `index` from `a` and `b` joined; nullopt with no
+    // vote there.
+    std::optional<double> joinedOdds(std::size_t index, const Copy& a, const Copy* b) const;
+    FrameSends sends(std::size_t index) const;
+    double meanRate(std::size_t index) const {  // index: ladderIndex
+        return config_.full_rate[index] / sends_[index].mean;
+    }
+    // What any change of rung throws away, in bytes at the settled rung: the copies held of the
+    // burst's failed members, and the frames held that the sender cannot know of.
+    double recutBytes(const OfdmBurstView& burst) const;
     double meanSurplus(std::size_t s, std::size_t r, double cost_s) const;
 
     const OfdmReducer* reducer_;
     OfdmControllerConfig config_;
     OfdmAnchors anchors_;
     RungCode settled_;
-    RungCode failed_ = kNoRung;  // the rung whose last climb failed, until it carries
-    std::array<LadderRate, kOfdmWindowBursts> window_{};  // each burst's p, a ring
-    std::size_t bursts_ = 0;                              // in the window
-    std::size_t next_ = 0;                                // the ring's next slot
+    RungCode failed_ =
+        kNoRung;  // the lowest rung a climb failed at, until one from there up carries
+    std::deque<std::vector<Copy>> window_;          // each burst's members, oldest first
+    std::array<FrameSends, kLadderRungs> sends_{};  // of the window, by ladderIndex
+    double horizon_s_ = 0.0;    // H, or what is left of the file if that is less
+    double recut_bytes_ = 0.0;  // recutBytes of the last burst weighed
 };
 
 }  // namespace ultra::rate

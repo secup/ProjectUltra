@@ -1,0 +1,85 @@
+// What a rung is worth to the OFDM controller (docs/design/rate.md, Sends a frame takes).
+
+#include <cmath>
+#include <optional>
+
+#include "check.hpp"
+#include "ofdm_controller_fixture.hpp"
+#include "rate/frame_sends.hpp"
+
+namespace ultra::rate {
+
+namespace {
+
+RungCode wishOwing(std::optional<double> owed) {
+    auto controller = controllerFor(config(kSix));
+    Burst strong(kSix, 25.0, true);
+    strong.view.owed_bytes = owed;
+    return controller.burst(strong.view);
+}
+
+RungCode wishHolding(double unreported) {
+    auto controller = controllerFor(config(kSix));
+    Burst burst(kSix, kSevenDb, true);
+    burst.view.unreported_bytes = unreported;
+    return controller.burst(burst.view);
+}
+
+RungCode wishAfter(bool accepted) {
+    auto controller = controllerFor(config(kSix));
+    return controller.burst(Burst(kSix, 3.0, accepted).view);
+}
+
+}  // namespace
+
+// A rung whose first copies fail still earns its joined ones: at 8.9 dB rung 9 decodes few single
+// copies and every pair, so it is worth about half its full rate, not a tenth.
+ULTRA_TEST(aRungIsValuedByItsJoinedCopies) {
+    auto controller = controllerFor(config(RungCode{8}));
+    (void)controller.burst(Burst(RungCode{8}, 8.9, true).view);
+    const double once = decodeProbability(kWideOfdmAnchors[indexOf(RungCode{9})], 8.9);
+    CHECK(once < 0.1);
+    const double alone = config(kSix).full_rate[ladderIndex(RungCode{9})] * once;
+    CHECK(controller.expected(RungCode{9}) > 5.0 * alone);
+    CHECK(controller.expected(RungCode{9}) <=
+          config(kSix).full_rate[ladderIndex(RungCode{9})] / 1.9);
+}
+
+// Near the end of the file a change has no time to pay: the same burst climbs with the file's
+// length unknown or long, and holds with a frame left.
+ULTRA_TEST(theHorizonEndsWithTheFile) {
+    CHECK(wishOwing(std::nullopt) == RungCode{13});
+    CHECK(wishOwing(1e6) == RungCode{13});
+    CHECK(wishOwing(config(kSix).frame_bytes[ladderIndex(kSix)]) == kNoRung);
+    CHECK(wishOwing(0.0) == kNoRung);
+}
+
+// A re-cut sends again what the receiver holds past the ACK's mask: more than the change gains, and
+// it holds.
+ULTRA_TEST(aChangePaysForTheFramesTheSenderCannotKnowOf) {
+    CHECK(wishHolding(0.0) == RungCode{7});
+    const LadderRate& full = config(kSix).full_rate;
+    const double r7 = full[ladderIndex(RungCode{7})];
+    const double gain = 60.0 * (r7 - full[ladderIndex(kSix)]) - 5.0 * r7;
+    CHECK(wishHolding(gain - 10.0) == RungCode{7});
+    CHECK(wishHolding(gain + 10.0) == kNoRung);
+}
+
+// A failed copy is half a decode: at 3 dB rung 6 loses nine copies in ten and decodes every pair,
+// so rung 5 is faster; but with a whole burst's copies held, the next burst completes them.
+ULTRA_TEST(aChangePaysForTheCopiesItsRecutDrops) {
+    CHECK(wishAfter(true) == RungCode{5});
+    CHECK(wishAfter(false) == kNoRung);
+}
+
+ULTRA_TEST(theSendsOfAFrameBoundItsCopies) {
+    CHECK(frameSends(0.0, 0.0).mean == 1.0 && frameSends(0.0, 0.0).saved_by_copy == 0.0);
+    // Independent sends: a copy held is worth nothing. Joining that always works: exactly two.
+    CHECK_NEAR(frameSends(0.5, 0.25).mean, 2.0, 1e-12);
+    CHECK_NEAR(frameSends(0.5, 0.25).saved_by_copy, 0.0, 1e-12);
+    CHECK_NEAR(frameSends(1.0, 0.0).mean, 2.0, 1e-12);
+    CHECK_NEAR(frameSends(1.0, 0.0).saved_by_copy, 1.0, 1e-12);
+    CHECK(std::isinf(frameSends(1.0, 1.0).mean) && frameSends(1.0, 1.0).saved_by_copy == 0.0);
+}
+
+}  // namespace ultra::rate

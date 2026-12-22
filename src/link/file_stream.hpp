@@ -13,6 +13,7 @@
 
 #include "link/item_header.hpp"
 #include "link/item_metadata.hpp"
+#include "link/stream_piece.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/station.hpp"
 
@@ -60,6 +61,11 @@ class FileAssembler {
     // A held or staged frame can prove the stream continues past a completed item.
     // Record only its extent. ARQ still decides when add() may see the bytes.
     void observeEnd(std::size_t end);
+    // The announced stream's bytes neither placed nor in `claimed`, the disjoint pieces ARQ holds
+    // and its ACK claims; nullopt where the announcement names no end (absent or saturated). A
+    // claimed piece may lie over bytes an adoption placed (a re-cut sends those again): they count
+    // once. A frame staged for an epoch not yet adopted still counts as missing.
+    std::optional<std::size_t> missingBytes(std::span<const StreamInterval> claimed = {}) const;
     Status status() const {
         return status_ == Status::Complete && cursor_ < observed_end_ ? Status::Receiving : status_;
     }
@@ -73,6 +79,8 @@ class FileAssembler {
     // Writes [offset, offset + bytes.size()) where not held, comparing where held; false on a
     // mismatch.
     bool place(std::size_t offset, std::span<const std::uint8_t> bytes);
+    // How many bytes of [start, end) are not placed yet.
+    std::size_t unplaced(std::size_t start, std::size_t end) const;
     void settle();
     bool accept(std::span<const std::uint8_t> record, std::uint32_t flags);
     bool settleContent(std::size_t covered);

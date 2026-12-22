@@ -55,7 +55,11 @@ std::optional<rate::OfdmController> ofdmController(
     if (!reducer || !policy) return std::nullopt;
     std::optional<rate::OfdmController> controller = rate::OfdmController::make(
         *reducer,
-        {.geometry = phy::ofdmOf(band), .first = first, .full_rate = full_rate, .policy = *policy});
+        {.geometry = phy::ofdmOf(band),
+         .first = first,
+         .full_rate = full_rate,
+         .frame_bytes = rate::ladderOf([band](RungCode rung) { return frameBytes(band, rung); }),
+         .policy = *policy});
     assert(controller.has_value());
     return controller;
 }
@@ -305,11 +309,14 @@ void DataReceiver::wish(const std::vector<rx::RxEvent>& events, const std::vecto
     const std::vector<rate::OfdmSlot> slots =
         ofdmSlots(events, refused,
                   descriptor ? std::optional<std::size_t>(descriptor->frames) : std::nullopt);
+    const std::optional<std::size_t> owed = file_.missingBytes(arq_.claimed());
     const rate::OfdmBurstView view{
         .descriptor = descriptor ? std::optional<RungCode>(descriptor->rung) : std::nullopt,
         .read_rung = read_at,
         .slots = slots,
-        .announced = descriptor ? descriptor->frames : std::size_t{0}};
+        .announced = descriptor ? descriptor->frames : std::size_t{0},
+        .owed_bytes = owed ? std::optional(static_cast<double>(*owed)) : std::nullopt,
+        .unreported_bytes = static_cast<double>(arq_.unreportedBytes())};
     outcome.scripted = wishes_.burst(commander_, view, proven);
 }
 

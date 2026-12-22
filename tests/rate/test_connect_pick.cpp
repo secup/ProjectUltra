@@ -7,6 +7,7 @@
 #include "check.hpp"
 #include "rate/connect_pick.hpp"
 #include "rate/decode_odds.hpp"
+#include "rate/frame_sends.hpp"
 #include "rate/ladder_rate.hpp"
 
 namespace ultra::rate {
@@ -17,14 +18,17 @@ namespace {
 constexpr LadderRate kFullRate =
     ladderOf([](RungCode rung) { return static_cast<double>(1U << (rung.value - 1U)); });
 
-// A rung's odds on the Connect's chirp channel SNR, none counting as zero goodput.
-double oddsAt(RungCode rung, double connect_db) {
-    return connectOdds(connect_db, rung).value_or(0.0);
+// A rung's goodput on the Connect's chirp channel SNR: its full rate over the sends a frame takes,
+// two joined copies reading twice the power.
+double goodputAt(RungCode rung, double connect_db) {
+    const double once = connectOdds(connect_db, rung).value_or(0.0);
+    const double joined = connectOdds(connect_db + 10.0 * std::log10(2.0), rung).value_or(0.0);
+    return kFullRate[ladderIndex(rung)] / frameSends(1.0 - once, 1.0 - joined).mean;
 }
 
 }  // namespace
 
-// The pick is the rung of most full rate times odds: checked against every rung over the range a
+// The pick is the rung of most goodput: checked against every rung over the range a
 // Connect is heard at.
 ULTRA_TEST(thePickIsTheRungOfMostExpectedGoodput) {
     for (int half_db = -20; half_db <= 80; ++half_db) {
@@ -32,9 +36,9 @@ ULTRA_TEST(thePickIsTheRungOfMostExpectedGoodput) {
         const std::optional<RungCode> pick = connectPick(db, kFullRate);
         CHECK(pick.has_value());
         if (!pick) continue;
-        const double picked = kFullRate[ladderIndex(*pick)] * oddsAt(*pick, db);
+        const double picked = goodputAt(*pick, db);
         for (const Rung& rung : kRungs)
-            CHECK(kFullRate[ladderIndex(rung.code)] * oddsAt(rung.code, db) <= picked);
+            CHECK(goodputAt(rung.code, db) <= picked);
     }
 }
 

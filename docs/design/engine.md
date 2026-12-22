@@ -892,8 +892,8 @@ The receiver (B) records:
   an audit counts it apart and any nonzero count is investigated.
 - **Accepted**: each frame ARQ newly held, in order or ahead of a gap, with the burst it was read
   in, its epoch, its seq as on the wire and its stream interval; a frame staged under an epoch not
-  yet adopted is accepted at the adoption. Every later ACK claims it, as the cumulative point or a
-  mask bit, so a tool checks an ACK's claim against the union of what was accepted before the ACK
+  yet adopted is accepted at the adoption. An ACK claims it once its cumulative point
+  or its mask reaches it (link.md, The reach), so a tool checks an ACK's claim against the union of what was accepted before the ACK
   keyed (the call harness's false-ACK test). Covered is the in-order part of the same bytes and
   can lag it across a gap. Seqs an adoption abandons are claimed by no ACK: the sender re-cut their
   bytes under the new epoch.

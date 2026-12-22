@@ -6,9 +6,10 @@
 namespace ultra {
 
 // Sends of one frame at one rung before the transfer fails (v1's MC-DPSK ARQ: 1 send and 9
-// resends). An obeyed rung command restarts the count. While a frame is unacknowledged every
-// burst carries it (holes go first), so kMaxSends later bursts of one shape each held a copy of
-// every frame a reception of that shape could have been.
+// resends). An obeyed rung command restarts the count. A frame known missing goes in the
+// next burst (holes go first), so kMaxSends later bursts of one shape bound how long rx holds a
+// reception. One the ACK's mask cannot report yet waits (link.md, The reach): its held copy may go
+// first, which costs a join and never a frame.
 inline constexpr int kMaxSends = 10;
 
 }  // namespace ultra

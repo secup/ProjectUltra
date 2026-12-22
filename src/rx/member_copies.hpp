@@ -86,7 +86,7 @@ class MemberCopies {
     // `proven`: its descriptor or a member decoded. Such a burst has re-cut every frame in flight
     // to its own cut, so the copies of any other are done, and once it names its epoch so are those
     // whose epoch was never heard. It ages the rest: a copy goes at the kMaxSends-th proven burst
-    // from its own, inclusive (every burst carries every unacknowledged frame), or
+    // from its own, inclusive (CopyCombiner::noteBurst's rule), or
     // CopyCombiner::kHoldDecodes decoded frames later, before its seq can come round again.
     void close(bool proven, BurstCopies burst);
     // The sender's DATA came on another waveform: every frame in flight was re-cut, an open

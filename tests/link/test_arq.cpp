@@ -64,8 +64,7 @@ ULTRA_TEST(aHoleGoesFirstInTheNextBurst) {
     CHECK(ack.group == 1 && ack.frame_mask == 0b10);  // expects 1, holds 2
     CHECK(tx.onAck(ack));
     CHECK(tx.base() == 1);
-    // The window runs from the hole: 1 again, 2 is retired, then 3; the third slot repeats 1.
-    CHECK((tx.nextBurst() == std::vector<std::uint16_t>{1, 3, 1}));
+    CHECK((tx.nextBurst() == std::vector<std::uint16_t>{1, 3, 4}));  // the hole, then new ones
 }
 
 ULTRA_TEST(aLostAckResendsTheSameFramesAndLosesNothing) {
@@ -86,13 +85,13 @@ ULTRA_TEST(aLostAckResendsTheSameFramesAndLosesNothing) {
 
 ULTRA_TEST(aDuplicateOrFarFrameIsNotStored) {
     ArqReceiver rx;
-    CHECK(!rx.receive(16, payloadOf(16)));  // past the window 0..15
-    CHECK(rx.receive(15, payloadOf(15)));
-    CHECK(!rx.receive(15, payloadOf(15)));
+    CHECK(!rx.receive(32, payloadOf(32)));  // past the reach 0..31
+    CHECK(rx.receive(31, payloadOf(31)));
+    CHECK(!rx.receive(31, payloadOf(31)));
     CHECK(rx.receive(0, payloadOf(0)));
-    CHECK(!rx.receive(0, payloadOf(0)));  // delivered: below the window now
+    CHECK(!rx.receive(0, payloadOf(0)));  // delivered: below next now
     CHECK(rx.next() == 1);
-    CHECK(rx.receive(16, payloadOf(16)));  // the window is 1..16 now
+    CHECK(rx.receive(32, payloadOf(32)));  // the reach is 1..32 now
 }
 
 ULTRA_TEST(anAckThatCannotBeAboutTheStreamChangesNothing) {
@@ -281,8 +280,8 @@ ULTRA_TEST(aNewlyAcknowledgedFrameIsProgress) {
     CHECK(tx.burstsWithoutProgress() == 1);
     burst = tx.nextBurst();
     carry(tx, rx, burst, {});
-    CHECK(tx.onAck(ackOf(rx)));  // 0 delivered: retires 0 and 1
-    CHECK(tx.burstsWithoutProgress() == 0 && tx.base() == 2);
+    CHECK(tx.onAck(ackOf(rx)));  // 0 and 2 delivered: retires 0, 1 and 2
+    CHECK(tx.burstsWithoutProgress() == 0 && tx.base() == 3);
 }
 
 namespace {

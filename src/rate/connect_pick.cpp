@@ -3,8 +3,15 @@
 #include <cmath>
 
 #include "rate/decode_odds.hpp"
+#include "rate/frame_sends.hpp"
 
 namespace ultra::rate {
+
+namespace {
+
+constexpr double kTwoCopiesDb = 3.010299956639812;  // 10 lg 2: two copies joined
+
+}  // namespace
 
 std::optional<double> connectOdds(double connect_chirp_snr_db, RungCode rung) {
     if (!std::isfinite(connect_chirp_snr_db)) return std::nullopt;
@@ -23,7 +30,11 @@ std::optional<RungCode> connectPick(double connect_chirp_snr_db, const LadderRat
     for (const Rung& rung : kRungs) {
         const std::optional<double> odds = connectOdds(connect_chirp_snr_db, rung.code);
         if (!odds) continue;
-        const double goodput = full_rate[ladderIndex(rung.code)] * *odds;
+        // Two copies joined read twice the power.
+        const std::optional<double> joined =
+            connectOdds(connect_chirp_snr_db + kTwoCopiesDb, rung.code);
+        const double goodput = full_rate[ladderIndex(rung.code)] /
+                               frameSends(1.0 - *odds, 1.0 - joined.value_or(*odds)).mean;
         if (goodput > best_goodput) {
             best = rung.code;
             best_goodput = goodput;
