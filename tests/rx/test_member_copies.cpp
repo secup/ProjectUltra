@@ -206,12 +206,12 @@ ULTRA_TEST(aCopyOfNoEpochEndsAtTheFirstNamedOne) {
 ULTRA_TEST(aReadingFromBeforeAClearLeavesTheCopiesAlone) {
     MemberCopies copies;
     const auto word = softWord(1, 0.5F, 3);
-    BurstCopies open(copies, {kRung, 1});
+    BurstCopies open(copies, {kRung, std::uint8_t{1}});
     open.failed(softWord(2, 0.5F, 4));
     copies.clear();
     copies.close(true, std::move(open));
     CHECK(copies.size() == 0);
-    BurstCopies late(copies, {kRung, 2});
+    BurstCopies late(copies, {kRung, std::uint8_t{2}});
     copies.clear();
     copies.close(true, failing(copies, word));
     CHECK(copies.size() == 1);
@@ -224,7 +224,7 @@ ULTRA_TEST(aReadingFromBeforeAClearLeavesTheCopiesAlone) {
 // leave nothing held, and a repeat that fails after its frame decoded is not kept.
 ULTRA_TEST(aDecodedRepeatLeavesNoCopyOfItsBurst) {
     MemberCopies copies;
-    BurstCopies burst(copies, {kRung, 1});
+    BurstCopies burst(copies, {kRung, std::uint8_t{1}});
     burst.failed(softWord(1, 1.0F, 8));
     burst.failed(softWord(2, 1.0F, 8));
     const auto joined = burst.join(softWord(1, 1.0F, 9));
