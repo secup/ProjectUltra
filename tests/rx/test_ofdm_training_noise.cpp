@@ -69,7 +69,7 @@ std::optional<tx::OfdmFrameOnAir> send(const phy::OfdmTables& tables,
                               {.peak = kPeak,
                                .control = {.clip_ratio = clip->clip_ratio,
                                            .iterations = tx::kClipPasses,
-                                           .unit_data_gain = true},
+                                           .unit_gain = true},
                                .taps = *taps,
                                .final_limit = clip->limit});
 }
@@ -177,19 +177,23 @@ void checkFirstWeights(const phy::OfdmTables& tables, const phy::OfdmCells& cell
     CHECK(std::abs(estimate.power - control.power) < mean(control.error));
 }
 
-// The residual reads significantly below the training pair on this draw.
-// The combiner retains the pair on every carrier. Reproduce the selected
+// The training pair reads far above the noise on this draw, and the residuals read below it, too
+// close to be told apart from it: the two are pooled, and every pass lands between the added noise
+// `n0` (the transmitter's distortion adds to it) and the pair's reading. Reproduce the selected
 // decode's soft evidence from the final noise on the very same grid.
 void checkResiduals(const phy::OfdmTables& tables, const phy::OfdmCells& cells,
-                    const phy::ChannelInputs& first, const OfdmDecision& decision) {
+                    const phy::ChannelInputs& first, double n0, const OfdmDecision& decision) {
     const auto trace = phy::test::residualTrace(tables, cells, first, phy::kResidualPasses);
     CHECK(trace.size() == phy::kResidualPasses);
     if (trace.empty()) return;
-    CHECK(std::ranges::equal(trace.front(), first.noise));
+    for (const auto& pass : trace) {
+        CHECK(pass.size() == first.noise.size());
+        CHECK(std::ranges::all_of(pass, [n0](double noise) { return noise > n0; }));
+        CHECK(std::ranges::equal(pass, first.noise, std::ranges::less{}));
+    }
     const auto residual = phy::residualNoise(tables, cells, first);
     CHECK(phy::coverageOf(residual, kBand.carriers) == phy::ResidualCoverage::Full);
     CHECK(residual.noise == trace.back());
-    CHECK(std::ranges::equal(residual.noise, first.noise));
     auto final_inputs = first;
     final_inputs.noise = residual.noise;
     phy::ChannelEstimate estimate;
@@ -233,7 +237,7 @@ void checkGrid(const phy::OfdmTables& tables, const Reception& pair, double sigm
     const phy::PriorChoice choice = phy::choosePrior(tables, cells, design);
     replay.prior = choice.chosen;
     replay.fit = choice.fit;
-    checkResiduals(tables, cells, replay, decision);
+    checkResiduals(tables, cells, replay, n0, decision);
 }
 
 struct Readout {

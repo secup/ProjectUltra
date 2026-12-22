@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <vector>
@@ -85,11 +86,11 @@ StretchCount countStretches(std::span<const OfdmFrameOnAir> frames, double level
     const std::size_t reach = (htaps.size() - 1) / 2;
     StretchCount out;
     for (const detail::Stretch& s : detail::joinStretches(audio.size(), joins, reach)) {
-        const detail::StretchResult r = detail::limitStretch(
+        const detail::RunResult r = detail::limitStretch(
             {.original = original, .reference = reference, .htaps = htaps, .level = level}, s,
             audio);
         ++out.stretches;
-        if (r.phase.refused || r.phase.peak_over_level > 1.0 + kLimitTolerance) ++out.unreached;
+        if (!r.outcome.reached) ++out.unreached;
     }
     return out;
 }
@@ -97,9 +98,8 @@ StretchCount countStretches(std::span<const OfdmFrameOnAir> frames, double level
 }  // namespace
 
 // Every wideband OFDM rung, both heads, three seeds: each burst's stretches counted. The stream
-// is the batch burst bit for bit, never stops, every core certifies and the mask holds, also where
-// the pass leaves a stretch over the level (8 of 780 stretches, at rungs 8, 11, 12 and 13): such a
-// stretch lies in the reserve under the PEP, and the burst goes as it is either way.
+// is the batch burst bit for bit, never stops, every join reaches the PEP, every core certifies and
+// the mask holds.
 ULTRA_TEST(aStreamWithItsHeadIsTheBatchBurstOnEveryWidebandRung) {
     const phy::OfdmGeometry& g = phy::kWideOfdm;
     const std::vector<float>& taps = ofdmBurstTaps(g);
@@ -108,6 +108,7 @@ ULTRA_TEST(aStreamWithItsHeadIsTheBatchBurstOnEveryWidebandRung) {
     std::size_t bursts = 0;
     for (const RungCode rung : kOfdmRungCodes) {
         const std::optional<BuiltFrame> frame = designFrame(g, rung);
+        CHECK(frame.has_value());
         if (!frame) continue;
         for (const bool anchored : {true, false})
             for (const std::uint64_t seed : kSeeds) {
@@ -126,12 +127,15 @@ ULTRA_TEST(aStreamWithItsHeadIsTheBatchBurstOnEveryWidebandRung) {
                 const Streamed s = streamed(b.frames, kPeak, g, taps);
                 CHECK(!s.stopped && s.samples == batch.samples);
                 CHECK(certifyBurst(s.samples, kPeak).certified);
+                CHECK(envelopePeak(s.samples) <= kPeak * (1.0 + kLimitTolerance));
                 CHECK(adjacentChannelDbc(s.samples, g) <= kMaskDbc);
             }
     }
     std::printf("wideband: %zu bursts, %zu stretches, %zu unreached\n", bursts, total.stretches,
                 total.unreached);
-    CHECK(total.unreached > 0);  // the case is exercised, not only the reached joins
+    CHECK(bursts == 2 * std::size(kOfdmRungCodes) * std::size(kSeeds));
+    // At least a join a member: the head's first, then each member's with the one before.
+    CHECK(total.stretches >= bursts * kMembers && total.unreached == 0);
 }
 
 // A member a tenth over its limit: the burst no longer certifies at the PEP. The stream stops at
@@ -151,8 +155,10 @@ ULTRA_TEST(aBurstThatCannotCertifyStopsTheStreamAndHoldsTheBatch) {
     const OfdmBurst batch = assembleBurst(frame->tables.shape, b.frames, b.airs(), kPeak);
     CHECK(batch.samples != unheld.samples && certifyBurst(batch.samples, kPeak).certified);
     const Streamed s = streamed(b.frames, kPeak, g, taps);
-    CHECK(s.stopped && s.samples.size() < batch.samples.size());
-    CHECK(s.samples.empty() || certifyBurst(s.samples, kPeak).certified);
+    // The damage is mid-burst: the members before it go out, and what was sent keeps the PEP.
+    CHECK(s.stopped && !s.samples.empty() && s.samples.size() < batch.samples.size());
+    CHECK(certifyBurst(s.samples, kPeak).certified);
+    CHECK(envelopePeak(s.samples) <= kPeak * (1.0 + kLimitTolerance));
 }
 
 }  // namespace ultra::tx

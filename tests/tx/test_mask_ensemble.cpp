@@ -56,7 +56,7 @@ std::vector<AdjacentPowers> heldFrames(const phy::OfdmGeometry& g, RungCode code
         phy::ofdmModulate(tables, air, 0.1, reference);
         const std::vector<float> controlled = controlOfdmPeaks(
             tables, reference,
-            {.clip_ratio = clip->clip_ratio, .iterations = kClipPasses, .unit_data_gain = true});
+            {.clip_ratio = clip->clip_ratio, .iterations = kClipPasses, .unit_gain = true});
         BandFiltered frame = filterBand(controlled, *taps);
         const double rms = dataEnvelopeRms(frame.samples, frame.lead + lts, data);
         const std::array<SampleSpan, 1> references{{{.start = frame.lead, .length = lts}}};

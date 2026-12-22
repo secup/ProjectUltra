@@ -169,7 +169,7 @@ std::vector<Arm> armsOf(const Plan& plan, const FrameSetup& setup) {
     if (!plan.tx_clip) return {{.name = "phy", .tx = std::nullopt}};
     const auto render = [&plan](int passes) {
         return TxRender{
-            .control = {.clip_ratio = *plan.tx_clip, .iterations = passes, .unit_data_gain = true},
+            .control = {.clip_ratio = *plan.tx_clip, .iterations = passes, .unit_gain = true},
             .taps = plan.tx_taps};
     };
     return {{.name = "plain", .tx = render(0)},

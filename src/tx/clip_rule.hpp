@@ -42,13 +42,15 @@
 
 namespace ultra::tx {
 
-// The clip ratios the rule chooses among (the M4 sweep's grid), and the passes each runs.
-inline constexpr std::array<double, 8> kClipRatios = {1.2, 1.4, 1.6, 1.8, 2.0, 2.2, 2.5, 3.0};
+// The clip ratios the rule chooses among, and the passes each runs. At 3.0 hardly a symbol is
+// clipped: the final limit alone makes the peak.
+inline constexpr std::array<double, 11> kClipRatios = {1.0, 1.1, 1.2, 1.3, 1.4, 1.6,
+                                                       1.8, 2.0, 2.2, 2.5, 3.0};
 inline constexpr int kClipPasses = 4;
 
 // The final limits the rule chooses among, over the data envelope's RMS.
-inline constexpr std::array<double, 11> kLimitRatios = {1.0, 1.1, 1.2, 1.3, 1.4, 1.6,
-                                                        1.8, 2.0, 2.2, 2.5, 3.0};
+inline constexpr std::array<double, 13> kLimitRatios = {1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6,
+                                                        1.7, 1.8, 1.9, 2.0, 2.1, 2.2};
 
 // The transmitter at one (C, L), per carrier in carrier order: a data cell's coherent and
 // distortion powers at a unit PEP (dataCellPowersPerCarrier on the limited frame, over L^2 times
@@ -59,9 +61,8 @@ struct ClipEffect {
     std::vector<double> coherent;
     std::vector<double> distortion;
     // The same on each carrier's pilot cells, pooled over the measuring frames (each scaled to
-    // its PEP first): the cells a channel estimator reads. The clip projection restores the
-    // pilots each pass, so their distortion is the limiter's and the filter's alone, far below
-    // the data's (rate's meter reads these; its decoder the data's).
+    // its PEP first): the cells a channel estimator reads. They are clipped with the data (rate's
+    // meter reads these; its decoder the data's).
     std::vector<double> pilot_coherent;
     std::vector<double> pilot_distortion;
     // The limited frames' worse neighbour, power-averaged over the measuring frames (the sums of

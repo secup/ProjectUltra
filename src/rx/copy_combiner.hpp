@@ -45,6 +45,13 @@ class SoftSigns {
 bool sameCodeword(std::span<const float> a, std::span<const float> b, double related);
 bool sameCodeword(const SoftSigns& a, const SoftSigns& b, double related);
 
+// The same for two OFDM DATA members, whose test must also be able to tell a copy: M at least
+// kMatchZ^2, where a copy passes on its mean. Under that S / sqrt(M) says nothing of the codeword.
+// Members misread at a wrong CFO share a faint pattern the data does not set, and they matched in
+// 7 % of tests. No join is lost by it: over a member's thousands of bits such a pair holds a few
+// hundredths of a bit of information each, and no rung decodes under a quarter.
+bool sameMember(const SoftSigns& a, const SoftSigns& b);
+
 // Whether `b` is proven a reception of `a`'s codeword: S stands kMatchZ spreads (S's spread is at
 // most sqrt(M) under any codeword) above f M, the mean S of a codeword sharing (1 + f) / 2 of its
 // bits, halfway to a copy. Under v2's fixed whitening real frames of one call shared up to 0.85

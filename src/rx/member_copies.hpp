@@ -4,7 +4,7 @@
 // member's copies). While the rung stays, a frame sent again is the same codeword, so the copies'
 // LLRs add: two receptions decode as one at their summed SNR, and on fading as one that saw both
 // channels. Which frame a member holds is not known before it decodes: a copy is found by its own
-// soft bits (sameCodeword) and the CRC judges the join. A re-cut frame is another codeword and
+// soft bits (sameMember) and the CRC judges the join. A re-cut frame is another codeword and
 // matches nothing.
 
 #include <cstddef>

@@ -46,8 +46,8 @@ std::vector<Wide> analyticOf(const phy::OfdmGeometry& g, const std::vector<Wide>
 }
 
 // The clip's one pass by its definition (tx.md), in double: the analytic body (twice phy's cells)
-// limited radially at clip_ratio x its RMS, its carriers read back, the known cells restored, the
-// data cells (gain) scaled by sum|W|^2 / sum(conj(W) Y). Returns the processed real body and how
+// limited radially at clip_ratio x its RMS, its carriers read back, every cell (gain) scaled by
+// sum|W|^2 / sum(conj(W) Y). Returns the processed real body and how
 // far the analytic peak stood above the clipping level (> 1: the clip acts).
 struct ClipReference {
     std::vector<double> body;
@@ -81,17 +81,13 @@ ClipReference clipOnce(const BuiltFrame& frame, std::size_t d, bool gain) {
                     std::polar(1.0, -2.0 * std::numbers::pi * bin * static_cast<double>(n) / n_fft);
     }
     Wide cross;
-    double data_power = 0.0;
+    double wanted_power = 0.0;
     for (std::size_t c = 0; c < g.carriers; ++c) {
-        if (frame.tables.roles[d * g.carriers + c] < 0) {
-            y[c] = wanted[c];
-            continue;
-        }
         cross += std::conj(wanted[c]) * y[c];
-        data_power += std::norm(wanted[c]);
+        wanted_power += std::norm(wanted[c]);
     }
     for (std::size_t c = 0; c < g.carriers && gain; ++c)
-        if (frame.tables.roles[d * g.carriers + c] >= 0) y[c] *= data_power / cross;
+        y[c] *= wanted_power / cross;
     const std::vector<Wide> out = analyticOf(g, y);
     ClipReference ref{.body = std::vector<double>(g.fft_size), .excess = peak / level};
     for (std::size_t n = 0; n < g.fft_size; ++n)
@@ -138,7 +134,7 @@ ULTRA_TEST(onePassMatchesTheClipByItsDefinition) {
             const ClipReference ref = clipOnce(frame, d, gain);
             CHECK(ref.excess > 1.05);
             const OfdmPeakControl one{
-                .clip_ratio = kClip.clip_ratio, .iterations = 1, .unit_data_gain = gain};
+                .clip_ratio = kClip.clip_ratio, .iterations = 1, .unit_gain = gain};
             const std::vector<float> out = controlOfdmPeaks(frame.tables, frame.samples, one);
             double rms = 0.0;
             double error = 0.0;
