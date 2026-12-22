@@ -131,8 +131,8 @@ void OfdmController::settle(RungCode rung, bool accepted) {
     if (now > before && !accepted) {
         failed_ = rung;  // a failed climb: the next attempt starts from fresh evidence
         window_.clear();
-    } else if (rung == failed_ && accepted) {
-        failed_ = kNoRung;
+    } else if (failed_ != kNoRung && now >= ladderIndex(failed_) && accepted) {
+        failed_ = kNoRung;  // it carries there, or above it
     }
     settled_ = rung;
 }
@@ -147,7 +147,7 @@ void OfdmController::remember(Weighed weighed) {
     window_.push_back(std::move(weighed.copies));
     if (window_.size() > kOfdmWindowBursts) window_.pop_front();
     for (std::size_t i = 0; i < kLadderRungs; ++i)
-        rate_[i] = config_.full_rate[i] / sends(i).mean;
+        sends_[i] = sends(i);
 }
 
 std::optional<double> OfdmController::joinedOdds(std::size_t index, const Copy& a,
@@ -163,8 +163,9 @@ std::optional<double> OfdmController::joinedOdds(std::size_t index, const Copy& 
 }
 
 // 1 + F1 + F2 + F3 + ...: Fk, the chance that k joined copies still fail, over the window's
-// members (F2 over its pairs). A longer run falls no slower than F2 / F1 each time, so the
-// geometric tail is an upper bound (rate.md, Sends a frame takes).
+// members (F2 over its pairs). Two members of one burst share its fade more than a frame and its
+// resend a turn later do, so F2 errs high on fading and the rate low. A longer run falls no slower
+// than F2 / F1 each time, so the geometric tail is an upper bound (rate.md, Sends a frame takes).
 FrameSends OfdmController::sends(std::size_t index) const {
     Mean once;
     Mean twice;
@@ -182,8 +183,7 @@ double OfdmController::recutBytes(const OfdmBurstView& burst) const {
     const std::size_t s = ladderIndex(settled_);
     const auto failed =
         static_cast<double>(std::ranges::count(burst.slots, false, &OfdmSlot::accepted));
-    const FrameSends sends_now = sends(s);
-    return failed * sends_now.saved_by_copy * config_.frame_bytes[s] / sends_now.mean +
+    return failed * sends_[s].saved_by_copy * config_.frame_bytes[s] / sends_[s].mean +
            burst.unreported_bytes;
 }
 
@@ -208,7 +208,7 @@ RungCode OfdmController::choose(bool may_climb) {
     const double bound = config_.policy.bound[window_.size() - 1];
     if (!may_climb || !std::isfinite(bound)) return best == s ? kNoRung : kRungs[best].code;
     for (std::size_t r = s + 1; r < kLadderRungs; ++r) {
-        const bool retry = kRungs[r].code == failed_;
+        const bool retry = failed_ != kNoRung && r >= ladderIndex(failed_);
         const double surplus =
             meanSurplus(s, r, retry ? config_.policy.cost.retry_up_s : config_.policy.cost.up_s);
         const double scale = std::max(meanRate(s), meanRate(r));

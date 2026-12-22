@@ -896,7 +896,7 @@ sequence wrap before changing rate in a station.
   pick, R_r per rung (the engine's `fullRateBps` / 8 with the call's deaf-afters: file bytes per
   second of channel time when every member decodes), and the policy (`OfdmRatePolicy`: H and C_sr
   up and down in seconds, and the surplus bound table). The engine's switch is an optional policy
-  in its settings: absent, the call holds its first rung; there are no defaults in src. Pure: no allocation after construction, no clock.
+  in its settings: absent, the call holds its first rung; there are no defaults in src. Pure: no clock, no I/O.
 - **Per second.** U_r in bytes per second (Sends a frame takes, below), H and C_sr in seconds, the bound in
   seconds of the larger of the two rates compared (a near-zero incumbent does not shrink it).
   On wideband OFDM today every rung's member is 53 symbols and
@@ -914,7 +914,8 @@ sequence wrap before changing rate in a station.
   their power ratios (one codeword, sent again), read through the same anchors or, at a robust
   rung, its carrier curve. An announced member never reported fails and leaves no copy (power 0).
   The rule it replaces, R_r x mean p_r, is what U_r would be if copies were never joined, and it
-  held calls one or two rungs low.
+  held calls one or two rungs low. The pairs of one burst share its fade more than a frame and its
+  resend a turn later do, so on fading F2 errs high and the rate low: the safe side.
 - **What a change costs.** Besides C_sr, a re-cut throws away what the receiver holds and the
   sender cannot use: the frames past the ACK's mask (link.md, The reach), sent again whole, and
   the failed members' copies. One held copy saves E[N] - (E[N] - 1) / F1 sends, each worth one
@@ -958,8 +959,8 @@ sequence wrap before changing rate in a station.
   3 dB: rung 4 carries as many bytes at 12 % of its members as rung 3 at 79 %.
 - **A failed climb.** The first decoded descriptor naming a climbed-to rung, on a burst with no
   accepted member (no usable evidence included), is a failed climb: the window restarts from that
-  burst, and the next climb to that rung needs a full fresh eligibility and pays `retry_up_s`, the
-  cost measured conditional on a failed attempt, instead of `up_s`. A success at the rung clears
+  burst, and the next climb to that rung or above needs a full fresh eligibility and pays `retry_up_s`, the
+  cost measured conditional on a failed attempt, instead of `up_s`. A success at the rung or above clears
   it.
 - **Per burst.** Each slot's x_r = `OfdmReducer::equivalent(information, r)`; p_r from the two
   anchors a_r, b_r with m_r = 0 (rung 4's third anchor stays out until tested on fresh calls).

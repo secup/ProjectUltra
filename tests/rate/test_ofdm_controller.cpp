@@ -199,6 +199,19 @@ ULTRA_TEST(aFailedClimbRestartsTheWindowAndPaysTheRetryCost) {
     CHECK(afterAFailedClimb(5.0) == RungCode{7});  // at the ordinary cost it would climb
 }
 
+// What failed at 7 is no cheaper at 8: the retry's cost holds for every rung from the failed one
+// up, until one of them carries.
+ULTRA_TEST(aRungAboveAFailedClimbPaysTheRetryCostToo) {
+    auto c = config(kSix);
+    c.policy.cost.retry_up_s = 1e6;
+    auto controller = controllerFor(c);
+    (void)controller.burst(Burst(kSix, kSevenDb, true).view);
+    (void)controller.burst(Burst(RungCode{7}, -10.0, false).view);  // the climb fails
+    CHECK(controller.burst(Burst(kSix, 25.0, true).view) == kNoRung);
+    (void)controller.burst(Burst(RungCode{8}, 25.0, true).view);  // 8 carries
+    CHECK(controller.burst(Burst(kSix, 25.0, true).view).value > 7);
+}
+
 // Active again after the robust side (rate.md, The crossing and the connect pick): the entered rung
 // is settled and nothing is weighed until the side's own bursts come.
 ULTRA_TEST(enteringAgainSettlesTheRungWithAnEmptyWindow) {

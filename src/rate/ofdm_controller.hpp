@@ -58,7 +58,7 @@ struct OfdmBurstView {
 struct SwitchCost {
     double up_s;
     double down_s;
-    double retry_up_s;  // up to a rung whose last climb failed (no accepted member)
+    double retry_up_s;  // up to a rung whose last climb failed (no accepted member), or above it
 };
 
 // The surplus's uncertainty: the one-sided 95 % bound below the window's mean surplus, in seconds
@@ -151,7 +151,9 @@ class OfdmController {
     // vote there.
     std::optional<double> joinedOdds(std::size_t index, const Copy& a, const Copy* b) const;
     FrameSends sends(std::size_t index) const;
-    double meanRate(std::size_t index) const { return rate_[index]; }  // index: ladderIndex
+    double meanRate(std::size_t index) const {  // index: ladderIndex
+        return config_.full_rate[index] / sends_[index].mean;
+    }
     // What any change of rung throws away, in bytes at the settled rung: the copies held of the
     // burst's failed members, and the frames held that the sender cannot know of.
     double recutBytes(const OfdmBurstView& burst) const;
@@ -163,9 +165,9 @@ class OfdmController {
     RungCode settled_;
     RungCode failed_ = kNoRung;             // the rung whose last climb failed, until it carries
     std::deque<std::vector<Copy>> window_;  // each burst's members, oldest first
-    LadderRate rate_{};                     // U_r of the window
-    double horizon_s_ = 0.0;                // H, or what is left of the file if that is less
-    double recut_bytes_ = 0.0;              // recutBytes of the last burst weighed
+    std::array<FrameSends, kLadderRungs> sends_{};  // of the window, by ladderIndex
+    double horizon_s_ = 0.0;    // H, or what is left of the file if that is less
+    double recut_bytes_ = 0.0;  // recutBytes of the last burst weighed
 };
 
 }  // namespace ultra::rate

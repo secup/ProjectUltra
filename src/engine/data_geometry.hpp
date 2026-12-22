@@ -138,11 +138,11 @@ SampleTime turnSamples(Band band, RungCode rung, SampleTime sender_deaf_after,
 // anchor. What a lost first burst costs the call (session::CallSettings::first_burst_retry).
 SampleTime missedTurnSamples(Band band, RungCode rung, SampleTime sender_deaf_after,
                              SampleTime acker_deaf_after);
+// The stream bytes in one member at `rung`.
+double frameBytes(Band band, RungCode rung);
 // The stream bytes in a full window divided by the turn duration in seconds. Both rate
 // controllers and the connect pick compare robust and OFDM rungs on this scale
 // (rate.md, The crossing and the connect pick).
-// The stream bytes in one member at `rung`.
-double frameBytes(Band band, RungCode rung);
 double fullRate(Band band, RungCode rung, SampleTime sender_deaf_after,
                 SampleTime acker_deaf_after);
 
