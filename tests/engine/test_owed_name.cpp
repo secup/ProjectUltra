@@ -48,9 +48,9 @@ struct Member {
 
 // One burst of two slots at `start`: its descriptor (none: lost), then each slot's member.
 struct Burst {
-    std::optional<wire::Descriptor> head;
-    std::optional<Member> first;
-    std::optional<Member> second;
+    std::optional<wire::Descriptor> head{};
+    std::optional<Member> first{};
+    std::optional<Member> second{};
 };
 
 wire::Descriptor headAt(std::uint8_t epoch, std::uint16_t base) {
