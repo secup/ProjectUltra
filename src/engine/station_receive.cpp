@@ -119,7 +119,10 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     deliverIdentified(at);
     peerEndedTransfer(at);
     dropStaleData();
-    if (data_generation) noteEvidence(calls->lastPeerStart());
+    if (!data_generation) return;
+    noteEvidence(calls->lastPeerStart());
+    std::erase_if(acks_due,
+                  [&](const AckJob& ack) { return ack.burst_at < calls->lastPeerStart(); });
 }
 
 // A short call's signature (rx accepted it at its code under SignatureCheck): session hears it
@@ -224,7 +227,10 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     // A Close proves nothing and ends the peer's transfer: it always goes (a hang-up has already
     // ended the exchange whose identification it would wait for; Codex on cec34421).
     const bool close = outcome.ack && outcome.ack->word.type == wire::AckType::Close;
-    if (outcome.ack && (close || calls->peerIdentified() || data_rx->namesCaller())) {
+    // A control frame the peer sent since the burst ended its wait for this answer.
+    const bool awaited = air >= calls->lastPeerStart();
+    if (outcome.ack && awaited && (close || calls->peerIdentified() || data_rx->namesCaller())) {
+        outcome.ack->burst_at = air;
         acks_due.push_back(*outcome.ack);
         peer_ready = std::max(peer_ready, outcome.ack->not_before);
     }

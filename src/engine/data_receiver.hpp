@@ -46,6 +46,7 @@ struct AckJob {
     const tx::AckShape* shape;  // the acknowledged burst's (tx::ackShapeFor its proven rung)
     SampleTime not_before;
     std::uint32_t rx_burst = 0;  // the burst it answers (the call trace's)
+    SampleTime burst_at = 0;     // that burst's anchor, in air time
     // The word names the next burst's anchor Short (next_short): the burst's last decoded frame,
     // whose CFO the receiver reads that chirp at once this ACK is on the air (namedChirpPrior).
     std::optional<HeardChirp> named_from = std::nullopt;

@@ -202,8 +202,7 @@ void DataSender::noteBurst(const link::BurstPlan& plan, const std::optional<phy:
     last_burst_.descriptor = shape.has_value();
     last_burst_.anchor = anchor;
     last_burst_.chirp = chirp;
-    last_burst_.peer_in_call = !opening_ || opened_;
-    opened_ = true;
+    last_burst_.opening = opening_.has_value();
     last_burst_.chirp_lead =
         shape ? static_cast<SampleTime>(tx::ofdmBurstLayout(*shape, plan.seqs.size(), true).lead)
               : 0;
@@ -271,7 +270,7 @@ tx::TxFrame DataSender::frameOf(std::uint16_t seq, const Rung& rung,
 SampleTime DataSender::lateBy() const {
     const std::size_t slots = last_burst_.slots.size();
     const std::size_t window = dataWindow(band_, last_burst_.rung);
-    if (!last_burst_.descriptor || !last_burst_.peer_in_call || slots >= window) return 0;
+    if (!last_burst_.descriptor || last_burst_.opening || slots >= window) return 0;
     const bool anchored = last_burst_.anchor != TraceAnchor::Omitted;
     const sync::ChirpLength chirp = last_burst_.chirp;
     return dataBurstSamples(band_, last_burst_.rung, window, anchored, chirp) -
