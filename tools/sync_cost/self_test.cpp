@@ -323,8 +323,8 @@ void shortChirpOnACleanChannel(Setup setup) {
           "a short-chirp frame on a clean channel");
 }
 
-// S7 Poor, exact prior, station waveform (#357). At 20 dB these eight of the 200 transmissions
-// starting at seed 78321 were missed with a resolved first path and the maximum one sample past D.
+// S7 Poor, exact prior, station waveform. At 20 dB these eight of the 200 transmissions starting at
+// seed 78321 were missed with a resolved first path and the maximum one sample past D.
 void poorAtTheWindowEnd() {
     const Rung rung = *rungOfCode({7});
     const Setup setup{.rung = rung,

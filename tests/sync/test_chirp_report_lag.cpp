@@ -68,12 +68,11 @@ void checkChain(const Chain& chain, ChirpOrder order,
 
 }  // namespace
 
-// Codex on #130: in a chain of sweeps one spacing apart, alternating up and down and growing
-// stronger, each pair has a stronger rival in the next, and a pair that waited on its rivals'
-// rivals came out after reportLag() (the first of four 55,345 samples late). Fed a sample at a
-// time and never finished, every chirp is reported within reportLag() of its start: rising chains
-// of 4 and 6 sweeps keep their last (strongest) pair, a falling chain of 4 its two pairs, for
-// both orders.
+// In a chain of sweeps one spacing apart, alternating up and down and growing stronger, each pair
+// has a stronger rival in the next, and a pair that waited on its rivals' rivals came out after
+// reportLag() (the first of four 55,345 samples late). Fed a sample at a time and never finished,
+// every chirp is reported within reportLag() of its start: rising chains of 4 and 6 sweeps keep
+// their last (strongest) pair, a falling chain of 4 its two pairs, for both orders.
 ULTRA_TEST(everyChirpIsReportedWithinItsLagWhateverItsRivals) {
     const std::vector<Chain> chains{{.levels = {0.4, 0.6, 0.8, 1.0}, .pairs = {2}},
                                     {.levels = {0.3, 0.45, 0.6, 0.75, 0.9, 1.0}, .pairs = {4}},

@@ -67,9 +67,9 @@ struct Interval {
 
 // The channel a geometry's frame occupies (SPEC, Channels: 2.8 kHz wideband and 500 Hz, both
 // centred at 1500 Hz). Every spectral column measures against it, never against the TX filter's
-// flat band, which moves with the filter's design and would move the measurement with it (Codex
-// on 571427c3: a band widened for the chirp's ramps, 1150-1850 Hz at 500 Hz, rejected for the
-// mask, had moved the neighbours with it).
+// flat band, which moves with the filter's design and would move the measurement with it (a band
+// widened for the chirp's ramps, 1150-1850 Hz at 500 Hz, rejected for the mask, had moved the
+// neighbours with it).
 struct Channel {
     double low_hz;
     double high_hz;
@@ -84,9 +84,8 @@ double adjacentShare(std::span<const float> audio, Channel channel);
 
 // The analytic envelope's peak over its RMS within `frame`, dB, the whole band or (masked)
 // `channel` only. The envelope is the whole audio's, read 4 times oversampled, the filter's
-// precursor and tail included, and only read inside `frame` (Codex on 93472723: a frame cut out and
-// zero-padded first has hard edges, whose analytic signal can peak where the air's smooth waveform
-// does not).
+// precursor and tail included, and only read inside `frame` (a frame cut out and zero-padded first
+// has hard edges, whose analytic signal can peak where the air's smooth waveform does not).
 double paprDb(std::span<const float> audio, Interval frame, const Channel* channel);
 
 // The probe's own checks. paprDb: a smoothly ramped in-band tone has a constant envelope, so any

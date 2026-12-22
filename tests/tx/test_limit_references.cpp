@@ -67,10 +67,9 @@ double spanChange(const std::vector<float>& a, const std::vector<float>& b, Samp
 
 }  // namespace
 
-// The limiter never corrects a reference below the level (ofdm_air.hpp, limitEnvelope): a
-// reference under it, far from data that needs several runs, comes out exactly as it went in. A
-// reference over the level is cut to it, and the outcome counts the samples (Mac, Codex's
-// counterexample on #201).
+// The limiter never corrects a reference below the level (ofdm_air.hpp, limitEnvelope): a reference
+// under it, far from data that needs several runs, comes out exactly as it went in. A reference
+// over the level is cut to it, and the outcome counts the samples.
 ULTRA_TEST(theLimiterNeverCorrectsAReferenceBelowTheLevel) {
     const std::optional<std::vector<float>> taps =
         bandFilterTaps(ofdmBand(phy::kWideOfdm, sync::ofdmChirp(phy::kWideOfdm)));
@@ -141,9 +140,9 @@ ULTRA_TEST(aSpillMarkedReferenceIsNeverPushedOut) {
     CHECK(worst <= kLimitTolerance);
 }
 
-// Codex on 1c5d18a3: a final limit with no taps (no band filter) leaves the audio and reports its
-// PEP, on a frame, a key-down and a one-member burst, at a level the audio passes and one it never
-// reaches; never the taps' analytic form, which has no centre without taps.
+// A final limit with no taps (no band filter) leaves the audio and reports its PEP, on a frame, a
+// key-down and a one-member burst, at a level the audio passes and one it never reaches; never the
+// taps' analytic form, which has no centre without taps.
 ULTRA_TEST(aFinalLimitWithoutTapsLeavesTheAudio) {
     const BuiltFrame built = builtFrame(phy::kWideOfdm, Modulation::Qam16);
     for (const double limit : {1.2, 50.0}) {
@@ -219,10 +218,10 @@ std::complex<double> dataGain(const phy::OfdmTables& tables, const std::vector<f
     return cross / power;
 }
 
-// The LTS's error against the ideal LTS X at the data's gain D (Codex), each relative to
-// |D|^2 ||X||^2, amplitude: E per symbol and for the pair's mean M, and M's split (Mac) into its
-// scalar part, c = <M, X> / ||X||^2 against D, and the shape no common gain removes:
-// E^2 = |c - D|^2 ||X||^2 + ||M - c X||^2, the residual orthogonal to X.
+// The LTS's error against the ideal LTS X at the data's gain D, each relative to |D|^2 ||X||^2,
+// amplitude: E per symbol and for the pair's mean M, and M's split into its scalar part, c = <M, X>
+// / ||X||^2 against D, and the shape no common gain removes: E^2 = |c - D|^2 ||X||^2 + ||M - c
+// X||^2, the residual orthogonal to X.
 struct LtsError {
     double symbol;  // the worse symbol's
     double mean;
@@ -255,8 +254,8 @@ LtsError ltsError(const phy::OfdmGeometry& g, const std::vector<float>& limited,
 
 // The final limit's effect on one design-length frame's LTS pair, at the receiver's window: the
 // meter's clean ratio of sums P/Q on the limited pair and its cost against the unlimited one, the
-// LTS's error against the data's gain (P/Q cancels a common-mode change, Codex: the limit lowers
-// the data's coherent gain, its Bussgang gain, and not the LTS's), and the junction's cut.
+// LTS's error against the data's gain (P/Q cancels a common-mode change: the limit lowers the
+// data's coherent gain, its Bussgang gain, and not the LTS's), and the junction's cut.
 struct LtsReading {
     double meter_db;
     double meter_cost_db;
@@ -305,9 +304,9 @@ LtsReading worseOf(const LtsReading& a, const LtsReading& b) {
 }
 
 // The worst LtsReading over every OFDM rung at its held (C, L), on four design-length frames a rung
-// (kFrameDataCells, the rung's own shape): Codex's matched-prefix air, the short fixture's 300
-// bytes ("lts") then a second SplitMix64 stream, so the numbers pair with Codex's. A debug or
-// sanitizer build reads the first frame of every rung.
+// (kFrameDataCells, the rung's own shape): matched-prefix air, the short fixture's 300 bytes
+// ("lts") then a second SplitMix64 stream. A debug or sanitizer build reads the first frame of
+// every rung.
 LtsReading worstLtsReading(const phy::OfdmGeometry& g, std::span<const float> taps) {
     constexpr std::size_t kShortBytes = 300;
     const int frames = test::kMeasuringBuild ? 4 : 1;
@@ -341,14 +340,14 @@ LtsReading worstLtsReading(const phy::OfdmGeometry& g, std::span<const float> ta
 // spills into it of the data's correction (3607 taps wideband at the 50 Hz transition, longer than
 // a symbol) and the junction's cut are bounded on the noise meter's clean ratio of sums P/Q,
 // sum(|z0|^2 + |z1|^2) / sum |z0 - z1|^2 (phy::readLts: the pair's difference is the noise, their
-// sum the channel), at the consumer's margin (Mac): worst over every OFDM rung at its held (C, L)
-// and four design-length frames (kFrameDataCells), at least the densest rung's AWGN 10 % point
-// plus kLeakMarginDb, so the floor moves the meter's reading by no more than 0.4 dB at the highest
-// SNR it serves. A common-mode change cancels in P/Q (Codex): the LTS's error against the data's
-// own gain D, E, its gain and shape parts, are printed beside it, a diagnostic and not yet a gate
-// (Mac). The clip rule's need model assumes the receiver equalizes at D (rx's gain tracking: the
-// gain part is what a per-frame common gain removes); Codex's estimate-response check through the
-// receiver's LTS + pilot fusion verifies it (tx.md, The clip ratio).
+// sum the channel), at the consumer's margin: worst over every OFDM rung at its held (C, L) and
+// four design-length frames (kFrameDataCells), at least the densest rung's AWGN 10 % point plus
+// kLeakMarginDb, so the floor moves the meter's reading by no more than 0.4 dB at the highest SNR
+// it serves. A common-mode change cancels in P/Q: the LTS's error against the data's own gain D, E,
+// its gain and shape parts, are printed beside it, a diagnostic and not yet a gate. The clip rule's
+// need model assumes the receiver equalizes at D (rx's gain tracking: the gain part is what a
+// per-frame common gain removes); an estimate-response check through the receiver's LTS + pilot
+// fusion verifies it (tx.md, The clip ratio).
 ULTRA_TEST(theFinalLimitLeavesTheLtsReading) {
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
         const std::optional<std::vector<float>> taps =

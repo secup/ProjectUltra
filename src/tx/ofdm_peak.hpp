@@ -29,9 +29,9 @@ struct OfdmPeakControl {
     bool unit_gain;
 };
 
-// The clip levels peak control supports (Codex on 2601e25b): under half the envelope RMS the clip
-// erases most of a symbol (and a tiny ratio's float level is zero, its data gone); at 10 x the
-// RMS it never clips. Passes 0..50.
+// The clip levels peak control supports: under half the envelope RMS the clip erases most of a
+// symbol (and a tiny ratio's float level is zero, its data gone); at 10 x the RMS it never clips.
+// Passes 0..50.
 inline constexpr double kMinClipRatio = 0.5;
 inline constexpr double kMaxClipRatio = 10.0;
 inline constexpr int kMaxPeakPasses = 50;
@@ -53,14 +53,14 @@ constexpr bool isValid(const OfdmPeakControl& control) {
 std::vector<float> controlOfdmPeaks(const phy::OfdmTables& tables, std::span<const float> frame,
                                     const OfdmPeakControl& control);
 
-// A rendered frame's data cells Y against phy's own X for the same air bits (Codex on 2601e25b and
-// b47adbbc), each carrier k on its own (a filter's response is its gain a_k): the coherent part
-// |a_k|^2 sum|X|^2, a_k = sum(Y conj X) / sum|X|^2 over the frame's data symbols, and the total
-// sum|Y|^2, the rest the distortion, which helps no decoder. Both are means per data cell over a
-// unit cell of the reference, X's pilots (+-1, phy's unit): a QAM payload whose points average
-// above or below the constellation's unit mean counts as it is. Accumulated in double from the
-// cells on, so a distortion far under the signal is not lost to float cancellation. Both frames
-// start at their first LTS symbol; no pilot or no data cell gives zeros.
+// A rendered frame's data cells Y against phy's own X for the same air bits, each carrier k on its
+// own (a filter's response is its gain a_k): the coherent part |a_k|^2 sum|X|^2, a_k = sum(Y conj
+// X) / sum|X|^2 over the frame's data symbols, and the total sum|Y|^2, the rest the distortion,
+// which helps no decoder. Both are means per data cell over a unit cell of the reference, X's
+// pilots (+-1, phy's unit): a QAM payload whose points average above or below the constellation's
+// unit mean counts as it is. Accumulated in double from the cells on, so a distortion far under the
+// signal is not lost to float cancellation. Both frames start at their first LTS symbol; no pilot
+// or no data cell gives zeros.
 struct DataCellPowers {
     double coherent;
     double total;
@@ -69,7 +69,7 @@ struct DataCellPowers {
 // Where a symbol's cells are read: the receiver's FFT window (the body opened
 // phy::defaultOfdmAdvance samples early, inside the CP: what a decoder pays for), or the body
 // itself (a0, a labelled diagnostic: it scores samples no receiver reads, and would select against
-// a taper or a filter tail that changes only those; Codex on WOLA's split taper).
+// a taper or a filter tail that changes only those).
 enum class CellAperture : std::uint8_t { Receiver, Body };
 
 DataCellPowers dataCellPowers(const phy::OfdmTables& tables, std::span<const float> rendered,

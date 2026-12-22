@@ -1,5 +1,5 @@
 // Calls that cross on the air: both stations call each other, and the higher hash waits for the
-// lower's answer (Mac's review of CallControl; call_harness.hpp).
+// lower's answer (call_harness.hpp).
 
 #include <algorithm>
 #include <cstdint>

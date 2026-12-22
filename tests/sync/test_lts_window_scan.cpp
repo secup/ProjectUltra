@@ -86,7 +86,7 @@ std::vector<dsp::Complex> exactPairs(const phy::OfdmGeometry& g,
 
 }  // namespace
 
-// Both paths are in range, but their measured maxima are D + 1 apart (Poor on #357). The raw
+// Both paths are in range, but their measured maxima are D + 1 apart (on Poor). The raw
 // maximum's last possible ghost is still a sample away when a scan with only D reach would close.
 ULTRA_TEST(aResolvedPairAtTheDelayLimitSurvivesPeakDisplacement) {
     const LtsSearch search(phy::kWideOfdm, test::kReplyWindow);
@@ -189,10 +189,10 @@ ULTRA_TEST(aLateMaximumNeedsFullThresholdSupportInsideTheDelay) {
           next.front().peak == static_cast<SampleTime>(p + 1));
 }
 
-// Two paths the design delay apart, the later stronger, at each edge of the window: block by
-// block at every phase that puts a block's decision at the window's end or the peak, the search
-// returns what the whole trace returns (Codex on #357: an origin whose peak lay past the
-// window's end was lost between blocks).
+// Two paths the design delay apart, the later stronger, at each edge of the window: block by block
+// at every phase that puts a block's decision at the window's end or the peak, the search returns
+// what the whole trace returns (an origin whose peak lay past the window's end was lost between
+// blocks).
 ULTRA_TEST(aDelayedStrongerPathAtTheWindowsEdgesIsFoundBlockByBlock) {
     const LtsSearch search(phy::kWideOfdm, test::kReplyWindow);
     const std::vector<float> frame = test::descriptorAudio(9);
@@ -266,8 +266,8 @@ ULTRA_TEST(aNarrowPeakIsFoundAtEveryStartAndTheWindowIsInclusive) {
         scan.advance(stream, 0, 0.0, before);
         CHECK(scan.complete() && scan.to() == starts[1] - 1);
         CHECK(before.size() == 1 && !before.empty() && before[0].origin == starts[0]);
-        // Cut just past a window's end (Codex on 93b65985): the next pair's peak, within the design
-        // delay of the end, is the new frame's, not placed at the end.
+        // Cut just past a window's end: the next pair's peak, within the design delay of the end,
+        // is the new frame's, not placed at the end.
         LtsWindowScan edge(search, 0, starts[1] - 1);
         edge.endBefore(starts[1]);
         std::vector<LtsCandidate> kept;
@@ -317,9 +317,9 @@ std::vector<SampleTime> originsCut(float first_gain, SampleTime to,
 
 }  // namespace
 
-// A cut is a logical boundary (Codex on 93b65985): a resolved origin before it stays however far
-// past it the peak lies; the window's end standing in for a faded first path is vetoed once the
-// peak reaches the cut; the cut never places an origin; the earliest of repeated cuts holds.
+// A cut is a logical boundary: a resolved origin before it stays however far past it the peak lies;
+// the window's end standing in for a faded first path is vetoed once the peak reaches the cut; the
+// cut never places an origin; the earliest of repeated cuts holds.
 ULTRA_TEST(aCutKeepsResolvedOriginsAndVetoesOnlyTheEndsStandIn) {
     const auto d = static_cast<SampleTime>(phy::kDesignDelaySamples);
     using Origins = std::vector<SampleTime>;

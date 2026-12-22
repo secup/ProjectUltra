@@ -214,11 +214,10 @@ ULTRA_TEST(twoStationsConnect) {
 }
 
 ULTRA_TEST(stationsOfUnequalDelaysConnectFirstTime) {
-    // From Codex's review: an answerer with a 9600-sample output buffer and a long capture delay
-    // answers late; the caller waits the protocol's envelope, not its own timing, so the first
-    // ConnectAck still counts.
-    // Several seeds: a caller that timed out draws back-off slot 0 or 1, and in slot 1 the late
-    // answer arrives while its retry waits.
+    // An answerer with a 9600-sample output buffer and a long capture delay answers late; the
+    // caller waits the protocol's envelope, not its own timing, so the first ConnectAck still
+    // counts. Several seeds: a caller that timed out draws back-off slot 0 or 1, and in slot 1 the
+    // late answer arrives while its retry waits.
     for (std::uint64_t seed = 1; seed <= 4; ++seed) {
         OnAir a(settingsFor("VE2ABC", seed));
         StationSettings slow = settingsFor("W1AW", seed + 100);
@@ -261,9 +260,9 @@ ULTRA_TEST(aHangUpReachesThePeer) {
 }
 
 ULTRA_TEST(anAnswerNotYetKeyedDiesWithAHangUp) {
-    // From Codex's review: A's VOX hangs 500 ms, so B's answer waits well after B decoded the
-    // Connect. B hangs up in that wait: its answer must never reach the air, and A must not
-    // connect. (A's retry, which B would answer anew, comes after the run.)
+    // A's VOX hangs 500 ms, so B's answer waits well after B decoded the Connect. B hangs up in
+    // that wait: its answer must never reach the air, and A must not connect. (A's retry, which B
+    // would answer anew, comes after the run.)
     OnAir a(slowVox("VE2ABC", 1));
     OnAir b(settingsFor("W1AW", 2));
     CHECK(a.core.call(callsignOf("W1AW")));
@@ -371,9 +370,9 @@ Redial redialThroughTheRelease(bool cancel) {
 }  // namespace
 
 ULTRA_TEST(aRedialAfterAKeyDownDiesWithAHangUpInTheReleasePeriod) {
-    // From Codex's review: PTT stays down for the period that starts at a release, and a hang-up
-    // after that period must still stop a redial already due: session holds it until Playout can
-    // key it. Not hung up, it keys after that one low period.
+    // PTT stays down for the period that starts at a release, and a hang-up after that period must
+    // still stop a redial already due: session holds it until Playout can key it. Not hung up, it
+    // keys after that one low period.
     CHECK(redialThroughTheRelease(true).rises == 2);
     const Redial kept = redialThroughTheRelease(false);
     CHECK(kept.rises == 3 && kept.low_after_release == 1);

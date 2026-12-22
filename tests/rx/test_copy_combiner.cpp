@@ -209,8 +209,8 @@ ULTRA_TEST(aDecodedCodewordReleasesItsHeldCopies) {
 }
 
 // A held reception goes at the kMaxSends-th closure of a burst of its shape counted from its own
-// burst's (a hold is taken before its burst closes: the count is inclusive, Codex on #140); bursts
-// of another shape do not age it, and one held later ages from its own burst.
+// burst's (a hold is taken before its burst closes: the count is inclusive); bursts of another
+// shape do not age it, and one held later ages from its own burst.
 ULTRA_TEST(aHoldAgesOutAfterMaxSendsBurstsOfItsShape) {
     sim::Random random(29);
     CopyCombiner combiner;
@@ -229,8 +229,8 @@ ULTRA_TEST(aHoldAgesOutAfterMaxSendsBurstsOfItsShape) {
     CHECK(!combiner.holds(later));
 }
 
-// No held reception outlives half the data seq space of decoded frames, so none survives the
-// seq's wrap to meet a later frame of its seq (Codex on #135).
+// No held reception outlives half the data seq space of decoded frames, so none survives the seq's
+// wrap to meet a later frame of its seq.
 ULTRA_TEST(noHoldOutlivesTheSeqsWrap) {
     static_assert(CopyCombiner::kHoldDecodes == 32768);
     sim::Random random(37);

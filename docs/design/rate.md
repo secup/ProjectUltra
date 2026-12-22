@@ -423,7 +423,13 @@ a cap, and the caller takes no more than its payload needs.
   The caller of the function supplies the three from its own timing.
 - `failed` is the extra time over a burst that is acknowledged. A time that is not positive allows
   no first burst.
-- **Not yet checked:** whole calls opened this way, and the value of `failed`, which depends on the resend.
+- **The caps on the callee's times.** It prices the longest burst that may answer it, two members
+  behind the full chirp: `failed` is 362,090 samples (7.5 s). It then names rung 4 from a reading
+  of 3.6 dB, 5 from 12.1, 6 from 15.2, 8 from 19.4 and 10 from 23.9.
+- **The caller's own check.** Its payload sets the burst's length, which the callee could not
+  know. A burst of more than two slots costs more when it is lost, so the caller asks
+  `firstBurstCap` again at its own times and its own reading, and takes the lower of the two
+  rungs, or the setup frames when its own answer is none.
 
 ## Short chirps
 

@@ -91,7 +91,7 @@ ULTRA_TEST(dataFramesReachTheirWaterfall) {
 }
 
 ULTRA_TEST(controlFramesMatchTheirMeasurement) {
-    // Measured (#42, 4000 frames): the short frame 15 % at 1.0 dB and 0.7 % at 2.0 dB; the robust
+    // Measured (4000 frames): the short frame 15 % at 1.0 dB and 0.7 % at 2.0 dB; the robust
     // long frame 8.7 % at 1.0 dB.
     CHECK(failures({{160, 648}, 2.0, 400, 4}) <= 12);
     const int short_at_1db = failures({{160, 648}, 1.0, 400, 5});

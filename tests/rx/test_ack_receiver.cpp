@@ -38,10 +38,9 @@ using test::SentAck;
 
 }  // namespace
 
-// wire to air and back (Codex on #109): an ACK word sealed under the call's ACK key, coded,
-// modulated and heard at 0 dB decodes under that key to the same word. The same audio is refused
-// under the bare pair key (the low 24 bits differ: 0x345678 against the call key's) and under the
-// next call's seq.
+// wire to air and back: an ACK word sealed under the call's ACK key, coded, modulated and heard at
+// 0 dB decodes under that key to the same word. The same audio is refused under the bare pair key
+// (the low 24 bits differ: 0x345678 against the call key's) and under the next call's seq.
 ULTRA_TEST(aSealedAckDecodesUnderItsCallsKeyAlone) {
     constexpr std::uint32_t kPair = 0x12345678;
     const wire::AckWord word{.type = wire::AckType::Ack,
@@ -134,10 +133,10 @@ ULTRA_TEST(noiseOrSilenceDecodesNothing) {
     CHECK(none.size() == 1 && !none[0].decoded && none[0].sync == 0.0);
 }
 
-// From Codex's review: an ACK at the window's last start after digital silence (a muted input,
-// the peer keyed late: most of the window's positions exactly zero) decodes, however clean. The
-// noise median of a mostly silent window was 0 and the search reported it as silence. The same
-// window with zeros in place of the ACK is empty.
+// An ACK at the window's last start after digital silence (a muted input, the peer keyed late: most
+// of the window's positions exactly zero) decodes, however clean. The noise median of a mostly
+// silent window was 0 and the search reported it as silence. The same window with zeros in place of
+// the ACK is empty.
 ULTRA_TEST(aLateAckAfterDigitalSilenceDecodes) {
     const SentAck sent = ackAt(kAckWindow, 41);
     const Heard raw{.audio = sent.audio, .delay = 0};
@@ -151,9 +150,9 @@ ULTRA_TEST(aLateAckAfterDigitalSilenceDecodes) {
     }
 }
 
-// From Codex's review: a window opened kIdleHistory back is searched whole, the same as when it
-// was set before the stream began: wide (from the ACK's start 1.5 s on) and narrow (`to` at
-// `from`, which must not move).
+// A window opened kIdleHistory back is searched whole, the same as when it was set before the
+// stream began: wide (from the ACK's start 1.5 s on) and narrow (`to` at `from`, which must not
+// move).
 ULTRA_TEST(aWindowOpenedAtTheLookbackIsSearchedWhole) {
     const SentAck sent = ackAt(0, 51);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -6.0, .seed = 51});
@@ -223,9 +222,9 @@ ULTRA_TEST(theEventComesByItsLagWhateverThePushes) {
     }
 }
 
-// win dev's review: a sync that is not an ACK's (another station's carrier, a chirp: anything
-// that clears the bound) is decoded early and refused once its word would have ended; the ACK
-// after it, a higher maximum, decodes early: two decodes in all, the same in sound-card pieces.
+// A sync that is not an ACK's (another station's carrier, a chirp: anything that clears the bound)
+// is decoded early and refused once its word would have ended; the ACK after it, a higher maximum,
+// decodes early: two decodes in all, the same in sound-card pieces.
 ULTRA_TEST(aSyncAloneBeforeTheAckCostsOneDecode) {
     const SentAck sent = ackAt(kAckWindow, 61);
     SentAck decoy = ackAt(0, 62);

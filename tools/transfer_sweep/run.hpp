@@ -129,10 +129,10 @@ struct TransferResult {
 };
 
 // The file call `call` of the trial on `seed` sends: random bytes, call 0's from the seed as
-// before, call 1's from its own stream of the same seed (a trial's call 1 was once seed + 1's,
-// the next trial's call 0: Codex on fe211762). Call 1's stream is call 0's of the seed XOR a
-// constant with its top bit set (0xd6538bfcf035d0f9), so among seeds below 2^63, every registered
-// range, no trial's call 1 sends another trial's call 0 file. Scenes have at most two calls.
+// before, call 1's from its own stream of the same seed (on seed + 1's, a trial's call 1 would be
+// the next trial's call 0). Call 1's stream is call 0's of the seed XOR a constant with its top bit
+// set (0xd6538bfcf035d0f9), so among seeds below 2^63, every registered range, no trial's call 1
+// sends another trial's call 0 file. Scenes have at most two calls.
 std::vector<std::uint8_t> callFile(std::size_t bytes, std::uint64_t seed, std::size_t call);
 using FileSource = decltype(callFile);
 

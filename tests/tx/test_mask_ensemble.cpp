@@ -1,4 +1,4 @@
-// The held clip picks against the mask on a large ensemble (Mac's decision (a), 2026-12-14): the
+// The held clip picks against the mask on a large ensemble: the
 // power-averaged ACPR over many payloads, each frame weighted as it goes on the air, stays
 // kMaskMarginDb under kMaskDbc with its sampling error. The table tests read 16 frames (4 at 500
 // Hz), whose standard error is about 0.3 dB; this reads the ensemble whose bootstrap standard

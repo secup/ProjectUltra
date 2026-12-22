@@ -14,17 +14,16 @@ namespace ultra::engine {
 
 namespace {
 
-// No silence proves the sender stopped: a fade can hide any number of retries (Codex on 144d6ee4),
-// and a lost first burst looks like a caller with nothing to send (Codex on d533d010). So a closing
-// call never keys its held Disconnect: it ends locally once the sender surely gave up. That bound
-// is fixed at the hang-up (Codex on b691c307: an unrelated chirp on the expected mark is a DATA
-// event too, and renewing on events kept a station closing for ever). The sender's link-lost timer
-// runs from what it last heard of us; once we close, all we send is Close, and a Close it hears
-// ends its transfer, so only an answer from before the hang-up can have restarted it. Such an
-// answer starts within a burst of the hang-up (one already committed keys after the burst it
-// answers); the timer then runs 180 s, and the last burst the sender began before giving up ends
-// within the longest key-down after it, decided within one more. Wall time: each key-down counts
-// its lead as well as its burst (kMaxKeyDownSpanSamples).
+// No silence proves the sender stopped: a fade can hide any number of retries, and a lost first
+// burst looks like a caller with nothing to send. So a closing call never keys its held Disconnect:
+// it ends locally once the sender surely gave up. That bound is fixed at the hang-up (an unrelated
+// chirp on the expected mark is a DATA event too, and renewing on events kept a station closing for
+// ever). The sender's link-lost timer runs from what it last heard of us; once we close, all we
+// send is Close, and a Close it hears ends its transfer, so only an answer from before the hang-up
+// can have restarted it. Such an answer starts within a burst of the hang-up (one already committed
+// keys after the burst it answers); the timer then runs 180 s, and the last burst the sender began
+// before giving up ends within the longest key-down after it, decided within one more. Wall time:
+// each key-down counts its lead as well as its burst (kMaxKeyDownSpanSamples).
 constexpr SampleTime kClosingLifetime = kLinkLostSamples + 3 * kMaxKeyDownSpanSamples;
 
 }  // namespace
@@ -32,7 +31,7 @@ constexpr SampleTime kClosingLifetime = kLinkLostSamples + 3 * kMaxKeyDownSpanSa
 // The operator sees the call end now. The data receiver stays under the call's generation, seq and
 // key, and every answer it plans (already planned ones too) is a Close. Silence is judged on
 // decided progress only (closingHolds): the input cursor is no proof of it while rx still holds a
-// burst open (Codex on f81feaf5: a retry after a fade).
+// burst open (a retry after a fade).
 void StationCore::Impl::enterClosing() {
     closing = true;
     closing_seq = calls->callSeq();
@@ -57,11 +56,11 @@ void StationCore::Impl::endClosing() {
 }
 
 // A control frame from the closing call's peer. Its Disconnect of this very call (its seq, to this
-// station) confirms the Close: the held one goes, the closing call ends, and what session queued
-// (a redial) waits until the peer hears again after that Disconnect. A Connect to this station
-// under a new seq is a new call: the closing one ends, the held Disconnect goes, and session takes
-// the Connect as any (Codex on 144d6ee4). Anything else from the peer, of an earlier call or this
-// one, is swallowed while it closes.
+// station) confirms the Close: the held one goes, the closing call ends, and what session queued (a
+// redial) waits until the peer hears again after that Disconnect. A Connect to this station under a
+// new seq is a new call: the closing one ends, the held Disconnect goes, and session takes the
+// Connect as any. Anything else from the peer, of an earlier call or this one, is swallowed while
+// it closes.
 bool StationCore::Impl::closingHeard(const session::Heard& heard) {
     const wire::ControlFrame& frame = heard.frame;
     if (!closing || frame.from != data_peer || frame.to != me) return false;
@@ -82,9 +81,9 @@ bool StationCore::Impl::closingHeard(const session::Heard& heard) {
 }
 
 // Whether a closing call holds the link-lost check through `decided_through`: true while one is
-// closing. Once the peer surely gave up the closing call ends locally: the held Disconnect goes.
-// A Close still planned answers a burst begun inside the lifetime: it keys first (Codex on
-// 2bbb91b5: clearing it let a queued call key instead).
+// closing. Once the peer surely gave up the closing call ends locally: the held Disconnect goes. A
+// Close still planned answers a burst begun inside the lifetime: it keys first (clearing it let a
+// queued call key instead).
 bool StationCore::Impl::closingHolds(SampleTime decided_through) {
     if (!closing) return false;
     if (decided_through > closing_until && acks_due.empty() && keyed.empty()) {
@@ -96,7 +95,7 @@ bool StationCore::Impl::closingHolds(SampleTime decided_through) {
 
 // Whether work can still go on the air: an answer planned (an ACK or a Close), or a session job. A
 // closing call's held Disconnect never keys (closingHolds and closingHeard drop it), but a job
-// queued behind it (a redial) does (Codex on 0794985f).
+// queued behind it (a redial) does.
 bool StationCore::Impl::jobsLeft() const {
     if (!acks_due.empty() || !keyed.empty()) return true;
     return closing ? calls->closingWork() : calls->nextJobAt().has_value();

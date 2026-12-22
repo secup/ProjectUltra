@@ -22,8 +22,8 @@ std::uint32_t keyOf(const char* from, const char* to) {
                    hashCallsign(makeCallsign(to).value_or(Callsign{})));
 }
 
-// A Close: the receiver's teardown counts only under its call's key, as any ACK (Mac on the
-// Close design; the refusal tests below).
+// A Close: the receiver's teardown counts only under its call's key, as any ACK
+// (the refusal tests below).
 constexpr AckWord kWord{.type = AckType::Close,
                         .group = 37,
                         .frame_mask = 0xA5C2,

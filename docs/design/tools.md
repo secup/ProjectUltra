@@ -854,8 +854,8 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
   - The ordinary study population refuses a forced row (sweep_common's `short_call.py`), and it
     reads the 40 columns before these as well.
   - Question 5, from the caller's record: its first key-down carrying DATA after its Connected
-    (`FrameSent::data_frames` > 0). `burst1_rung` records the rung from Connected, named in
-    frame 4 or ConnectAck. The short-call study sets `TransferCell::first_rung` to its default
+    (`FrameSent::data_frames` > 0), or before it where the call opened with a first burst.
+    `burst1_rung` is that burst's own rung, recorded for a call that never connected too. The short-call study sets `TransferCell::first_rung` to its default
     of 1 in both arms. Thus `burst1_named` identifies a completed short exchange, even with
     a forced rung. To test automatic selection both peers must leave the choice open.
     `burst1_decoded` records whether the callee decoded as many DATA members as the burst
@@ -988,7 +988,8 @@ effect must come from the call trace.
   never connected. The next columns describe the queued file even on a failed setup.
   Its `item_bytes` includes `header_bytes`, eight for raw or twelve for DEFLATE.
   A full Connect, including a fallback, uses that item alone. A short connection
-  prepends the caller's 18-byte callsign item. Neither size saturates.
+  prepends the caller's 18-byte callsign item, and so does a call that opened with a first
+  burst, by whichever exchange it connects or if it never does. Neither size saturates.
   Paired calls must agree on the file item and its header by seed. Each arm's stream
   must agree with its own setup. Reports pair only within one layout. Older tables
   give the file item as `stream_bytes` even on setup failure, or omit all lengths.
@@ -1011,7 +1012,10 @@ effect must come from the call trace.
   one rung, after any answer: the Recut's cause says so. An ignored request or a final ACK with no following transmission
   adds no change. Receiver settlements remain in `settled_rungs`.
 
-  The final column `later_short_bursts` counts the file sender's DATA key-downs behind the
+  The final column, `first_burst`, is 1 when DATA went out before the caller connected. That
+  burst's rung is `first_sent_rung`, which then need not be the call's pick.
+
+  The column `later_short_bursts` counts the file sender's DATA key-downs behind the
   short chirp after its first, from its call trace (`CallTrace::chirp`). The first burst's
   chirp comes from the handshake; each later one from the applied ACK before it (session.md).
   It is evidence that later Short key-downs happened, not a pass criterion for one call: a

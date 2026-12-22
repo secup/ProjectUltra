@@ -181,8 +181,7 @@ bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
     if (word.rung == rung_) {
         // Our own rung commanded: the receiver holds us at another rung (a tracking receiver never
         // commands the sender's rung), keyed this word from that rung's end, and it landed in our
-        // window by the overlap of two rungs' windows (Codex on #137). As unheard; its mask still
-        // counted.
+        // window by the overlap of two rungs' windows. As unheard; its mask still counted.
         fate_ = AckFate::OwnRung;
         unheard();
         return true;

@@ -31,9 +31,9 @@ struct Format {
         : rung(code), tables(phy::ofdmTables(shape)), codec(spec) {}
 };
 
-// The formats a receiver has built, kept across its expectations: building a rung's code is most
-// of an expectation's cost (the data rungs' about 100 ms on the Mac, Codex measured 170-215 ms on
-// Windows), and a call's expectations ask for the same few. A receiver's decoders share it on the
+// The formats a receiver has built, kept across its expectations: building a rung's code is most of
+// an expectation's cost (the data rungs' about 100 ms on an Apple M4, 170-215 ms on a Windows
+// desktop), and a call's expectations ask for the same few. A receiver's decoders share it on the
 // receiver's thread, one decode at a time; it holds at most every rung's format per geometry.
 class FormatCache {
    public:

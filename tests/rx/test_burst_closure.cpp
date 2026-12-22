@@ -1,7 +1,7 @@
-// A burst's last event by its end plus closureLag, whatever the session's clock (Codex on #144):
-// rx lays a burst's members from the chirp's nominal span, so through a slow card the last place
-// ends C (1 - ratio) later than s + (C + W m) ratio, and an event decided on the step just past it
-// came after the promised bound.
+// A burst's last event by its end plus closureLag, whatever the session's clock: rx lays a burst's
+// members from the chirp's nominal span, so through a slow card the last place ends C (1 - ratio)
+// later than s + (C + W m) ratio, and an event decided on the step just past it came after the
+// promised bound.
 
 #include <algorithm>
 #include <cmath>
@@ -133,12 +133,11 @@ Closure closureOf(const Case& erased, std::size_t gap) {
 
 }  // namespace
 
-// Codex's regression on #144. The receiver learns a card 200 ppm slow (or fast) from three bursts;
-// an erased rung-1 burst of one member (or rung-2 of three) is placed so the last sample its last
-// place needs falls just past a decision step: its event then comes a whole step later, the most
-// the timing allows. One refused event marked last, decided by the promised bound, nothing after.
-// With the chirp's stretch left out of closureLag, the slow card's case was decided 9-10 samples
-// past it.
+// The receiver learns a card 200 ppm slow (or fast) from three bursts; an erased rung-1 burst of
+// one member (or rung-2 of three) is placed so the last sample its last place needs falls just past
+// a decision step: its event then comes a whole step later, the most the timing allows. One refused
+// event marked last, decided by the promised bound, nothing after. With the chirp's stretch left
+// out of closureLag, the slow card's case was decided 9-10 samples past it.
 ULTRA_TEST(aBurstsLastEventComesByItsEndPlusClosureLagOnAnyClock) {
     for (const Case erased :
          {Case{.ppm = -200.0, .rung = 1, .members = 1}, Case{.ppm = 200.0, .rung = 1, .members = 1},

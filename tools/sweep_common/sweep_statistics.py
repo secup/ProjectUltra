@@ -355,7 +355,7 @@ def _interval_checks():
 
 def checks():
     """(ok, what) a check, on constructed values: the resampler, the ranks, the adverse end, the
-    crossing's cases and the one-sided bound's convention (Codex on 5e1aca5b)."""
+    crossing's cases and the one-sided bound's convention."""
     first = splitmix64(0)
     pinned = splitmix64(SPLITMIX_STATE)
     row = resample_indices(500)[0]

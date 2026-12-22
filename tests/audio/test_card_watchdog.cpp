@@ -1,6 +1,5 @@
 // A card whose periods stopped, seen without a card: its delivered-period count against a clock.
-// The Canada rig's unplugged USB card stopped every callback, so nothing inside one could count
-// the loss and the station reported a clean run (mac dev, 2026-12-13).
+// An unplugged USB card stops every callback, so nothing inside one can count the loss.
 
 #include <cstdint>
 

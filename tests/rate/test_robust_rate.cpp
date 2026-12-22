@@ -17,7 +17,7 @@ namespace {
 
 constexpr double kNone = -std::numeric_limits<double>::infinity();
 
-// The engine's full rates at deaf-afters 4800 and 9600 (engine::fullRate on 2026-12-17, file bytes
+// The engine's full rates at deaf-afters 4800 and 9600 (engine::fullRate, file bytes
 // per second: 27, 61, 121 and 746 bps): rung 4 about six times rung 3.
 constexpr LadderRate kEngineRate = ladderOf([](RungCode rung) {
     constexpr std::array<double, 4> kBelowFive{3.410641, 7.583418, 15.069319, 93.262170};
@@ -95,10 +95,10 @@ ULTRA_TEST(aStrongChannelClimbsOneRungABurst) {
 }
 
 // A spread frame without a chirp reading counts as no decode at rung 4, yet at the engine's rates
-// it does not hold the crossing for a DQPSK-only window (Codex on 94322e16): from rung 2, three
-// strong spread frames wish rung 3, and the first burst of six DQPSK frames at 16.34 dB carrier
-// (rung 4 at 0.9975 through the shift) wishes rung 4 with the spread burst still in the window: 746
-// bps x 6 / 9 x 0.9975 = 496 against rung 3's 121.
+// it does not hold the crossing for a DQPSK-only window: from rung 2, three strong spread frames
+// wish rung 3, and the first burst of six DQPSK frames at 16.34 dB carrier (rung 4 at 0.9975
+// through the shift) wishes rung 4 with the spread burst still in the window: 746 bps x 6 / 9 x
+// 0.9975 = 496 against rung 3's 121.
 ULTRA_TEST(atTheEnginesRatesOneStrongDqpskBurstCrossesBesideASpreadBurst) {
     const RungCode four = kOfdmRungCodes.front();
     RobustRate rate(RungCode{2}, kEngineRate);
@@ -189,10 +189,10 @@ ULTRA_TEST(anOverratedRungIsTriedLessAndLessOften) {
               tries[k] - tries[k - 1] >= 16);
 }
 
-// Codex on the rate branch: a fade that leaves only the bottom rung usable sent the receiver one
-// rung down a burst, through a dead middle rung. DQPSK frames at -12 dB carrier read -1.60 dB on
-// the spread modem's scale (the pair's shift, +10.40 dB): rung 1 0.031, rung 2 0.16 %, so the
-// second look goes straight to rung 1, the best rung.
+// A fade that leaves only the bottom rung usable sent the receiver one rung down a burst, through a
+// dead middle rung. DQPSK frames at -12 dB carrier read -1.60 dB on the spread modem's scale (the
+// pair's shift, +10.40 dB): rung 1 0.031, rung 2 0.16 %, so the second look goes straight to rung
+// 1, the best rung.
 ULTRA_TEST(aDeepFadeStepsDownToTheBestRungAtOnce) {
     RobustRate rate(RungCode{3}, kRobustOnly);
     CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true)) == RungCode{3});
@@ -218,8 +218,8 @@ ULTRA_TEST(enteringAgainEmptiesTheWindowAndKeepsTheWaits) {
 }
 
 // A crossing up that does not hold makes the robust side skip 1, 2, 4 .. 16 robust bursts before it
-// may cross again, the return burst first (Codex on #328: the exact turns, the return included);
-// one that holds clears the wait.
+// may cross again, the return burst first (the exact turns, the return included); one that holds
+// clears the wait.
 ULTRA_TEST(aCrossingThatDoesNotHoldSkipsOneTwoFourToSixteenRobustBursts) {
     const RungCode first_ofdm = kOfdmRungCodes.front();
     RobustRate rate(RungCode{3}, kFullRate);

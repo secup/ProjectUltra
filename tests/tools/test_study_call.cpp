@@ -119,6 +119,7 @@ struct CleanCall {
         caller.events.push_back(connected(4 * kSecond, b, true));
         StationEvent burst = event(Kind::FrameSent, 4 * kSecond + 4 * kSecond / 5);
         burst.data_frames = 1;
+        burst.data_rung = RungCode{1};
         caller.events.push_back(burst);
         caller.events.push_back(event(Kind::FileSent, 20 * kSecond));
         caller.events.push_back(event(Kind::Disconnected, 25 * kSecond));
@@ -185,7 +186,7 @@ ULTRA_TEST(theSceneCallsignsHashApartButTheSharedOne) {
     CHECK(contentionOf("two_callers") == Contention::TwoCallers && !contentionOf("two"));
 }
 
-// Codex's case: 20 consecutive two-call trials gave 21 distinct files of 40.
+// 20 consecutive two-call trials gave 21 distinct files of 40.
 ULTRA_TEST(everyCallOfEveryTrialSendsItsOwnFile) {
     std::vector<std::vector<std::uint8_t>> files;
     for (std::uint64_t seed = 1000; seed < 1020; ++seed)
@@ -253,7 +254,7 @@ ULTRA_TEST(aShortFileAllowsTheClosingIdentButRefusesAnInitialPublicIdent) {
     CHECK(proof != callee.end());
     if (proof == callee.end()) return;
     ++proof->seq;
-    CHECK(!call.score().identified_at);
+    CHECK(!call.score().identified);
     CHECK(auditedSetup(call.score(), true, false) == DataSetup::Short);
     --proof->seq;
     const auto burst = std::ranges::find(caller, 1U, &StationEvent::data_frames);
@@ -319,8 +320,7 @@ ULTRA_TEST(aFullConnectAfterAShortAttemptIsAFallback) {
     CHECK(scored.fallback && scored.retries == 1 && scored.ident_rekeys == 1);
 }
 
-// Codex's case: A's first burst is missed whole, its retry at 15 s is heard: the retry is not the
-// first burst.
+// A's first burst is missed whole, its retry at 15 s is heard: the retry is not the first burst.
 ULTRA_TEST(aMissedFirstBurstIsNotCreditedToItsRetry) {
     CleanCall call;
     for (StationEvent& made : call.stations[1].events)
@@ -365,10 +365,12 @@ ULTRA_TEST(aFirstBurstIsTheCallsFirstDataBeforeItConnects) {
     CHECK(up < data && data != caller.end());
     if (up >= data || data == caller.end()) return;
     const SampleTime sent = data->at;
+    data->data_rung = RungCode{4};
     std::rotate(up, up + 1, data + 1);
     std::ranges::find(caller, Kind::Connected, &StationEvent::kind)->at = sent + 1;
     StudyCall scored = call.score();
     CHECK(scored.first_burst && scored.burst1_decoded && scored.delivered);
+    CHECK(scored.burst1_rung == RungCode{4});  // the burst's own, not the later pick
     CHECK(auditedSetup(scored, true, true) == DataSetup::Short);
     // The full Connect took over: the callee may still be connected by the burst it read.
     auto& last = *std::ranges::find(caller, Kind::Connected, &StationEvent::kind);
@@ -381,6 +383,7 @@ ULTRA_TEST(aFirstBurstIsTheCallsFirstDataBeforeItConnects) {
     // No answer at all: the stream still went out with its callsign, and may have arrived.
     std::erase_if(caller, [](const StationEvent& e) { return e.kind == Kind::Connected; });
     CHECK(auditedSetup(call.score(), false, true) == DataSetup::Short);
+    CHECK(call.score().burst1_rung == RungCode{4} && !call.score().burst1_named);
 }
 
 ULTRA_TEST(aLateHangUpFailsTheIdleCheck) {

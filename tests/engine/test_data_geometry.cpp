@@ -46,7 +46,7 @@ ULTRA_TEST(eachRungsWindowIsTheLargestWithin19Seconds) {
     // The nominal burst sets W at both stations, independent of either station's lead.
     constexpr SampleTime kNominal = samplesFromMs(19'000);
     static_assert(engine::kMaxBurstSamples == kNominal);
-    // Codex's check values on #141: W 1, 3, 6 and the full bursts' lengths.
+    // W 1, 3, 6 and the full bursts' lengths.
     CHECK(engine::dataWindow(Band::Wide, kRung1) == 1 &&
           engine::dataWindow(Band::Wide, kRung2) == 3 &&
           engine::dataWindow(Band::Wide, kRung3) == 6);
@@ -151,8 +151,8 @@ ULTRA_TEST(theLengthIsTheRenderedBurstsLength) {
 }
 
 ULTRA_TEST(aTurnWaitsForTheLaterOfTheAckersReadinessAndTheSendersDecision) {
-    // Codex on v2-engine-data: the sender cannot key its next burst before it has decided the ACK,
-    // and an ACK's sync may start as late as its window allows. The two waits overlap.
+    // The sender cannot key its next burst before it has decided the ACK, and an ACK's sync may
+    // start as late as its window allows. The two waits overlap.
     constexpr SampleTime kSender = 4800;
     constexpr SampleTime kAcker = 9600;
     const SampleTime ready =

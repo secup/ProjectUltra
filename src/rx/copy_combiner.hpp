@@ -29,19 +29,18 @@ class SoftSigns {
     std::vector<float> bits_;
 };
 
-// Whether two receptions read as one codeword, a test of identity rather than of any relation.
-// With S = sum(t_a t_b) and M = sum((t_a t_b)^2): S / sqrt(M) must stand out of what
-// unrelated codewords give, and S must pass the midpoint between what two receptions of one
-// codeword give and what two of related codewords do. Calibrated soft bits agree with their
-// codeword's bit with probability (1 + |t|) / 2, so one codeword's receptions give E[S] = M; two
-// codewords sharing a fraction f of their bits give (2f - 1) M, and the midpoint is f M.
-// `related`: f, what a codeword of this shape shares with another frame's on average
-// (relatedAgreement). A copy whose soft bits are overconfident by up to 1 / f (DPSK on fading,
-// docs/design/phy.md) still passes.
-// A codeword known for sure is a reception with |t| = 1. A join's test: tentative, the CRC judges
-// what it decodes. Weak receptions (M under (kMatchZ / related)^2, about 25) pass on the z test
-// alone and cannot tell a related frame from a copy (Codex on #133): two seq-differing Connects at
-// mean |LLR| 0.77 join about 3 % of the time.
+// Whether two receptions read as one codeword, a test of identity rather than of any relation. With
+// S = sum(t_a t_b) and M = sum((t_a t_b)^2): S / sqrt(M) must stand out of what unrelated codewords
+// give, and S must pass the midpoint between what two receptions of one codeword give and what two
+// of related codewords do. Calibrated soft bits agree with their codeword's bit with probability (1
+// + |t|) / 2, so one codeword's receptions give E[S] = M; two codewords sharing a fraction f of
+// their bits give (2f - 1) M, and the midpoint is f M. `related`: f, what a codeword of this shape
+// shares with another frame's on average (relatedAgreement). A copy whose soft bits are
+// overconfident by up to 1 / f (DPSK on fading, docs/design/phy.md) still passes. A codeword known
+// for sure is a reception with |t| = 1. A join's test: tentative, the CRC judges what it decodes.
+// Weak receptions (M under (kMatchZ / related)^2, about 25) pass on the z test alone and cannot
+// tell a related frame from a copy: two seq-differing Connects at mean |LLR| 0.77 join about 3 % of
+// the time.
 bool sameCodeword(std::span<const float> a, std::span<const float> b, double related);
 bool sameCodeword(const SoftSigns& a, const SoftSigns& b, double related);
 
@@ -57,23 +56,23 @@ bool sameMember(const SoftSigns& a, const SoftSigns& b);
 // Whether `b` is proven a reception of `a`'s codeword: S stands kMatchZ spreads (S's spread is at
 // most sqrt(M) under any codeword) above f M, the mean S of a codeword sharing (1 + f) / 2 of its
 // bits, halfway to a copy. Under v2's fixed whitening real frames of one call shared up to 0.85
-// (seq 63/64 and 16383/16384), past f, so the midpoint alone is no proof. A release's test: what
-// it drops is gone. So M must also reach (kMatchZ / (1 - f))^2 (about 216 at f 0.75), what a copy
+// (seq 63/64 and 16383/16384), past f, so the midpoint alone is no proof. A release's test: what it
+// drops is gone. So M must also reach (kMatchZ / (1 - f))^2 (about 216 at f 0.75), what a copy
 // needs to pass on its mean: every product (t_a t_b)^2 is at most 1, so M that large spreads the
 // evidence over at least as many bits, and a reception whose few informative bits happen to fall
-// where a related codeword agrees with `a` cannot pass on z alone (Codex on #133: 16 such bits at
-// |t| 0.05 did). A reception too weak to prove itself stays held until its epoch's capacity or its
-// age pushes it out.
+// where a related codeword agrees with `a` cannot pass on z alone (16 such bits at |t| 0.05 did). A
+// reception too weak to prove itself stays held until its epoch's capacity or its age pushes it
+// out.
 bool provenSameCodeword(std::span<const float> a, std::span<const float> b, double related);
 bool provenSameCodeword(const SoftSigns& a, const SoftSigns& b, double related);
 // The M a proof needs at least, (kMatchZ / (1 - related))^2: a reception whose M is under it is
 // never proven, whatever the codeword.
 double proofFloor(double related);
 
-// What a codeword shares on average with another of its code whose information block differs in
-// a few bits, the seq first: every air bit carrying an information bit, and half the parity.
-// Under v2's fixed whitening real frames of one call shared 0.70-0.74, and up to 0.85 (Codex on
-// #133); wire's head whitening (#135) brings them to about 0.5.
+// What a codeword shares on average with another of its code whose information block differs in a
+// few bits, the seq first: every air bit carrying an information bit, and half the parity. Under
+// v2's fixed whitening real frames of one call shared 0.70-0.74, and up to 0.85; wire's head
+// whitening brings them to about 0.5.
 double relatedAgreement(std::size_t systematic_air_bits, std::size_t air_bits);
 
 // The codeword of an accepted block as certain soft bits, |t| = 1: what a release proves the held

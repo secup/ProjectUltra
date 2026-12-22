@@ -31,6 +31,7 @@
 #include "base/sample_time.hpp"
 #include "engine/station_core.hpp"
 #include "station_live/plan.hpp"
+#include "sweep_common/end_name.hpp"
 
 namespace ultra::live {
 
@@ -59,26 +60,6 @@ int list() {
     for (const std::string& name : devices->playback)
         std::cout << "  " << name << "\n";
     return 0;
-}
-
-const char* endName(engine::TransferEnd end) {
-    switch (end) {
-        case engine::TransferEnd::None:
-            return "none";
-        case engine::TransferEnd::SendsSpent:
-            return "sends spent";
-        case engine::TransferEnd::NoProgress:
-            return "no progress";
-        case engine::TransferEnd::LinkLost:
-            return "link lost";
-        case engine::TransferEnd::FileCorrupt:
-            return "file corrupt";
-        case engine::TransferEnd::PeerClosed:
-            return "peer closed";
-        case engine::TransferEnd::PeerUnidentified:
-            return "peer unidentified";
-    }
-    return "?";
 }
 
 const char* kindName(engine::StationEventKind kind) {
@@ -153,7 +134,7 @@ struct Watch {
                       << " Hz";
         }
         if (event.kind == Kind::TransferFailed)
-            std::cout << " (" << endName(event.transfer_end) << ")";
+            std::cout << " (" << sweep::endName(event.transfer_end) << ")";
         if (event.kind == Kind::DecodeWork)
             std::cout << ": " << event.work.reads << " reads, " << event.work.rereads << " rereads";
         if (event.kind == Kind::DutyExceeded || event.kind == Kind::DutyCleared)
@@ -209,8 +190,8 @@ class Ears {
         return {};
     }
 
-    // After the card stopped (Codex on fe666cc9): what its latched counters say, with no stall test
-    // against a card we stopped. A fault between the last poll and the stop is seen here.
+    // After the card stopped: what its latched counters say, with no stall test against a card we
+    // stopped. A fault between the last poll and the stop is seen here.
     std::string finalFault() const {
         if (card_.loss() != audio::CardLoss::None) return "the sound card was lost at the end";
         if (card_.badPeriods() != 0)

@@ -117,7 +117,7 @@ std::vector<float> controlOfdmPeaks(const phy::OfdmTables& tables, std::span<con
     assert(frame.size() == phy::frameSamples(tables.shape));
     assert(isValid(control));
     std::vector<float> out(frame.begin(), frame.end());
-    // No pass is no change, bit for bit (Codex on e094c995: an FFT round trip is not a bypass).
+    // No pass is no change, bit for bit (an FFT round trip is not a bypass).
     if (control.iterations == 0) return out;
     const dsp::Fft fft(geometry.fft_size);
     for (std::size_t s = 0, symbols = phy::dataSymbols(tables.shape); s < symbols; ++s) {

@@ -34,7 +34,7 @@ inline constexpr std::size_t kLongControlAirBits = 1296;
 // them (DQPSK's short frame: 656; spread's 672 and 1344).
 fec::CodeSpec controlCode(Modulation modulation, std::size_t content_bytes);
 
-// The short-call study codes on spread, one per assigned label. Each spread block carries 14 bits:
+// The short call's codes on spread, one per assigned label. Each spread block carries 14 bits:
 // 16 or 24 whole blocks (both also whole bytes) for the same 16 content bytes and CRC.
 struct ShortCallCode {
     wire::ControlCode choice;

@@ -134,7 +134,7 @@ double pairThreshold(std::size_t degrees, double tail) {
 namespace {
 
 // A station uses a few thresholds (two per geometry and window), each the same every call: computed
-// once per process, so a new expectation builds its search in microseconds (Codex on #360).
+// once per process, so a new expectation builds its search in microseconds.
 double knownThreshold(std::size_t degrees, double tail) {
     static std::mutex lock;
     static std::map<std::pair<std::size_t, double>, double> known;
@@ -159,8 +159,8 @@ LtsSearch::LtsSearch(const phy::OfdmGeometry& geometry, std::size_t window_start
         slide_.push_back(std::polar(1.0, 2.0 * std::numbers::pi * bin / n));
     }
     // A union bound over every peak time that can place an origin in the window: no independence
-    // between neighbouring starts is assumed (Codex on #357). An earlier path is sought over the
-    // design delay's starts.
+    // between neighbouring starts is assumed. An earlier path is sought over the design delay's
+    // starts.
     const std::size_t peaks = window_starts + phy::kDesignDelaySamples;
     threshold_ = knownThreshold(degrees(), false_per_window / static_cast<double>(peaks));
     path_threshold_ =

@@ -14,8 +14,8 @@
 
 namespace ultra::tx {
 
-// Codex on 06ae868b: a band dsp refuses comes back as nothing, in every build, never as empty
-// taps. Wideband's flat edge is 117.1875 Hz, so a 120 Hz skirt would reach below 0 Hz.
+// A band dsp refuses comes back as nothing, in every build, never as empty taps. Wideband's flat
+// edge is 117.1875 Hz, so a 120 Hz skirt would reach below 0 Hz.
 ULTRA_TEST(aBandTheDesignerRefusesGivesNoTaps) {
     CHECK(!bandFilterTaps(ofdmBand(phy::kWideOfdm, sync::ofdmChirp(phy::kWideOfdm), 120.0))
                .has_value());
@@ -59,18 +59,18 @@ double worstOver(const std::vector<float>& taps, double from, double to, double 
 
 }  // namespace
 
-// Codex on 5c37692c: the bands themselves, computed from the shipped geometries, not from the
-// function under test: wideband the outer carriers (bins 3 and 61 of 46.875 Hz, half a bin
-// out), at 500 Hz the chirp's sweep (1250-1750 Hz; the carriers, bins 54 to 74 of 23.4375 Hz,
-// span 1253.9-1746.1 inside it). A band widened for the chirp's ramps (1150-1850) fails here.
+// The bands themselves, computed from the shipped geometries, not from the function under test:
+// wideband the outer carriers (bins 3 and 61 of 46.875 Hz, half a bin out), at 500 Hz the chirp's
+// sweep (1250-1750 Hz; the carriers, bins 54 to 74 of 23.4375 Hz, span 1253.9-1746.1 inside it). A
+// band widened for the chirp's ramps (1150-1850) fails here.
 ULTRA_TEST(theOfdmBandsAreTheCarriersAndTheSweep) {
     const BandFilter wide = ofdmBand(phy::kWideOfdm, sync::ofdmChirp(phy::kWideOfdm));
     CHECK(wide.flat_low_hz == 2.5 * 46.875 && wide.flat_high_hz == 61.5 * 46.875);
     CHECK(wide.flat_low_hz == 117.1875 && wide.flat_high_hz == 2882.8125);
     const BandFilter narrow = ofdmBand(phy::kNarrowOfdm, sync::ofdmChirp(phy::kNarrowOfdm));
     CHECK(narrow.flat_low_hz == 1250.0 && narrow.flat_high_hz == 1750.0);
-    // The held transitions, each pinned on its own (Codex on 2309949d): wideband 100 Hz since
-    // CP 128 (1,773 taps, a 1,772-sample support), 500 Hz 50 Hz (3,537 taps), link.md's timing.
+    // The held transitions, each pinned on its own: wideband 100 Hz since CP 128 (1,773 taps, a
+    // 1,772-sample support), 500 Hz 50 Hz (3,537 taps), link.md's timing.
     CHECK(wide.transition_hz == 100.0);
     CHECK(narrow.transition_hz == 50.0);
     const std::optional<std::vector<float>> wide_taps = bandFilterTaps(wide);
@@ -79,10 +79,10 @@ ULTRA_TEST(theOfdmBandsAreTheCarriersAndTheSweep) {
     CHECK(narrow_taps && narrow_taps->size() == 3537);
 }
 
-// The mask's ensemble adds each frame at its on-air weight (Codex on 2309949d): a frame's level
-// before the renderer's final gain changes nothing. Codex's pair: equal frames leaking 5e-6 and
-// 16e-6 of their power into one neighbour pool to -49.79 dBc at equal peak; doubling the first
-// before the gain read -51.43 dBc on raw powers, turning a rejection into an acceptance.
+// The mask's ensemble adds each frame at its on-air weight: a frame's level before the renderer's
+// final gain changes nothing. A pair: equal frames leaking 5e-6 and 16e-6 of their power into one
+// neighbour pool to -49.79 dBc at equal peak; doubling the first before the gain read -51.43 dBc on
+// raw powers, turning a rejection into an acceptance.
 ULTRA_TEST(theMaskEnsembleIsWeightedAsTransmitted) {
     const phy::OfdmGeometry& g = phy::kWideOfdm;
     // Both tones on the 8,192-point FFT's bins (5.859375 Hz): 1500 Hz is bin 256, the upper
@@ -112,11 +112,10 @@ ULTRA_TEST(theMaskEnsembleIsWeightedAsTransmitted) {
     CHECK(adjacentChannelDbc(raw) < adjacentChannelDbc(equal) - 1.0);  // the unweighted error
 }
 
-// Codex on e094c995: the wideband design read 60.2 dB on its FFT grid but 59.5 dB at the exact
-// stopband edge (17.1875 Hz) and 59.7 dB between bins near 2989.6 Hz. The taps tx returns keep
-// 60 dB everywhere, read by the response's own definition: at those frequencies, every 0.05 Hz
-// within 60 Hz of each edge, and every 2 Hz across each band; on both geometries; odd and
-// symmetric.
+// The wideband design read 60.2 dB on its FFT grid but 59.5 dB at the exact stopband edge (17.1875
+// Hz) and 59.7 dB between bins near 2989.6 Hz. The taps tx returns keep 60 dB everywhere, read by
+// the response's own definition: at those frequencies, every 0.05 Hz within 60 Hz of each edge, and
+// every 2 Hz across each band; on both geometries; odd and symmetric.
 ULTRA_TEST(theBandFilterKeepsSixtyDbBetweenItsGridPoints) {
     const double limit = 1e-3;
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
@@ -145,8 +144,8 @@ ULTRA_TEST(theBandFilterKeepsSixtyDbBetweenItsGridPoints) {
                           worstOver(*taps, band.flat_low_hz, band.flat_high_hz, 2.0, true),
                           worstOver(*taps, stop_high, nyquist, 2.0, false)});
         CHECK(worst <= limit);
-        // The checker's bound holds what it bounds: never under the sampled worst (Codex on
-        // 862073ab), the float FFT's rounding aside.
+        // The checker's bound holds what it bounds: never under the sampled worst, the float FFT's
+        // rounding aside.
         CHECK(worst <= bandFilterWorstError(*taps, band) + 1e-7);
     }
 }

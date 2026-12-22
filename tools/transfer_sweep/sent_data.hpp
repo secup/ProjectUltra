@@ -16,12 +16,18 @@ struct StationTrace {
     double clock_ppm = 0.0;
 };
 
+// The callee's PeerIdentified, on its card.
+struct CallerProof {
+    SampleTime at;
+    bool by_connect;  // a decoded Connect named the caller (caller_proof.hpp), not DATA's item
+};
+
 struct AuditCall {
     StationTrace sender;
     StationTrace receiver;
     StreamLayout stream;
     double elapsed_s;
-    std::optional<SampleTime> identified_at{};  // PeerIdentified on the receiving card
+    std::optional<CallerProof> identified{};
 };
 
 // Each end must account for the whole encoded stream by the delivery verdict.

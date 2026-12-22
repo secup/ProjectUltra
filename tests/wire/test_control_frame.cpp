@@ -301,7 +301,7 @@ ULTRA_TEST(firstContactRefusesEverySingleBitError) {
 }
 
 ULTRA_TEST(aDescriptorHasTheKnownHeader) {
-    // From Codex's review; the bytes agree with the independent Python implementation.
+    // The bytes agree with the independent Python implementation.
     const ControlFrame d = descriptorFrame(Descriptor{7, 2, RungCode{9}, true, 5000, 2});
     Bytes bytes = packed(d);
     CHECK(bytes == hex("090000b4dc2ceffaa807020901538800"));

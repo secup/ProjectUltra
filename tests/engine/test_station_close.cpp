@@ -1,6 +1,6 @@
-// A receiver's hang-up (docs/design/link.md, Close; Codex on ce5382d8): B, heard only in its ACK
-// turn, answers A's burst with Close instead of keying a Disconnect into A's retry. A's transfer
-// fails PeerClosed and its Disconnect confirms; nothing overlaps on the air; B takes calls again.
+// A receiver's hang-up (docs/design/link.md, Close): B, heard only in its ACK turn, answers A's
+// burst with Close instead of keying a Disconnect into A's retry. A's transfer fails PeerClosed and
+// its Disconnect confirms; nothing overlaps on the air; B takes calls again.
 
 #include <cstdint>
 #include <utility>
@@ -104,8 +104,8 @@ ULTRA_TEST(aReceiverHangingUpMidBurstClosesInItsAckTurn) {
     CHECK(a.core.sendFile(fileOf(1500, 6)));
     CHECK(a.core.call(callsignOf("W1AW")));
     CHECK(runUntil(a, b, air, 60.0, [&] { return a.saw(StationEventKind::Connected); }) > 0.0);
-    // Codex's trace: a second into A's first burst, B hangs up. B has heard the chirp; nothing of
-    // the burst is decided yet.
+    // A second into A's first burst, B hangs up. B has heard the chirp; nothing of the burst is
+    // decided yet.
     SampleTime keyed = 0;
     while (keyed < kSecond && air.at < 120 * kSecond) {
         step(a, b, air, kQuiet);
@@ -135,10 +135,10 @@ ULTRA_TEST(aReceiverHangingUpBetweenBurstsClosesInTheNextAckTurn) {
 }
 
 ULTRA_TEST(aReceiverHangingUpDuringARetryAfterAFadeClosesInItsTurn) {
-    // Codex on f81feaf5: after B's first answer it hears nothing of A's bursts (a fade), so its
-    // last evidence is A's first burst, over 38 s back by the retry it hears again. A hang-up a
-    // second into that retry must not read the input cursor as silence and key the held Disconnect
-    // into it: the retry, still undecided, gets its Close.
+    // After B's first answer it hears nothing of A's bursts (a fade), so its last evidence is A's
+    // first burst, over 38 s back by the retry it hears again. A hang-up a second into that retry
+    // must not read the input cursor as silence and key the held Disconnect into it: the retry,
+    // still undecided, gets its Close.
     Station a(settingsFor("VE2ABC", 25));
     Station b(settingsFor("W1AW", 26));
     Air air{0, 85, 86};
@@ -170,8 +170,8 @@ ULTRA_TEST(aReceiverHangingUpDuringARetryAfterAFadeClosesInItsTurn) {
 }
 
 ULTRA_TEST(aSenderRedialingAfterALostConfirmationIsAnsweredAtOnce) {
-    // Codex on 144d6ee4: B misses A's confirming Disconnect, so it still closes the old call when
-    // A calls again at once. A's Connect under a new seq ends the closing: B answers the first.
+    // B misses A's confirming Disconnect, so it still closes the old call when A calls again at
+    // once. A's Connect under a new seq ends the closing: B answers the first.
     Station a(settingsFor("VE2ABC", 27));
     Station b(settingsFor("W1AW", 28));
     Air air{0, 87, 88};
@@ -258,17 +258,17 @@ void checkRedialWhileClosing(bool late, std::uint64_t seed) {
 }
 
 ULTRA_TEST(aReceiverRedialingWhileClosingCallsOnceThePeerHears) {
-    // Codex on 144d6ee4: the Connect queued behind the held Disconnect.
+    // The Connect queued behind the held Disconnect.
     checkRedialWhileClosing(false, 29);
 }
 
 ULTRA_TEST(aReceiverRedialingJustAfterItsCloseIsConfirmedCallsOnceThePeerHears) {
-    // Codex on 0794985f: the confirmation already processed, nothing queued to floor.
+    // The confirmation already processed, nothing queued to floor.
     checkRedialWhileClosing(true, 35);
 }
 
 ULTRA_TEST(aClosingReceiverWithARedialQueuedIsNotSettled) {
-    // Codex on 0794985f: a Connect behind the held Disconnect can still go on the air.
+    // A Connect behind the held Disconnect can still go on the air.
     Station a(settingsFor("VE2ABC", 39));
     Station b(settingsFor("W1AW", 40));
     Air air{0, 95, 96};
@@ -286,9 +286,9 @@ ULTRA_TEST(aClosingReceiverWithARedialQueuedIsNotSettled) {
 }
 
 ULTRA_TEST(aReceiverHangingUpDuringTheRetryOfALostFirstBurstClosesInItsTurn) {
-    // Codex on d533d010: B never hears A's first burst, so no DATA event of the call came; the
-    // retry starts more than 2 x kMaxBurstSamples after A's Connect. A hang-up during it must
-    // answer it with Close, not key the held Disconnect into it.
+    // B never hears A's first burst, so no DATA event of the call came; the retry starts more than
+    // 2 x kMaxBurstSamples after A's Connect. A hang-up during it must answer it with Close, not
+    // key the held Disconnect into it.
     Station a(slowToHear("VE2ABC", 31));
     Station b(slowToHear("W1AW", 32));
     Air air{0, 91, 92};
@@ -332,11 +332,11 @@ ULTRA_TEST(aClosingReceiverIsSettledWithItsHeldDisconnect) {
 }
 
 ULTRA_TEST(aClosingCallsLifetimeIsFixedAtTheHangUp) {
-    // Codex on b691c307: no DATA event extends the closing (a failed decode of a foreign chirp on
-    // the expected mark is one). A never hears B after its first ACK, so it retries until its own
-    // link-lost timer ends its side; each retry is answered with Close. B misses A's Disconnect,
-    // so its queued call to another station keys at the hang-up + 180 s + 3 x
-    // kMaxKeyDownSpanSamples, not at A's last burst + that.
+    // No DATA event extends the closing (a failed decode of a foreign chirp on the expected mark is
+    // one). A never hears B after its first ACK, so it retries until its own link-lost timer ends
+    // its side; each retry is answered with Close. B misses A's Disconnect, so its queued call to
+    // another station keys at the hang-up + 180 s + 3 x kMaxKeyDownSpanSamples, not at A's last
+    // burst + that.
     Station a(settingsFor("VE2ABC", 41));
     Station b(settingsFor("W1AW", 42));
     Air air{0, 97, 98};

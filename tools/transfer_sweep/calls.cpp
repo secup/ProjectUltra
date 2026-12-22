@@ -82,6 +82,7 @@ struct CallDetail {
     StreamLayout stream{};
     bool short_done = false;
     bool fallback = false;
+    bool first_burst = false;  // DATA went out before the caller connected
     std::string histogram;
     std::string sent_path;
     Climbs climbs;
@@ -117,7 +118,7 @@ void writeCalls(std::ostream& detail, const Plan& plan, std::size_t row,
         detail << ',' << details[i].short_done << ',' << details[i].fallback << ','
                << details[i].stream.bytes() << ',' << details[i].stream.header_bytes << ','
                << details[i].stream.item_bytes << ',' << details[i].sent_path << ','
-               << details[i].start.later_short_bursts << '\n';
+               << details[i].start.later_short_bursts << ',' << details[i].first_burst << '\n';
     }
 }
 
@@ -156,6 +157,7 @@ void measureSeed(const Plan& plan, std::size_t row, std::size_t i, CallSample& s
     detail.start = run.start;
     detail.short_done = run.calls.front().short_done;
     detail.fallback = run.calls.front().fallback;
+    detail.first_burst = run.calls.front().first_burst;
     detail.histogram = rungHistogram(events);
     const auto climbs = climbsOf(run.receiver_trace, detail.stream);
     if (!climbs) throw std::runtime_error("invalid call trace");
@@ -320,7 +322,7 @@ int measureCalls(const Plan& plan) {
               "repeated_climb_cost_bytes,settled_rungs,arm,policy,"
            << kCellColumns
            << ",geometry,level_trace,picked_rung,first_sent_rung,short_done,fallback,"
-              "stream_bytes,header_bytes,item_bytes,sent_path,later_short_bursts\n"
+              "stream_bytes,header_bytes,item_bytes,sent_path,later_short_bursts,first_burst\n"
            << std::setprecision(17);
     bool short_row = false;
     for (std::size_t i = 0; i < plan.cells.size(); ++i) {

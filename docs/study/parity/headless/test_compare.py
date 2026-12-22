@@ -30,7 +30,7 @@ class CompareTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         p = Path(tmp.name)
         self.root, self.plan, self.out = p / "results", p / "plan.csv", p / "stats.csv"
-        self.cases = [["file", 100, "good", 5, 0, "slowest", TIMEOUT, i] for i in range(21, 26)]
+        self.cases = [["file", 100, "good", 5, 0, "none", "slowest", TIMEOUT, i] for i in range(21, 26)]
         save(self.plan, compare.PLAN, self.cases)
 
     def pair(self, index, before, after, *, setup=None):
@@ -41,7 +41,7 @@ class CompareTest(unittest.TestCase):
             d = self.root / str(index) / gen
             d.mkdir(parents=True)
             r = dict(ROW, seed=seed, generation=gen, limit=TIMEOUT * HZ, kind=kind,
-                     costs=self.cases[index][5] if gen == "v2" else "none")
+                     costs=self.cases[index][6] if gen == "v2" else "none")
             for field in ("caller_up", "peer_up", "confirmed"):
                 r[field] = int(r[field]) * (HZ // TICKS)
             if stamp is not None:
@@ -207,7 +207,7 @@ class CompareTest(unittest.TestCase):
             self.stats()
 
     def test_profiles_keep_compression_and_first_turns_separate(self):
-        self.cases = [[kind, 100, "good", 5, 0, "slowest", TIMEOUT, seed]
+        self.cases = [[kind, 100, "good", 5, 0, "none", "slowest", TIMEOUT, seed]
                       for kind in ("status", "log") for seed in range(21, 26)]
         save(self.plan, compare.PLAN, self.cases)
         for i in range(5):
@@ -260,13 +260,14 @@ class CompareTest(unittest.TestCase):
 
     def test_duplicate_and_short_cells(self):
         for rows in ([], self.cases[:4], self.cases + [self.cases[0]],
-                     self.cases + [["file", 100, "good", "5.0", -0., "slowest", TIMEOUT, 21]]):
+                     self.cases + [["file", 100, "good", "5.0", -0., "none", "slowest", TIMEOUT,
+                                    21]]):
             save(self.plan, compare.PLAN, rows)
             with self.assertRaises(ValueError):
                 compare.plan(self.plan)
 
     def test_reuse_across_different_cells_does_not_pool_them(self):
-        for at, other in ((3, 10), (5, "free")):
+        for at, other in ((3, 10), (5, "100/2900"), (6, "free")):
             rows = [r for case in self.cases for r in (case, case[:at] + [other] + case[at + 1:])]
             save(self.plan, compare.PLAN, rows)
             first, second = compare.plan(self.plan).values()

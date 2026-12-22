@@ -18,6 +18,7 @@
 #include "engine/station_core.hpp"
 #include "sync/chirp.hpp"
 #include "transfer_sweep/scene.hpp"
+#include "transfer_sweep/sent_data.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::sweep {
@@ -64,7 +65,7 @@ struct StudyCall {
     // first burst the callee may have connected on it and the caller by the full Connect.
     bool same_setup = false;
     bool caller_identified = false;  // the callee had the caller's proof in time (identifiedInTime)
-    std::optional<SampleTime> identified_at;  // that call's proof on the callee's clock
+    std::optional<CallerProof> identified;  // that call's proof on the callee's clock
     bool transfer_ident = false;       // a public caller Ident while the file is still in flight
     bool reached_intended = false;     // only the callee connected to the caller
     bool delivered_once = false;       // the callee took the caller's file exactly once

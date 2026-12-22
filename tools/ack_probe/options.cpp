@@ -1,52 +1,17 @@
 #include "ack_probe/options.hpp"
 
-#include <cerrno>
-#include <cmath>
-#include <cstdlib>
-#include <map>
 #include <set>
 
 #include "base/rung.hpp"
 #include "sim/path.hpp"
+#include "sweep_common/options.hpp"
 #include "tx/ack_tx.hpp"
 
 namespace ultra::ackprobe {
 
 namespace {
 
-using Options = std::map<std::string, std::string>;
-
-// The whole text as a finite number; none otherwise.
-std::optional<double> number(const std::string& text) {
-    if (text.empty() || std::isspace(static_cast<unsigned char>(text.front())) != 0)
-        return std::nullopt;
-    char* end = nullptr;
-    errno = 0;
-    const double value = std::strtod(text.c_str(), &end);
-    if (errno != 0 || end != text.c_str() + text.size() || !std::isfinite(value))
-        return std::nullopt;
-    return value;
-}
-
-std::optional<std::uint64_t> count(const std::string& text) {
-    if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos ||
-        text.size() > 18)
-        return std::nullopt;
-    return std::stoull(text);
-}
-
-std::optional<std::vector<double>> numbers(const std::string& list) {
-    std::vector<double> out;
-    std::size_t at = 0;
-    while (true) {
-        const std::size_t comma = list.find(',', at);
-        const std::optional<double> value = number(list.substr(at, comma - at));
-        if (!value) return std::nullopt;
-        out.push_back(*value);
-        if (comma == std::string::npos) return out;
-        at = comma + 1;
-    }
-}
+using sweep::Options;
 
 std::optional<Options> pairs(std::span<const std::string> args, bool noise) {
     std::set<std::string> known{"fading", "dial-hz", "cfo-error-hz", "window-s", "place-s",
@@ -55,14 +20,7 @@ std::optional<Options> pairs(std::span<const std::string> args, bool noise) {
         known.insert("mismatched-ack-db");
     else
         known.insert({"snr-db", "require-all", "misses"});
-    if (args.size() % 2 != 0) return std::nullopt;
-    Options options;
-    for (std::size_t i = 0; i < args.size(); i += 2) {
-        if (args[i].rfind("--", 0) != 0) return std::nullopt;
-        const std::string key = args[i].substr(2);
-        if (!known.contains(key) || !options.emplace(key, args[i + 1]).second) return std::nullopt;
-    }
-    return options;
+    return sweep::parseOptions(args, known);
 }
 
 std::optional<std::optional<sim::FadingProfile>> fadingOf(const std::string& name) {
@@ -78,14 +36,14 @@ bool read(const Options& options, Plan& plan) {
     bool ok = true;
     const auto real = [&](const char* key, double& out) {
         if (const auto found = options.find(key); found != options.end()) {
-            const std::optional<double> parsed = number(found->second);
+            const std::optional<double> parsed = sweep::parseNumber(found->second);
             ok = ok && parsed.has_value();
             out = parsed.value_or(out);
         }
     };
     const auto whole = [&](const char* key, std::uint64_t& out) {
         if (const auto found = options.find(key); found != options.end()) {
-            const std::optional<std::uint64_t> parsed = count(found->second);
+            const std::optional<std::uint64_t> parsed = sweep::parseCount(found->second);
             ok = ok && parsed.has_value();
             out = parsed.value_or(out);
         }
@@ -122,7 +80,7 @@ std::optional<Plan> planOf(std::span<const std::string> args) {
     if (!plan.noise) {
         const auto snrs = options->find("snr-db");
         if (snrs == options->end()) return std::nullopt;
-        const std::optional<std::vector<double>> list = numbers(snrs->second);
+        const std::optional<std::vector<double>> list = sweep::parseNumbers(snrs->second);
         if (!list) return std::nullopt;
         plan.snrs = *list;
     }

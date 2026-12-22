@@ -100,7 +100,7 @@ void applyAcceptance(rx::RobustReceiver& receiver, const AcceptanceRequest& requ
                      const ReadingStation& station);
 // Applies `request` on the receiver side, whose stream has reached `consumed`. Returns false for an
 // ACK window the stream already passed by more than AckReceiver::kIdleHistory, which is not set: it
-// could not be searched whole, and its burst's answer is a miss (Codex on 90b2681a).
+// could not be searched whole, and its burst's answer is a miss.
 bool applyRequest(rx::RobustReceiver& receiver, rx::AckReceiver& acks,
                   const ReceiverRequest& request, const ReadingStation& station,
                   SampleTime consumed);

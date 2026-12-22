@@ -15,6 +15,7 @@
 #include "sweep_common/outcomes.hpp"
 #include "sweep_common/stations.hpp"
 #include "sweep_common/statistics.hpp"
+#include "transfer_sweep/caller_proof.hpp"
 #include "transfer_sweep/trace.hpp"
 #include "tx/control_tx.hpp"
 
@@ -52,15 +53,6 @@ int count(const StationRun& station, ControlJob control) {
 
 double airS(const StationRun& station, std::size_t event) {
     return airSeconds(station.events[event].at, station.clock_ppm);
-}
-
-// A link key-down: a FrameSent with no ControlSent ending with it.
-bool linkKeyDown(const StationRun& station, std::size_t i) {
-    const Event& event = station.events[i];
-    if (event.kind != Kind::FrameSent) return false;
-    return std::ranges::none_of(station.events, [&event](const Event& other) {
-        return other.kind == Kind::ControlSent && other.at == event.at;
-    });
 }
 
 // A data frame found: a robust rung's data shape, or any OFDM frame but a descriptor.
@@ -137,12 +129,6 @@ void addShortFrames(const StationRun& caller, const StationRun& callee, StudyCal
         .keyed_at = keyDownStart(callee.events, callee.control_spans, ControlJob::ShortConnectAck)};
 }
 
-// When a frame the station heard started on the air: its sync start in the input stream, less
-// the card's input latency, on the card's clock.
-double heardAirS(const StationRun& station, const Event& event) {
-    return airSeconds(event.evidence.start - station.input_latency, station.clock_ppm);
-}
-
 bool dataKeyDown(const Event& event) {
     return event.kind == Kind::FrameSent && event.data_frames > 0;
 }
@@ -150,11 +136,12 @@ bool dataKeyDown(const Event& event) {
 // The first burst, from the caller's record: its first key-down carrying DATA, and the DATA frames
 // the callee decoded that started on the air from `connected` (no earlier start on a first burst)
 // to that key-down's end. A burst the callee never found is sent and not decoded.
-void addFirstBurst(const StationRun& caller, std::size_t connected, const StationRun& callee,
-                   StudyCall& out) {
-    const auto burst = firstFrom(caller, out.first_burst ? 0 : connected, dataKeyDown);
+void addFirstBurst(const StationRun& caller, std::optional<std::size_t> connected,
+                   const StationRun& callee, StudyCall& out) {
+    const std::size_t after = out.first_burst ? 0 : connected.value_or(caller.events.size());
+    const auto burst = firstFrom(caller, after, dataKeyDown);
     if (!burst) return;
-    const double from_s = out.first_burst ? 0.0 : airS(caller, connected);
+    const double from_s = out.first_burst ? 0.0 : airS(caller, after);
     const double to_s = airS(caller, *burst);
     std::size_t decoded_frames = 0;
     for (const Event& event : callee.events) {
@@ -162,8 +149,8 @@ void addFirstBurst(const StationRun& caller, std::size_t connected, const Statio
         const double start_s = heardAirS(callee, event);
         decoded_frames += start_s >= from_s && start_s <= to_s ? 1 : 0;
     }
-    out.burst1_rung = caller.events[connected].data_rung;
-    out.burst1_named = caller.events[connected].short_call;
+    out.burst1_rung = caller.events[*burst].data_rung;
+    out.burst1_named = connected && caller.events[*connected].short_call;
     out.burst1_decoded = decoded_frames == caller.events[*burst].data_frames;
 }
 
@@ -200,27 +187,6 @@ bool sameSetup(const Event& caller, const Event& callee, bool first_burst) {
            (caller.short_call == callee.short_call || (first_burst && callee.short_call));
 }
 
-// The callee's proof of the caller in this call (its seq: a renewed call's proof can come ahead
-// of the old call's Disconnected), on its clock: at or before the first file it takes where the
-// stream carries the proof (`in_stream`), else at or before its first link key-down after
-// `connected` (the key-down's report comes after it ends).
-std::optional<SampleTime> identifiedInTime(const StationRun& callee, std::size_t connected,
-                                           wire::StationHash caller, bool in_stream) {
-    const auto& setup = callee.events[connected];
-    std::optional<SampleTime> by;
-    for (std::size_t i = connected + 1; !by && i < callee.events.size(); ++i) {
-        if (callee.events[i].kind == Kind::Disconnected) break;
-        const bool due =
-            in_stream ? callee.events[i].kind == Kind::FileReceived : linkKeyDown(callee, i);
-        if (due) by = callee.events[i].at;
-    }
-    for (const auto& event : callee.events)
-        if (event.kind == Kind::PeerIdentified && event.peer == caller && event.seq == setup.seq &&
-            (!setup.short_call || event.at >= setup.at) && (!by || event.at <= *by))
-            return event.at;
-    return std::nullopt;
-}
-
 // A short file identifies its caller inside DATA. Public identification at teardown is separate.
 bool transferIdent(const StationRun& caller, std::size_t connected) {
     for (std::size_t i = connected + 1; i < caller.events.size(); ++i) {
@@ -241,11 +207,11 @@ void addConnection(std::span<const StationRun> stations, const SceneCall& call, 
     const auto caller_up = lastConnectedTo(caller, callee.hash);
     const auto burst = first(caller, dataKeyDown);
     out.first_burst = burst && *burst < connectedTo(caller, callee.hash).value_or(*burst + 1);
+    addFirstBurst(caller, caller_up, callee, out);
     if (!caller_up) return;
     const Event& setup = caller.events[*caller_up];
     out.short_done = setup.short_call;
     out.transfer_ident = transferIdent(caller, *caller_up);
-    addFirstBurst(caller, *caller_up, callee, out);
     const auto callee_up = connectedAt(callee, caller.hash, setup.seq);
     if (!callee_up) return;
     out.same_setup = sameSetup(setup, callee.events[*callee_up], out.first_burst);
@@ -254,10 +220,11 @@ void addConnection(std::span<const StationRun> stations, const SceneCall& call, 
         if (s != call.caller && s != call.callee)
             others_connected = others_connected || connectedTo(stations[s], caller.hash);
     out.reached_intended = !others_connected;
-    out.identified_at =
+    const auto proof =
         identifiedInTime(callee, *callee_up, caller.hash,
                          callee.events[*callee_up].short_call && !out.transfer_ident);
-    out.caller_identified = out.identified_at.has_value();
+    out.caller_identified = proof.has_value();
+    if (proof) out.identified = CallerProof{*proof, namedByConnect(caller, callee, *proof)};
 }
 
 // The station's first Disconnected from event `from` on, within kIdleWithinS of `sent_s`.

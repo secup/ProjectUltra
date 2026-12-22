@@ -53,7 +53,7 @@ double envelopePeak(std::span<const float> audio);
 // adjacentChannelPowers of `audio` as it goes on the air: scaled to a unit envelope peak, as the
 // renderer's final gain (peak / envelopePeak) scales every frame. Frames of an ensemble are added
 // at this weight, so the pooled ratio is the transmitted one whatever each frame's level before
-// that gain (Codex on 2309949d: raw powers weight a louder pre-gain frame more).
+// that gain (raw powers weight a louder pre-gain frame more).
 AdjacentPowers onAirAdjacentPowers(std::span<const float> audio, const phy::OfdmGeometry& geometry);
 
 // The same read, refined only near the samples within a few per cent of the largest sample: the

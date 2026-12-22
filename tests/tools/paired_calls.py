@@ -106,6 +106,11 @@ def rung_code(text):
     return positive(text) and int(text) < 1 << 5
 
 
+def opened_by_burst(call):
+    """Whether DATA went out before the caller connected. Sweeps without the column had none."""
+    return call.get("first_burst") == "1"
+
+
 def declared_start(call, initial):
     seed = call["seed"]
     pick = call.get("picked_rung", "")
@@ -140,9 +145,14 @@ def check_sent_rungs(call, summary, delivered):
         first = call["first_sent_rung"]
         require(first or not (sent or delivered), f"missing first_sent_rung at seed {seed}")
         if first:
-            require(call["connect_s"], f"DATA without a connection at seed {seed}")
-            require(rung_code(first) and int(first) == start, f"wrong first DATA rung at seed {seed}")
-    if sent:
+            # A first burst's rung is the caller's own choice, before any pick.
+            early = opened_by_burst(call)
+            require(early or call["connect_s"], f"DATA without a connection at seed {seed}")
+            require(rung_code(first) and (early or int(first) == start),
+                    f"wrong first DATA rung at seed {seed}")
+            require(not (early and sent) or int(first) in sent,
+                    f"first burst's rung absent from sent_rungs at seed {seed}")
+    if sent and not opened_by_burst(call):
         require(start in sent, f"initial rung absent from sent_rungs at seed {seed}")
 
 
@@ -161,9 +171,11 @@ def check_handshake(call, summary):
     if "caller_short" not in summary:
         require("short_done" not in call and "fallback" not in call, "missing short attempt counts")
         return
-    flags = call.get("short_done"), call.get("fallback")
+    flags = call.get("short_done"), call.get("fallback"), call.get("first_burst", "0")
     require(all(f in ("0", "1") for f in flags), "invalid handshake flags")
-    short, fallback = (f == "1" for f in flags)
+    short, fallback, early = (f == "1" for f in flags)
+    if early:
+        require(caller and callee and call.get("first_sent_rung"), "invalid first burst")
     connected = bool(call["connect_s"])
     if short:
         require(caller and callee and connected and not fallback, "invalid short connection")
@@ -187,9 +199,11 @@ def check_layout(call, summary):
             "invalid stream layout")
     if "item_bytes" in call:
         require("short_done" in call, "missing handshake for stream layout")
-        # link.md, The stream. The short caller prepends an 8-byte header and 10 packed bytes.
-        prefix = 18 if call["short_done"] == "1" else 0
-        total = item + prefix if call["connect_s"] else 0
+        # link.md, The stream. A short caller prepends an 8-byte header and 10 packed bytes, and
+        # so does one that opened with a first burst, however it connected, if it did.
+        early = opened_by_burst(call)
+        prefix = 18 if call["short_done"] == "1" or early else 0
+        total = item + prefix if call["connect_s"] or early else 0
         require(total <= 1 << 24 and call.get("stream_bytes") == str(total),
                 "stream layout disagrees with setup")
         require(total or not call["sent_rungs"], "DATA without a connection")

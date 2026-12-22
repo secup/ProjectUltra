@@ -42,7 +42,7 @@ RungCode RungCommander::highestNamed() const {
 void RungCommander::follow(bool mark, RungCode rung) {
     // The decoded shape names the rung, the observed mark its parity: kept as read, so a run of
     // correct marks re-aligns a parity earlier faults inverted. A predicted parity would lock an
-    // inversion in (Codex on #137); one misread here costs at most the sender's step-down.
+    // inversion in; one misread here costs at most the sender's step-down.
     const bool flipped = mark != mark_;
     if (flipped && provisional_ && other_ == rung) {
         // The provisional step was a misread: the sender never left. A command it never applied
@@ -77,11 +77,11 @@ std::optional<SampleTime> RungCommander::burst(SampleTime chirp_start, bool mark
         return chirp_start + length_(current_);
     }
     if (!outstanding_) {
-        // Nothing commanded: the sender is at the rung last left (left behind by misreads, or
-        // the receiver's parity inverted), or the mark was misread. Taken on the mark's word,
-        // provisionally, as a down step is: rate's next wish is then about the sender's real
-        // rung (Codex on #137: answered without moving, a sender at a rung that does not carry
-        // heard only empty ACKs). A flip back restores the old rung, with no command.
+        // Nothing commanded: the sender is at the rung last left (left behind by misreads, or the
+        // receiver's parity inverted), or the mark was misread. Taken on the mark's word,
+        // provisionally, as a down step is: rate's next wish is then about the sender's real rung
+        // (answered without moving, a sender at a rung that does not carry heard only empty ACKs).
+        // A flip back restores the old rung, with no command.
         if (!other_) return std::nullopt;
         adoptOnMark(mark, *other_, std::nullopt);
         return chirp_start + length_(current_);

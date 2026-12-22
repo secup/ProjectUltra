@@ -46,8 +46,8 @@ class DataSender {
     DataSender(const session::DataSetup& setup, wire::StationHash me, const link::FileStream& file,
                double chirpless_floor_db = link::kChirplessFloorDb,
                std::span<const std::uint8_t> prefix = {});
-    // SenderTurns holds a reference to arq_: a moved sender would plan against the source's
-    // queue (Codex on v2-engine-data). Built in place.
+    // SenderTurns holds a reference to arq_: a moved sender would plan against the source's queue.
+    // Built in place.
     DataSender(const DataSender&) = delete;
     DataSender& operator=(const DataSender&) = delete;
     DataSender(DataSender&&) = delete;

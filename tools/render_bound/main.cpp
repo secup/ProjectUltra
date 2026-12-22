@@ -30,7 +30,7 @@ namespace ultra::renderbound {
 
 namespace {
 
-// #274's provisional scaling to the slowest supported station: the largest matched loaded Pi 5 /
+// The provisional scaling to the slowest supported station: the largest matched loaded Pi 5 /
 // desktop decode mean ratio (2.2088), x1.6 for throttling, x48 samples per ms; plus its pass
 // jitter. R = ceil(T_ns x 911808 / (5375 x 10^6)) + kJitter, provisional until the Pi is re-timed.
 constexpr std::int64_t kScaleNumerator = 911808;

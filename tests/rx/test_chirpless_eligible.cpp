@@ -81,8 +81,8 @@ ULTRA_TEST(aWindowIsChirplessOnlyWithinTheStudiedCfoBound) {
     CHECK(lasts == 2);
 }
 
-// Only a window the receiver would search (Codex on #360): a one-sample window qualifies, one
-// inverted by a sample does not, nor an expectation with no DATA acceptance or no members.
+// Only a window the receiver would search: a one-sample window qualifies, one inverted by a sample
+// does not, nor an expectation with no DATA acceptance or no members.
 ULTRA_TEST(aWindowTheReceiverWouldNotSearchIsNeverChirpless) {
     const EligibilityCall call = eligibilityCall();
     const Received received = receiveTurns(call.heard.audio, phy::kWideOfdm, call.window, {});

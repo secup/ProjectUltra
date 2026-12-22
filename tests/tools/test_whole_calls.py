@@ -468,8 +468,8 @@ class WholeCalls(unittest.TestCase):
             check_start([events[0], events[2], events[1]], call, "A", rates, "call")
 
     def test_the_transfer_rate_is_recomputed_from_the_spans(self):
-        # Codex on cut19: two summaries agreeing on a wrong rate passed. 409.6 bps is the
-        # whole-call rate (20 s); the transfer rate is 8 * 1024 bytes over the 19 s spans.
+        # Two summaries agreeing on a wrong rate passed. 409.6 bps is the whole-call rate (20 s);
+        # the transfer rate is 8 * 1024 bytes over the 19 s spans.
         events = "864000,B,file_received,,,,\n960000,A,file_sent,,,,\n"
         for rate, error in ((8 * 1024 / 19, None), (409.6, "wrong transfer rate"),
                             ("", "wrong transfer rate")):

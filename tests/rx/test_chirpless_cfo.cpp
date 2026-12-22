@@ -114,8 +114,8 @@ void checkTeaching(const Analytic& burst, const Case& c) {
         CHECK(std::abs(read.taught->hz - kDialHz) < 0.2);
         return;
     }
-    // Every frame passed at the prior: it stays, loose by its distance from what they measured
-    // (Codex's criterion, 0.9 of the offset).
+    // Every frame passed at the prior: it stays, loose by its distance from what they measured (at
+    // least 0.9 of the offset).
     CHECK(std::abs(read.taught->hz - read.prior_hz) < 1e-9);
     CHECK(read.taught->bound_hz >= 0.9 * std::abs(kDialHz - c.held));
     // The next burst reads at prior + r first (the offset is inside the bound) and moves the
@@ -128,10 +128,10 @@ void checkTeaching(const Analytic& burst, const Case& c) {
 }  // namespace
 
 // A burst teaches its path the CFO grid its frames passed their CRC on, never the prior plus a
-// residual no CRC tested (Codex on #360: frames decoded at 7.3 Hz certified 7.333). Held 4 Hz low,
-// the descriptor still passes at the prior and the members only at the LTS's value: the grid
-// nearest what they measured, never a value between. Held 3 Hz low, every frame passes at the
-// prior: it stays, its offset in the bound.
+// residual no CRC tested (frames decoded at 7.3 Hz certified 7.333). Held 4 Hz low, the descriptor
+// still passes at the prior and the members only at the LTS's value: the grid nearest what they
+// measured, never a value between. Held 3 Hz low, every frame passes at the prior: it stays, its
+// offset in the bound.
 ULTRA_TEST(aBurstTeachesTheGridItsFramesDecodedOn) {
     const Analytic burst = heardBurst(kMembers);
     for (const Case c :
@@ -140,9 +140,9 @@ ULTRA_TEST(aBurstTeachesTheGridItsFramesDecodedOn) {
         checkTeaching(burst, c);
 }
 
-// Codex's W13 replay on #360: a descriptor and 13 members, every one passing at a prior 3 Hz low.
-// As independent errors, the 14 readings certified 4.30 +- 2.41 against the true 3 Hz offset (and
-// at 0.3 Hz low, 7.00 +- 0.24); the common offset stays in the bound however many frames passed.
+// A descriptor and 13 members, every one passing at a prior 3 Hz low. As independent errors, the 14
+// readings certified 4.30 +- 2.41 against the true 3 Hz offset (and at 0.3 Hz low, 7.00 +- 0.24);
+// the common offset stays in the bound however many frames passed.
 ULTRA_TEST(fourteenFramesAtOneOffsetGridStillBoundTheOffset) {
     constexpr std::size_t kW13 = 13;
     const Analytic burst = heardBurst(kW13);

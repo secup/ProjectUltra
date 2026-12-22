@@ -173,11 +173,11 @@ ULTRA_TEST(aFadedFirstPathAtTheWindowsEndPlacesTheOriginAtItsEnd) {
     CHECK(search.find(stream, 0, 0.0, 0, to + late - beyond).candidates.empty());
 }
 
-// A faded first path before the window's end (Codex on 93b65985: gains 0.13 and 0.636, the design
-// delay apart): the window's end places the origin between the first arrival and the strongest
-// path, never later than the peak an unresolved first path reads at anywhere in a window. Exact
-// only for a first arrival at the end; the read here is half the design delay late on the faded
-// path, past the reader's 24-sample advance, so no decode is promised.
+// A faded first path before the window's end (gains 0.13 and 0.636, the design delay apart): the
+// window's end places the origin between the first arrival and the strongest path, never later than
+// the peak an unresolved first path reads at anywhere in a window. Exact only for a first arrival
+// at the end; the read here is half the design delay late on the faded path, past the reader's
+// 24-sample advance, so no decode is promised.
 ULTRA_TEST(aFadedFirstPathBeforeTheEndIsPlacedBetweenItAndThePeak) {
     const LtsSearch search(phy::kWideOfdm, kReplyWindow);
     const std::vector<float> frame = descriptorAudio(9);
@@ -228,7 +228,7 @@ ULTRA_TEST(aPriorFiveHertzOffStillFinds) {
 }
 
 // A strong tone a carrier and a half above the band is in no carrier bin's projection but its
-// leakage: on noise it makes no candidate (Codex on #357).
+// leakage: on noise it makes no candidate.
 ULTRA_TEST(aToneJustOutsideTheBandMakesNoCandidate) {
     const LtsSearch search(phy::kWideOfdm, kReplyWindow);
     Scene scene{

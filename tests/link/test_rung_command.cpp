@@ -15,10 +15,10 @@ using namespace ultra;
 using namespace link_fixture;
 
 ULTRA_TEST(oneMisreadMarkNeverStrandsTheOldRung) {
-    // Codex on #123: while a command is outstanding both marks are legal. A flipped mark with
-    // nothing decoded is answered from the end its mark names; a down step is adopted only
-    // provisionally. A misread's retries at the old mark flip it back: answered at the old rung,
-    // the command restored and repeated.
+    // While a command is outstanding both marks are legal. A flipped mark with nothing decoded is
+    // answered from the end its mark names; a down step is adopted only provisionally. A misread's
+    // retries at the old mark flip it back: answered at the old rung, the command restored and
+    // repeated.
     link::RungCommander commander(kRung2, lengthOf);
     commander.want(kRung1);
     CHECK(commander.burst(0, true, kNothing) == lengthOf(kRung1));  // the misread
@@ -55,10 +55,9 @@ ULTRA_TEST(aProvisionalDownStepTakesNoCommandUntilConfirmed) {
 }
 
 ULTRA_TEST(twoMisreadsNeverLoseTheSender) {
-    // Codex on #137: the command is lost, so the sender stays at 2 with mark 0; two misread
-    // marks adopt and confirm rung 1. The rung left stays what the other mark names: the
-    // sender's next correct burst is answered at its own end, and its first decoded member
-    // brings the commander back.
+    // The command is lost, so the sender stays at 2 with mark 0; two misread marks adopt and
+    // confirm rung 1. The rung left stays what the other mark names: the sender's next correct
+    // burst is answered at its own end, and its first decoded member brings the commander back.
     link::RungCommander commander(kRung2, lengthOf);
     commander.want(kRung1);
     CHECK(commander.burst(0, true, kNothing) == lengthOf(kRung1));
@@ -102,8 +101,8 @@ ULTRA_TEST(theReceiversEndIsTheSendersOnAStep) {
 }
 
 ULTRA_TEST(anUpStepTheChannelCannotCarryIsCommandedBack) {
-    // Mac on #123: the sender applied the up step and nothing decodes there. The receiver takes
-    // the mark's word for the switch and commands the rung left back, a new mark flip.
+    // The sender applied the up step and nothing decodes there. The receiver takes the mark's word
+    // for the switch and commands the rung left back, a new mark flip.
     link::RungCommander commander(kRung1, lengthOf);
     commander.want(kRung2);
     CHECK(commander.burst(0, true, kNothing) == lengthOf(kRung2));
@@ -117,8 +116,8 @@ ULTRA_TEST(anUpStepTheChannelCannotCarryIsCommandedBack) {
 }
 
 ULTRA_TEST(aFailedReturnFromAnUpStepIsADownStep) {
-    // Codex on #137: the command back reaches the sender, and its first burst back fails too.
-    // That is a down step nothing carried: provisional, then confirmed by the next burst.
+    // The command back reaches the sender, and its first burst back fails too. That is a down step
+    // nothing carried: provisional, then confirmed by the next burst.
     link::RungCommander commander(kRung1, lengthOf);
     commander.want(kRung2);
     commander.burst(0, true, kNothing);  // the up step, failed: commanded back to 1
@@ -155,7 +154,7 @@ ULTRA_TEST(aDecodedMemberTakesTheMarkItWasReadWith) {
     // The decoded shape names the rung, the mark as read its parity. A misread there inverts the
     // receiver's parity (the sender's step-down after two unheard windows ends what follows,
     // test_step_down.cpp); the next correctly read decode re-aligns it. A predicted parity would
-    // keep the inversion for good (Codex on #137).
+    // keep the inversion for good.
     link::RungCommander commander(kRung1, lengthOf);
     CHECK(commander.burst(0, true, kRung1) == lengthOf(kRung1));  // the sender's 0, read as 1
     CHECK(commander.current() == kRung1 && commander.mark());
@@ -167,10 +166,10 @@ ULTRA_TEST(aDecodedMemberTakesTheMarkItWasReadWith) {
 }
 
 ULTRA_TEST(aSenderLeftBehindIsAdoptedAndThenCommanded) {
-    // Codex on #137: the sender missed 2 -> 1 and two misreads left the receiver at 1. The
-    // sender's bursts at 2 flip the mark with no command out: the receiver adopts 2 on the mark's
-    // word, provisionally, as it does a down step. Then rate's wish for 1 is a command to a
-    // sender really at 2, not the receiver's own rung (which went out as no command at all).
+    // The sender missed 2 -> 1 and two misreads left the receiver at 1. The sender's bursts at 2
+    // flip the mark with no command out: the receiver adopts 2 on the mark's word, provisionally,
+    // as it does a down step. Then rate's wish for 1 is a command to a sender really at 2, not the
+    // receiver's own rung (which went out as no command at all).
     link::RungCommander commander(kRung2, lengthOf);
     commander.want(kRung1);
     commander.burst(0, true, kNothing);
@@ -198,10 +197,10 @@ ULTRA_TEST(anAdoptionFlippedBackRestoresNoCommand) {
 }
 
 ULTRA_TEST(anInvertedParityOnOneRungDoesNotHoldTheSender) {
-    // Codex on #137: a decode at 2 under a misread mark leaves 2 current and 2 left, mark 1; the
-    // sender is at 2, mark 0. Then 2 stops carrying. Its correctly read bursts flip the mark: 2
-    // is adopted at mark 0 (one rung either way, so its end was never in doubt), and rate's 1
-    // goes out once the next burst confirms it.
+    // A decode at 2 under a misread mark leaves 2 current and 2 left, mark 1; the sender is at 2,
+    // mark 0. Then 2 stops carrying. Its correctly read bursts flip the mark: 2 is adopted at mark
+    // 0 (one rung either way, so its end was never in doubt), and rate's 1 goes out once the next
+    // burst confirms it.
     link::RungCommander commander(kRung2, lengthOf);
     CHECK(commander.burst(0, true, kRung2) == lengthOf(kRung2));
     CHECK(commander.burst(0, false, kNothing) == lengthOf(kRung2));
@@ -212,9 +211,9 @@ ULTRA_TEST(anInvertedParityOnOneRungDoesNotHoldTheSender) {
 }
 
 ULTRA_TEST(aRestoredRungCarriesNoStaleCommand) {
-    // Codex on #137: a commanded down step (its restore the command), confirmed; a flip with no
-    // command adopts 3 (its restore none); a flip back, decoded at 2 or not, ends at 2/1 with no
-    // command and 3 on the other mark: the command the first step restored never comes back.
+    // A commanded down step (its restore the command), confirmed; a flip with no command adopts 3
+    // (its restore none); a flip back, decoded at 2 or not, ends at 2/1 with no command and 3 on
+    // the other mark: the command the first step restored never comes back.
     for (const std::optional<RungCode> back : {std::optional{kRung2}, kNothing}) {
         link::RungCommander commander(kRung3, lengthOf);
         commander.want(kRung2);

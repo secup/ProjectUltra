@@ -18,7 +18,7 @@
 #include "wire/info_block.hpp"
 
 // Copies and frames that only resemble them: two frames of one call with the same payload share
-// much of their codewords (docs/design/rx.md, Codex on #133).
+// much of their codewords (docs/design/rx.md).
 
 namespace ultra::rx {
 
@@ -56,11 +56,11 @@ std::vector<float> certain(const std::vector<std::uint8_t>& bits) {
 
 }  // namespace
 
-// Codex on #133: a frame that decodes releases its own held copies and no other frame's, however
-// much the two share. B shares 60 % of its bits with A (a same-payload frame of the call; z
-// against A about 0.2 sqrt(M), past kMatchZ from mean |LLR| 1): over 200 trials at mean |LLR| 2
-// and 4, A's decode releases every reading of A and none of B (by their ids). (At mean |LLR| 1, M
-// about 300 on these 1296 bits, a copy proves itself only most of the time; the rest stay held.)
+// A frame that decodes releases its own held copies and no other frame's, however much the two
+// share. B shares 60 % of its bits with A (a same-payload frame of the call; z against A about 0.2
+// sqrt(M), past kMatchZ from mean |LLR| 1): over 200 trials at mean |LLR| 2 and 4, A's decode
+// releases every reading of A and none of B (by their ids). (At mean |LLR| 1, M about 300 on these
+// 1296 bits, a copy proves itself only most of the time; the rest stay held.)
 ULTRA_TEST(aDecodedFrameReleasesItsCopiesAndNoRelatedFramesOnes) {
     sim::Random random(17);
     for (const double strength : {2.0, 4.0}) {
@@ -94,13 +94,13 @@ std::vector<float> agreeingOn(std::size_t agree, double t) {
 
 }  // namespace
 
-// Codex on #133: weak receptions pass the join's test on z alone (M under (kMatchZ / f)^2, about
-// 25), where a related frame's cannot be told from a copy. Two receptions with every product
-// t_a t_b = 0.135 (|LLR| 0.771 each) agreeing on 715 of 1296 bits (two Connects of one pair share
-// 896 and could): M = 23.6, S = 18.09 over z's 18.08 and the midpoint's 17.64, so they would join
-// (tentatively: the CRC judges what that decodes); at 714 they do not. Neither is proven the same,
-// and a held reception like it (|LLR| 0.27 against a decoded codeword, the same products) stays
-// held when that codeword is released.
+// Weak receptions pass the join's test on z alone (M under (kMatchZ / f)^2, about 25), where a
+// related frame's cannot be told from a copy. Two receptions with every product t_a t_b = 0.135
+// (|LLR| 0.771 each) agreeing on 715 of 1296 bits (two Connects of one pair share 896 and could): M
+// = 23.6, S = 18.09 over z's 18.08 and the midpoint's 17.64, so they would join (tentatively: the
+// CRC judges what that decodes); at 714 they do not. Neither is proven the same, and a held
+// reception like it (|LLR| 0.27 against a decoded codeword, the same products) stays held when that
+// codeword is released.
 ULTRA_TEST(aWeakRelatedReceptionMayJoinButIsNeverReleased) {
     const fec::Codec connect({.info_bits = 320, .air_bits = 1296});
     const double f = relatedAgreement(connect.systematicAirBits(), 1296);  // 0.747
@@ -118,10 +118,10 @@ ULTRA_TEST(aWeakRelatedReceptionMayJoinButIsNeverReleased) {
     CHECK(!combiner.holds(copy));
 }
 
-// Codex on #133: a reception whose only informative bits are 16 where a related frame agrees
-// with the decoded codeword has S / sqrt(M) = 4 at any magnitude, past kMatchZ, and at |t| 0.05
-// (M 0.04) it passed the release's S test. Under the evidence floor no such reception is
-// released, at |t| 0.10, 0.05 or 0.01; a copy at mean |LLR| 2 still is (200 trials).
+// A reception whose only informative bits are 16 where a related frame agrees with the decoded
+// codeword has S / sqrt(M) = 4 at any magnitude, past kMatchZ, and at |t| 0.05 (M 0.04) it passed
+// the release's S test. Under the evidence floor no such reception is released, at |t| 0.10, 0.05
+// or 0.01; a copy at mean |LLR| 2 still is (200 trials).
 ULTRA_TEST(aReleaseNeedsTheEvidenceToProveACopy) {
     const double f = dataRelated();
     const std::vector<float> codeword = agreeingOn(kBits, std::tanh(16.0));
@@ -188,13 +188,13 @@ double shareOf(std::span<const std::uint8_t> a, std::span<const std::uint8_t> b)
 
 }  // namespace
 
-// Two data frames of one call with the same payload, sealed and encoded as sent, never come
-// halfway to a copy ((1 + f) / 2, the release's bound). Over seq a/a+1 for every carry length (k
-// trailing ones) and seqs 0-15 pairwise, two payloads, at every robust rung's code (rungs 1 and
-// 2's 3/14 and 3/7 on the spread modem, rung 3's 1/4; the 1/4 and 1/2 codes were theirs). Measured
-// under v2's fixed whitening, where the chain was linear and a pair's share set by its difference
-// alone: most 0.70-0.74, but 7 and 14 flipped seq bits (63/64, 16383/16384) reached 0.83-0.85, past
-// the join's midpoint (docs/design/rx.md). wire's head whitening (#135) brings them to about 0.5.
+// Two data frames of one call with the same payload, sealed and encoded as sent, never come halfway
+// to a copy ((1 + f) / 2, the release's bound). Over seq a/a+1 for every carry length (k trailing
+// ones) and seqs 0-15 pairwise, two payloads, at every robust rung's code (rungs 1 and 2's 3/14 and
+// 3/7 on the spread modem, rung 3's 1/4; the 1/4 and 1/2 codes were theirs). Measured under v2's
+// fixed whitening, where the chain was linear and a pair's share set by its difference alone: most
+// 0.70-0.74, but 7 and 14 flipped seq bits (63/64, 16383/16384) reached 0.83-0.85, past the join's
+// midpoint (docs/design/rx.md). wire's head whitening brings them to about 0.5.
 ULTRA_TEST(framesOfOneCallShareLessThanHalfwayToACopy) {
     sim::Random random(23);
     const std::uint32_t key = wire::dataKey(0x1234'5678U, 7);

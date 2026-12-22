@@ -1,6 +1,6 @@
-// S7's chirpless window at its edges (Codex on #360): a call cut inside it, audio outside it on
-// either side, descriptors whose anchor flag contradicts the air, a window opening after the
-// descriptor, a delayed stronger echo at its end, and the CFO a burst teaches.
+// S7's chirpless window at its edges: a call cut inside it, audio outside it on either side,
+// descriptors whose anchor flag contradicts the air, a window opening after the descriptor, a
+// delayed stronger echo at its end, and the CFO a burst teaches.
 
 #include <algorithm>
 #include <cmath>
@@ -205,7 +205,7 @@ ULTRA_TEST(aChirplessDescriptorClaimingAnAnchorIsRefused) {
 }
 
 // An anchored burst whose descriptor says it has none: its chirp found it, so it is the chirp's
-// alone, read once (Codex on #360: six events, its members twice).
+// alone, read once (six events, its members twice).
 ULTRA_TEST(anAnchoredDescriptorDenyingItsAnchorIsReadOnceByTheChirp) {
     const auto& g = phy::kWideOfdm;
     const Turns sent = turns(g, {.descriptor = announce(kMembers, kRung, false)});
@@ -223,7 +223,7 @@ ULTRA_TEST(anAnchoredDescriptorDenyingItsAnchorIsReadOnceByTheChirp) {
 }
 
 // A window opening after the descriptor's start: member 0's pair is in it, but a descriptor before
-// the window is not this window's, so no event is dated before it (Codex on #360).
+// the window is not this window's, so no event is dated before it.
 ULTRA_TEST(aWindowOpeningAfterTheDescriptorNeverBackdatesTheBurst) {
     const auto& g = phy::kWideOfdm;
     const Turns sent = turns(g, {.chirpless = true});

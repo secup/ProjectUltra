@@ -28,7 +28,7 @@ struct AckShape {
 // to the next burst. kNoRung takes the full ACK.
 const AckShape& ackShapeFor(RungCode acknowledged);
 
-// The study's half-length coded word, with the full sync. Only measured rungs may use it.
+// The half-length coded word, with the full sync. Only measured rungs may use it.
 const AckShape& shortAckShape();
 
 // Where the sync's first sample lies in renderAck's audio: peak control's lead-in comes first, so

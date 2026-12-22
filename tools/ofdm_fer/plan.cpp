@@ -1,15 +1,14 @@
 #include "ofdm_fer/plan.hpp"
 
 #include <algorithm>
-#include <cerrno>
 #include <cmath>
-#include <cstdlib>
 #include <set>
 
 #include "base/rung.hpp"
 #include "fec/codec.hpp"
 #include "rx/data_shape.hpp"
 #include "sweep_common/if_filter.hpp"
+#include "sweep_common/options.hpp"
 #include "sync/burst_places.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/ofdm_air.hpp"
@@ -56,31 +55,8 @@ std::optional<sim::FadingProfile> profileOf(const std::string& name) {
 
 namespace {
 
-std::optional<double> number(const std::string& text) {
-    if (text.empty()) return std::nullopt;
-    char* end = nullptr;
-    errno = 0;
-    const double value = std::strtod(text.c_str(), &end);
-    if (errno != 0 || end != text.c_str() + text.size() || !std::isfinite(value))
-        return std::nullopt;
-    return value;
-}
-
-std::optional<std::vector<double>> numbers(const std::string& list) {
-    std::vector<double> out;
-    std::size_t at = 0;
-    while (true) {
-        const std::size_t comma = list.find(',', at);
-        const std::optional<double> value = number(list.substr(at, comma - at));
-        if (!value) return std::nullopt;
-        out.push_back(*value);
-        if (comma == std::string::npos) return out;
-        at = comma + 1;
-    }
-}
-
 std::optional<std::uint64_t> whole(const std::string& text, std::uint64_t most) {
-    const std::optional<double> value = number(text);
+    const std::optional<double> value = sweep::parseNumber(text);
     if (!value || *value < 0.0 || *value > static_cast<double>(most) ||
         std::floor(*value) != *value)
         return std::nullopt;
@@ -88,7 +64,7 @@ std::optional<std::uint64_t> whole(const std::string& text, std::uint64_t most) 
 }
 
 bool readRungs(const std::string& text, Plan& plan) {
-    const std::optional<std::vector<double>> codes = numbers(text);
+    const std::optional<std::vector<double>> codes = sweep::parseNumbers(text);
     if (!codes) return false;
     for (const double code : *codes) {
         if (std::floor(code) != code || code < 0.0 || code > 255.0) return false;
@@ -124,7 +100,7 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
         return true;
     };
     const auto real = [&value](double& out) {
-        const std::optional<double> parsed = number(value);
+        const std::optional<double> parsed = sweep::parseNumber(value);
         if (!parsed) return false;
         out = *parsed;
         return true;
@@ -164,7 +140,7 @@ bool readClip(const std::string& value, Plan& plan) {
         plan.tx_station = true;
         return true;
     }
-    const std::optional<double> clip = number(value);
+    const std::optional<double> clip = sweep::parseNumber(value);
     if (!clip || !(*clip >= tx::kMinClipRatio && *clip <= tx::kMaxClipRatio)) return false;
     plan.tx_clip = clip;
     return true;
@@ -230,7 +206,7 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
     if (key == "rung") return readRungs(value, plan);
     if (key == "snr-db") {
         // Within [-60, 120] dB the noise and the signal stay far from underflow and overflow.
-        const auto list = numbers(value);
+        const auto list = sweep::parseNumbers(value);
         plan.snrs = list.value_or(std::vector<double>{});
         return list.has_value() && std::all_of(plan.snrs.begin(), plan.snrs.end(), [](double snr) {
                    return snr >= -60.0 && snr <= 120.0;

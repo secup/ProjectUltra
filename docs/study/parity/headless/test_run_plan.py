@@ -27,14 +27,14 @@ def checksum(path):
 
 
 def emit(argv, **options):
-    _, gen, kind, size, seed, fading, snr, dial, costs, seconds, output = argv
+    _, gen, kind, size, seed, fading, snr, dial, if_filter, costs, seconds, output = argv
     path = Path(output)
     path.mkdir()
     options["stdout"].write(b"captured output\n")
     options["stderr"].write(b"diagnostic\n")
     limit = int(seconds) * HZ
     row = dict(ROW, generation=gen, kind=kind, bytes=size, seed=seed, fading=fading,
-               snr_db=snr, dial_hz=dial, limit=limit,
+               snr_db=snr, dial_hz=dial, if_filter=if_filter, limit=limit,
                costs=costs if gen == "v2" else "none", caller_up=HZ, peer_up=HZ,
                confirmed=9 * HZ, received=10 * HZ, elapsed=10 * HZ)
     if seed == "22" and gen == "v2":
@@ -67,7 +67,7 @@ class PlanTest(unittest.TestCase):
         self.adapter = self.base / runner.ADAPTER
         self.binary.write_bytes(b"inert test file")
         self.adapter.write_bytes(b"inert test adapter")
-        self.rows = [["file", 100, "good", 5, 0, "slowest", 30, i] for i in range(21, 26)]
+        self.rows = [["file", 100, "good", 5, 0, "none", "slowest", 30, i] for i in range(21, 26)]
         save(self.plan, compare.PLAN, self.rows)
         self.stopped = Event()
         clean = patch.dict(os.environ, {}, clear=True)
@@ -86,10 +86,10 @@ class PlanTest(unittest.TestCase):
 
     def test_batch_order_and_resume_are_isolated_from_generation_pairs(self):
         def batch(argv, **options):
-            _, mode, kind, size, seed, fading, snr, dial, costs, _, output = argv
+            _, mode, kind, size, seed, fading, snr, dial, if_filter, costs, _, output = argv
             out = Path(output)
             out.mkdir()
-            call = [seed, fading, snr, dial, costs, 30 * HZ, "short", 0, 4, 4, 2, 4, 20 * HZ, 0, 1]
+            call = [seed, fading, snr, dial, if_filter, costs, 30 * HZ, "short", 0, 4, 4, 2, 4, 20 * HZ, 0, 1]
             items = [["status", 20, 28], [kind, size, 128]]
             if mode == "v2-last":
                 items.reverse()
@@ -135,7 +135,7 @@ class PlanTest(unittest.TestCase):
             gen = ("v1", "v2")[arm]
             logs = self.logs / str(i) / gen
             argv = [str(self.binary), gen, rows[i][0], "100", str(rows[i][-1]), "good",
-                    "5.0", str(float(rows[i][4])), "slowest", "30",
+                    "5.0", str(float(rows[i][4])), "none", "slowest", "30",
                     str(self.results / str(i) / gen)]
             self.assertEqual(call.args[0], argv)
             self.assertEqual(json.loads((logs / "exit.json").read_bytes()), {"exit": 0, "argv": argv})

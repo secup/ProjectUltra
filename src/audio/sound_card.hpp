@@ -43,11 +43,11 @@ class CardPeriods {
 
     // Any thread: the card is gone (its backend said so, SoundCard::loss). A period that sees it,
     // before or after the station renders, is silence with the PTT low, and the station is never
-    // called again, even before the control thread looks.
-    // The limits (Codex on fe666cc9): a loss notified after a period's last check leaves that
-    // period's audio; what the backend already queued or replays without calling us (a fixed-
-    // period adapter), the output latency and a VOX hang are not ours to recall; and a backend
-    // may report a reroute after it, or never. A loss ends the run: its sample clock is not reused.
+    // called again, even before the control thread looks. The limits: a loss notified after a
+    // period's last check leaves that period's audio; what the backend already queued or replays
+    // without calling us (a fixed- period adapter), the output latency and a VOX hang are not ours
+    // to recall; and a backend may report a reroute after it, or never. A loss ends the run: its
+    // sample clock is not reused.
     void lose() { lost_.store(true, std::memory_order_release); }
 
    private:
@@ -92,8 +92,8 @@ DefaultOpen defaultOpen(bool resolved_id, bool lone_flag, bool null_follows_defa
 // none, and a direction the operator named is never asked) and, if so, where it is listed (`at`;
 // none when the list, taken before the question, lacks it: a device changed in between), and
 // whether the enumerator's flags speak for this direction at all (`flags_trusted`; CoreAudio's do
-// not: one record serves both directions of a duplex device, so its output default arrives
-// flagged as an input too, miniaudio 34852-34880; Codex on 436d74e6).
+// not: one record serves both directions of a duplex device, so its output default arrives flagged
+// as an input too, miniaudio 34852-34880).
 struct ResolvedDefault {
     bool named = false;
     std::optional<std::size_t> at;
@@ -102,9 +102,8 @@ struct ResolvedDefault {
 
 // Which listed device is a direction's default: the one the backend named, if listed; else, when
 // the backend named none, the one the enumerator flags if it flags one alone and its flags are
-// trusted. Nothing when it is
-// unlisted, ambiguous or unknown (Codex on 4d0751f6: never a stale flag against a newer answer).
-// It orders the listing; the device opens as defaultOpen says.
+// trusted. Nothing when it is unlisted, ambiguous or unknown (never a stale flag against a newer
+// answer). It orders the listing; the device opens as defaultOpen says.
 std::optional<std::size_t> soleDefault(const std::vector<bool>& flagged,
                                        const ResolvedDefault& resolved);
 

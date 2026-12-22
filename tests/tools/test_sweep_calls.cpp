@@ -232,9 +232,9 @@ ULTRA_ISOLATED_TEST(aWholeCallTracksTheShortHandshakeAndItsFallback) {
     }
 }
 
-// The hold arm reaches the receiver's station (Codex on #348): on a clean 25 dB call from rung 3,
-// the first ACK commands rung 4 in the commands arm and nothing in hold. The scripted climb above
-// cannot tell: its script acts with the receiver's commands off or on.
+// The hold arm reaches the receiver's station: on a clean 25 dB call from rung 3, the first ACK
+// commands rung 4 in the commands arm and nothing in hold. The scripted climb above cannot tell:
+// its script acts with the receiver's commands off or on.
 ULTRA_ISOLATED_TEST(theHoldArmsFirstAckCommandsNothing) {
     if (skipLiveCall()) return;
     for (const std::string_view arm : {std::string_view{"hold"}, std::string_view{"commands"}}) {

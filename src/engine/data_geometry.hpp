@@ -77,7 +77,7 @@ std::optional<std::size_t> announcedMembers(const rx::RxEvent& head);
 
 // A heard burst's chirp-to-end in the receiver's samples: chirpToEndSamples at its `members`,
 // converted once with the clock ratio rx measured at its chirp and rounded to the nearest sample
-// (Codex on f81feaf5: nominal was off 160 samples on a full burst at 200 ppm).
+// (nominal was off 160 samples on a full burst at 200 ppm).
 SampleTime heardChirpToEnd(Band band, RungCode rung, std::size_t members, double clock_ratio,
                            sync::ChirpLength chirp = sync::ChirpLength::Full);
 
@@ -133,12 +133,12 @@ std::size_t framesRenderedAhead(SampleTime air, SampleTime frame_render_bound,
 // return nullptr and leave the burst unanswered (link.md, The reply must fit).
 const tx::AckShape* unprovenAckShape(Band band, RungCode highest);
 
-// A turn at `rung`: the burst, then the later of two waits that overlap (Codex on
-// v2-engine-data): the ACK sender ready for the next burst (the data sender's deaf-after and the
-// guard, the rendered ACK, its own deaf-after and the guard), and the data sender's decision (an
-// ACK's sync may start anywhere in its window, so the decision waits for the latest one's end;
-// rx's decision lag, a few ms, is left out). Deaf-afters as announced: `sender` the data sender's,
-// `acker` the ACK sender's. The burst fills the rung's window.
+// A turn at `rung`: the burst, then the later of two waits that overlap: the ACK sender ready for
+// the next burst (the data sender's deaf-after and the guard, the rendered ACK, its own deaf-after
+// and the guard), and the data sender's decision (an ACK's sync may start anywhere in its window,
+// so the decision waits for the latest one's end; rx's decision lag, a few ms, is left out).
+// Deaf-afters as announced: `sender` the data sender's, `acker` the ACK sender's. The burst fills
+// the rung's window.
 SampleTime turnSamples(Band band, RungCode rung, SampleTime sender_deaf_after,
                        SampleTime acker_deaf_after);
 // A turn whose ACK the sender missed, from its burst's end: the sender keeps the bound for an ACK

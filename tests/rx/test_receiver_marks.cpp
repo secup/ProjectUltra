@@ -117,8 +117,8 @@ std::vector<RxEvent> underChirpOf(const std::vector<RxEvent>& events, const Tran
     return under;
 }
 
-// The DownUp burst's members under its chirp: two, with its order, members 0 and 1, only the
-// second marked last (Codex on #130).
+// The DownUp burst's members under its chirp: two, with its order, members 0 and 1, only the second
+// marked last.
 void checkTheDownUpBurst(const std::vector<RxEvent>& under) {
     CHECK(under.size() == 2);
     if (under.size() != 2) return;

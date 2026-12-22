@@ -49,8 +49,8 @@ struct Plan {
 // policy (provisionalOfdmPolicy). Without --arm, every whole-call option is refused.
 std::optional<Refusal> configureCalls(Plan& plan, const Options& options);
 
-// S5a's policy before any campaign has measured one (rate.md, Evidence required for S5; the
-// user's order, 2026-12-16: the A/B before the calibration). A change re-cuts only unacknowledged
+// S5a's policy before any campaign has measured one (rate.md, Evidence required for S5: the
+// A/B before the calibration). A change re-cuts only unacknowledged
 // bytes, so it loses at most the one member in flight: C is one member's airtime (53 symbols on
 // every wideband rung, about 1.5 s), the
 // same up, down and after a failed climb. H is 60 s, about three 21 s turns; with C that small the

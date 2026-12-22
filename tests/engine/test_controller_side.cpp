@@ -1,9 +1,8 @@
-// Which controller runs a call's receiver (rate.md, The crossing and the connect pick): the
-// settled rung's side, and a crossing up judged once. It fails on a drop back across inside its
-// trial, or when a robust burst settles with the command to cross still outstanding (retired);
-// it holds once the OFDM side settles a full window with an accepted DATA member. Codex's cases
-// on #328: a lost command, a refused re-cut, a lost descriptor with a valid member, a burst lost
-// whole, a lost reverse ACK.
+// Which controller runs a call's receiver (rate.md, The crossing and the connect pick): the settled
+// rung's side, and a crossing up judged once. It fails on a drop back across inside its trial, or
+// when a robust burst settles with the command to cross still outstanding (retired); it holds once
+// the OFDM side settles a full window with an accepted DATA member. A lost command, a refused
+// re-cut, a lost descriptor with a valid member, a burst lost whole, a lost reverse ACK.
 
 #include <cstddef>
 #include <optional>

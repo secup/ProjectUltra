@@ -1,7 +1,7 @@
 // S7: a chirp armed as an OFDM burst and the reply window's structure search may claim one span,
 // and neither settles it before a reading is proven (docs/design/rx.md, OFDM bursts without the
-// anchor; Codex on #360: dropped at the chirp's detection, the warm burst behind a chirp later
-// decoded as a control was lost). A chirp whose burst a frame proves keeps its span
+// anchor: dropped at the chirp's detection, the warm burst behind a chirp that later decodes as a
+// control would be lost). A chirp whose burst a frame proves keeps its span
 // (anAnchoredBurstInTheWindowIsReadOnceByItsChirp).
 
 #include <cstddef>
@@ -34,9 +34,9 @@ void checkWarmBurst(std::span<const RxEvent> events, std::size_t members) {
 
 }  // namespace
 
-// Codex's case: a control frame (its chirp in the OFDM order, armed as the expected burst's
-// anchor) inside the reply window, then the warm 13-member burst after it. The control's CRC
-// cancels the anchor, and with it the span: the window reads the burst.
+// A control frame (its chirp in the OFDM order, armed as the expected burst's anchor) inside the
+// reply window, then the warm 13-member burst after it. The control's CRC cancels the anchor, and
+// with it the span: the window reads the burst.
 ULTRA_TEST(aControlInTheWindowLeavesTheWarmBurstBehindIt) {
     const auto& g = phy::kWideOfdm;
     constexpr std::size_t kWarm = 13;

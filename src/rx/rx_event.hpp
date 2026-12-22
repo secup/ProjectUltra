@@ -44,7 +44,7 @@ struct FrameEvidence {
     double bit_information;
     // The session's clock ratio (receiver samples per sender sample) when rx found the frame's
     // chirp: the one every place of its burst was laid with, so link converts the burst's nominal
-    // length with it rather than a later estimate (#141).
+    // length with it rather than a later estimate.
     double clock_ratio;
     // Only OFDM DATA members. The same attempt as the CFO and bit information.
     phy::OfdmDataEvidence data_evidence{};

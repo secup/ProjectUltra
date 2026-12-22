@@ -95,8 +95,8 @@ ULTRA_TEST(aNewPeersAcceptanceStartsTheDriftModelAgain) {
 }
 
 ULTRA_TEST(aRenewedCallWithTheSamePeerIsAnotherSession) {
-    // Codex on #133: the peer calls anew while connected; the acceptance stays FromPeer with the
-    // same peer, and only the call's seq tells the engine to open a session.
+    // The peer calls anew while connected; the acceptance stays FromPeer with the same peer, and
+    // only the call's seq tells the engine to open a session.
     const AcceptanceRequest call{
         .kind = session::Acceptance::FromPeer, .peer = kPeer, .from = 100, .call_seq = 0x1234};
     AcceptanceRequest later = call;
@@ -116,9 +116,9 @@ ULTRA_TEST(aRenewedCallWithTheSamePeerIsAnotherSession) {
 }
 
 ULTRA_TEST(anAckWindowIsSetUntilTheStreamPassesItsHistory) {
-    // Codex on 90b2681a: judged where the receiver applies it, on its own stream position. A window
-    // the stream passed by kIdleHistory exactly is still searched whole; one sample more is not
-    // set, and its burst's answer is a miss.
+    // Judged where the receiver applies it, on its own stream position. A window the stream passed
+    // by kIdleHistory exactly is still searched whole; one sample more is not set, and its burst's
+    // answer is a miss.
     rx::RobustReceiver receiver(
         sync::kWideChirp, std::span(&kMember, 1),
         [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; });

@@ -166,8 +166,8 @@ struct ControlFrame {
     FrameBody body;
 };
 
-// The two short-call study kinds require distinct unicast stations and assigned
-// choices. Both the parser and the transmitter check these fields.
+// The two short-call kinds require distinct unicast stations and assigned choices. Both the parser
+// and the transmitter check these fields.
 bool validShortCall(const ControlFrame& frame);
 // The same of a CallBurst: distinct unicast stations, 1..16 members, an OFDM rung.
 bool validCallBurst(const ControlFrame& frame);

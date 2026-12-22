@@ -113,9 +113,9 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     const std::uint32_t identified = calls->identifications();
     calls->heard(heard);
     emitIdentification(identified, at);
-    // A control session accepted from the peer (a Connect's retry the answer did not reach) is
-    // the call's evidence too (Codex on 90b2681a); a renewed exchange drops the data first. A
-    // frame that ended the call under a live transfer ends the transfer too.
+    // A control session accepted from the peer (a Connect's retry the answer did not reach) is the
+    // call's evidence too; a renewed exchange drops the data first. A frame that ended the call
+    // under a live transfer ends the transfer too.
     deliverIdentified(at);
     peerEndedTransfer(at);
     dropStaleData();
@@ -207,10 +207,10 @@ void StationCore::Impl::identifyPrefix(DataOutcome& outcome, SampleTime at) {
 
 void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     // Past the deadline it is no evidence and has no effect: an earlier burst rx has not yet
-    // decided may still refresh the timer, so only decided progress ends the call (Codex on
-    // f6541dd6: a failed late chirp tore it down while that burst was open).
-    // A closing call has no live transfer to revive: a DATA event within its lifetime is answered
-    // with Close (Codex on 0794985f), past the live call's 180 s bound too; none extends it.
+    // decided may still refresh the timer, so only decided progress ends the call (a failed late
+    // chirp tore it down while that burst was open). A closing call has no live transfer to revive:
+    // a DATA event within its lifetime is answered with Close, past the live call's 180 s bound
+    // too; none extends it.
     const SampleTime air = airOf(event.evidence.start);
     if (closing ? air > closing_until : pastLinkLost(air)) return;
     DataOutcome outcome = data_rx->event(event, settings.keying.input_latency);
@@ -225,7 +225,7 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     // A stream that names its caller owes its offset zero until that arrived, so its ACK claims no
     // identification and asks for the name again. A separate Ident has only the ACK to confirm it.
     // A Close proves nothing and ends the peer's transfer: it always goes (a hang-up has already
-    // ended the exchange whose identification it would wait for; Codex on cec34421).
+    // ended the exchange whose identification it would wait for).
     const bool close = outcome.ack && outcome.ack->word.type == wire::AckType::Close;
     // A control frame the peer sent since the burst ended its wait for this answer.
     const bool awaited = air >= calls->lastPeerStart();
@@ -251,7 +251,7 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
 // A completed group goes to the operator only after the sender's callsign is known.
 void StationCore::Impl::deliverIdentified(SampleTime at) {
     // Only its own call's identification releases it: a later call's Connect proves another
-    // exchange (Codex on 8b26917b).
+    // exchange.
     const bool own_call = data_generation && calls->setupGeneration() == data_generation;
     if (!file_unidentified || !own_call || !calls->peerIdentified()) return;
     // Kept until the frontend's queue has room: FileReceived means takeFile() has it.

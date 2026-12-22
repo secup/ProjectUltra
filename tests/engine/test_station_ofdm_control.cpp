@@ -1,8 +1,8 @@
-// M5 slice 1: control frames under the OFDM anchor (Codex on f40ed977, P1). The OFDM burst's
-// anchor is the wide chirp every robust control frame opens with (sync::ofdmChirp(kWideOfdm) is
-// kWideChirp), and a first burst and a control frame are both UpDown: a receiver expecting a
-// burst must still hear a Connect, a Disconnect or any control frame (the CRC decides, never the
-// chirp). Each case would otherwise read the frame as a burst of failed members.
+// Control frames under the OFDM anchor. The OFDM burst's anchor is the wide chirp every robust
+// control frame opens with (sync::ofdmChirp(kWideOfdm) is kWideChirp), and a first burst and a
+// control frame are both UpDown: a receiver expecting a burst must still hear a Connect, a
+// Disconnect or any control frame (the CRC decides, never the chirp). Each case would otherwise
+// read the frame as a burst of failed members.
 
 #include <algorithm>
 #include <cstddef>
@@ -42,8 +42,8 @@ SampleTime decidedWithin(const StationSettings& settings) {
 }
 
 // B's call ended on A's Disconnect, A's last key-down (the Disconnect, then A's Ident): not before
-// the Disconnect frame's last sample reached B's card (input_latency after it left the air; Codex:
-// an answerer closing at its own last ACK would pass the upper bound alone), by that sample + 1 +
+// the Disconnect frame's last sample reached B's card (input_latency after it left the air: an
+// answerer closing at its own last ACK would pass the upper bound alone), by that sample + 1 +
 // decidedWithin, with a decoded frame from that key-down behind it, and B keyed nothing after it
 // began (a burst's phantom ACK would) but its own Ident once the key-down was over.
 void checkHeardTheDisconnect(const Station& a, const Station& b, const StationSettings& heard_by) {
@@ -167,9 +167,8 @@ void answerWithMemberZeroErased(Station& a, Station& b, Air& air, SampleTime sta
     CHECK(a.answered == answered + 1);
 }
 
-// Codex on bdb0955c: B's verdicts on the burst A keyed at `start` (air), by place: W distinct
-// places, the first failed and every other decoded. A clean burst, or a loss in another slot,
-// fails it.
+// B's verdicts on the burst A keyed at `start` (air), by place: W distinct places, the first failed
+// and every other decoded. A clean burst, or a loss in another slot, fails it.
 void checkOnlyMemberZeroLost(const Station& b, SampleTime start, SampleTime end, std::size_t w) {
     std::vector<StationEvent> burst;
     for (const StationEvent& frame : b.frames_heard) {

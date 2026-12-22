@@ -46,8 +46,8 @@ std::uint16_t ArqSender::push(StreamPiece piece) {
 }
 
 void ArqSender::freshSends() {
-    // Only the sent span holds sends (at most kMaxSpan frames, kept through a window shrink):
-    // never the whole queued file (Codex on #123).
+    // Only the sent span holds sends (at most kMaxSpan frames, kept through a window shrink): never
+    // the whole queued file.
     for (std::size_t i = 0; i < sent_; ++i)
         frames_[i].sends = 0;
 }

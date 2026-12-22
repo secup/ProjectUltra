@@ -301,7 +301,7 @@ ULTRA_TEST(withoutTailCostsEveryBurstFillsItsWindow) {
     CHECK(plan && plan->seqs.size() == 13);
 }
 
-// The loss counts read only members whose air the answer settles (Codex on 788b194d).
+// The loss counts read only members whose air the answer settles.
 namespace {
 
 wire::AckWord ackAt(std::uint16_t next, std::uint8_t epoch) {

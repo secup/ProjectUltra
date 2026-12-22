@@ -64,8 +64,8 @@ void StationCore::Impl::request(ReceiverRequest&& next) {
     flushRequests();
 }
 
-// Threads: what waits goes to the receiver in order as room frees, every step (Codex on 90b2681a:
-// pumped only by a new request, the last one could wait forever).
+// Threads: what waits goes to the receiver in order as room frees, every step (pumped only by a new
+// request, the last one could wait forever).
 void StationCore::Impl::flushRequests() {
     while (!requests_waiting.empty() && requests_out.tryPush(std::move(requests_waiting.front())))
         requests_waiting.pop_front();
@@ -177,8 +177,8 @@ void StationCore::Impl::failTransfer(SampleTime at, TransferEnd why) {
 }
 
 // Every hang-up (the operator's, a transfer's end, link loss): the call's Disconnect waits until
-// the peer surely hears again, an answer still on its way included (Codex on 2af05a14). A
-// transfer's end hangs up only its own call; the operator's ends whatever call session holds.
+// the peer surely hears again, an answer still on its way included. A transfer's end hangs up only
+// its own call; the operator's ends whatever call session holds.
 void StationCore::Impl::hangUpCall(bool operator_command) {
     if (closing) {
         if (operator_command) calls->hangUp();  // a call begun since; the closing one is over
@@ -265,7 +265,7 @@ void StationCore::Impl::releaseTeardown(const KeyedJob& job, const audio::KeyDow
 }
 
 // Link lost at `air` (docs/design/link.md: 180 s with nothing qualifying from the peer): evidence
-// starting later revives nothing, whatever window it fell in (Codex on 2af05a14).
+// starting later revives nothing, whatever window it fell in.
 bool StationCore::Impl::pastLinkLost(SampleTime air) const {
     return data_generation && air > last_evidence + kLinkLostSamples;
 }

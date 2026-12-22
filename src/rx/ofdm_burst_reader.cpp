@@ -289,8 +289,8 @@ SampleTime OfdmBurstReader::burstEnd() const {
 
 // A decoded frame's own CFO reading: the CFO its accepted decode was read at (the prior's grid, or
 // the corrected one when only that passed its CRC), with its LTS residual's sigma
-// (sync::CfoTracker). The prior plus the residual would teach a grid no CRC passed on (Codex on
-// #360: frames decoded at 7.3 Hz certified 7.33). A frame without a reading adds none.
+// (sync::CfoTracker). The prior plus the residual would teach a grid no CRC passed on (frames
+// decoded at 7.3 Hz certified 7.33). A frame without a reading adds none.
 void OfdmBurstReader::noteCfo(const OfdmDecision& decision) {
     decided_any_ = decided_any_ || (decision.accepted && decision.decode != OfdmDecode::Joined);
     last_attempts_ = decision.fec_attempts;

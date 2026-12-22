@@ -270,15 +270,15 @@ ULTRA_TEST(theResidualsReadACarrierOfQrm) {
     }
 }
 
-// The passes are bounded, not convergent: on a constructed frame (Codex's) they alternate
-// between two readings for good. Wideband QPSK, one data symbol (102 bits), the LTS reading a
-// channel of 2 on the pilot carriers and noise 0.01 everywhere, the pilots received as 0, a prior
-// of no Doppler and 1 ms, the estimate's observations 1: the pilot carriers read 3.96 in the first
-// pass (weighted as clean, every pilot contradicts its neighbours: significantly above the LTS
-// reading, the residuals'), then the LTS reading 0.01 (weighted as noisy, the prediction's own
-// error variance absorbs the residual: significantly below it), and so on. The reading is the last
-// pass: 3.96 at kResidualPasses = 3 (3.9568 with the power from pairs; 3.9628 from each
-// observation's power less its noise).
+// The passes are bounded, not convergent: on a constructed frame they alternate between two
+// readings for good. Wideband QPSK, one data symbol (102 bits), the LTS reading a channel of 2 on
+// the pilot carriers and noise 0.01 everywhere, the pilots received as 0, a prior of no Doppler and
+// 1 ms, the estimate's observations 1: the pilot carriers read 3.96 in the first pass (weighted as
+// clean, every pilot contradicts its neighbours: significantly above the LTS reading, the
+// residuals'), then the LTS reading 0.01 (weighted as noisy, the prediction's own error variance
+// absorbs the residual: significantly below it), and so on. The reading is the last pass: 3.96 at
+// kResidualPasses = 3 (3.9568 with the power from pairs; 3.9628 from each observation's power less
+// its noise).
 ULTRA_TEST(aConstructedFrameAlternatesForGood) {
     const OfdmTables tables = ofdmTables({.geometry = kWideOfdm,
                                           .modulation = Modulation::Qpsk,

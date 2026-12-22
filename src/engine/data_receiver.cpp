@@ -238,9 +238,9 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     const std::optional<SampleTime> end =
         commander_.burst(anchorStart(chirp, band_) - input_latency,
                          chirp.chirp_order == sync::ChirpOrder::DownUp, proven);
-    // No end: the mark named no burst and no DATA decoded. rx read the chirp at its best guess of
-    // a shape, which says nothing of the sender's rung; weighed, it could queue a command that a
-    // later, unrelated ACK carries (Codex on v2-engine-data). Nothing is answered or learned.
+    // No end: the mark named no burst and no DATA decoded. rx read the chirp at its best guess of a
+    // shape, which says nothing of the sender's rung; weighed, it could queue a command that a
+    // later, unrelated ACK carries. Nothing is answered or learned.
     if (!end) return std::nullopt;
     if (proven) settle(*proven, outcome.settled->decoded > 0);
     const bool nameless = namesCaller() && !caller();
@@ -293,8 +293,8 @@ void DataReceiver::settle(RungCode rung, bool accepted) {
         rate_.enter(*change.enter);
 }
 
-// rate weighs the burst at the rung its events were read at, not the commander's (Mac on #141),
-// by the active side's controller: a burst read on the other side's shape weighs nothing.
+// rate weighs the burst at the rung its events were read at, not the commander's, by the active
+// side's controller: a burst read on the other side's shape weighs nothing.
 void DataReceiver::wish(const std::vector<rx::RxEvent>& events, const std::vector<bool>& refused,
                         RungCode read_at, std::optional<RungCode> proven, DataOutcome& outcome) {
     // A burst the OFDM wishes do not close (a robust one): a script link dropped still ends.

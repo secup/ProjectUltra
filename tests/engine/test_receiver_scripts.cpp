@@ -101,9 +101,9 @@ rx::RxEvent failedMember(RungCode rung, SampleTime start, std::size_t slot) {
 
 }  // namespace
 
-// A decoded descriptor with no member after it (defensive: rx closes a burst on its members)
-// still settles its rung: the receiver expects the next burst there, answers nothing, and a
-// scripted wish back to the rung left is a command (Codex, on the scripted-wish harness).
+// A decoded descriptor with no member after it (defensive: rx closes a burst on its members) still
+// settles its rung: the receiver expects the next burst there, answers nothing, and a scripted wish
+// back to the rung left is a command.
 ULTRA_TEST(aDescriptorAloneMovesTheExpectedRungAndAnswersNothing) {
     engine::DataReceiver receiver(
         answererAt(kSix), wire::StationHash{0x5678}, nullptr,
@@ -129,10 +129,10 @@ ULTRA_TEST(aDescriptorAloneMovesTheExpectedRungAndAnswersNothing) {
     }
 }
 
-// Codex on 233d8b32: a station that commands nothing (receiver_commands off) with a policy and a
-// reducer still carries its script, and only its script: the OFDM controller stays off, so the
-// next, unscripted, burst's ACK names no rung. With commands on, the same burst's ACK carries the
-// controller's wish (down, on a weak channel).
+// A station that commands nothing (receiver_commands off) with a policy and a reducer still carries
+// its script, and only its script: the OFDM controller stays off, so the next, unscripted, burst's
+// ACK names no rung. With commands on, the same burst's ACK carries the controller's wish (down, on
+// a weak channel).
 namespace {
 
 struct Commanded {
@@ -187,11 +187,10 @@ ULTRA_TEST(withoutCommandsOnlyTheScriptIsCarried) {
           commanding.second.value < kSeven.value);
 }
 
-// Codex on 98c22f0b: a scripted down step (5 to 4) taken, then a burst under the flipped chirp
-// order with nothing decoded. link takes the step provisionally and clears the ACK word, but a
-// flip back restores the command, so the script has not ended yet. A flip back with nothing
-// proven then a descriptor at 4 carries it, once; a second flipped burst confirms the step and
-// retires it, once.
+// A scripted down step (5 to 4) taken, then a burst under the flipped chirp order with nothing
+// decoded. link takes the step provisionally and clears the ACK word, but a flip back restores the
+// command, so the script has not ended yet. A flip back with nothing proven then a descriptor at 4
+// carries it, once; a second flipped burst confirms the step and retires it, once.
 namespace {
 
 // A burst of `rung`'s robust shape under the flipped chirp order (DownUp), every member failed.

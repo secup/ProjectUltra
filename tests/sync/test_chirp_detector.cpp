@@ -73,10 +73,10 @@ std::vector<ChirpDetection> startingBefore(const std::vector<float>& audio,
     return found;
 }
 
-// One length sent over one channel, seeds 1-5, both detectors on the same capture: long enough
-// for the slower of them to report a chirp at the sent one's start (Codex on cut21: with the
-// short chirp's 2 s of quiet the full detector could report nothing). The sent length's own
-// detector finds it once, the other nothing that starts within the chirp.
+// One length sent over one channel, seeds 1-5, both detectors on the same capture: long enough for
+// the slower of them to report a chirp at the sent one's start (with the short chirp's 2 s of quiet
+// the full detector could report nothing). The sent length's own detector finds it once, the other
+// nothing that starts within the chirp.
 void checkLengthAlone(const ChirpGeometry& sent, const ChirpGeometry& other,
                       const std::optional<sim::FadingProfile>& fading) {
     const SampleTime horizon =
@@ -228,10 +228,10 @@ ULTRA_TEST(chirpCfoStaysInsideThePhantomBound) {
     }
 }
 
-// Codex on #130: a stray sweep one spacing before a chirp, of the kind its second sweep is, could
-// pair with the chirp's first sweep and leave its second alone, a chirp of the other order 0.6 s
-// early. Pairs compete for a sweep and the stronger takes it: the chirp alone is found, in its
-// order and at its start, for both orders, whole or fed in pieces; a lone sweep is no chirp.
+// A stray sweep one spacing before a chirp, of the kind its second sweep is, could pair with the
+// chirp's first sweep and leave its second alone, a chirp of the other order 0.6 s early. Pairs
+// compete for a sweep and the stronger takes it: the chirp alone is found, in its order and at its
+// start, for both orders, whole or fed in pieces; a lone sweep is no chirp.
 ULTRA_TEST(aStraySweepBeforeAChirpDoesNotTakeItsFirstSweep) {
     const auto spacing = static_cast<double>(sweepSpacingSamples(kWideChirp));
     for (const ChirpOrder order : kOrders) {
@@ -253,7 +253,7 @@ ULTRA_TEST(aStraySweepBeforeAChirpDoesNotTakeItsFirstSweep) {
 }
 
 // At either end of the CFO range, with the strongest path moving 48 samples (1 ms) between the
-// sweeps (Codex on #130: at +-100 Hz the spacing gate had no margin for it): found, in its order.
+// sweeps (at +-100 Hz the spacing gate had no margin for it): found, in its order.
 ULTRA_TEST(aChirpAtTheCfoRangesEdgeSurvivesAPathSwitch) {
     struct Edge {
         ChirpOrder order;

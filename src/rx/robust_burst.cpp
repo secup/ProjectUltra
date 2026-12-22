@@ -71,9 +71,9 @@ SampleTime RobustReceiver::closureLag(const BurstExpectation& burst,
     const auto for_report =
         report + kStepSamples -
         static_cast<SampleTime>(std::floor(static_cast<double>(span) * (1.0 - kSlope)));
-    // rx lays the members from the chirp's nominal span, so through a slow card they end up to
-    // C (1 - ratio) later than s + (C + W m) ratio (Codex on #144), and a place's last sample is
-    // needed up to 2 samples past its real end (its start's fraction, its span's ceiling).
+    // rx lays the members from the chirp's nominal span, so through a slow card they end up to C (1
+    // - ratio) later than s + (C + W m) ratio, and a place's last sample is needed up to 2 samples
+    // past its real end (its start's fraction, its span's ceiling).
     const auto chirp_stretch =
         static_cast<SampleTime>(std::ceil(static_cast<double>(chirp) * kSlope));
     // A shape whose read searches takes its tail past its frame's end (frameRead's spans).

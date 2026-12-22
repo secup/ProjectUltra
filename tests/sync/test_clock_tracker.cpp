@@ -104,9 +104,9 @@ ULTRA_TEST(misreadingsDoNotMoveTheModel) {
 }
 
 // A path switch moves one member: a last member 32 samples late is a 96 ppm slope to a 3-point
-// line, and two bursts misread alike agree exactly (Codex's case). Their residuals (the middle
-// member 10.7 samples off the line) keep them from being taken for drift, at two bursts or
-// three, late last or late first; a true ramp with the same ends is drift from its third burst.
+// line, and two bursts misread alike agree exactly. Their residuals (the middle member 10.7 samples
+// off the line) keep them from being taken for drift, at two bursts or three, late last or late
+// first; a true ramp with the same ends is drift from its third burst.
 ULTRA_TEST(anEndpointOnALatePathIsNotDrift) {
     const auto line = [](std::array<double, 3> offsets) {
         std::array<ClockPoint, 3> points{};

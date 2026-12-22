@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""chirp_rows on constructed cells and outcomes (Codex on cut25, f134f2ec and d36cf9aa)."""
+"""chirp_rows on constructed cells and outcomes."""
 import contextlib
 import csv
 import io
@@ -54,7 +54,7 @@ class Certify(unittest.TestCase):
         self.assertEqual(why, "")
 
     def test_a_series_with_no_aligned_pair_leaves_its_code_full(self):
-        # Codex: five series clean at +3 and Poor's frame 4 absent returned a row that paid.
+        # Five series clean at +3 and Poor's frame 4 absent returned a row that paid.
         five = {k: c for k, c in every_series(b3=cell(both=200)).items()
                 if (k[0], k[2]) != ("4", "poor")}
         row, why = reducer.certify(five, "224", EDGE)
@@ -81,13 +81,13 @@ class Certify(unittest.TestCase):
         self.assertEqual(row[0], 7.5)  # +3 fails: +0's clean cell is never reached
 
     def test_a_lucky_low_bin_cannot_certify_past_a_failing_one(self):
-        # Codex's selection case: a clean +3 under a +6 that fails starts nothing.
+        # A clean +3 under a +6 that fails starts nothing.
         cells = every_series(b6=cell(both=107, full_only=3), b3=cell(both=110))
         self.assertEqual(reducer.certify(cells, "224", EDGE), (None, "bin +6 fails"))
 
     def test_the_walk_starts_at_the_highest_bin_every_series_supports(self):
-        # Codex: all clean at +3, Good's frame 3 also at +9 and the other five at +6. The common
-        # bins are {+3}: the walk starts there, not at +6, which Good's frame 3 lacks.
+        # All clean at +3, Good's frame 3 also at +9 and the other five at +6. The common bins are
+        # {+3}: the walk starts there, not at +6, which Good's frame 3 lacks.
         cells = every_series(b3=cell(both=300))
         for f, ch in SERIES:
             cells[(f, "224", ch, 9 if (f, ch) == ("3", "good") else 6)] = cell(both=300)
@@ -99,7 +99,7 @@ class Certify(unittest.TestCase):
                          (None, "no bin every series supports"))
 
     def test_a_thin_contrary_cell_above_stops_the_code(self):
-        # Codex: 300 clean at +3 and 19 lost of 39 at +6 held the row indefinitely.
+        # 300 clean at +3 and 19 lost of 39 at +6 held the row indefinitely.
         cells = every_series(b3=cell(both=300))
         cells[("3", "224", "good", 6)] = cell(both=20, full_only=19)
         row, why = reducer.certify(cells, "224", EDGE)
@@ -107,9 +107,9 @@ class Certify(unittest.TestCase):
         self.assertIn("contrary [('3', 'good', 6)]", why)
 
     def test_the_share_is_a_price_floor_that_keeps_the_veto_at_any_retry(self):
-        # Codex: 36 both and 3 lost at +6 in one series (thin, lower limit 2.13 %) passes the 30 s
-        # veto, and the bounds alone (1.0 %) would still pay at 40 s, where the veto (0.82 / 40 =
-        # 2.05 %) stops the code. The row's share carries that lower limit.
+        # 36 both and 3 lost at +6 in one series (thin, lower limit 2.13 %) passes the 30 s veto,
+        # and the bounds alone (1.0 %) would still pay at 40 s, where the veto (0.82 / 40 = 2.05 %)
+        # stops the code. The row's share carries that lower limit.
         cells = every_series(b3=cell(both=300))
         thin = cell(both=36, full_only=3)
         cells[("4", "224", "poor", 6)] = thin
@@ -121,8 +121,8 @@ class Certify(unittest.TestCase):
         self.assertEqual(reducer.certify(cells, "224", reducer.SAVED_S / 40.0)[0], None)
 
     def test_a_floor_rounded_over_the_edge_says_full(self):
-        # Codex: 14 lost of 312 at +6 in one series bounds below at 2.73286 %, under 0.82 / 30,
-        # so the raw veto passes; the floor rounds to 2.74 %, which does not pay at 30 s.
+        # 14 lost of 312 at +6 in one series bounds below at 2.73286 %, under 0.82 / 30, so the raw
+        # veto passes; the floor rounds to 2.74 %, which does not pay at 30 s.
         cells = every_series(b3=cell(both=300))
         cells[("4", "224", "poor", 6)] = cell(both=298, full_only=14)
         row, _ = reducer.certify(cells, "224", EDGE)
@@ -132,8 +132,7 @@ class Certify(unittest.TestCase):
         self.assertFalse(reducer.pays(None, 1.0))
 
     def test_a_retry_or_edge_that_is_not_finite_and_positive_is_refused(self):
-        # Codex: with NaN every comparison fails, so the walk passed 100 clean pairs it refuses
-        # at 30 s.
+        # With NaN every comparison fails, so the walk passed 100 clean pairs it refuses at 30 s.
         cells = every_series(b3=cell(both=100))
         self.assertIsNone(reducer.certify(cells, "224", EDGE)[0])
         for bad in (math.nan, math.inf, -math.inf, 0.0, -30.0):
@@ -263,7 +262,7 @@ class Pairing(unittest.TestCase):
         self.assertEqual(radio["clock_ppm"], "0")
         with self.assertRaisesRegex(ValueError, "radio settings differ"):
             reducer.matched(self.arms(seeds=(1, 2), fs=[(1, {"clock_ppm": "50"})]), registered)
-        # Codex: a whole trial at another clock in every arm, each arm agreeing with itself.
+        # A whole trial at another clock in every arm, each arm agreeing with itself.
         other = {"clock_ppm": "50"}
         with self.assertRaisesRegex(ValueError, "radio settings differ"):
             reducer.matched(self.arms(seeds=(1, 2), ff=[(2, other)], ss=[(2, other)],

@@ -99,8 +99,8 @@ std::optional<RxEvent> RobustReceiver::join(const Candidate& candidate, std::siz
     event.info = std::move(info);
     event.outcome = outcome;
     event.copies = 1 + joined->held_ids.size();
-    // The sum confirms the payload, not any copy's CFO: the refused read's stays the estimate,
-    // its span unknown (a short chirp named on it is read at its own reading, Codex on cut23).
+    // The sum confirms the payload, not any copy's CFO: the refused read's stays the estimate, its
+    // span unknown (a short chirp named on it is read at its own reading).
     event.evidence.cfo_span_hz = std::numeric_limits<double>::quiet_NaN();
     return event;
 }

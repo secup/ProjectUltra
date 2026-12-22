@@ -13,9 +13,9 @@ namespace ultra::session {
 using namespace harness;
 
 ULTRA_TEST(theAnswererPublishesItsSetupWhenItsAnswerIsTaken) {
-    // Codex on #141: the answerer is Connected only on its ConnectAck's report, which comes a
-    // period or more after the audio; the caller may key DATA as soon as the ConnectAck ends. So
-    // the setup comes when the job is taken, before any report.
+    // The answerer is Connected only on its ConnectAck's report, which comes a period or more after
+    // the audio; the caller may key DATA as soon as the ConnectAck ends. So the setup comes when
+    // the job is taken, before any report.
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
     b.control.takeCalls(true);
@@ -138,8 +138,8 @@ ULTRA_TEST(aSetupNotTakenEndsWithItsCall) {
 }
 
 ULTRA_TEST(aSetupStandsUntilItsExchangeEnds) {
-    // Codex on #143: a renewed call while Answered ends the exchange with no Disconnected event,
-    // so the engine needs the generation itself.
+    // A renewed call while Answered ends the exchange with no Disconnected event, so the engine
+    // needs the generation itself.
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
     b.control.takeCalls(true);

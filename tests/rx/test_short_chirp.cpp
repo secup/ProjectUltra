@@ -264,8 +264,8 @@ ULTRA_TEST(aNamingHoldsFromItsSampleToTheNextAcceptance) {
 
 // A naming whose span has passed changes nothing: once the acceptance in force from 0 is dropped
 // (no chirp can start under it any more), a late withdrawal from 0 leaves the later acceptance's
-// prior, and the short frame decodes at it (Codex on 67fd7b66). A naming at the retained
-// acceptance's own sample still replaces its prior (here by one 40 Hz off: nothing decodes).
+// prior, and the short frame decodes at it. A naming at the retained acceptance's own sample still
+// replaces its prior (here by one 40 Hz off: nothing decodes).
 ULTRA_TEST(aNamingWhoseSpanHasPassedChangesNothing) {
     Transmission sent;
     sent.audio.resize(5 * static_cast<std::size_t>(kSampleRateHz), 0.0F);

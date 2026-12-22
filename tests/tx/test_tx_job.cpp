@@ -83,8 +83,8 @@ ULTRA_TEST(aBurstJobIsOneChirpAndItsMembers) {
 }
 
 ULTRA_TEST(aBurstJobCarriesItsChirpOrder) {
-    // Codex on #130: link's mark is the burst's chirp order, and renderJob is the station's only
-    // way to the air, so the order rides the job into robustBurst.
+    // link's mark is the burst's chirp order, and renderJob is the station's only way to the air,
+    // so the order rides the job into robustBurst.
     const std::size_t bits = phy::robustAirBits(Modulation::Dqpsk, 648);
     TxJob job;
     job.shape = TxShape::RobustBurst;

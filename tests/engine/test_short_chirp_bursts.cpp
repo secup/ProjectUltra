@@ -307,7 +307,7 @@ ULTRA_TEST(aResendAfterANamingJoinsItsFirstCopy) {
 // A held spread call (rungs 1 and 2) on a quiet path names its later bursts Short. Each is named
 // from a frame read behind a chirp (a Full one's span is its 4.8 Hz phantom bound) grown by the
 // drift of at least one turn, so the prior it is named at lies past the 5.3 Hz spread was first
-// measured at and below the short chirp's own bound, where rate's row now holds (#368).
+// measured at and below the short chirp's own bound, where rate's row now holds.
 ULTRA_TEST(aHeldSpreadCallNamesItsLaterBurstsShort) {
     for (const RungCode spread : {RungCode{1}, RungCode{2}}) {
         const Traced call =
@@ -342,7 +342,7 @@ ULTRA_TEST(anOfdmCallGoesShortOnlyFromATenDbReading) {
 
 // B loses the descriptor of a five-slot tail behind a Short anchor and reads all W places: its
 // answer comes the missing slots late, inside A's window, and applies. With that answer lost too,
-// A's window times out once and the resend goes Full (Codex on the OFDM anchor row).
+// A's window times out once and the resend goes Full.
 ULTRA_TEST(aShortTailWithoutItsDescriptorIsAnsweredLateOrResentFull) {
     constexpr RungCode kOfdm{5};
     const std::size_t window = dataWindow(Band::Wide, kOfdm);

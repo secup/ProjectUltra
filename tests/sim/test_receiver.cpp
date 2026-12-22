@@ -49,10 +49,10 @@ ULTRA_TEST(ifFilterKeepsItsPromise) {
     const double limit = std::pow(10.0, -kIfStopbandDb / 20.0);
     CHECK(taps.size() % 2 == 1);
     CHECK(ifFilterWorstError(taps, kNarrow) <= limit);
-    // The checker refuses what misses the promise (Codex on 93472723: trimming a design's end taps
-    // keeps the longer window's weights, no shorter design, and still keeps 60 dB under the bound
-    // checker). A centre tap off by 3 x the limit moves the response by that much at every
-    // frequency, so somewhere it is off by more than twice the limit.
+    // The checker refuses what misses the promise (trimming a design's end taps keeps the longer
+    // window's weights, no shorter design, and still keeps 60 dB under the bound checker). A centre
+    // tap off by 3 x the limit moves the response by that much at every frequency, so somewhere it
+    // is off by more than twice the limit.
     std::vector<dsp::Complex> off(taps.begin(), taps.end());
     off[off.size() / 2] += dsp::Complex(static_cast<float>(3.0 * limit), 0.0F);
     CHECK(ifFilterWorstError(off, kNarrow) > 2.0 * limit);

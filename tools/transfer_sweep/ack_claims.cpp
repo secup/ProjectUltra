@@ -169,16 +169,16 @@ std::vector<Ranges> matchClaims(AckChecks& result, const AuditCall& call) {
     return uses;
 }
 
-// The callee may accept the caller's name only once all of its bytes arrived.
+// The callee knows the caller's name from a decoded Connect, or once all of its bytes arrived.
 void checkProof(AckChecks& result, const AuditCall& call) {
     const auto prefix = call.stream.callsignBytes();
-    if (prefix == 0 || !call.identified_at) return;
+    if (prefix == 0 || !call.identified || call.identified->by_connect) return;
     FileCoverage held(call.stream);
     for (const auto& row : call.receiver.records)
-        if (row.kind == TraceKind::Accepted && row.at <= *call.identified_at)
+        if (row.kind == TraceKind::Accepted && row.at <= call.identified->at)
             (void)held.acknowledge(row.offset, row.length);
     if (!held.holds(0, prefix))
-        fail(result, airSeconds(*call.identified_at, call.receiver.clock_ppm));
+        fail(result, airSeconds(call.identified->at, call.receiver.clock_ppm));
 }
 
 }  // namespace
@@ -212,7 +212,7 @@ AckChecks checkAcks(const AuditCall& call, const SentData& data) {
             // must own to the hole at offset zero, which the epoch's check compares with `held`.
             const auto prefix = call.stream.callsignBytes();
             const bool identified = prefix == 0 || !held.holds(0, prefix) ||
-                                    (call.identified_at && *call.identified_at < claim.begin);
+                                    (call.identified && call.identified->at < claim.begin);
             claim.valid = identified && word.move_epoch < wire::kEpochs &&
                           !sent.epochs[word.move_epoch].frames.empty() &&
                           sent.epochs[word.move_epoch].check(word, held, uses[i]);

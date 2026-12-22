@@ -145,11 +145,11 @@ ULTRA_TEST(aLostMemberDoesNotEndTheBurst) {
     }
 }
 
-// A lost first member behind a long control shape (Codex's case): two DQPSK members end 164
-// symbols after the chirp, a long spread control frame 288. Member 1 decodes ahead of the long
-// hypothesis, so by its last symbol plus the receiver's lags the first's hole and member 1 are
-// out, in order, and nothing follows. A real long control frame under the same expectation still
-// decodes alone, the members read inside it dropped with their holds.
+// A lost first member behind a long control shape: two DQPSK members end 164 symbols after the
+// chirp, a long spread control frame 288. Member 1 decodes ahead of the long hypothesis, so by its
+// last symbol plus the receiver's lags the first's hole and member 1 are out, in order, and nothing
+// follows. A real long control frame under the same expectation still decodes alone, the members
+// read inside it dropped with their holds.
 ULTRA_TEST(aLostFirstMemberDoesNotWaitForALongerShape) {
     constexpr auto kLong = test::kLongControl;
     const std::array shapes{kShapes[0], kMember, kLong};
@@ -191,10 +191,10 @@ ULTRA_TEST(aLostFirstMemberDoesNotWaitForALongerShape) {
 }
 
 // An expectation set after its chirp was found and before any shape was tried judges the chirp
-// whole, burst included (Codex P1: link names a burst when its ACK leaves, and the peer's chirp
-// may be found first): the events, their bytes and the pushes they come in are those of the same
-// expectation set before the stream. Lone to three places, three to one, a burst to none, and
-// another member shape. Set once the first shape has been tried, it leaves the chirp alone.
+// whole, burst included (link names a burst when its ACK leaves, and the peer's chirp may be found
+// first): the events, their bytes and the pushes they come in are those of the same expectation set
+// before the stream. Lone to three places, three to one, a burst to none, and another member shape.
+// Set once the first shape has been tried, it leaves the chirp alone.
 ULTRA_TEST(anExpectationSetAfterItsChirpWasFoundJudgesItWhole) {
     const Transmission sent = burstOf(3, 900);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 15});

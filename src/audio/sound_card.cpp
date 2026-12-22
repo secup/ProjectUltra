@@ -14,15 +14,14 @@ namespace {
 struct Listed {
     std::vector<ma_device_info> capture;
     std::vector<ma_device_info> playback;
-    // The backend's own answer, kept by value whether listed or not (Codex on 18163a15).
+    // The backend's own answer, kept by value whether listed or not.
     std::optional<ma_device_id> capture_default;
     std::optional<ma_device_id> playback_default;
 };
 
 // Each direction's default as the backend resolves it at open (a null id), when it names one: the
-// enumerator's flags can be wrong (Codex on fe666cc9: CoreAudio leaves a duplex output default
-// flagged as a default input too). ALSA names none, and its query opens and probes a PCM (Codex
-// on 4d0751f6): never asked there.
+// enumerator's flags can be wrong (CoreAudio leaves a duplex output default flagged as a default
+// input too). ALSA names none, and its query opens and probes a PCM: never asked there.
 std::optional<ma_device_id> resolvedDefault(ma_context& context, ma_device_type type) {
     if (context.backend == ma_backend_alsa) return std::nullopt;
     ma_device_info info{};
@@ -98,8 +97,8 @@ std::vector<std::string> namesOf(const std::vector<ma_device_info>& infos) {
 // (listed or not: the backends find a device by id at open), else the lone flagged one where the
 // flags are trusted (listOn keeps only those; ALSA's "default" PCM), else no id where the backend
 // then pins its choice at open (WASAPI, routing off; ALSA) - refused where a null id follows the
-// system default afterwards (Codex on 18163a15: CoreAudio tracks the whole duplex device if either
-// id is null; PulseAudio moves an unpinned stream). `id` stays empty for the no-id open.
+// system default afterwards (CoreAudio tracks the whole duplex device if either id is null;
+// PulseAudio moves an unpinned stream). `id` stays empty for the no-id open.
 struct Direction {
     const std::vector<ma_device_info>* infos;
     const std::optional<ma_device_id>* resolved;
@@ -218,8 +217,8 @@ bool CardPeriods::run(std::span<const float> heard, std::span<float> played) {
     faulted_ = faulted_ || heard.size() != period_samples_ || played.size() != period_samples_;
     if (!faulted_) {
         const bool key = callback_.period(heard, played);
-        // A loss published while the station rendered (Codex on fe666cc9): this period is muted
-        // too. One that arrives after this check is the backend's (docs: sound_card.hpp).
+        // A loss published while the station rendered: this period is muted too. One that arrives
+        // after this check is the backend's (docs: sound_card.hpp).
         if (!lost_.load(std::memory_order_acquire)) return key;
         std::fill(played.begin(), played.end(), 0.0F);
         return false;

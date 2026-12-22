@@ -29,10 +29,10 @@ inline constexpr double kBandStopbandDb = 60.0;
 // beyond its edge, kMaskDbc under the key-down's whole power.
 inline constexpr double kMaskDbc = -40.0;
 
-// An audio span's worse neighbour channel over its whole power, dB (SPEC, Channels: 2.8 kHz and
-// 500 Hz, centred at 1500 Hz). Each neighbour is as wide as the channel, 50 Hz (a neighbour's IF
-// skirt) beyond its edge: at 500 Hz [700, 1200] and [1800, 2300] Hz. Fixed by SPEC, never by the
-// TX filter's band (Codex on 571427c3).
+// An audio span's worse neighbour channel over its whole power, dB (SPEC, Channels: 2.8 kHz and 500
+// Hz, centred at 1500 Hz). Each neighbour is as wide as the channel, 50 Hz (a neighbour's IF skirt)
+// beyond its edge: at 500 Hz [700, 1200] and [1800, 2300] Hz. Fixed by SPEC, never by the TX
+// filter's band.
 double adjacentChannelDbc(std::span<const float> audio, const phy::OfdmGeometry& geometry);
 
 // The powers adjacentChannelDbc reads (FFT bin powers, one-sided): each neighbour's and the whole
