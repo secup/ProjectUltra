@@ -30,8 +30,8 @@ namespace ultra::engine {
 // Both control lengths use the session's opening modulation.
 std::vector<rx::RobustShape> controlShapes() {
     std::vector<rx::RobustShape> shapes;
-    for (const std::size_t bytes : {wire::kShortContentBytes, wire::kLongContentBytes})
-        shapes.push_back({tx::kControlModulation, tx::controlCode(tx::kControlModulation, bytes)});
+    for (const fec::CodeSpec& code : controlCodes(std::nullopt))
+        shapes.push_back({tx::kControlModulation, code});
     return shapes;
 }
 

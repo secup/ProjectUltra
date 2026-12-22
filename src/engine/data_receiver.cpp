@@ -327,6 +327,7 @@ std::pair<std::optional<RungCode>, std::optional<RungCode>> DataReceiver::marks(
 rx::Expectation DataReceiver::expectation() const {
     rx::Expectation expected;
     expected.read_budget = read_budget_;
+    expected.controls = controlCodes(std::nullopt);  // control_'s: no short call's
     const std::uint32_t data = data_key_;
     // A DATA block of any rung under the call's data key (an OFDM call's rung moves with its
     // descriptor). A control frame still needs the code for its kind.

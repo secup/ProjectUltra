@@ -88,11 +88,11 @@ struct Expectation {
     // The station's time to read (rx.md, Read budget), robust frames and OFDM members alike;
     // none: every read runs.
     std::optional<ReadBudget> read_budget{};
-    // The station named a short chirp for the frame (docs/design/sync.md, Short chirps): a short
-    // chirp that starts under this expectation heads a frame too, read at this CFO prior and its
-    // bound, not at its own reading and phantom bound unless they are tighter. A full chirp is
-    // read under every expectation. Only on a receiver built with a short chirp.
+    // The station named a short chirp for the frame (docs/design/sync.md, Short chirps): one that
+    // starts under this expectation heads a frame too, read at this CFO prior and its bound unless
+    // its own are tighter. Full chirps are read always. Only on a receiver built with a short one.
     std::optional<sync::CfoPrior> short_chirp{};
+    std::optional<std::vector<fec::CodeSpec>> controls{};  // all `accepts` can take; none: any
 };
 
 class RobustReceiver {

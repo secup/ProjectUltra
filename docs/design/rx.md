@@ -59,7 +59,10 @@ robust receiver; OFDM members (M4) join the same steps.
     shape whose code cannot decode with nothing known (`fec::decodesWithoutKnownBits`: a short
     call's signature, fec.md) is read only while the expectation carries a block for its code.
     Outside those windows the receiver never demodulates it, and every other session's decode time
-    and report lag stay as they were. With the default scope `Hypothesis`, decode first with
+    and report lag stay as they were. The other control codes are the expectation's to list
+    (`Expectation::controls`, `engine::controlCodes`: the ordinary two, and the short call's frame 3
+    or 4 while its code is named); `rx::decodable` is the one test, for the reads and for the time
+    kept for them. No setup frame can pass in a session, so none is read there. With the default scope `Hypothesis`, decode first with
     the known bits pinned, then free, so a crossed Connect can decode while a ConnectAck is
     awaited. Use `Required` only when every acceptable frame of a single-pass turbo control
     code must share those bits. In the short-call study the caller knows the 88 bits of
@@ -2000,7 +2003,8 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   a control heard under an anchor waited 82,158 samples at the Pi's costs behind a lost
   descriptor's and two members' eight reads. The descriptor's own reads are not held back: they
   settle whether the chirp heads a control frame at all, and one refused can cost the whole burst
-  (one of twelve ITU Poor calls lost 14 s to it). The first decoded descriptor or member drops the
+  (one of twelve ITU Poor calls lost 14 s to it). With the setup frames read as well the control
+  waited 35,242 samples, past the bound; at the codes a session lists it waits 15,598. The first decoded descriptor or member drops the
   reservation (`decideBurst`), so a burst whose descriptor is heard loses no read, and no robust
   read is judged by it. The first readings
   stay unconditional: a robust member's first reading beside the anchor can still delay the

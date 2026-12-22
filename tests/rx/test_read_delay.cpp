@@ -2,15 +2,18 @@
 // before it on its candidate, not for its own shape's alone, and the record limits no read.
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
 #include <span>
 #include <vector>
 
 #include "air.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
+#include "fec/codec.hpp"
 #include "ofdm_burst_air.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/data_shape.hpp"
@@ -38,6 +41,15 @@ test::Transmission shortControl() {
     test::appendFrame(sent, test::kShortControl.modulation, test::kShortControl.code, 1.0, 90);
     sent.audio.resize(sent.audio.size() + 96'000, 0.0F);
     return sent;
+}
+
+// Frames 3 and 4 of the short call, at the two codes a station lists.
+constexpr std::array<RobustShape, 2> kSetupFrames{
+    {{.modulation = Modulation::Spread, .code = {.info_bits = 160, .air_bits = 224}},
+     {.modulation = Modulation::Spread, .code = {.info_bits = 160, .air_bits = 336}}}};
+
+std::vector<fec::CodeSpec> ordinaryControls() {
+    return {test::kShortControl.code, test::kLongControl.code};
 }
 
 struct Reception {
@@ -102,15 +114,18 @@ ULTRA_TEST(aFrameOfTheSecondOfTwoShapesWaitsForBothReads) {
 // time to end within the decode bound.
 ULTRA_TEST(aControlUnderAnOfdmAnchorWaitsForTheOfdmReadsBeforeIt) {
     const test::Transmission sent = shortControl();
-    const std::vector<RobustShape> shapes{test::kShortControl};
+    // The station's list: the short call's frames too, which no exchange here awaits.
+    std::vector<RobustShape> shapes(kSetupFrames.begin(), kSetupFrames.end());
+    std::ranges::copy(test::kControlShapes, std::back_inserter(shapes));
     std::vector<SampleTime> delays;
     for (const OfdmReadCosts ofdm :
          {OfdmReadCosts{}, OfdmReadCosts{.read = kOfdmRead, .reread = kOfdmReread}}) {
         Expectation expected = burst_test::expect(phy::kWideOfdm, sync::ChirpOrder::UpDown, 13);
         expected.accepts = test::sentBlocks(sent.infos);
         expected.read_budget = budget(ofdm);
+        expected.controls = ordinaryControls();
         const Reception got = receive(sent.audio, shapes, expected);
-        CHECK(got.events.size() == 1);
+        CHECK(got.events.size() == 1 && got.reads == 1);
         if (got.events.size() != 1) return;
         CHECK(got.events[0].kind == RxEventKind::FrameDecoded);
         delays.push_back(got.events[0].read_delay);
@@ -120,6 +135,23 @@ ULTRA_TEST(aControlUnderAnOfdmAnchorWaitsForTheOfdmReadsBeforeIt) {
     CHECK(delays[0] == kRead);
     // Two primaries end before it: it waits for the second's, and still ends within the bound.
     CHECK(delays[1] > kRead && delays[1] <= kOfdmRead);
+}
+
+// A setup frame is read where the expectation lists its code, and only there: at the first of its
+// two codes the other is not tried.
+ULTRA_TEST(aSetupFrameIsReadOnlyWhereItsCodeIsListed) {
+    const RobustShape& awaited = kSetupFrames.front();
+    test::Transmission sent;
+    test::appendFrame(sent, awaited.modulation, awaited.code, 1.0, 90);
+    sent.audio.resize(sent.audio.size() + 96'000, 0.0F);
+    Expectation expected{
+        .accepts = test::sentBlocks(sent.infos), .known = {}, .read_budget = budget({})};
+    expected.controls = ordinaryControls();
+    CHECK(receive(sent.audio, kSetupFrames, expected).reads == 0);
+    expected.controls->push_back(awaited.code);
+    const Reception got = receive(sent.audio, kSetupFrames, expected);
+    CHECK(got.reads == 1 && got.events.size() == 1);
+    if (got.events.size() == 1) CHECK(got.events[0].kind == RxEventKind::FrameDecoded);
 }
 
 // The reservation ends with the robust hypothesis: once the descriptor has decoded, members cut

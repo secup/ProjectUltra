@@ -1,6 +1,7 @@
 // A caller waiting for frame 4 must distinguish the actual answer from a
 // different station's reply at the very code the caller expects.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -10,9 +11,12 @@
 
 #include "base/units.hpp"
 #include "check.hpp"
+#include "engine/call_fixture.hpp"
+#include "engine/data_receiver.hpp"
 #include "engine/station_impl.hpp"
 #include "engine/station_settings.hpp"
 #include "rx/air.hpp"
+#include "rx/data_shape.hpp"
 #include "rx/decode_work.hpp"
 #include "rx/robust_receiver.hpp"
 #include "session/control_check.hpp"
@@ -60,8 +64,7 @@ rx::test::Transmission answer(const tx::ShortCallCode& code, const wire::Callsig
 
 enum class Verdict : std::uint8_t { Current, Reject };
 
-std::vector<rx::RxEvent> listen(const tx::ShortCallCode& code, const rx::test::Heard& heard,
-                                Verdict verdict) {
+std::vector<rx::RxEvent> listen(const tx::ShortCallCode& code, const rx::test::Heard& heard) {
     StationSettings settings{};
     settings.decode_costs = kSlowestStationDecodeCosts;
     settings.decode_bound = settings.decode_costs.ofdm.read;
@@ -84,13 +87,10 @@ std::vector<rx::RxEvent> listen(const tx::ShortCallCode& code, const rx::test::H
         receiver.push(std::span(heard.audio).subspan(end - kPeriod, kPeriod), events);
         work += receiver.work();
     }
-    // The trailing second admits both short codes but ends before R3. A miss
-    // still awaits longer shapes, so count the reads without flushing the stream.
-    std::size_t tried = 0;
-    for (const auto& choice : tx::kShortCallCodes)
-        if (verdict == Verdict::Reject || choice.spec.air_bits <= code.spec.air_bits) ++tried;
+    // The trailing second holds both setup frames but ends before R3. A miss still awaits longer
+    // shapes, so count the reads without flushing the stream: the named code's alone.
     CHECK(work.chirps == 1 && work.signatures.empty());
-    CHECK(work.candidates == tried && work.reads == tried && work.rereads == 0);
+    CHECK(work.candidates == 1 && work.reads == 1 && work.rereads == 0);
     return events;
 }
 
@@ -98,7 +98,7 @@ void checkAnswer(const tx::ShortCallCode& code, const rx::test::Transmission& se
                  double gain_db = 0.0) {
     const auto heard = rx::test::overTheAir(
         sent.audio, {.snr_db = 30.0, .dial_offset_hz = 37.0, .rx_gain_db = gain_db, .seed = 1});
-    const auto events = listen(code, heard, verdict);
+    const auto events = listen(code, heard);
     const auto score = rx::test::score(sent, heard.delay, events);
     CHECK(score.unmatched == 0 && score.joined == 0);
     if (verdict == Verdict::Reject) {
@@ -153,6 +153,46 @@ ULTRA_TEST(aChirpAloneCannotSupplyTheExpectedShortAnswer) {
             tx::robustFrameSamples(Band::Wide, tx::kControlModulation, code.spec.air_bits);
         sent.audio.resize(start + static_cast<std::size_t>(samples));
         checkAnswer(code, sent, Verdict::Reject);
+    }
+}
+
+// Frame 3 and frame 4 stay listed at the code named for them, whichever end awaits one; the other
+// code is not, and with none named neither is.
+ULTRA_TEST(aSetupFrameIsListedAtTheCodeNamedForIt) {
+    const ReadingStation station{.me = wire::hashCallsign(kCaller)};
+    for (const auto kind : {session::Acceptance::FirstContact, session::Acceptance::FromPeer}) {
+        AcceptanceRequest request{.kind = kind,
+                                  .peer = wire::hashCallsign(kPeer),
+                                  .call_seq = kSeq,
+                                  .keys = {wire::callsignKey(kCaller), wire::callsignKey(kPeer)}};
+        const auto reads = [&](const fec::CodeSpec& code) {
+            return rx::decodable(callExpectation(request, station), code);
+        };
+        for (const tx::ShortCallCode& code : tx::kShortCallCodes)
+            CHECK(!reads(code.spec));
+        for (const tx::ShortCallCode& named : tx::kShortCallCodes) {
+            request.short_code = named.choice;
+            for (const tx::ShortCallCode& code : tx::kShortCallCodes)
+                CHECK(reads(code.spec) == (code.choice == named.choice));
+            for (const rx::RobustShape& ordinary : controlShapes())
+                CHECK(reads(ordinary.code));
+        }
+    }
+}
+
+// Of the station's shapes a session reads DATA's and the two ordinary controls', never a setup
+// frame's: none could pass, and on a slow CPU each read delays the control frame after it.
+ULTRA_TEST(aSessionReadsNoSetupFrame) {
+    const std::vector<rx::RobustShape> ordinary = controlShapes();
+    CHECK(ordinary.size() == 2);
+    for (const RungCode first : {session::kFirstDataRung, kOfdmRungCodes.front()}) {
+        const session::DataSetup setup = call_fixture::setupAt(session::CallRole::Answerer, first);
+        const rx::Expectation expected = DataReceiver(setup, call_fixture::kB).expectation();
+        for (const rx::RobustShape& shape : stationShapes())
+            CHECK(rx::decodable(expected, shape.code) ==
+                  (rx::isDataShape(shape.modulation, shape.code) ||
+                   std::ranges::find(ordinary, shape.code, &rx::RobustShape::code) !=
+                       ordinary.end()));
     }
 }
 
