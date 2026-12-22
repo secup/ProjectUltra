@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "audio/playout.hpp"
+#include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
@@ -20,6 +21,7 @@
 #include "robust_fer/frame.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
+#include "session/call_settings.hpp"
 #include "sim/air.hpp"
 #include "sim/card.hpp"
 #include "sim/random.hpp"
@@ -133,13 +135,19 @@ void observe(StationReply& out, const Event& event, bool window,
 }
 
 // No caller follows an idle station's answer with frame 3. Allow that frame's whole
-// turn and then the closing Ident, as in CallControl::calleeIdentOver. The maximum
-// announced deaf time bounds both turns. Poll once more for the playout report.
+// turn, the first bursts an answer naming a cap waits for, and then the closing Ident, as in
+// CallControl::calleeIdentOver. The maximum announced deaf time bounds every turn. Poll once more
+// for the playout report.
 SampleTime identLimit(SampleTime answer_end, SampleTime period) {
     constexpr auto kDeaf = session::kMaxDeafAfter;
     const auto longest = session::CallControl::longFrameSamples(Band::Wide);
     const auto third = link::replyWindow(answer_end, kDeaf);
-    const auto closing = link::replyWindow(link::afterLatestAnswer(third, longest, kDeaf), 0);
+    const auto bursts =
+        session::kFirstBurstSends *
+        (engine::missedTurnSamples(Band::Wide, kOfdmRungCodes.front(), kDeaf, kDeaf) +
+         session::kMaxAnswerLateness);
+    const auto closing =
+        link::replyWindow(link::afterLatestAnswer(third, longest, kDeaf) + bursts, 0);
     return link::afterLatestAnswer(closing, longest, kDeaf) + period;
 }
 

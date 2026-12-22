@@ -31,6 +31,7 @@
 #include "sync/lts_placement.hpp"
 #include "sync/lts_search.hpp"
 #include "wire/control_frame.hpp"
+#include "wire/known_block.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::rx {
@@ -53,6 +54,13 @@ struct FirstBurst {
 // Opens a descriptor's block, its CRC and its parties checked, to that; nothing: not one.
 using FirstContact = std::function<std::optional<FirstBurst>(std::span<const std::uint8_t> info)>;
 
+// The header of the first burst that made the call, which its caller sends again until it is
+// answered: its known bits and its opener.
+struct RepeatedHead {
+    wire::KnownBits known;
+    FirstContact opens;
+};
+
 struct OfdmBurstExpectation {
     const phy::OfdmGeometry* geometry;
     phy::OfdmShape descriptor_shape;  // the engine supplies the same shape as TX
@@ -72,6 +80,9 @@ struct OfdmBurstExpectation {
     // In place of `from` and `accepts` (rx.md, A burst from a new caller): the descriptor is read
     // with nothing known, and one lost opens no member.
     FirstContact first_contact{};
+    // Beside `from` and `accepts`: a chirp's descriptor no read accepted is decoded once more as
+    // this, on its first read's soft bits, so the call's own descriptors lose no read to it.
+    std::optional<RepeatedHead> repeated = std::nullopt;
 };
 
 // An expectation's decoder: its places, its search and the rungs' tables and codes, the last from

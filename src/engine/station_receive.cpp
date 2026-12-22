@@ -91,8 +91,12 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     emit(heard_event);
     if (!data_rx && deliverFirstBurst(event)) return deliverData(event, at);
     if (data_rx && DataReceiver::isData(event)) {
-        // Heard (above), but a read that began before this receiver's setup is no DATA of it.
-        if (event.evidence.start >= data_rx_from) deliverData(event, at);
+        // Heard (above), but a read that began before this receiver's setup is no DATA of it, but
+        // for the first burst that made the call. Nor is another first burst, whoever sent it.
+        const SampleTime start = event.evidence.start;
+        if (event.first_burst != rx::kNoFirstBurst) foreign_burst_at = start;
+        if (start != foreign_burst_at && (start >= data_rx_from || start == first_burst_at))
+            deliverData(event, at);
         return;
     }
     if (deliverSignature(event, heard_event.signature)) return;
@@ -148,7 +152,8 @@ bool StationCore::Impl::deliverFirstBurst(const rx::RxEvent& event) {
                                        event.evidence.clock_ratio, event.evidence.chirp_length)});
     installSetups(step_from, event.first_burst);
     if (!data_rx) return false;
-    data_rx_from = event.evidence.start;
+    first_burst_at = event.evidence.start;
+    emitCallEvents(step_from);
     return true;
 }
 

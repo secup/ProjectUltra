@@ -37,8 +37,10 @@ namespace ultra::rx {
 struct OfdmCandidate {
     const phy::OfdmTables* tables;
     fec::Codec* codec;
-    fec::KnownBits known{};        // the caller keeps these bits alive with the tables
-    RungCode data_rung = kNoRung;  // no DATA evidence on other frames
+    fec::KnownBits known{};            // the caller keeps these bits alive with the tables
+    fec::KnownBits otherwise_known{};  // not empty: once every read is refused, the primary's soft
+                                       // bits are decoded with these (the named candidate's only)
+    RungCode data_rung = kNoRung;      // no DATA evidence on other frames
     const DataReducer* reducer = nullptr;
 };
 
@@ -55,8 +57,9 @@ struct OfdmOrigin {
 
 // Which decode a decision reports: the accepted one, else the primary. Reread: the named DATA
 // member's soft re-read (rx.md, Soft re-read), Joined: its primary's soft bits plus its earlier
-// copies' (rx.md, An OFDM member's copies). Both keep the primary's measurements.
-enum class OfdmDecode : std::uint8_t { None, Primary, Alternate, Reread, Joined };
+// copies' (rx.md, An OFDM member's copies). Otherwise: the primary's soft bits at the candidate's
+// other known bits. All three keep the primary's measurements.
+enum class OfdmDecode : std::uint8_t { None, Primary, Alternate, Reread, Joined, Otherwise };
 
 inline constexpr double kOfdmNaN = std::numeric_limits<double>::quiet_NaN();
 
@@ -162,6 +165,7 @@ class OfdmFrameReader {
     bool rereadable(std::size_t candidate, OfdmDecode which) const;
     bool joinCopies();
     bool reread();
+    bool decodeOtherwise();
     void acceptAsPrimary(OfdmDecode decode, std::vector<std::uint8_t> info,
                          const fec::DecodeOutcome& outcome);
     SampleTime pass() const;

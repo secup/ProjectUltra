@@ -14,6 +14,7 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "engine/data_geometry.hpp"
+#include "engine/first_burst.hpp"
 #include "fec/codec.hpp"
 #include "rx/data_shape.hpp"
 #include "session/call_control.hpp"
@@ -73,28 +74,7 @@ rx::OfdmBurstExpectation firstBurstExpectation(RungCode cap, const AcceptanceReq
     rx::OfdmBurstExpectation burst = ofdmBurstExpectation(
         station.band, cap, sync::ChirpOrder::UpDown, station.me, station.reducer);
     const wire::CalledStation called{station.me, request.keys.own};
-    burst.first_contact = [called, band = station.band](
-                              std::span<const std::uint8_t> info) -> std::optional<rx::FirstBurst> {
-        const std::optional<wire::ControlFrame> frame = wire::openCallBurst(info, called);
-        if (!frame) return std::nullopt;
-        const auto& head = std::get<wire::CallBurst>(frame->body);
-        if (!bandCarries(band, head.rung)) return std::nullopt;
-        const fec::CodeSpec code = rx::dataShapeOf(*rungOfCode(head.rung)).code;
-        const std::uint32_t data =
-            wire::dataKey(wire::callPairKey(frame->from, called.me, called.key), frame->seq);
-        return rx::FirstBurst{
-            .from = frame->from,
-            .descriptor = {.frames = head.frames,
-                           .codewords =
-                               static_cast<std::uint8_t>(code.air_bits / wire::kCodewordAirBits),
-                           .rung = head.rung,
-                           .full_anchor = true,
-                           .window_base = 0,
-                           .move_epoch = 0},
-            .accepts = [data](std::span<const std::uint8_t> block, const fec::CodeSpec& spec) {
-                return rx::isDataCode(spec) && wire::infoBlockAccepts(block, &data);
-            }};
-    };
+    burst.first_contact = firstBurstOpener(station.band, cap, called);
     return burst;
 }
 

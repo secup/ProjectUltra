@@ -72,6 +72,8 @@ struct OfdmBurstDecoder {
     // says so, the structure reader only one that says not (rx.md, OFDM bursts without the anchor).
     // With it, what the members are accepted by.
     std::optional<FirstBurst> parse(std::span<const std::uint8_t> info, bool anchored) const;
+    // The descriptor's known bits, and its other reading's behind a chirp.
+    void pinHead(OfdmCandidate& candidate, bool anchored) const;
     // A new caller's pool, started once its descriptor is accepted: one refused leaves nothing.
     std::shared_ptr<PriorPool> firstPool(wire::StationHash caller) const;
 

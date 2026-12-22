@@ -115,6 +115,8 @@ void StationCore::Impl::installSetups(SampleTime from, rx::FirstBurstId first) {
                       .scripted = settings.scripted_ofdm_wishes},
             readBudget(settings));
         data_rx_from = from;
+        first_burst_at.reset();
+        foreign_burst_at.reset();
         requestDataExpectation(from, first);
     }
 }
@@ -159,6 +161,7 @@ void StationCore::Impl::peerEndedTransfer(SampleTime at) {
     event.at = at;
     event.peer = data_peer;
     emit(event);
+    if (data_tx) dialled.reset();  // a first burst's batch: reported
 }
 
 // Failure names the peer of this transfer, even if a different call has since started.
@@ -169,6 +172,7 @@ void StationCore::Impl::failTransfer(SampleTime at, TransferEnd why) {
     event.at = at;
     event.peer = data_peer;
     emit(event);
+    if (data_tx) dialled.reset();  // a first burst's batch: reported
     hangUpCall(false);
 }
 

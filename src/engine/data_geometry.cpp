@@ -163,39 +163,6 @@ rx::OfdmBurstExpectation ofdmBurstExpectation(Band band, RungCode rung, sync::Ch
             .reducer = reducer};
 }
 
-RungCode firstBurstRung(Band band, RungCode cap, std::size_t bytes) {
-    const auto members = [&](RungCode rung) {
-        const auto each = static_cast<std::size_t>(frameBytes(band, rung));
-        return (bytes + each - 1) / each;
-    };
-    if (members(cap) > dataWindow(band, cap)) return cap;
-    RungCode best = cap;
-    for (const RungCode rung : kOfdmRungCodes)
-        if (rung.value < best.value && members(rung) == members(cap)) best = rung;
-    return best;
-}
-
-rate::FirstBurstTimes firstBurstTimes(Band band, SampleTime caller_deaf_after,
-                                      SampleTime callee_deaf_after) {
-    const RungCode rung = kOfdmRungCodes.front();
-    const auto chirp =
-        sync::hasShortChirp(band) ? sync::ChirpLength::Short : sync::ChirpLength::Full;
-    const SampleTime turns = caller_deaf_after + callee_deaf_after + 2 * wire::kReplyGuard;
-    SampleTime setup = turns;
-    for (const tx::ShortCallCode& code : tx::kShortCallCodes)
-        setup += tx::robustFrameSamples(band, tx::kControlModulation, code.spec.air_bits, chirp);
-    const std::size_t least = kWideOfdmLastFrameFloor;
-    const SampleTime burst = dataBurstSamples(band, rung, least);
-    const link::ReplyWindow window = link::replyWindow(0, caller_deaf_after);
-    const SampleTime ack = tx::ackShapeFor(rung).rendered_samples;
-    // Unanswered, the caller waits out the latest ACK; answered, the earliest ends its turn.
-    const SampleTime waited = link::afterLatestAnswer(window, ack, callee_deaf_after) -
-                              (window.earliest + ack + callee_deaf_after);
-    return {.setup = setup,
-            .member = dataBurstSamples(band, rung, least + 1) - burst,
-            .failed = waited + burst + turns + ack};
-}
-
 SampleTime turnSamples(Band band, RungCode rung, SampleTime sender_deaf_after,
                        SampleTime acker_deaf_after) {
     const tx::AckShape& ack = tx::ackShapeFor(rung);

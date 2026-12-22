@@ -103,9 +103,9 @@ struct RxEvent {
     std::size_t copies = 1;  // decoded: the receptions joined to decode it (1: this one alone)
     std::size_t member = 0;  // zero-based DATA slot, also zero for a descriptor or lone frame
     // A chirp's own frame that failed: each shape it was read as before its verdict, in the order
-    // the receiver tries them, shortest on the air first (every shape, unless a later member
-    // decoded first and proved the burst). Empty for a decoded frame and for a member, read as its
-    // burst's shape alone.
+    // the receiver tried them: shortest on the air first, but one put behind a control frame after
+    // it (every shape, unless a later member decoded first and proved the burst). Empty for a
+    // decoded frame and for a member, read as its burst's shape alone.
     std::vector<ShapeReading> tried{};
     // The chirp's last event: a lone frame's, or its burst's last place (decoded or not). link
     // answers a burst on it.

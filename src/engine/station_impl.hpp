@@ -125,7 +125,8 @@ struct StationCore::Impl {
     // The data path (station_data.cpp).
     void installSetups(SampleTime from, rx::FirstBurstId first = rx::kNoFirstBurst);
     void installSender(const session::DataSetup& setup);
-    void takeDialled();
+    void abandonDial(SampleTime at);
+    void emitCallEvents(SampleTime at);
     bool deliverFirstBurst(const rx::RxEvent& event);
     void dropStaleData();
     void peerEndedTransfer(SampleTime at);
@@ -250,16 +251,22 @@ struct StationCore::Impl {
     // The input stream sample data_rx was installed from: a DATA event that started before it
     // belongs to no call of this receiver (a late read of an older chirp) and changes no state.
     SampleTime data_rx_from = 0;
+    // The chirp of the first burst that made this call, before data_rx_from, and that of another
+    // caller's opened under the same offer: none of the call's.
+    std::optional<SampleTime> first_burst_at;
+    std::optional<SampleTime> foreign_burst_at;
     double data_cfo_hz = 0.0;
     // A later queue command can replace only the pending stream. The current dial owns
     // exactly the bytes it announced, through retries and short-to-long fallback.
     std::optional<link::FileStream> pending_file;
     std::deque<PeerQueue> queues;
     // The accepted dial's batch: its callsign's first `items` queued, taken only as the caller's
-    // setup installs the sender. A dial that ends first leaves them queued, in order.
+    // setup installs the sender. A dial that ends first leaves them queued, in order. A sender of
+    // first bursts leaves `batch` here until it is answered, for the Connect that may follow.
     struct Dialled {
         wire::Callsign peer;
         std::size_t items = 0;
+        std::optional<link::PreparedBatch> batch = std::nullopt;
     };
     std::optional<Dialled> dialled;
     std::deque<AckJob> acks_due;

@@ -7,6 +7,7 @@
 #include <optional>
 
 #include "base/rung.hpp"
+#include "wire/control_frame.hpp"
 #include "wire/info_block.hpp"
 
 namespace ultra::wire {
@@ -72,6 +73,19 @@ std::optional<KnownBits> knownShortConnectAck(std::uint16_t seq, StationHash ans
     const ControlFrame frame{seq, answerer, caller, ack};
     if (!validShortCall(frame)) return std::nullopt;
     return knownAnswer<kShortContentBytes>(frame, kHeadBytes, controlKey(frame, callee_key));
+}
+
+KnownBits knownCallBurst(std::uint16_t seq, StationHash caller, StationHash callee,
+                         std::uint32_t callee_key) {
+    const ControlFrame frame{
+        seq, caller, callee,
+        CallBurst{
+            .frames = 1, .rung = kOfdmRungCodes.front(), .deaf_after_ms = 0, .payload_bytes = 0}};
+    std::array<std::uint8_t, kShortContentBytes> content{};
+    packControl(frame, content);
+    std::array<std::uint8_t, kShortContentBytes> mask{};
+    std::fill_n(mask.begin(), kHeadBytes, std::uint8_t{0xFF});
+    return knownBlock(content, mask, controlKey(frame, callee_key));
 }
 
 }  // namespace ultra::wire

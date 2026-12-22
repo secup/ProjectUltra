@@ -14,6 +14,9 @@
 
 namespace ultra::session {
 
+// How often a first burst goes before the full Connect replaces it (session.md, A first burst).
+inline constexpr int kFirstBurstSends = 2;
+
 struct CallSettings {
     wire::Callsign me;
     // The run's seed; each station's back-off and seq stream mixes in its own hash, so stations

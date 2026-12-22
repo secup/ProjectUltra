@@ -7,6 +7,7 @@
 
 #include "engine/closed_burst.hpp"
 #include "engine/data_geometry.hpp"
+#include "engine/first_burst.hpp"
 #include "fec/codec.hpp"
 #include "link/stream_piece.hpp"
 #include "rx/data_shape.hpp"
@@ -17,6 +18,7 @@
 #include "wire/data_frame.hpp"
 #include "wire/field_widths.hpp"
 #include "wire/info_block.hpp"
+#include "wire/known_block.hpp"
 #include "wire/reply_timing.hpp"
 
 namespace ultra::engine {
@@ -108,6 +110,10 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
       reducer_(reducer),
       read_budget_(read_budget) {
     assert(setup.role == session::CallRole::Answerer);
+    if (setup.by_burst)
+        first_head_ = {
+            .known = wire::knownCallBurst(setup.seq, setup.peer, me, setup.keys.callee),
+            .opens = firstBurstOpener(setup.band, setup.first_rung, {me, setup.keys.callee})};
 }
 
 bool DataReceiver::isData(const rx::RxEvent& event) {
@@ -210,6 +216,8 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     const ClosedBurst closed{
         .events = &events, .refused = &refused, .input_latency = input_latency};
     outcome.settled = settlementOf(closed, ++bursts_closed_);
+    if (first_head_ && events.front().descriptor && !first_head_->opens(events.front().info))
+        first_head_.reset();
     // An OFDM burst opens with its descriptor's verdict; the rung is its members' (M5 S3).
     const auto first_member = std::find_if(events.begin(), events.end(),
                                            [](const rx::RxEvent& e) { return !isDescriptor(e); });
@@ -355,6 +363,7 @@ rx::Expectation DataReceiver::expectation() const {
             expected.ofdm_burst->from = peer_;
             expected.ofdm_burst->reply_window = reply_window_;
             expected.ofdm_burst->accepts = expected.accepts;
+            expected.ofdm_burst->repeated = first_head_;
         }
     }
     if (expected.ofdm_burst) {

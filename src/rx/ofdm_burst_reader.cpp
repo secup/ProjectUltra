@@ -205,7 +205,7 @@ void OfdmBurstReader::startFrame() {
                                           .copies = copies_.get(),
                                           .ledger = entry});
     } else {
-        candidate.known = {.values = decoder_->head.values, .mask = decoder_->head.mask};
+        decoder_->pinHead(candidate, anchor_.has_value());
         const auto accepts = [burst = decoder_.get(), anchored = anchor_.has_value()](
                                  std::span<const std::uint8_t> info, const fec::CodeSpec&) {
             return burst->parse(info, anchored).has_value();

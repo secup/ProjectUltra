@@ -138,7 +138,9 @@ class CallControl {
     }
     // The cap this station's answer signature named: a new caller's first burst may come behind
     // the chirp acceptanceChirp() names, frame 3 behind the other chirp order.
-    std::optional<RungCode> offeredBurst() const { return offered_burst_; }
+    std::optional<RungCode> offeredBurst() const {
+        return acceptance() == Acceptance::FirstContact ? offered_burst_ : std::nullopt;
+    }
     // Whether rx should expect a call signature to this station (it pins this station's hash).
     bool takesSignatureCalls() const;
     // A short caller waiting for the answer signature.

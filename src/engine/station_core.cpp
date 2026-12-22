@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "engine/data_geometry.hpp"
+#include "engine/first_burst.hpp"
 #include "engine/station_impl.hpp"
 #include "link/file_stream.hpp"
 #include "link/turns.hpp"
@@ -206,13 +207,19 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
     renderStep(take_until - period_size);
     submitJobs(take_until);
     installSetups(from);  // the answerer's, published as its ConnectAck was taken
-    // An abandoned dial never hands its stream to a later peer; its items stay queued.
-    if (calls->state() != session::CallState::Calling) dialled.reset();
+    // An abandoned dial never hands its stream to a later peer; what never went out stays queued.
+    if (calls->state() != session::CallState::Calling) abandonDial(from);
     flushFiles(from);
+    emitCallEvents(from);
+}
+
+// Session's events, as they come: a call a first burst makes is up before what the burst or its
+// answer delivers.
+void StationCore::Impl::emitCallEvents(SampleTime at) {
     while (const std::optional<session::CallEvent> call_event = calls->takeEvent()) {
         StationEvent event{};
         event.kind = stationEventOf(call_event->kind);
-        event.at = from;
+        event.at = at;
         event.peer = call_event->peer;
         event.seq = call_event->seq;
         event.data_rung = call_event->first_rung;

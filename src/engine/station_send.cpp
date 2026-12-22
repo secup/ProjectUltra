@@ -16,11 +16,15 @@ namespace ultra::engine {
 
 void StationCore::Impl::installSender(const session::DataSetup& setup) {
     if (!dialled) return;
-    const auto queue = std::ranges::find(queues, dialled->peer, &PeerQueue::peer);
-    if (queue == queues.end()) return;
-    const link::PreparedBatch batch = queue->items.batch(dialled->items);
-    // A first burst that opens the call may still give way to a Connect, which sends it all again.
-    if (!setup.by_burst) takeDialled();
+    if (!dialled->batch) {
+        const auto queue = std::ranges::find(queues, dialled->peer, &PeerQueue::peer);
+        if (queue == queues.end()) return;
+        dialled->batch = queue->items.take(dialled->items);
+        if (queue->items.empty()) queues.erase(queue);
+    }
+    const link::PreparedBatch batch = *dialled->batch;
+    // A first burst may still give way to a Connect, whose sender sends it all again.
+    if (!setup.by_burst) dialled.reset();
     link::CallsignItem item{};
     std::span<const std::uint8_t> prefix;
     if (setup.callsign_item) {
@@ -32,13 +36,16 @@ void StationCore::Impl::installSender(const session::DataSetup& setup) {
     data_tx->trackItems(batch.ends);
 }
 
-// The dial's items leave the queue: the call it made carries them.
-void StationCore::Impl::takeDialled() {
-    if (!dialled) return;
-    const auto queue = std::ranges::find(queues, dialled->peer, &PeerQueue::peer);
-    if (queue != queues.end()) {
-        static_cast<void>(queue->items.take(dialled->items));
-        if (queue->items.empty()) queues.erase(queue);
+// The dial is over. A batch it still holds went out in a first burst nobody answered, and perhaps
+// arrived: it is never sent again, and its end is reported.
+void StationCore::Impl::abandonDial(SampleTime at) {
+    if (dialled && dialled->batch) {
+        StationEvent event{};
+        event.kind = StationEventKind::TransferFailed;
+        event.transfer_end = TransferEnd::LinkLost;
+        event.at = at;
+        event.peer = wire::hashCallsign(dialled->peer);
+        emit(event);
     }
     dialled.reset();
 }
@@ -79,8 +86,9 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
     // For a short call with content ARQ retries the unacknowledged prefix with its frame.
     // Only a separate Ident can be re-keyed by session.
     if (heard.ack_answered) {
-        takeDialled();
+        dialled.reset();
         calls->dataAnswered();
+        emitCallEvents(at);
     } else {
         calls->dataUnanswered(data_tx->peerFreeAt());
     }

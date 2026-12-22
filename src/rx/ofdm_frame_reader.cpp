@@ -179,10 +179,10 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
     std::vector<float> posterior(rereadable(candidate, which) ? llrs.size() : 0);
     const fec::DecodeOutcome outcome =
         CheckedDecoder{codec, accepts_}.decode(llrs, info, candidates_[candidate].known, posterior);
-    if (!posterior.empty()) {
+    if (!posterior.empty() || (which == OfdmDecode::Primary && candidate == named_ &&
+                               !candidates_[candidate].otherwise_known.mask.empty()))
         named_llrs_ = llrs;
-        named_posterior_ = std::move(posterior);
-    }
+    if (!posterior.empty()) named_posterior_ = std::move(posterior);
     const double bits = phy::bitInformation(llrs);
     if (which == OfdmDecode::Primary) primary_bits_[candidate] = bits;
     // Retain the named primary on total failure. Only an accepted attempt
@@ -295,13 +295,28 @@ bool OfdmFrameReader::joinCopies() {
     return true;
 }
 
+// The named candidate's refused primary decoded once more as its other known bits say: soft bits at
+// hand, so no dearer than a read or a re-read.
+bool OfdmFrameReader::decodeOtherwise() {
+    const OfdmCandidate& frame = candidates_[named_];
+    if (frame.otherwise_known.mask.empty() || named_llrs_.empty()) return false;
+    if (!allowance_.trySpend(std::min(costs_.read, costs_.reread))) return false;
+    std::vector<std::uint8_t> info(fec::infoBytes(frame.codec->spec()));
+    ++decision_.fec_attempts;
+    const fec::DecodeOutcome outcome =
+        CheckedDecoder{*frame.codec, accepts_}.decode(named_llrs_, info, frame.otherwise_known);
+    if (outcome.stop != fec::DecodeStop::Accepted) return false;
+    acceptAsPrimary(OfdmDecode::Otherwise, std::move(info), outcome);
+    return true;
+}
+
 OfdmDecision OfdmFrameReader::conclude(bool accepted) {
     phase_ = Phase::Done;
     decision_.ffts = front_end_->transforms() - transforms_at_start_;
     // A re-read's or a join's block is accepted on the primary's reading: its prior and
     // measurements.
-    const bool ordinary = accepted && decision_.decode != OfdmDecode::Reread &&
-                          decision_.decode != OfdmDecode::Joined;
+    const bool ordinary = accepted && (decision_.decode == OfdmDecode::Primary ||
+                                       decision_.decode == OfdmDecode::Alternate);
     decision_.member_llrs = std::move(named_llrs_);
     decision_.prior = ordinary ? last_prior_ : primary_prior_;
     if (!ordinary && !candidates_.empty()) {
@@ -347,13 +362,13 @@ std::optional<OfdmDecision> OfdmFrameReader::step(std::span<const dsp::Complex> 
         if (joinCopies()) return conclude(true);
         alternate_ = alternate_ && allowance_.trySpend(pass());
     }
-    if (!alternate_) return conclude(reread());
+    if (!alternate_) return conclude(reread() || decodeOtherwise());
     Grid& grid = primary_is_other_ ? chirp_ : otherGrid();
     for (; next_ < candidates_.size(); ++next_) {
         if (!readThrough(grid, stream, offset, symbolsOf(next_))) return std::nullopt;
         if (decodeAt(grid, next_, OfdmDecode::Alternate)) return conclude(true);
     }
-    return conclude(reread());
+    return conclude(reread() || decodeOtherwise());
 }
 
 std::optional<OfdmDecision> OfdmFrameReader::advance(std::span<const dsp::Complex> stream,

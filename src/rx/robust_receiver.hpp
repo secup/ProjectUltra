@@ -117,16 +117,16 @@ class RobustReceiver {
     void noteAck(const AckEvent& event);
 
     // Frames whose chirp starts at or after stream sample `from` are judged by `expected`. A frame
-    // whose first shape was already tried keeps the expectation it was tried with: set it before
-    // the frame can arrive (a station sets its reply's when it sends). A shape with a known block's
-    // code is decoded with those bits pinned first. By default a refusal gets a free decode
-    // (a crossed Connect where a ConnectAck is awaited). Under a burst expectation, a
-    // chirp whose frame decodes as the burst's shape, or as no shape (a lost first member), is
-    // followed by its later members, each read as the burst's shape at its place and reported in
-    // turn with its index; one that decodes as another shape (a control frame) has none. An OFDM
-    // burst expectation with a reply window also searches the window for a chirpless burst, at the
-    // path's CFO (rx.md, OFDM bursts without the anchor); a window it replaces whose burst no frame
-    // has placed is dropped. With no CFO on the path yet (no chirp), there is no search.
+    // whose first shape was already tried or put off keeps the expectation it was tried with: set
+    // it before the frame can arrive (a station sets its reply's when it sends). A shape with a
+    // known block's code is decoded with those bits pinned first. By default a refusal gets a free
+    // decode (a crossed Connect where a ConnectAck is awaited). Under a burst expectation, a chirp
+    // whose frame decodes as the burst's shape, or as no shape (a lost first member), is followed
+    // by its later members, each read as the burst's shape at its place and reported in turn with
+    // its index; one that decodes as another shape (a control frame) has none. An OFDM burst
+    // expectation with a reply window also searches the window for a chirpless burst, at the path's
+    // CFO (rx.md, OFDM bursts without the anchor); a window it replaces whose burst no frame has
+    // placed is dropped. With no CFO on the path yet (no chirp), there is no search.
     void setExpectation(Expectation expected, SampleTime from);
     // The peer's next frame named Short at `prior` from stream sample `from` (none: not named),
     // under the acceptance in force there until the next; a span already passed changes nothing.
@@ -145,14 +145,15 @@ class RobustReceiver {
     // A robust frame accepted as a shape whose last symbol ends at stream sample e has its event by
     // the push that takes the stream to e + its read's tail (phy::RobustReader::tailSamples, 0
     // unless the read searches) + decisionLag(): the analytic filter's delay, one decision step,
-    // and the sample the frame's fractional start may need. A refused frame's
-    // FrameFailed comes only once its longest shape has been tried, and whether a frame is missing
-    // is decidedThrough()'s to say. Stream samples only; the decode's CPU time is the caller's.
-    // OFDM decisions also wait for the chirp report and the last possible control shape, and after
-    // a lost descriptor for the longest robust DATA shape the expectation lists (a burst headed in
-    // the OFDM order by a sender that stepped down across the boundary); with the chirp's own frame
-    // refused there too, until a member of either burst decodes, for the members of the robust
-    // burst its order names (its last `last` event then by that burst's E + closureLag, below).
+    // and a sample for the fractional start. One read behind a control frame (rx.md, one ledger)
+    // waits for that control's end and tail instead. A refused frame's FrameFailed comes only once
+    // its longest shape has been tried, and whether a frame is missing is decidedThrough()'s to
+    // say. Stream samples only; the decode's CPU time is the caller's. OFDM decisions also wait for
+    // the chirp report and the last possible control shape, and after a lost descriptor for the
+    // longest robust DATA shape the expectation lists (a burst headed in the OFDM order by a sender
+    // that stepped down across the boundary); with the chirp's own frame refused there too, until a
+    // member of either burst decodes, for the members of the robust burst its order names (its last
+    // `last` event then by that burst's E + closureLag, below).
     SampleTime decisionLag() const;
     // Every chirp found ends in exactly one event marked `last`, a burst nothing decoded included;
     // a chirp inside a decoded frame (its own payload) ends in none. A burst of `burst`'s geometry

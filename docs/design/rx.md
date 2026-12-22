@@ -96,7 +96,7 @@ robust receiver; OFDM members (M4) join the same steps.
     the detector's `reportLag()` of its start, 2.7 s wide and 5.8 s narrow (was a fixed two dual
     chirps, 2.2 / 4.2 s: pairs now compete for their sweeps, docs/design/sync.md). It never
     decreases.
-  - `decisionLag()`: a frame accepted as a shape whose last symbol ends at stream sample e has had
+  - `decisionLag()`: a frame accepted, and not read behind a control frame (below), as a shape whose last symbol ends at stream sample e has had
     its event by the push that takes the stream to e + decisionLag(): the analytic filter's delay,
     one 1024-sample decision step, and a sample for the frame's fractional start (about 1.7k
     samples), plus its read's tail (`RobustReader::tailSamples`: 0 for DQPSK, the
@@ -199,7 +199,8 @@ One object per received stream. Each `push`:
    Otherwise it carries the attempt whose
    used bins stood highest over its noise bins: the modulation the frame most resembles. A false chirp
    costs one decode per shape and never a false frame. A chirp's own failed frame also carries
-   every shape's reading (`tried`, shortest on the air first; only those tried before its verdict
+   every shape's reading (`tried`, in the order tried: shortest on the air first, but a DATA frame
+   read behind a control frame after it; only those tried before its verdict
    when a later member decoded first): a session weighs which frame it was by them, not by the one
    shape reported. Bit information tells the shapes apart where carrier SNR cannot: DBPSK and DQPSK
    use the same carriers, so a DQPSK frame at 10 dB reads 15.4 dB as itself and 12.6 dB as DBPSK,
@@ -1674,6 +1675,15 @@ with one `DescriptorLost` event, whose `burst_end` is the descriptor's own end, 
 Such an expectation has no reply window, since a new caller sends a chirp, and never a second
 acceptance (`isPreparable`).
 
+Once that burst has made the call, its caller may send it again: the ACK was lost. The call's
+expectation then also holds that header (`OfdmBurstExpectation::repeated`): its known bits and its
+opener. A chirp's descriptor is read as the call's own first, every read its budget allows. Only
+when all are refused are the first read's soft bits decoded once more with the header's known bits,
+at no more than a re-read's cost and inside the same budget, so the call's own descriptors lose no
+read to it. Unread, the repeat would count as a burst whose descriptor was lost, answered at a full
+window's end, too late for its sender. The engine drops the header at the call's first ordinary
+descriptor.
+
 ### The call's channel evidence
 
 A channel's second-order statistics (its Doppler and delay spreads) hold for minutes, and one
@@ -2030,7 +2040,9 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   reservation (`decideBurst`), so a burst whose descriptor is heard loses no read. A robust
   DATA frame a lost descriptor opens the chirp to can end just before a control does. Where its
   whole decode would put that control's first read past its time it is read behind it
-  (`RobustReceiver::postpones`), whole: it heads a burst, whose answer is due frames later. Read
+  (`RobustReceiver::postpones`), with its usual retries as far as its own deadline allows (a
+  one-frame rung 1 burst has room for one more pass, not two). Its event then waits for that
+  control's samples and tail besides its own: it heads a burst, whose answer is due later. Read
   at once with all its passes it had put the last control of 33 of 36 calls past the bound; read
   at once with the passes the control leaves, rung 3 lost up to 6 of 400 first frames near its
   50 % point. Read behind it, rungs 2 and 3 lose none of 400 at four points each. On fresh

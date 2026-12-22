@@ -842,7 +842,10 @@ when the caller's setup installs the sender: later items only append, so the cou
 still the batch. A dial that ends before that (it answers a crossed call, its operator hangs up,
 the call fails) leaves them queued, in order, for that exact callsign's next call: they never
 reached the air, so nothing is lost and nothing is sent twice. Once a sender exists, its bytes
-may be on the air and are never replayed; the transfer's end reports them. Items that did not
+may be on the air and are never replayed; the transfer's end reports them. One exception, inside
+one call: a first burst nobody answered gives way to a Connect whose sender sends the same batch
+again, kept with the dial until an answer. If that fails too, the batch is reported failed, never
+queued again: it may have arrived. Items that did not
 fit remain queued for their original peer.
 
 The sender reports `FileSent` once for each end covered by bytes the ACK proves have reached

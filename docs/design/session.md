@@ -394,6 +394,32 @@ The callee waits for frame 3 from any caller and still takes a full Connect. A c
 receives frame 3 returns to Idle and identifies to every station. Before retry or fallback the
 caller leaves room for both a missed reply and that possible Ident.
 
+### A first burst
+
+A caller with content can skip frames 3 and 4: its DATA opens the call, right after the answer
+signature. Wideband only.
+
+- **The offer.** The callee's answer signature names a cap, the fastest OFDM rung the first burst
+  may take (`rate::firstBurstCap` on the call signature's chirp reading, at this call's own times:
+  `engine::firstBurstTimes`), or an ordinary code for frame 3. From then on it expects a burst from
+  a caller it cannot name yet (rx.md, A burst from a new caller).
+- **The caller's choice.** It takes the slowest rung up to the cap that needs no more members than
+  the cap does (`engine::firstBurstRung`). With no content, or a rung its operator chose, it
+  declines: frame 3 goes behind the full chirp in the other order (DownUp), so neither end can take
+  one for the other.
+- **The burst.** Its descriptor's place carries a CallBurst (wire.md): both stations, the call's
+  seq, the members, the rung, the caller's deaf-after and the bytes it announces, sealed to the
+  callee's callsign as a Connect is. The members are ordinary DATA under the call's key, and the
+  stream begins with the caller's callsign item.
+- **The callee** makes the call when it reads the header, before the members come, and answers with
+  the ordinary tone ACK. A header it cannot read gets no answer.
+- **Unanswered,** the burst goes once more under the same seq (`kFirstBurstSends` = 2), then the
+  full Connect, still under that seq. A callee that had read the burst takes this Connect as a
+  repeat of its own call and keeps what it received; one that never heard it starts the call from
+  the Connect, whose `callsign_item` flag says what its stream begins with. Nothing is delivered
+  twice inside the call. If the Connects fail as well, the caller's content is reported failed and
+  not queued again: it may have arrived (engine.md, The data path).
+
 ### Identification
 
 Connect and ConnectAck each carry their sender's callsign. The short frames carry neither.

@@ -11,18 +11,12 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "session/call_control.hpp"
+#include "session/call_settings.hpp"
 #include "sync/chirp.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/signature.hpp"
 
 namespace ultra::session {
-
-namespace {
-
-// How often a first burst goes before the full Connect replaces it.
-constexpr int kFirstBurstSends = 2;
-
-}  // namespace
 
 // The answer names a cap where rate's pick on the call's chirp has one, unless the operator chose
 // the rung. Frame 3 is then the declining caller's, at its one code, and the chirp named is the
@@ -63,7 +57,8 @@ bool CallControl::startFirstBurst(const HeardSignature& heard) {
 
 void CallControl::heardFirstBurst(const HeardFirstBurst& heard) {
     const auto* burst = std::get_if<wire::CallBurst>(&heard.frame.body);
-    if (!offered_burst_ || !burst) return;
+    const std::optional<RungCode> cap = offeredBurst();
+    if (!cap || !burst || burst->rung.value > cap->value) return;
     peer_ = heard.frame.from;
     seq_ = heard.frame.seq;
     last_peer_start_ = heard.start;
