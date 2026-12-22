@@ -222,11 +222,10 @@ inline void checkReceipts(const StationAudit& caller, const StationAudit& peer,
     if (!by(received, limit)) return;
     if (!connected || !result.matches || caller.turn == 0)
         throw std::runtime_error("unbacked v2 content");
-    // The short reply omits the answerer's name. The answerer must have
-    // verified the caller's in-band name before keying its ACK.
+    // The short reply omits the answerer's name. The answerer must have verified the caller's
+    // in-band name before it hands over content; an ACK before that asks for the name again.
     if (!peer.identifiedBy(received) ||
         (peer.code && peer.identified < result.receiver.connected) ||
-        (!peer.ack_starts.empty() && !peer.identifiedBy(peer.ack_starts.front())) ||
         (!caller.code && !caller.identifiedBy(result.sender.connected)))
         throw std::runtime_error("missing or late v2 peer identity");
 }
