@@ -488,6 +488,8 @@ chirp's cost less in expected retries than the airtime it saves:
     -1.60 s on Good, -1.65 on Moderate and -1.61 on Poor at 10 dB, -1.62 on AWGN at 20 dB, and
     -1.14 s (se 0.56) on Good at 3 dB, where half the frames went Short. Every call was delivered in
     both arms; the fallbacks were 1 against 2 in 500.
+  - The same at 0 dB, 100 pairs a channel from 81401: -1.08 s (se 0.44) on Good, -0.42 (0.50) on
+    Moderate and +0.54 (0.60) on Poor. All 600 calls were delivered, with 20 fallbacks against 18.
   - An earlier sweep on whole stations (10,800 arm runs at +3 and +6 dB, #368) asked for the worst
     cell's 95 % bound under the break-even and had too few pairs to give it. Its pooled net extra
     loss, 0.35 % at 224 and 0.44 % at 336, agrees with these rows. What decides is the calls' time

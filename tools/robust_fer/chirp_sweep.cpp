@@ -60,7 +60,7 @@ int chirpSweep(std::span<const std::string> args) {
         const auto rows = measureFrames<ChirpRunner>(point, plan.frames, plan.seed, plan.jobs);
         auto seed = plan.seed;
         for (const ChirpResult& row : rows)
-            std::cout << plan.fading << ',' << snr << ','
+            std::cout << plan.fading << ',' << sweep::exact(snr) << ','
                       << (chirp->code == wire::ControlCode::Bits224 ? 224 : 336) << ',' << seed++
                       << ',' << row.named << ',' << sweep::exact(row.reading_db) << ',' << row.full
                       << ',' << row.brief << '\n';

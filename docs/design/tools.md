@@ -842,10 +842,10 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
     - The error is a nominal 5 % per code at a fixed edge, provided the component tests stay valid
       conditional on the support map (a frame-3 loss in `fs` can thin a frame-4 cell). Nothing
       holds over every retry at once, or above the measured readings.
-    - The rows are candidates. The live policy stays Full until the SPEC matrix A/B validates
-      each frozen row on independent seeds: whole calls, both frames Short together. The A/B logs
-      every activation's retry cost and signature reading, since the matrix's highest configured
-      SNR is not the largest reading it observes.
+    - The rows are live (`rate.md`, the short chirp's rows) since whole calls with both frames Short
+      together agreed with them on independent seeds. The A/B's records keep every activation's
+      retry cost and signature reading, since the matrix's highest configured SNR is not the
+      largest reading it observes.
   - The ordinary study population refuses a forced row (sweep_common's `short_call.py`), and it
     reads the 40 columns before these as well.
   - Question 5, from the caller's record: its first key-down carrying DATA after its Connected

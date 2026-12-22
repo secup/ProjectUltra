@@ -140,6 +140,8 @@ ULTRA_TEST(frames3And4AreNamedOnTheReading) {
         CHECK(request && request->reply_short == named);
         CHECK(x.accept.decoded && x.accept.chirp == chirp);
         CHECK(a.control.state() == CallState::Connected);
+        CHECK(a.control.acceptanceChirp() == sync::ChirpLength::Full);
+        CHECK(b.control.acceptanceChirp() == sync::ChirpLength::Full);
     }
 }
 
