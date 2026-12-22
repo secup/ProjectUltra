@@ -76,7 +76,9 @@ A ConnectAck carries its Connect's seq: A accepts only the answer to its current
   the Connect.
 - **Back-off:** two stations that call at the same moment key together and hear nothing
   (half-duplex). Draw the retry's start among N slots of one exchange each: two colliders meet
-  again with probability 1/N.
+  again with probability 1/N. The slots count from the end of every hold on this station's air
+  (Air time still owed to the previous call), never through it: two callers that failed the same
+  short call hold for the same Ident, and their slots stay a whole exchange apart.
 - **Never into a missed answer's hang:** an answer the caller found but failed to decode (or never
   found) may have just ended, and its sender is deaf for a deaf-after the caller never heard. The
   retry keys no earlier than `D + L_long + 2550 ms + G`: the latest such an answer can end (it
@@ -513,7 +515,10 @@ an Ident with a full Connect, changing peers and starting another signature all 
 - A short caller uses the answer signature's end and deaf-after class to find the last possible
   start of frame 3. For an unheard answer it uses the latest answer start plus the signature
   length and the largest class. The callee listens `connectPatience` longer, then waits through
-  `missedAnswerOver` of that deadline. From there allow a reply window for keying its Ident, one
+  `missedAnswerOver` of that deadline. A callee whose offer of a first burst the caller declined
+  listens for the bursts too (A first burst), and the caller counts that. An offer in an answer it
+  never heard it cannot count: allowing for the longest would hold every second Connect tens of
+  seconds, so there an Ident can meet a later Connect. From there allow a reply window for keying its Ident, one
   long frame, its recovery and the guard. Frame 3 and the first full Connect after the attempt go
   before that; everything later waits for it.
 

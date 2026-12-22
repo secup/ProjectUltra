@@ -228,7 +228,7 @@ class CallControl {
     bool startFirstBurst(const HeardSignature& heard);
     void replaceFirstBurst(SampleTime not_before);
     void requestShort(const HeardSignature& heard);
-    SampleTime firstBurstPatience() const;
+    SampleTime firstBurstPatience(std::optional<RungCode> cap) const;
     void onShortConnect(const Heard& heard);
     void onShortConnectAck(const Heard& heard);
     void endShort();
@@ -238,7 +238,8 @@ class CallControl {
     void drawSeq();
     void shortSent(const Taken& taken, const Sent& sent);
     SampleTime connectPatience(SampleTime caller_deaf, SampleTime callee_deaf) const;
-    SampleTime calleeIdentOver(SampleTime answer_end, SampleTime deaf_after) const;
+    SampleTime calleeIdentOver(SampleTime answer_end, SampleTime deaf_after,
+                               std::optional<RungCode> cap) const;
     void leaveReplyTurn();
     // The latest start of the peer's reply to a frame this station sent (link::replyWindow): past
     // the later of when it hears again and the deaf-after it announced, at this call's slack.
