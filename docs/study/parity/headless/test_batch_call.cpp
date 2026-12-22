@@ -27,6 +27,7 @@ QueueResult partialCall() {
     auto& v2 = result.call.v2.emplace();
     v2.setup = "short";
     v2.policy = "provisional";
+    v2.costs = "slowest";
     v2.picked_rung = v2.first_sent_rung = RungCode{2};
     v2.bursts.at(2) = 2;
     v2.members.at(2) = 2;
@@ -73,7 +74,7 @@ ULTRA_TEST(mixedEvidenceKeepsTheConfirmedPrefixAndTheUnconfirmedReceipt) {
     const auto items = prepareQueue(c, QueueOrder::StatusFirst);
     std::ostringstream out;
     writeBatch(out, c, items, partialCall(), {"file", "good"});
-    const std::string details = "7,good,20,0,2880000,short,0,2,2,2,2,2880000,1,0,";
+    const std::string details = "7,good,20,0,slowest,2880000,short,0,2,2,2,2,2880000,1,0,";
     const auto expected =
         details + "0,status,20,28,1000000,1200000\n" + details + "1,file,1,29,2860000,-1\n";
     CHECK(out.str().ends_with(expected));

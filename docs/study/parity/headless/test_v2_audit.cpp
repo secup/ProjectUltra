@@ -162,7 +162,10 @@ ULTRA_TEST(aShortCallNeedsTheCurrentCallersNameAndMatchingSetups) {
     reject([](StationAudit& s) { s.identified = -1; });
     reject([](StationAudit& s) { s.identified = 20; });
     reject([](StationAudit& s) { s.ack_starts = {100}; });
-    reject([](StationAudit& s) { s.ack_starts.insert(s.ack_starts.begin(), 100); });
+    // An ACK before the name asks for it again. It backs no content, and spoils none.
+    auto asked = e;
+    asked.peer.ack_starts.insert(asked.peer.ack_starts.begin(), 100);
+    asked.check();
     CHECK(rejects([&] { e.peer.observe(connect(kPeer, true, 20), e.result.receiver, kLimit); }));
     auto wrong = event(Kind::FileReceived, kCaller, kLimit);
     wrong.item_end = 123;
@@ -316,6 +319,25 @@ ULTRA_TEST(thePolicyLabelRequiresBothConfiguredStations) {
     peer = caller;
     caller.receiver_commands = false;
     CHECK(rejects([&] { (void)checkedPolicy(caller, peer); }));
+}
+
+// The label comes from the stations' settings, and both must have the same profile.
+ULTRA_TEST(theCostLabelRequiresBothConfiguredStations) {
+    for (const auto& profile : kCostProfiles) {
+        engine::StationSettings caller{};
+        setCosts(caller, profile);
+        auto peer = caller;
+        CHECK(checkedCosts(caller, peer) == profile.name);
+        peer.render_costs.frame += 1;
+        CHECK(rejects([&] { (void)checkedCosts(caller, peer); }));
+        peer = caller;
+        peer.decode_costs.robust.back().pass += 1;
+        CHECK(rejects([&] { (void)checkedCosts(peer, caller); }));
+        setCosts(peer,
+                 &profile == &kCostProfiles.front() ? kCostProfiles.back() : kCostProfiles.front());
+        CHECK(rejects([&] { (void)checkedCosts(caller, peer); }));
+    }
+    CHECK(costProfile("free") == &kCostProfiles.back() && !costProfile("fast"));
 }
 
 ULTRA_TEST(aCrossingCountsEachCompletedMemberAtItsOwnCapacity) {

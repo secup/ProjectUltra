@@ -89,7 +89,7 @@ def inventory(folder):
 def command(args, index, case, generation):
     mode = "v2-" + generation if args.batch else generation
     return [str(args.binary), mode, case.kind, str(case.size), str(case.seed),
-            case.fading, str(case.snr_db), str(case.dial_hz), str(case.limit // HZ),
+            case.fading, str(case.snr_db), str(case.dial_hz), case.costs, str(case.limit // HZ),
             str(args.results / str(index) / generation)]
 
 
