@@ -562,7 +562,8 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   less and lose 7.7 s (3.3) on Poor at 5 dB.
 - **Unheard,** the resend is as short. A receiver in the call that lost the descriptor answers
   from W's end, so the miss is charged from there, as for a tail burst. A caller's first burst
-  pays no such wait: a callee that lost its header is in no call.
+  pays no such wait: a callee that lost its header is in no call. Its repeat may: the callee may
+  have read the first (session.md, A first burst).
 
 ### The tail
 

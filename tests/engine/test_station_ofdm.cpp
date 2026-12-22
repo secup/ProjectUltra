@@ -16,6 +16,7 @@
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
 #include "link/file_stream.hpp"
+#include "link/turns.hpp"
 #include "phy/ofdm_evidence.hpp"
 #include "rx/rx_event.hpp"
 #include "wire/data_frame.hpp"
@@ -94,6 +95,31 @@ ULTRA_TEST(aFileCrossesInOfdmBursts) {
     }
     std::printf("B decoded %d DATA members and %d descriptors\n", members, descriptors);
     CHECK(members >= 20 && descriptors >= 1);
+}
+
+// The caller's own reading of the ConnectAck sizes its first burst (link.md, The opening): two
+// slots on a clean path, its window where it reads its peer near the first rung. The next fills the
+// window.
+ULTRA_TEST(theSetupsReadingSizesTheFirstBurst) {
+    const auto window = static_cast<std::uint32_t>(dataWindow(Band::Wide, kOfdmRung));
+    const std::size_t payload =
+        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kOfdmRung)));
+    for (const bool near_first : {false, true}) {
+        Station a(ofdmSettingsFor("VE2ABC", 1, kOfdmRung));
+        if (near_first) a.noise_floor = kNoClimbNoise;
+        Station b(ofdmSettingsFor("W1AW", 2, kOfdmRung));
+        const auto file = fileOf(payload * 2 * window, 5);
+        CHECK(a.core.sendFile(file));
+        CHECK(a.core.call(callsignOf("W1AW")));
+        CHECK(run(a, b, 300.0, 0.014) > 0.0);
+        std::vector<std::uint32_t> bursts;
+        for (const std::uint32_t frames : a.data_frames_sent)
+            if (frames > 0) bursts.push_back(frames);
+        CHECK(bursts.size() == 3 && bursts[0] == (near_first ? window : link::kOpeningSlots) &&
+              bursts[1] == window);
+        std::vector<std::uint8_t> received;
+        CHECK(b.core.takeFile(received) && received == file);
+    }
 }
 
 // One byte beyond a full window leaves a single frame for the tail. Both descriptors

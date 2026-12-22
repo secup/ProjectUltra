@@ -93,12 +93,15 @@ ULTRA_TEST(anOfdmSenderUnheardTwiceStepsDownAndTheReceiverAdopts) {
     checkFirstSteppedWindow(b);
 }
 
-// Four ACKs lost: 8PSK twice, QPSK twice, then rung 3, not the OFDM rung below. B, which has held
-// the file since the first burst, adopts the robust re-cut and answers it, and delivers once.
-ULTRA_TEST(anOfdmSenderUnheardFourTimesCrossesAndTheReceiverAdopts) {
+namespace {
+
+// Four ACKs lost: 8PSK twice, QPSK twice, then rung 3, not the OFDM rung below. B adopts the robust
+// re-cut and answers it, and delivers the file once: one of two frames, which it has held since the
+// first burst, or a long one, whose four bursts were each the opening's two slots.
+void crossAfterFourLostAnswers(std::size_t frames) {
     Station a(ofdmSettingsFor("VE2ABC", 1, kFirst));
     Station b(ofdmSettingsFor("W1AW", 2, kFirst));
-    const std::vector<std::uint8_t> file = fileOf(capacityOf(kFirst) * 2, 7);
+    const std::vector<std::uint8_t> file = fileOf(capacityOf(kFirst) * frames, 7);
     CHECK(a.core.sendFile(file));
     CHECK(a.core.call(callsignOf("W1AW")));
     Air air{0, 11, 22, kQuiet};
@@ -106,7 +109,12 @@ ULTRA_TEST(anOfdmSenderUnheardFourTimesCrossesAndTheReceiverAdopts) {
     a.deaf_to_peer = true;
     CHECK(runUntil(a, b, air, 240.0, [&] { return a.sent >= 6; }) > 0.0);
     a.deaf_to_peer = false;
-    CHECK(b.saw(StationEventKind::FileReceived) && !a.saw(StationEventKind::FileSent));
+    CHECK(b.saw(StationEventKind::FileReceived) == (frames == 2));
+    CHECK(!a.saw(StationEventKind::FileSent));
+    const std::size_t first = a.data_frames_sent.size() - 5;
+    if (frames > 2)
+        for (std::size_t i = first; i < first + 4; ++i)
+            CHECK(a.data_frames_sent[i] == link::kOpeningSlots);
     const double took = runUntil(a, b, air, 400.0, [&] {
         const bool a_done =
             a.saw(StationEventKind::FileSent) || a.saw(StationEventKind::TransferFailed);
@@ -122,6 +130,16 @@ ULTRA_TEST(anOfdmSenderUnheardFourTimesCrossesAndTheReceiverAdopts) {
     CHECK(b.count(StationEventKind::FileReceived) == 1);
     std::vector<std::uint8_t> received;
     CHECK(b.core.takeFile(received) && received == file && !b.core.takeFile(received));
+}
+
+}  // namespace
+
+ULTRA_TEST(anOfdmSenderUnheardFourTimesCrossesAndTheReceiverAdopts) {
+    crossAfterFourLostAnswers(2);
+}
+
+ULTRA_TEST(aShortOpeningUnheardFourTimesCrossesAndDeliversOnce) {
+    crossAfterFourLostAnswers(20);
 }
 
 }  // namespace ultra::engine

@@ -160,7 +160,9 @@ bool sendFirstWindow(Station& a, Station& b, Air& air, SampleTime limit) {
         step(a, b, air, air.level);
     a.noise_floor = 0.0;
     CHECK(a.sent == 2);
-    return a.sent == 2;
+    if (a.sent != 2) return false;
+    CHECK(a.data_frames_sent[1] == dataWindow(Band::Wide, kRung));
+    return true;
 }
 
 void checkTurn(const StationSettings& caller, Decision decision_path) {

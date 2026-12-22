@@ -82,6 +82,7 @@ ULTRA_TEST(theSameByteCountCanNeedOneOrSeveralBurstsOnAnAutomaticCall) {
         // The long one opens with a full window, or with two slots where a faster rung is expected
         // (link.md, The opening) and a full window after.
         CHECK(large.bursts.size() >= 2 && isOfdm(large.first));
+        if (large.bursts.size() < 2 || !isOfdm(large.first)) continue;
         const auto full = std::ranges::find(large.bursts, dataWindow(Band::Wide, large.first));
         CHECK(full == large.bursts.begin() ||
               (full == large.bursts.begin() + 1 && large.bursts.front() == link::kOpeningSlots));
