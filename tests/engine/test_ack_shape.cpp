@@ -352,11 +352,11 @@ ULTRA_TEST(aHeardAckBreaksTheStreakAndTheNextTwoMissesStepDownOnce) {
 }
 
 ULTRA_TEST(aBlockedRecutKeepsTheUnconfirmedBurstsAckLength) {
-    // Commanded 9 -> 8 -> 7 -> 6 by words that confirm no epoch, the sender cannot open another:
+    // Commanded 8 -> 7 -> 6 -> 5 by words that confirm no epoch, the sender cannot open another:
     // neither its own step nor a command moves it.
-    DataSender sender(setupFor(RungCode{9}, session::CallRole::Caller), kSender,
+    DataSender sender(setupFor(RungCode{8}, session::CallRole::Caller), kSender,
                       call_fixture::streamOf(100000));
-    for (const RungCode rung : {RungCode{9}, RungCode{8}, RungCode{7}}) {
+    for (const RungCode rung : {RungCode{8}, RungCode{7}, RungCode{6}}) {
         const RungCode below{static_cast<std::uint8_t>(rung.value - 1)};
         answer(sender, rung, link::ArqReceiver{}.ack(below, wire::DriveAdvice::Hold));
         const auto move = sender.takeMove();
@@ -376,7 +376,7 @@ ULTRA_TEST(aBlockedRecutKeepsTheUnconfirmedBurstsAckLength) {
 // to the robust ones and down to rung 1, the floor of every call, where its sends run out. Each
 // turn waits for its own rung's reply.
 ULTRA_TEST(aLostMultiRungDropWaitsForEachRungsOwnReply) {
-    constexpr RungCode kDropped{4};
+    constexpr RungCode kDropped{3};
     DataReceiver receiver(setupFor(kUpper, session::CallRole::Answerer), kPeer, nullptr,
                           requestMove(kDropped));
     const auto dropped = reportBurst(receiver, kUpper, 100000, Proof::Descriptor).ack;

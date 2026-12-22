@@ -33,11 +33,15 @@ void CallControl::offerBurst(const HeardSignature& heard) {
 }
 
 // How much longer the callee waits for its caller when it named a cap: past the full Connect that
-// follows kFirstBurstSends lost bursts, each the wait for its answer and a full burst.
+// follows kFirstBurstSends lost bursts, each the wait for its answer and a full burst. The caller
+// may send at any OFDM rung up to the cap, and a slower one's ACK can be the longer.
 SampleTime CallControl::firstBurstPatience() const {
     if (!offered_burst_ || !settings_.first_burst_retry) return 0;
-    return kFirstBurstSends *
-           (settings_.first_burst_retry(*offered_burst_, peer_deaf_after_) + settings_.reply_slack);
+    SampleTime retry = 0;
+    for (const RungCode rung : kOfdmRungCodes)
+        if (rung.value <= offered_burst_->value)
+            retry = std::max(retry, settings_.first_burst_retry(rung, peer_deaf_after_));
+    return kFirstBurstSends * (retry + settings_.reply_slack);
 }
 
 // False where this station sends none: no content of a known size, a rung the operator chose, or a
