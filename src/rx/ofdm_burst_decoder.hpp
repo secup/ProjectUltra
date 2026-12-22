@@ -53,7 +53,7 @@ struct OfdmBurstDecoder {
     OfdmBurstExpectation expected;
     std::optional<ReadBudget> budget;  // the station's (rx.md, Read budget); none: every read runs
     std::shared_ptr<Format> descriptor;
-    wire::KnownBits head;
+    wire::KnownBits head;  // the descriptor's known bits; none under a first contact
     std::vector<std::shared_ptr<Format>> data;
     std::shared_ptr<PriorPool> pool;
     // An anchored burst's place from its first LTS pair; none where the pair cannot tell the design
@@ -70,7 +70,13 @@ struct OfdmBurstDecoder {
 
     // A descriptor says whether a chirp heads its burst: the anchored reader takes only one that
     // says so, the structure reader only one that says not (rx.md, OFDM bursts without the anchor).
-    std::optional<wire::Descriptor> parse(std::span<const std::uint8_t> info, bool anchored) const;
+    // With it, what the members are accepted by.
+    std::optional<FirstBurst> parse(std::span<const std::uint8_t> info, bool anchored) const;
+    // A new caller's pool, started once its descriptor is accepted: one refused leaves nothing.
+    std::shared_ptr<PriorPool> firstPool(wire::StationHash caller) const;
+
+   private:
+    std::optional<FirstBurst> open(std::span<const std::uint8_t> info) const;
 };
 
 }  // namespace ultra::rx

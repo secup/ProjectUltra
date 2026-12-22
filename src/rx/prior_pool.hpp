@@ -8,8 +8,11 @@
 // CFO across bursts is the call's too (sync::CfoTracker: what a chirpless burst is read at), kept
 // beside it and dropped with it, and so are its failed DATA members' soft bits (MemberCopies).
 
+#include <array>
 #include <cstddef>
 #include <deque>
+#include <memory>
+#include <utility>
 
 #include "phy/ofdm_prior_choice.hpp"
 #include "rx/member_copies.hpp"
@@ -56,6 +59,29 @@ class PriorPool {
     std::deque<Frame> frames_;
     sync::CfoTracker cfo_;
     MemberCopies copies_;
+};
+
+// A receiver's pools: a call's one path, or the two of a call a monitor hears, the latest kept.
+class PathPools {
+   public:
+    // The path's pool, a new one on a path not held.
+    std::shared_ptr<PriorPool> at(const PriorPath& path);
+    // The path's pool as it stands; null: none.
+    const PriorPool* find(const PriorPath& path) const;
+    // The pool a new caller's burst opened (rx.md, A burst from a new caller): kept apart until a
+    // call with that caller takes it.
+    void open(std::shared_ptr<PriorPool> first) { first_ = std::move(first); }
+    // A new call learns its channel anew. One made by `first_caller`'s first burst keeps that
+    // burst's pool, and any other pool goes.
+    void newCall(wire::StationHash first_caller = wire::kNoStation);
+    // The sender's DATA came on another waveform (MemberCopies::clear).
+    void clearCopies();
+    // The frames the latest path's pool holds.
+    std::size_t evidenceFrames() const { return pools_[0] ? pools_[0]->size() : 0; }
+
+   private:
+    std::array<std::shared_ptr<PriorPool>, 2> pools_{};  // the latest first
+    std::shared_ptr<PriorPool> first_;
 };
 
 }  // namespace ultra::rx

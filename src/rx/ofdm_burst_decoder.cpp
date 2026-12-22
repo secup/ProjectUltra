@@ -24,6 +24,7 @@ bool sameChirp(const sync::ChirpGeometry& a, const sync::ChirpGeometry& b) {
 }
 
 wire::KnownBits descriptorHead(const OfdmBurstExpectation& expected) {
+    if (expected.first_contact) return {};
     // The kind, zero sequence and both addresses are invariant across all recuts.
     const wire::Descriptor body{.frames = static_cast<std::uint8_t>(expected.window),
                                 .codewords = 0,
@@ -88,20 +89,33 @@ Format& OfdmBurstDecoder::format(std::optional<RungCode> rung) {
     return **it;
 }
 
-std::optional<wire::Descriptor> OfdmBurstDecoder::parse(std::span<const std::uint8_t> info,
-                                                        bool anchored) const {
+// A block sealed for this burst: by its known parties' key, or as the first contact opens it.
+std::optional<FirstBurst> OfdmBurstDecoder::open(std::span<const std::uint8_t> info) const {
+    if (info.size() != fec::infoBytes(expected.descriptor_code)) return std::nullopt;
+    if (expected.first_contact) return expected.first_contact(info);
     const auto key = wire::pairKey(expected.from, expected.to);
-    if (info.size() != fec::infoBytes(expected.descriptor_code) ||
-        !wire::infoBlockAccepts(info, &key))
-        return std::nullopt;
+    if (!wire::infoBlockAccepts(info, &key)) return std::nullopt;
     std::array<std::uint8_t, wire::kShortContentBytes> content{};
     wire::openInfoBlock(info, content);
     const auto frame = wire::parseControl(content);
     if (!frame || frame->from != expected.from || frame->to != expected.to) return std::nullopt;
     const auto* body = std::get_if<wire::Descriptor>(&frame->body);
+    if (!body) return std::nullopt;
+    return FirstBurst{.from = expected.from, .descriptor = *body, .accepts = expected.accepts};
+}
+
+std::shared_ptr<PriorPool> OfdmBurstDecoder::firstPool(wire::StationHash caller) const {
+    return std::make_shared<PriorPool>(
+        PriorPath{.from = caller, .to = expected.to, .carriers = front.geometry().carriers});
+}
+
+std::optional<FirstBurst> OfdmBurstDecoder::parse(std::span<const std::uint8_t> info,
+                                                  bool anchored) const {
+    std::optional<FirstBurst> burst = open(info);
+    if (!burst || !burst->accepts) return std::nullopt;
+    const wire::Descriptor* body = &burst->descriptor;
     // A short transfer's tail may announce fewer members than the window (link.md), never more.
-    if (!body || body->full_anchor != anchored || body->frames == 0 ||
-        body->frames > places.members)
+    if (body->full_anchor != anchored || body->frames == 0 || body->frames > places.members)
         return std::nullopt;
     // Count short blocks of coded air bits, independent of the DATA code rate.
     const auto it = std::ranges::find_if(
@@ -109,12 +123,13 @@ std::optional<wire::Descriptor> OfdmBurstDecoder::parse(std::span<const std::uin
     if (it == data.end() ||
         body->codewords * expected.descriptor_code.air_bits != (*it)->codec.spec().air_bits)
         return std::nullopt;
-    return *body;
+    return burst;
 }
 
 bool isPreparable(const OfdmBurstExpectation& expected) {
-    if (!expected.geometry || !expected.accepts || expected.window == 0 ||
-        expected.window > kMaxMembers)
+    const bool first = static_cast<bool>(expected.first_contact);
+    if (!expected.geometry || first == static_cast<bool>(expected.accepts) ||
+        (first && expected.reply_window) || expected.window == 0 || expected.window > kMaxMembers)
         return false;
     const auto& g = *expected.geometry;
     const auto& shape = expected.descriptor_shape;

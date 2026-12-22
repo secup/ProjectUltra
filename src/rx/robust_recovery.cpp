@@ -37,9 +37,7 @@ RxEvent RobustReceiver::attempt(Candidate& candidate, std::size_t shape, std::si
         combiner_.noteDecoded();
         releaseCopies(candidate.epoch, shape, event.info);
         // DATA on a robust rung re-cut every frame in flight: no OFDM copy has a resend coming.
-        if (isDataShape(shapes_[shape].modulation, shapes_[shape].code))
-            for (const std::shared_ptr<PriorPool>& pool : prior_pools_)
-                if (pool) pool->copies().clear();
+        if (isDataShape(shapes_[shape].modulation, shapes_[shape].code)) pools_.clearCopies();
     }
     return event;
 }

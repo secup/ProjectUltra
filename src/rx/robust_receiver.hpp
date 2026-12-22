@@ -181,7 +181,9 @@ class RobustReceiver {
     // comes (still being read, or found later). Its frames join no reception refused before it:
     // the acceptance in force opens a fresh epoch at `from` (Codex on #133), so a call renewed
     // under an unchanged acceptance starts clean too.
-    void newSession(SampleTime from);
+    // `first_caller`: the call was made by that station's first burst, which keeps what it left
+    // for its resend (PathPools::newCall).
+    void newSession(SampleTime from, wire::StationHash first_caller = wire::kNoStation);
     // Receiver samples per sender sample, the session's drift model (sync::ClockTracker) as the
     // decoded burst members taught it: a frame's symbols are read at 1024 times it, and a burst's
     // members are placed by it, never re-timed one by one. 1 until it is significant.
@@ -195,9 +197,7 @@ class RobustReceiver {
     std::size_t heldReceptions() const { return combiner_.size(); }
     // The OFDM frames whose channel evidence the call's pool holds (prior_pool.hpp).
     // The latest path's.
-    std::size_t channelEvidenceFrames() const {
-        return prior_pools_[0] ? prior_pools_[0]->size() : 0;
-    }
+    std::size_t channelEvidenceFrames() const { return pools_.evidenceFrames(); }
     // The pass loop's workspace, each buffer's capacity in soft bits (robust_decode.cpp): reserved
     // at construction for the largest frame whose passes run, so no decode allocates.
     std::array<std::size_t, 5> demapCapacities() const;
@@ -346,8 +346,7 @@ class RobustReceiver {
 
     sync::ChirpGeometry geometry_;
     std::optional<sync::ChirpGeometry> short_geometry_;
-    // The call's prior evidence on its OFDM paths, the latest first: one, or a monitor's two.
-    std::array<std::shared_ptr<PriorPool>, 2> prior_pools_{};
+    PathPools pools_;                               // the call's prior evidence on its OFDM paths
     std::vector<RobustShape> shapes_;               // shortest on the air first
     std::vector<fec::Codec> codecs_;                // one per shape
     const Acceptance* accepts_ = nullptr;           // the candidate being tried's acceptance

@@ -1651,6 +1651,24 @@ also waits for the chirp detector's report, the competing controls and the recei
 decision step. A member's end names a sample on the air even when several events arrive
 together.
 
+### A burst from a new caller
+
+`OfdmBurstExpectation::first_contact` stands in place of `from` and `accepts` when the station does
+not know who will send. It opens a descriptor's block, checking its CRC and its parties, to the
+descriptor and the acceptance of the members after it (`FirstBurst`). The reader calls it on
+candidate blocks, possibly more than once, so it must have no effect of its own. The members are
+read with the acceptance the decoded descriptor gave.
+
+The burst's channel evidence, CFO and failed members go to a pool of their own, opened under the
+caller's name when its descriptor is accepted: a refused one leaves nothing, and two callers never
+share one. `newSession(from, first_caller)` hands that pool to the call the burst made, so a
+member that failed joins its resend. Without the caller's name the pool is dropped.
+
+The descriptor is read with none of its bits known. A lost one opens no member: the burst closes
+with one `DescriptorLost` event, whose `burst_end` is the descriptor's own end, not the sender's.
+Such an expectation has no reply window, since a new caller sends a chirp, and never a second
+acceptance (`isPreparable`).
+
 ### The call's channel evidence
 
 A channel's second-order statistics (its Doppler and delay spreads) hold for minutes, and one

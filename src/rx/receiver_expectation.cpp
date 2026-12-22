@@ -129,24 +129,17 @@ bool RobustReceiver::chirplessEligible(const Expectation& expected) const {
     if (!expected.ofdm_burst || !expected.ofdm_burst->geometry) return false;
     const OfdmBurstExpectation& burst = *expected.ofdm_burst;
     const PriorPath path{.from = burst.from, .to = burst.to, .carriers = burst.geometry->carriers};
-    for (const std::shared_ptr<PriorPool>& pool : prior_pools_)
-        if (pool && pool->path() == path) return rx::chirplessEligible(expected, pool->cfo());
-    return false;
+    const PriorPool* pool = pools_.find(path);
+    return pool != nullptr && rx::chirplessEligible(expected, pool->cfo());
 }
 
 std::shared_ptr<PriorPool> RobustReceiver::priorPool(const Expectation& expected) {
-    // One pool per call and geometry (prior_pool.hpp): a new path starts a new one.
-    if (!expected.ofdm_burst || !expected.ofdm_burst->geometry) return nullptr;
+    // A new caller's burst opens its own once its descriptor names the caller (readOfdm).
+    if (!expected.ofdm_burst || !expected.ofdm_burst->geometry ||
+        expected.ofdm_burst->first_contact)
+        return nullptr;
     const OfdmBurstExpectation& burst = *expected.ofdm_burst;
-    const PriorPath path{.from = burst.from, .to = burst.to, .carriers = burst.geometry->carriers};
-    // A monitor hears a call's two ends, each its own path: the two latest paths keep their pools.
-    if (prior_pools_[1] && prior_pools_[1]->path() == path)
-        std::swap(prior_pools_[0], prior_pools_[1]);
-    if (!prior_pools_[0] || prior_pools_[0]->path() != path) {
-        prior_pools_[1] = std::move(prior_pools_[0]);
-        prior_pools_[0] = std::make_shared<PriorPool>(path);
-    }
-    return prior_pools_[0];
+    return pools_.at({.from = burst.from, .to = burst.to, .carriers = burst.geometry->carriers});
 }
 
 void RobustReceiver::armBurst(Candidate& candidate,
@@ -194,6 +187,7 @@ void RobustReceiver::readOfdm(Candidate& candidate, bool ended) {
     while (auto event =
                candidate.ofdm->next(history_, static_cast<std::size_t>(history_start_), ended))
         candidate.ahead.push_back(std::move(*event));
+    if (auto first = candidate.ofdm->takeFirstPool()) pools_.open(std::move(first));
     // A decoded frame of the burst (its descriptor or a member) proves the chirp heads it, so no
     // control frame or robust burst shares the chirp: its own frame is decided without waiting out
     // the longest control (rx.md, Control arbitration), as a robust burst's decoded member decides

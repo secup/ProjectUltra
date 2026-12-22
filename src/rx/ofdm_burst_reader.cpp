@@ -46,6 +46,7 @@ OfdmBurstReader::OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder,
                                  const OfdmAnchor& anchor, AnchorClock clock,
                                  std::size_t filter_delay, std::shared_ptr<ReadLedger> ledger)
     : decoder_(std::move(decoder)),
+      pool_(decoder_->pool),
       layout_(anchoredPlaces(*decoder_, anchor.length)),
       anchor_(anchor.chirp),
       anchor_length_(anchor.length),
@@ -70,6 +71,7 @@ OfdmBurstReader::OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder,
                                  const StructureOrigin& origin, AnchorClock clock,
                                  std::size_t filter_delay, std::shared_ptr<ReadLedger> ledger)
     : decoder_(std::move(decoder)),
+      pool_(decoder_->pool),
       layout_(&decoder_->chirpless),
       prior_(origin.prior),
       order_(decoder_->expected.order),
@@ -81,7 +83,10 @@ OfdmBurstReader::OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder,
                                  : phy::defaultOfdmAdvance(decoder_->front.geometry())),
       delay_(filter_delay),
       ledger_(decoder_->budget ? std::move(ledger) : nullptr) {
-    if (origin.member_zero) rung_ = decoder_->expected.settled_rung;
+    if (origin.member_zero) {
+        rung_ = decoder_->expected.settled_rung;
+        accepts_ = decoder_->expected.accepts;
+    }
     startFrame();
 }
 
@@ -167,8 +172,8 @@ SampleTime OfdmBurstReader::heardBy(std::size_t samples) const {
 
 void OfdmBurstReader::startFrame() {
     const auto& g = decoder_->front.geometry();
-    if (rung_ && decoder_->pool && !copies_)
-        copies_ = std::make_unique<BurstCopies>(decoder_->pool->copies(),
+    if (rung_ && pool_ && !copies_)
+        copies_ = std::make_unique<BurstCopies>(pool_->copies(),
                                                 FrameCut{.rung = *rung_, .epoch = epoch_});
     const double ratio = ratio_ + (line_ ? line_->slope() : 0.0);
     const OfdmOrigin origin{.first = heardFirst(),
@@ -185,15 +190,14 @@ void OfdmBurstReader::startFrame() {
     const OfdmReadCosts costs = decoder_->budget ? decoder_->budget->ofdm : OfdmReadCosts{};
     first_access_ = ledger_ && (costs.read > 0 || costs.reread > 0);
     const std::optional<phy::PriorEvidence> pooled =
-        decoder_->pool ? std::optional(decoder_->pool->before(origin.first)) : std::nullopt;
+        pool_ ? std::optional(pool_->before(origin.first)) : std::nullopt;
     std::optional<LedgerEntry> entry;
     if (ledger_)
         entry = LedgerEntry{.ledger = ledger_,
                             .ready = frameHeard(),
                             .reserved = primariesFrom(rung_ ? member_ + 2 : 1)};
     if (rung_) {
-        reader_.emplace(decoder_->front, std::span(&candidate, 1), origin,
-                        decoder_->expected.accepts,
+        reader_.emplace(decoder_->front, std::span(&candidate, 1), origin, accepts_,
                         OfdmReaderOptions{.pooled = pooled,
                                           .budget = readBudget(),
                                           .costs = costs,
@@ -297,13 +301,12 @@ void OfdmBurstReader::noteCfo(const OfdmDecision& decision) {
 }
 
 std::optional<sync::CfoTracker> OfdmBurstReader::pathCfo() const {
-    if (!decoder_->pool) return std::nullopt;
-    return decoder_->pool->cfo();
+    return pool_ ? std::optional(pool_->cfo()) : std::nullopt;
 }
 
 void OfdmBurstReader::teachCfo() const {
     if (!decided_any_) return;
-    sync::CfoTracker& tracker = decoder_->pool->cfo();
+    sync::CfoTracker& tracker = pool_->cfo();
     const SampleTime at = burstStart();
     // A short anchor was read at the tracker's own prior: it is no new evidence of where the
     // sender stood, and its phantom bound is four times the full chirp's.
@@ -317,9 +320,9 @@ void OfdmBurstReader::commitPrior(const OfdmDecision& decision, bool accepted) c
     // member the decoded descriptor announced. A failed one counts (left out, the frames a too
     // narrow prior lost could never refute it); a read nothing shows was sent does not (a slot
     // past the burst's end, a chirp that headed another frame: its cells are not this path's).
-    if (!decoder_->pool || !decision.prior) return;
+    if (!pool_ || !decision.prior) return;
     if (!accepted && !(rung_ && member_ < sent_)) return;
-    decoder_->pool->add(frame_start_, decision.prior->evidence);
+    pool_->add(frame_start_, decision.prior->evidence);
 }
 
 // A failed member waits for its resend; a decoded one's earlier copies are done. A slot past an
@@ -336,9 +339,9 @@ void OfdmBurstReader::keepCopy(OfdmDecision& decision, std::span<const std::uint
 }
 
 void OfdmBurstReader::close() {
-    if (!decoder_->pool || !rung_) return;
+    if (!pool_ || !rung_) return;
     teachCfo();
-    if (copies_) decoder_->pool->copies().close(proven_, std::move(*copies_));
+    if (copies_) pool_->copies().close(proven_, std::move(*copies_));
     copies_.reset();
 }
 
@@ -373,10 +376,16 @@ RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
         keepCopy(decision, event.info);
         ++member_;
     } else {
-        if (decision.accepted) event.descriptor = decoder_->parse(event.info, anchor_.has_value());
+        std::optional<FirstBurst> burst;
+        if (decision.accepted) burst = decoder_->parse(event.info, anchor_.has_value());
+        if (burst) event.descriptor = burst->descriptor;
+        if (burst && decoder_->expected.first_contact)
+            pool_ = first_pool_ = decoder_->firstPool(burst->from);
+        accepts_ = burst ? std::move(burst->accepts) : decoder_->expected.accepts;
         commitPrior(decision, event.descriptor.has_value());
         sent_ = event.descriptor ? event.descriptor->frames : 0;
-        members_ = event.descriptor ? sent_ : layout_->members;
+        // An unknown caller's members open only under its descriptor's key.
+        members_ = event.descriptor || !accepts_ ? sent_ : layout_->members;
         event.kind =
             event.descriptor ? RxEventKind::DescriptorDecoded : RxEventKind::DescriptorLost;
         event.burst_end = burstEnd();

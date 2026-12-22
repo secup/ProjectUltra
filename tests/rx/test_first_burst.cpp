@@ -1,0 +1,153 @@
+// A burst from a caller the station does not know yet (rx.md, A burst from a new caller).
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "air.hpp"
+#include "check.hpp"
+#include "ofdm_burst_air.hpp"
+#include "phy/ofdm.hpp"
+#include "rx/robust_receiver.hpp"
+
+namespace ultra::rx::burst_test {
+
+namespace {
+
+constexpr auto kOrder = sync::ChirpOrder::UpDown;
+constexpr float kWeak = 0.1F;  // one send fails, two joined decode
+
+// Opens a descriptor to station 2 by its own claimed sender, sealed under their pair key and
+// `twist` (0: the key the fixture's sender used).
+FirstContact contact(std::uint32_t twist, int* opened) {
+    return [twist, opened](std::span<const std::uint8_t> info) -> std::optional<FirstBurst> {
+        std::vector<std::uint8_t> content(wire::kShortContentBytes);
+        wire::openInfoBlock(info, content);
+        const auto frame = wire::parseControl(content);
+        if (!frame || frame->to != wire::StationHash{2}) return std::nullopt;
+        const std::uint32_t key = wire::pairKey(frame->from, frame->to) ^ twist;
+        const auto* body = std::get_if<wire::Descriptor>(&frame->body);
+        if (!body || !wire::infoBlockAccepts(info, &key)) return std::nullopt;
+        ++*opened;
+        return FirstBurst{.from = frame->from,
+                          .descriptor = *body,
+                          .accepts = [data = keyFor(kCall)](std::span<const std::uint8_t> block,
+                                                            const fec::CodeSpec&) {
+                              return wire::infoBlockAccepts(block, &data);
+                          }};
+    };
+}
+
+Expectation expectAnyone(std::uint32_t twist, int* opened) {
+    auto expected = expect(phy::kWideOfdm, kOrder, 13);
+    if (expected.ofdm_burst) {
+        expected.ofdm_burst->from = wire::kNoStation;
+        expected.ofdm_burst->accepts = {};
+        expected.ofdm_burst->first_contact = contact(twist, opened);
+    }
+    return expected;
+}
+
+test::Heard hear(const Burst& sent) {
+    return test::overTheAir(sent.audio, {.snr_db = 20.0, .dial_offset_hz = 7.3, .seed = 52011});
+}
+
+void checkOpened(const Burst& sent, const std::vector<RxEvent>& events) {
+    const std::size_t members = sent.blocks.size();
+    CHECK(events.size() == members + 1);
+    if (events.size() != members + 1) return;
+    CHECK(events.front().kind == RxEventKind::DescriptorDecoded);
+    CHECK(!events.front().last);
+    for (std::size_t k = 0; k < members; ++k) {
+        CHECK(events[k + 1].kind == RxEventKind::FrameDecoded);
+        CHECK(events[k + 1].info == sent.blocks[k]);
+        CHECK(events[k + 1].last == (k + 1 == members));
+    }
+}
+
+}  // namespace
+
+// The descriptor names the caller, the members' count and rung, and so their key.
+ULTRA_TEST(aNewCallersBurstOpensByItsDescriptor) {
+    for (const std::size_t members : {1U, 3U}) {
+        const auto sent = render(phy::kWideOfdm, kOrder, members, {.rung = RungCode{4}});
+        const auto heard = hear(sent);
+        for (const std::size_t piece : {std::size_t{777}, heard.audio.size()}) {
+            int opened = 0;
+            checkOpened(sent, receive(heard.audio, expectAnyone(0, &opened), piece));
+            CHECK(opened > 0);
+        }
+    }
+}
+
+// A twin of the callee, or a lost descriptor: no key, so no member is read, and the burst closes.
+ULTRA_TEST(aNewCallersLostDescriptorOpensNoMember) {
+    auto sent = render(phy::kWideOfdm, kOrder, 3);
+    for (const bool erased : {false, true}) {
+        if (erased)
+            std::fill(sent.audio.begin() + static_cast<std::ptrdiff_t>(sent.descriptor),
+                      sent.audio.begin() + static_cast<std::ptrdiff_t>(sent.boundaries.front()),
+                      0.0F);
+        int opened = 0;
+        const auto events =
+            receive(hear(sent).audio, expectAnyone(erased ? 0U : 1U, &opened), 1024);
+        CHECK(opened == 0);
+        CHECK(events.size() == 1);
+        if (events.size() != 1) return;
+        CHECK(events.front().kind == RxEventKind::DescriptorLost && events.front().last);
+    }
+}
+
+// The member failed and its resend fails too, each alone: they join when the call the burst made
+// keeps the caller's pool, and not when it is another caller's.
+ULTRA_TEST(aNewCallersFailedMemberJoinsItsResend) {
+    auto sent = render(phy::kWideOfdm, kOrder, 1, {.rung = RungCode{4}});
+    for (std::size_t i = sent.boundaries[0]; i < sent.boundaries[1]; ++i)
+        sent.audio[i] *= kWeak;
+    sent.audio.resize(sent.audio.size() + static_cast<std::size_t>(kSampleRateHz), 0.0F);
+    const std::size_t turn = sent.audio.size();
+    sent.audio.insert(sent.audio.end(), sent.audio.begin(),
+                      sent.audio.begin() + static_cast<std::ptrdiff_t>(turn));
+    const auto heard = hear(sent);
+    const auto audio = std::span(heard.audio);
+    for (const std::uint32_t caller : {1U, 3U}) {
+        int opened = 0;
+        const auto first = expectAnyone(0, &opened);
+        RobustReceiver receiver(sync::ofdmChirp(phy::kWideOfdm), kShapes, first.accepts);
+        receiver.setExpectation(first, 0);
+        std::vector<RxEvent> events;
+        receiver.push(audio.first(turn), events);
+        CHECK(events.size() == 2 && events.back().kind == RxEventKind::FrameFailed);
+        receiver.setExpectation(expect(phy::kWideOfdm, kOrder, 1), 0);
+        receiver.newSession(0, {caller});
+        CHECK(receiver.channelEvidenceFrames() == (caller == 1 ? 2 : 0));
+        events.clear();
+        receiver.push(audio.subspan(turn), events);
+        receiver.finish(events);
+        CHECK(events.size() == 2);
+        if (events.size() != 2) return;
+        CHECK((events.back().kind == RxEventKind::FrameDecoded) == (caller == 1));
+        CHECK(events.back().copies == (caller == 1 ? 2 : 1));
+    }
+}
+
+// One way to accept the members, and a new caller always sends a chirp.
+ULTRA_TEST(aFirstContactStandsAlone) {
+    int opened = 0;
+    auto expected = expectAnyone(0, &opened).ofdm_burst;
+    CHECK(expected && isPreparable(*expected));
+    if (!expected) return;
+    auto both = *expected;
+    both.accepts = [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return true; };
+    CHECK(!isPreparable(both));
+    auto neither = *expected;
+    neither.first_contact = {};
+    CHECK(!isPreparable(neither));
+    auto window = *expected;
+    window.reply_window = ReplyWindow{.from = 0, .to = 100};
+    CHECK(!isPreparable(window));
+}
+
+}  // namespace ultra::rx::burst_test

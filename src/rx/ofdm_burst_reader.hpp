@@ -5,6 +5,8 @@
 // acquisition.
 
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -28,6 +30,7 @@
 #include "sync/chirp_detector.hpp"
 #include "sync/lts_placement.hpp"
 #include "sync/lts_search.hpp"
+#include "wire/control_frame.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::rx {
@@ -40,6 +43,16 @@ struct ReplyWindow {
     SampleTime to;
 };
 
+// A burst from a caller this station does not know yet (session.md, A short call): what its
+// descriptor opened to, and the acceptance of the members after it.
+struct FirstBurst {
+    wire::StationHash from;  // the caller
+    wire::Descriptor descriptor;
+    Acceptance accepts;
+};
+// Opens a descriptor's block, its CRC and its parties checked, to that; nothing: not one.
+using FirstContact = std::function<std::optional<FirstBurst>(std::span<const std::uint8_t> info)>;
+
 struct OfdmBurstExpectation {
     const phy::OfdmGeometry* geometry;
     phy::OfdmShape descriptor_shape;  // the engine supplies the same shape as TX
@@ -49,12 +62,16 @@ struct OfdmBurstExpectation {
     wire::StationHash from;
     wire::StationHash to;
     sync::ChirpOrder order;
-    Acceptance accepts;                    // DATA under the call key, at any announced OFDM rung
+    // DATA under the call key, at any announced OFDM rung. Empty under first_contact.
+    Acceptance accepts;
     const DataReducer* reducer = nullptr;  // alive until the last pending reader is gone
     // Set: the window is also searched for a chirpless burst, at the call's CFO on this path
     // (PriorPool::cfo). The chirp detector runs either way: a sender that missed the ACK anchors
     // its next burst, at its own retry time.
     std::optional<ReplyWindow> reply_window = std::nullopt;
+    // In place of `from` and `accepts` (rx.md, A burst from a new caller): the descriptor is read
+    // with nothing known, and one lost opens no member.
+    FirstContact first_contact{};
 };
 
 // An expectation's decoder: its places, its search and the rungs' tables and codes, the last from
@@ -67,7 +84,8 @@ class FormatCache;
 // none: every read runs. formats: the receiver's built formats (ofdm_burst_decoder.hpp); none:
 // the decoder builds its own.
 // The expectation's own checks, which prepareOfdmBurst makes before building anything: a geometry
-// with a DATA shape at the settled rung, a DATA acceptance, 1..kMaxMembers members, the
+// with a DATA shape at the settled rung, a DATA acceptance or a first contact (never both, and no
+// reply window with the latter: that caller sends a chirp), 1..kMaxMembers members, the
 // descriptor's shape and code, and a reply window, if any, not inverted. prepareOfdmBurst adds
 // that the receiver's chirp is the geometry's.
 bool isPreparable(const OfdmBurstExpectation& expected);
@@ -158,6 +176,8 @@ class OfdmBurstReader {
     // The path's CFO tracker as it stands (after close: as the burst left it); none without a
     // path pool.
     std::optional<sync::CfoTracker> pathCfo() const;
+    // The pool a new caller's burst opened, once: the receiver keeps it for the call.
+    std::shared_ptr<PriorPool> takeFirstPool() { return std::move(first_pool_); }
 
    private:
     void startFrame();
@@ -187,6 +207,7 @@ class OfdmBurstReader {
     const sync::ChirpGeometry& anchorChirp() const;  // the anchor's chirp at its length
 
     std::shared_ptr<OfdmBurstDecoder> decoder_;
+    std::shared_ptr<PriorPool> pool_;             // the path's; none: each frame alone
     const sync::OfdmBurstPlaces* layout_;         // the decoder's anchored or chirpless places
     std::optional<sync::ChirpDetection> anchor_;  // none: found by its structure
     sync::ChirpLength anchor_length_ = sync::ChirpLength::Full;
@@ -196,8 +217,10 @@ class OfdmBurstReader {
     double ratio_;
     std::size_t advance_;
     std::size_t delay_;
-    std::optional<RungCode> rung_;       // unset while reading the descriptor
-    std::optional<std::uint8_t> epoch_;  // the descriptor's move epoch, once it decoded
+    std::optional<RungCode> rung_;           // unset while reading the descriptor
+    std::optional<std::uint8_t> epoch_;      // the descriptor's move epoch, once it decoded
+    std::shared_ptr<PriorPool> first_pool_;  // a new caller's pool_, until taken
+    Acceptance accepts_;  // the members', once the descriptor is decided; none: none opens
     std::size_t member_ = 0;
     std::size_t sent_ = 0;  // the members the decoded descriptor announced; 0 without one
     // The members the burst holds: its decoded descriptor's count (a short transfer's tail sends
