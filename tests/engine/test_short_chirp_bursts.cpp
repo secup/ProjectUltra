@@ -322,9 +322,9 @@ ULTRA_TEST(aHeldSpreadCallNamesItsLaterBurstsShort) {
     }
 }
 
-// An OFDM call on a quiet path names its later bursts Short; one whose chirps read 8 dB, below
-// OFDM's 10 dB row, keeps every burst Full.
-ULTRA_TEST(anOfdmCallGoesShortOnlyFromATenDbReading) {
+// An OFDM call on a quiet path names its later bursts Short; one whose chirps read 2 dB, below
+// OFDM's 3 dB row, keeps every burst Full.
+ULTRA_TEST(anOfdmCallGoesShortOnlyFromAThreeDbReading) {
     constexpr RungCode kOfdm{4};
     const auto call = [&](double level) {
         return callOf(heldAt("VE2ABC", 1, kOfdm), heldAt("W1AW", 2, kOfdm), 4000, {level}, noCut);
@@ -333,7 +333,7 @@ ULTRA_TEST(anOfdmCallGoesShortOnlyFromATenDbReading) {
     CHECK(quiet.received && quiet.keyed.size() >= 2);
     checkRule(quiet);
     CHECK(shortBursts(quiet) >= 1);
-    const Traced below = call(kNoisy * std::pow(10.0, -20.0 / 20.0));  // kNoisy is -12 dB
+    const Traced below = call(kNoisy * std::pow(10.0, -14.0 / 20.0));  // kNoisy is -12 dB
     CHECK(below.received && below.keyed.size() >= 2);
     CHECK(shortBursts(below) == 0);
     for (const CallTrace& ack : below.acks)

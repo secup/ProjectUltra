@@ -48,16 +48,17 @@ ULTRA_TEST(theShortCallsFramesHaveTheirRows) {
     CHECK(pays(336, -0.5) && !pays(336, -1.5));
 }
 
-// An OFDM burst goes Short only from a 10 dB reading (the user's rule: a good link), where the
-// anchor's miss (1.5 %) pays against a lost burst's retry; below it, Full however cheap a retry.
-ULTRA_TEST(anOfdmBurstIsShortFromTenDb) {
+// An OFDM burst goes Short only from a 3 dB reading, the lowest its anchor was measured at, where
+// the anchor's miss (1.5 %) pays against a lost burst's retry; below it, Full however cheap a
+// retry.
+ULTRA_TEST(anOfdmBurstIsShortFromThreeDb) {
     for (const Rung& rung : kRungs) {
         if (!isOfdm(rung)) continue;
         const rx::RobustShape shape = rx::dataShapeOf(rung);
-        CHECK(shortChirpExtraMiss(shape, 9.9) == 1.0);
-        CHECK(!shortChirpPays(shape, 9.9, kReadableBoundHz, 0.1, 0.82));
-        CHECK(shortChirpExtraMiss(shape, 10.0) == 0.015);
-        CHECK(shortChirpPays(shape, 10.0, kReadableBoundHz, 20.0, 0.82));
+        CHECK(shortChirpExtraMiss(shape, 2.9) == 1.0);
+        CHECK(!shortChirpPays(shape, 2.9, kReadableBoundHz, 0.1, 0.82));
+        CHECK(shortChirpExtraMiss(shape, 3.0) == 0.015);
+        CHECK(shortChirpPays(shape, 3.0, kReadableBoundHz, 20.0, 0.82));
         CHECK(!shortChirpPays(shape, 30.0, kReadableBoundHz, 60.0, 0.82));
     }
 }
