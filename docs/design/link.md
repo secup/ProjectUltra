@@ -565,8 +565,9 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
 - **A short message, whole calls.** Three builds on the same channels: `0cbe74ee` (five slots for one
   last frame, frames 3 and 4 behind the full chirp), `9e72e545` (the tail of two) and `79a75e1d`
   (with the short frames 3 and 4 too). `transfer_sweep --arm commands --rung auto --file-bytes 20
-  --seeds 20 --timeout-s 900 --dial-hz 7.3 --clock-ppm 100 --short-attempts 1,1`, from the first
-  seed named. Means in seconds; the gain is paired, its standard error in brackets.
+  --seeds 20 --timeout-s 900 --dial-hz 7.3 --clock-ppm 100 --short-attempts 1,1`, plus the row's
+  own arguments, for Good `--fading good --snr-db 10,20 --seed 81101 --out <a new directory>`; the
+  builds are compared seed by seed. Means in seconds; the gain is paired, its standard error in brackets.
 
   | Channel (`--fading`, first seed) | SNR | Call: before | tail | both | Gain | Transfer: before | tail | both |
   |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -577,7 +578,8 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   | poor, 81201 | 15 dB | 21.21 | 17.35 | 15.75 | 5.46 (0.12) | 10.28 | 6.42 | 6.38 |
   | poor, 81201 | 20 dB | 21.11 | 17.33 | 15.72 | 5.39 (0.10) | 10.17 | 6.39 | 6.35 |
 
-  The tail shortens the transfer, the short frames the call's setup. Every call was delivered with
+  The tail shortens the transfer, the short frames the call's setup; at Good 10 dB resends move the
+  transfer between the last two builds as well. Every call was delivered with
   no fallback, in all three builds.
 
 ### Rung changes and crossings
