@@ -548,7 +548,7 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   fills W, since an early answer would then only cost a turn. It fills W too where a Connect
   follows unanswered first bursts (`DataSetup::restarts`): the stream starts over at seq 0, and a
   callee that read those bursts acknowledges all they carried. An answer naming frames the sender
-  has not sent again is no answer, and a shorter opening could never pass it.
+  has not sent again is no answer, and a shorter opening can lose the transfer to it.
   Where one burst can carry it all, the tail rule below sizes it. A robust burst keeps its W: it
   has no descriptor to announce fewer.
 - **Why.** The first rung is chosen with margin on the setup's few readings, and the measured
