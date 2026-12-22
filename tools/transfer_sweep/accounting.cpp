@@ -165,7 +165,7 @@ std::optional<CallSummary> summarize(std::span<const CallSample> calls) {
         if (call.transfer_s.has_value() != (call.delivered_bytes != 0) ||
             (call.transfer_s && !(*call.transfer_s > 0.0 && *call.transfer_s <= call.elapsed_s)))
             return std::nullopt;
-        // Connected plus the transfer is the sender's FileSent, which the call's end follows.
+        // The start plus the transfer is the sender's FileSent, which the call's end follows.
         // Each is a count of samples, so their sum may exceed it only by rounding, far below
         // half a sample.
         if (call.transfer_s && call.connect_s &&  // a delivery has both (above)

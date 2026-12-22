@@ -202,6 +202,15 @@ Record observe(const engine::StationEvent& event, char station) {
     return {event.at, station, kind, has_rung ? event.data_rung : kNoRung};
 }
 
+std::optional<SampleTime> transferStart(SampleTime connected_at,
+                                        std::span<const engine::CallTrace> sender) {
+    if (connected_at < 0) return std::nullopt;
+    const auto keyed = std::ranges::find_if(sender, [](const engine::CallTrace& row) {
+        return row.kind == engine::TraceKind::KeyedSpan && row.key == engine::TraceKey::Data;
+    });
+    return keyed == sender.end() ? connected_at : std::min(connected_at, keyed->begin);
+}
+
 std::string rungHistogram(std::span<const Record> records) {
     std::array<std::size_t, kMaxRungCode + 1> sent{};
     for (const auto& record : records) {

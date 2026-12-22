@@ -92,8 +92,8 @@ struct TransferResult {
     bool sender_call_failed = false;  // CallFailed: the handshake never connected
     bool receiver_failed = false;     // TransferFailed at the receiver: its file never completed
     bool file_matches = false;        // what the receiver took equals what the sender queued
-    // On the air, in seconds from the call: the sender's Connected, the receiver's
-    // FileReceived, the sender's FileSent.
+    // On the air, in seconds from the call: the transfer's start (transferStart; 0: the sender
+    // never connected), the receiver's FileReceived, the sender's FileSent.
     double connected_s = 0.0;
     double received_s = 0.0;
     double sent_s = 0.0;
@@ -136,8 +136,8 @@ struct TransferResult {
 std::vector<std::uint8_t> callFile(std::size_t bytes, std::uint64_t seed, std::size_t call);
 using FileSource = decltype(callFile);
 
-// The file's bits over the sender's Connected to its FileSent: the sender's whole transfer, every
-// resend and turnaround in it (v1's gate reported the same span). 0 unless delivered.
+// The file's bits over the transfer's start to the sender's FileSent: the sender's whole transfer,
+// every resend and turnaround in it. 0 unless delivered.
 double goodputBps(const TransferResult& result, std::size_t file_bytes);
 
 // Each station's radio and card, A first: half the dial and clock offsets off, A's side (A, C)

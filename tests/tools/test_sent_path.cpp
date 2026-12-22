@@ -107,6 +107,19 @@ ULTRA_TEST(theSenderPathNeedsMatchingPublicDataReports) {
     CHECK(disagrees());
 }
 
+// Two first bursts nobody answered, then the full Connect's own setup and its bursts.
+ULTRA_TEST(aFullConnectStartsANewCallOnlyAfterUnansweredFirstBursts) {
+    auto next = burst(3, 1);
+    ++next.call;
+    CHECK(pathOf({burst(1, 4), reply(1, TraceDisposition::Missed), burst(2, 4),
+                  reply(2, TraceDisposition::Missed), next}) == "4x2 connect 1x1");
+    CHECK(rejected({burst(1, 4), reply(1, TraceDisposition::Applied), burst(2, 4),
+                    reply(2, TraceDisposition::Missed), next}));
+    ++next.turn;
+    CHECK(rejected({burst(1, 4), reply(1, TraceDisposition::Missed), burst(2, 4),
+                    reply(2, TraceDisposition::Missed), next}));
+}
+
 ULTRA_TEST(theSenderPathCountsOnlyReportedBurstsAndLabelsBothDirections) {
     const auto records = {burst(1, 3),
                           reply(1, TraceDisposition::Applied),

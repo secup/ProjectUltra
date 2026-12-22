@@ -56,13 +56,22 @@ def verdict_time(events, rates, sender_station):
     return max(sender, receiver)
 
 
+def first_burst(events, sender):
+    """The end of a first burst: the sender's first DATA key-down, reported before its
+    connection. None where the call connected first. The log has no key-down's start."""
+    for row in events:
+        if row["station"] == sender and row["event"] in ("connected", "data_sent"):
+            return int(row["sample"]) if row["event"] == "data_sent" else None
+    return None
+
+
 def check_start(events, call, sender, rates, name):
     # The answerer can connect even if its reply is lost. Only the caller's
     # own event establishes that it received the answer.
     at = next((int(row["sample"]) for row in events
                if row["station"] == sender and row["event"] == "connected"), None)
     require((at is not None) == bool(call["connect_s"]), name + " caller connection disagrees")
-    if at is not None:
+    if at is not None and first_burst(events, sender) is None:
         require(abs(float(call["connect_s"]) * 48000 - at / rates[sender]) < 0.5,
                 name + " wrong connection time")
     if "first_sent_rung" in call:
@@ -73,7 +82,8 @@ def check_start(events, call, sender, rates, name):
 
 def check_transfer(events, call, sender, rates, name):
     # After the delivery check: the sender's own Connected to its FileSent, the span
-    # goodputBps reports.
+    # goodputBps reports. A first burst starts it before the connection, at the end of
+    # connect_s, before that key-down's end.
     if not call.get("transfer_s"):
         return
     def first(kind):
@@ -81,6 +91,10 @@ def check_transfer(events, call, sender, rates, name):
                      if row["station"] == sender and row["event"] == kind), None)
     at, sent = first("connected"), first("file_sent")
     require(at is not None and sent is not None, name + " transfer span without its events")
+    burst = first_burst(events, sender)
+    if burst is not None:
+        at = float(call["connect_s"]) * 48000 * rates[sender]
+        require(0 < at < burst < sent, name + " transfer starts outside its first burst")
     require(abs(float(call["transfer_s"]) * 48000 - (sent - at) / rates[sender]) < 1,
             name + " wrong transfer span")
 

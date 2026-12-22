@@ -114,15 +114,23 @@ std::string sentPath(std::span<const CallTrace> sender) {
     Turn turn;
     std::string path;
     std::size_t count = 0;
+    bool answered = false;
     for (const auto& row : sender) {
         if (row.kind == TraceKind::AckDisposition || row.kind == TraceKind::Recut) turn.record(row);
+        answered = answered || (row.kind == TraceKind::AckDisposition && row.word_set);
         if (row.kind != TraceKind::DataKeyDown) continue;
         if (!rungOfCode(row.rung) || !row.call || !row.turn || row.epoch >= wire::kEpochs)
             throw std::runtime_error("invalid DATA identity");
-        if (turn.burst) turn.check(&row);
-        if (turn.burst && row.rung != turn.burst->rung) {
+        // A first burst nobody answered gives way to the full Connect's setup, a new call.
+        const bool renewed = turn.burst && row.call != turn.burst->call;
+        if (renewed && (answered || row.turn != turn.burst->turn + 1))
+            throw std::runtime_error("DATA of another call");
+        if (turn.burst && !renewed) turn.check(&row);
+        if (renewed || (turn.burst && row.rung != turn.burst->rung)) {
             path += std::to_string(count);
-            path += turn.move->cause == link::MoveCause::Command ? " command " : " local ";
+            path += renewed                                        ? " connect "
+                    : turn.move->cause == link::MoveCause::Command ? " command "
+                                                                   : " local ";
             count = 0;
         }
         if (!count) path += std::to_string(row.rung.value) + "x";

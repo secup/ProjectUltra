@@ -355,6 +355,34 @@ ULTRA_TEST(aFallbackPairsTheSetupsBySeq) {
     CHECK(auditedSetup(scored, true, true) == DataSetup::Full);
 }
 
+// The caller's DATA key-down came before its Connected: a first burst.
+ULTRA_TEST(aFirstBurstIsTheCallsFirstDataBeforeItConnects) {
+    CleanCall call;
+    auto& caller = call.stations[0].events;
+    CHECK(!call.score().first_burst);
+    const auto up = std::ranges::find(caller, Kind::Connected, &StationEvent::kind);
+    const auto data = std::ranges::find(caller, 1U, &StationEvent::data_frames);
+    CHECK(up < data && data != caller.end());
+    if (up >= data || data == caller.end()) return;
+    const SampleTime sent = data->at;
+    std::rotate(up, up + 1, data + 1);
+    std::ranges::find(caller, Kind::Connected, &StationEvent::kind)->at = sent + 1;
+    StudyCall scored = call.score();
+    CHECK(scored.first_burst && scored.burst1_decoded && scored.delivered);
+    CHECK(auditedSetup(scored, true, true) == DataSetup::Short);
+    // The full Connect took over: the callee may still be connected by the burst it read.
+    auto& last = *std::ranges::find(caller, Kind::Connected, &StationEvent::kind);
+    last = connected(last.at, last.peer, false, last.seq);
+    auto& read = *std::ranges::find(call.stations[1].events, Kind::Connected, &StationEvent::kind);
+    read.short_code.reset();
+    scored = call.score();
+    CHECK(scored.same_setup && !scored.short_done);
+    CHECK(auditedSetup(scored, true, true) == DataSetup::Short);
+    // No answer at all: the stream still went out with its callsign, and may have arrived.
+    std::erase_if(caller, [](const StationEvent& e) { return e.kind == Kind::Connected; });
+    CHECK(auditedSetup(call.score(), false, true) == DataSetup::Short);
+}
+
 ULTRA_TEST(aLateHangUpFailsTheIdleCheck) {
     CleanCall call;
     call.stations[1].events.back().at = 81 * kSecond;  // 61 s after the caller's FileSent
