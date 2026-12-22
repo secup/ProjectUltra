@@ -48,7 +48,8 @@ def one_filter(text):
     if len(parts) > 2 and values[-1] == default[len(parts) - 3]:
         return False
     low, high, skirt, tilt = values + list(default[len(parts) - 2:])
-    return (skirt >= 5 and low > skirt / 2 and high - low > skirt and
+    # Under a skirt of about 5.3 Hz the designer's length passes its cap; no radio's is that steep.
+    return (skirt >= 10 and low > skirt / 2 and high - low > skirt and
             high + skirt / 2 < HZ / 2 and abs(tilt) <= 12)
 
 
