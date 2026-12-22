@@ -156,6 +156,9 @@ struct DataSetup {
     // The caller's: its first burst opens the call, so until one is answered its head is a
     // CallBurst (wire.md) in the descriptor's place.
     bool by_burst = false;
+    // The caller's: a full Connect made the call after unanswered first bursts, so its stream and
+    // its seqs start over at a callee that may hold what those bursts carried.
+    bool restarts = false;
 };
 
 }  // namespace ultra::session

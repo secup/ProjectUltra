@@ -107,6 +107,17 @@ ULTRA_TEST(twoUnansweredFirstBurstsGiveWayToAConnectAtTheirSeq) {
     CHECK(next && next->decoded && next->start >= free_at && next->frame.seq == setup->seq);
     const auto* connect = next ? std::get_if<wire::Connect>(&next->frame.body) : nullptr;
     CHECK(connect != nullptr && connect->callsign_item);
+    if (!next || !connect) return;
+    // The callee answers it, and the caller's stream starts over.
+    b.control.heard(heardOf(*next));
+    const auto ack = b.transmit(next->end, a.hash);
+    CHECK(ack && ack->decoded && std::holds_alternative<wire::ConnectAck>(ack->frame.body));
+    if (!ack) return;
+    a.control.advance(ack->start);
+    a.control.heard(heardOf(*ack));
+    const auto again = a.control.takeSetup();
+    CHECK(!setup->restarts);
+    CHECK(again && again->restarts && !again->by_burst && again->callsign_item);
 }
 
 }  // namespace ultra::session

@@ -367,8 +367,9 @@ DATA anchor stays rate's.
 
 **The first DATA burst's anchor** is named the same way, by the answerer in its ShortConnectAck
 (`data_short`, `CallControl::nameDataChirp`): on frame 3's reading, for the first rung's frame
-shape (`rx::robustDataShape`, an OFDM rung's modulation and data code; rate has measured the
-short chirp ahead of rungs 1 and 2 only, so DQPSK and every OFDM rung take Full), and what a
+shape (`rx::robustDataShape`, an OFDM rung's modulation and data code; the short chirp is taken
+ahead of rungs 1 and 2 where it is measured, and of an OFDM rung from a 3 dB reading,
+`rate/chirp_choice.hpp`; DQPSK takes Full), and what a
 lost first burst costs (`CallSettings::first_burst_retry`, the engine's `missedTurnSamples`:
 the sender keeps the bound for an ACK it could not read, one started at the window's latest
 whose sender is deaf past its end, `SenderTurns::missed`, then sends the full burst again behind

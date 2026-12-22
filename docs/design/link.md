@@ -541,7 +541,10 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   where that should pay (`engine::openingSlots`): one more member at the first rung moves fewer
   bytes in its air than rate's pick on the sender's own reading of the peer moves in the same
   time, its turns counted. Without a reading, or already near the rung the reading predicts, it
-  fills W, since an early answer would then only cost a turn.
+  fills W, since an early answer would then only cost a turn. It fills W too where a Connect
+  follows unanswered first bursts (`DataSetup::restarts`): the stream starts over at seq 0, and a
+  callee that read those bursts acknowledges all they carried. An answer naming frames the sender
+  has not sent again is no answer, and a shorter opening could never pass it.
   Where one burst can carry it all, the tail rule below sizes it. A robust burst keeps its W: it
   has no descriptor to announce fewer.
 - **Why.** The first rung is chosen with margin on the setup's few readings, and the measured

@@ -5,9 +5,12 @@
 #include "base/band.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
+#include "engine/call_fixture.hpp"
 #include "engine/data_geometry.hpp"
+#include "engine/data_sender.hpp"
 #include "engine/opening.hpp"
 #include "link/turns.hpp"
+#include "session/call_types.hpp"
 
 namespace ultra {
 
@@ -44,6 +47,28 @@ ULTRA_TEST(withoutAReadingTheFirstBurstFillsItsWindow) {
     for (const double none :
          {std::numeric_limits<double>::quiet_NaN(), -std::numeric_limits<double>::infinity()})
         CHECK(!opensShort(4, none));
+}
+
+// A callee that read the unanswered first bursts acknowledges all 13 frames: the stream that starts
+// over sends as many at once, whatever its reading, and takes that answer.
+ULTRA_TEST(aStreamThatStartsOverFillsItsWindow) {
+    constexpr RungCode kFirst{5};
+    const std::size_t window = engine::dataWindow(Band::Wide, kFirst);
+    for (const bool restarts : {false, true}) {
+        session::DataSetup setup{};
+        setup.role = session::CallRole::Caller;
+        setup.peer = wire::StationHash{2};
+        setup.keys = {.own = 1, .callee = 2};
+        setup.seq = 7;
+        setup.first_rung = kFirst;
+        setup.deaf_after = kTiming.my_deaf_after;
+        setup.peer_deaf_after = kTiming.peer_deaf_after;
+        setup.peer_snr_db = 25.0;
+        setup.restarts = restarts;
+        engine::DataSender sender(setup, wire::StationHash{1}, call_fixture::streamOf(20'000));
+        const auto job = sender.nextJob(0);
+        CHECK(job && job->frames.size() == (restarts ? window : link::kOpeningSlots));
+    }
 }
 
 // The narrow band's window is no longer than the opening.

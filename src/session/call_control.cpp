@@ -273,6 +273,7 @@ void CallControl::onConnectAck(const Heard& heard) {
     identify(ack.answerer);  // a ConnectAck carries the answerer's callsign
     state_ = CallState::Connected;
     publishSetup(CallRole::Caller, bytes);
+    if (setup_) setup_->restarts = named;
     emit(CallEventKind::Connected);
 }
 
