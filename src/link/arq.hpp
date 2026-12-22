@@ -210,7 +210,7 @@ class ArqReceiver {
     std::vector<StreamPiece> takeDelivered();
 
     // A frame newly held since the last call, in order or ahead of a gap (a staged frame once its
-    // epoch is adopted): from then on ack() claims it, as the cumulative point or a mask bit. An
+    // epoch is adopted): ack() claims it once the cumulative point or the mask reaches it. An
     // observer's (the call trace's); nothing in the link reads it.
     struct Accepted {
         std::uint8_t epoch;

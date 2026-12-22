@@ -81,7 +81,9 @@ other one is held, no new frame fits the reach and the next burst is one frame `
 
 The mask still reports 15 seqs past next. A frame beyond them is unreported: the sender counts it
 neither held nor lost (`ArqSender::unreported`; the tail's member loss skips it), sends it again
-only when nothing missing or new is left, and learns of it once the holes below it fill. So the
+only when nothing missing or new is left, and learns of it once the holes below it fill. A tail
+burst therefore may repeat an unreported frame that had arrived: its slots would otherwise carry
+copies. So the
 wire format is unchanged. A model of the loop with bursty losses puts reach `2 W` within 2 % of
 `3 W`, and a mask wide enough for `2 W` would lengthen every ACK.
 

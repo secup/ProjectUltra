@@ -1,10 +1,16 @@
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <numeric>
 #include <random>
+#include <utility>
 #include <vector>
 
 #include "check.hpp"
 #include "link/arq.hpp"
+#include "link/file_fixture.hpp"
+#include "link/file_stream.hpp"
+#include "wire/field_widths.hpp"
 
 // The reach (docs/design/link.md): one hole leaves the next burst its new frames, and a frame past
 // the ACK's mask is neither held nor lost until the word can name it.
@@ -120,4 +126,47 @@ ULTRA_TEST(aLossyTransferDeliversEveryFrameOnce) {
     }
     CHECK(tx.done() && ordered && bounded);
     CHECK(delivered == kFrames);
+}
+
+// Frames held past the mask when the rung changes: the sender never heard of them, so it cuts their
+// bytes again at another capacity. The adoption gives up every held frame, and the pieces of the
+// new cut lie over them byte for byte. The first starts put the hole, the held frames and the new
+// epoch on either side of the seq wrap.
+ULTRA_TEST(aRecutOverFramesHeldPastTheMaskDeliversTheFile) {
+    constexpr std::size_t kCapacity = 8;
+    constexpr std::size_t kNewCapacity = 5;
+    for (const std::size_t start : {std::size_t{0}, std::size_t{65508}, std::size_t{65520}}) {
+        const std::vector<std::uint8_t> data =
+            link_fixture::noiseFile((start + 60) * kCapacity - link::kFileHeaderBytes);
+        ArqSender tx(kWindow);
+        ArqReceiver rx;
+        link::FileAssembler file;
+        for (link::StreamPiece& piece : link_fixture::piecesOf(data, kCapacity))
+            tx.push(std::move(piece));
+        const auto turn = [&](std::size_t lost) {
+            const Seqs burst = tx.nextBurst();
+            (void)rx.adopt(tx.epoch(), tx.origin() & wire::kWindowBaseMask, wire::kWindowBaseBits);
+            for (std::size_t slot = lost; slot < burst.size(); ++slot)
+                rx.receiveIn(tx.epoch(), burst[slot], tx.piece(burst[slot]));
+            for (const link::StreamPiece& piece : rx.takeDelivered())
+                file.add(piece.offset, piece.bytes);
+            CHECK(tx.onAck(ackOf(rx)));
+        };
+        for (std::size_t sent = 0; sent < start; sent += kWindow) {
+            tx.setWindow(std::min(kWindow, start - sent));
+            turn(0);
+        }
+        tx.setWindow(kWindow);
+        turn(1);
+        turn(1);
+        const auto hole = static_cast<std::uint16_t>(start);
+        const auto last = static_cast<std::uint16_t>(start + 24);
+        CHECK(tx.base() == hole && rx.next() == hole);
+        CHECK(tx.unreported(last) && !rx.receive(last, tx.piece(last)));  // held, not reported
+        CHECK(tx.recut(kNewCapacity, kWindow));
+        for (int i = 0; i < 100 && !tx.done(); ++i)
+            turn(0);
+        CHECK(tx.done() && file.status() == link::FileAssembler::Status::Complete);
+        CHECK(std::ranges::equal(file.file(), data));
+    }
 }
