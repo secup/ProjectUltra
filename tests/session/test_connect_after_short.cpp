@@ -113,31 +113,69 @@ ULTRA_TEST(theHoldForAnIdentKeepsTheBackOffSlotsApart) {
     CHECK(*starts.rbegin() - *starts.begin() >= 2 * frame + kReplySlack);
 }
 
-// A callee that offered a first burst listens for it longer than for a full Connect. A caller
-// that declined the offer, its frame 3 lost, keeps its later Connects clear of that Ident too.
-ULTRA_TEST(aDeclinedOffersIdentIsWaitedOutToo) {
-    constexpr SampleTime kRetry = samplesFromMs(20'000);
-    CallSettings settings = settingsFor("W1AW", 2);
+namespace {
+
+constexpr SampleTime kBurstRetry = samplesFromMs(20'000);
+constexpr std::uint16_t kBytes = 40;
+
+// Offers a first burst, and as a caller takes what it is offered.
+Station offeringStation(const char* callsign, std::uint64_t seed) {
+    CallSettings settings = settingsFor(callsign, seed);
     settings.short_attempts = 1;
     settings.first_burst_cap = [](double, SampleTime) {
         return std::optional(wire::kFirstBurstCaps.front());
     };
-    settings.first_burst_retry = [](RungCode, SampleTime) { return kRetry; };
-    CallSettings caller = settings;
-    caller.me = callsignOf("VE2ABC");
-    Station a{CallControl(caller), wire::hashCallsign(caller.me)};
-    Station b{CallControl(settings), wire::hashCallsign(settings.me)};
-    b.control.takeCalls(true);
-    CHECK(a.control.call(callsignOf("W1AW")));  // no content: it declines
-    const auto lost = sendShortRequest(a, b);
+    settings.first_burst_rung = [](const FirstBurstOffer& offer) {
+        return std::optional(offer.cap);
+    };
+    settings.first_burst_retry = [](RungCode, SampleTime) { return kBurstRetry; };
+    return Station{CallControl(settings), wire::hashCallsign(settings.me)};
+}
+
+// The callee hears nothing after its offer: neither what the caller sends first, over at `over`,
+// nor the Connects that follow. Those after the first keep clear of its Ident.
+void laterConnectsMissTheIdent(Station& a, Station& b, SampleTime over) {
     CHECK(b.control.offeredBurst().has_value());
-    const auto first = nextFrame(a, lost.request.end, b.hash).value_or(OnAir{});
-    CHECK(first.start - lost.request.end < kRetry);  // the fallback itself stays prompt
-    giveUp(b, lost.request.end);
-    const OnAir ident = b.transmit(lost.request.end, wire::kEveryStation).value_or(OnAir{});
+    const auto first = nextFrame(a, over, b.hash).value_or(OnAir{});
+    CHECK(first.decoded && std::holds_alternative<wire::Connect>(first.frame.body));
+    CHECK(first.start - over < kBurstRetry);  // the fallback itself stays prompt
+    giveUp(b, over);
+    const OnAir ident = b.transmit(over, wire::kEveryStation).value_or(OnAir{});
     CHECK(ident.decoded && std::holds_alternative<wire::Ident>(ident.frame.body));
     const auto second = nextFrame(a, first.end, b.hash).value_or(OnAir{});
     CHECK(second.decoded && second.start >= ident.end + kDeafAfter);
+}
+
+}  // namespace
+
+// A callee that offered a first burst listens for it longer than for a full Connect. A caller
+// that declined the offer, its frame 3 lost, keeps its later Connects clear of that Ident too.
+ULTRA_TEST(aDeclinedOffersIdentIsWaitedOutToo) {
+    Station a = offeringStation("VE2ABC", 1);
+    Station b = offeringStation("W1AW", 2);
+    b.control.takeCalls(true);
+    CHECK(a.control.call(callsignOf("W1AW")));  // no content: it declines
+    const auto lost = sendShortRequest(a, b);
+    laterConnectsMissTheIdent(a, b, lost.request.end);
+}
+
+// So does a caller that took the offer and lost both bursts.
+ULTRA_TEST(aTakenOffersIdentIsWaitedOutToo) {
+    Station a = offeringStation("VE2ABC", 1);
+    Station b = offeringStation("W1AW", 2);
+    b.control.takeCalls(true);
+    CHECK(a.control.call(callsignOf("W1AW"), kBytes));
+    const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
+    CHECK(hearSignature(b.control, call, wire::SignatureKind::Call, b.hash, wire::kDecliningCode));
+    const OnAir answer = b.transmit(call.end, wire::kNoStation).value_or(OnAir{});
+    a.control.advance(answer.start);
+    CHECK(hearSignature(a.control, answer, wire::SignatureKind::Answer, b.hash, kFrame4));
+    const auto setup = a.control.takeSetup();
+    CHECK(setup && setup->by_burst);
+    const SampleTime over = answer.end + samplesFromMs(15'000);
+    a.control.dataUnanswered(over - samplesFromMs(7'000));
+    a.control.dataUnanswered(over);
+    laterConnectsMissTheIdent(a, b, over);
 }
 
 }  // namespace ultra::session

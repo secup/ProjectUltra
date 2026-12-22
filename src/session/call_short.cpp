@@ -135,6 +135,8 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
     last_peer_snr_db_ = heard.channel_snr_db;
     peer_deaf_after_ = classSamples(heard.signature.deaf_after_class);
     peer_free_at_ = peerFreeAfter(heard.start + heard.samples);
+    callee_ident_until_ = calleeIdentOver(heard.start + heard.samples, peer_deaf_after_,
+                                          heard.signature.first_burst_cap);
     if (!heard.signature.first_burst_cap || !startFirstBurst(heard)) requestShort(heard);
 }
 
@@ -143,8 +145,6 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
 // order, where the callee reads no OFDM burst.
 void CallControl::requestShort(const HeardSignature& heard) {
     short_ = ShortStep::Requesting;
-    callee_ident_until_ = calleeIdentOver(heard.start + heard.samples, peer_deaf_after_,
-                                          heard.signature.first_burst_cap);
     short_code_ = heard.named;  // frame 4's
     // Frame 4's chirp.
     awaited_chirp_ = nameChirp(heard.named, {heard.channel_snr_db, heard.prior_bound_hz});
