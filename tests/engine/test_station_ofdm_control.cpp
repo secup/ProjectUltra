@@ -193,6 +193,7 @@ void checkOnlyMemberZeroLost(const Station& b, SampleTime start, SampleTime end,
 // burst (within its answerLateness), and A resends seq 0 in the next burst.
 ULTRA_TEST(anOfdmBurstWithItsFirstMemberErasedIsAnsweredOnTime) {
     Station a(ofdmSettingsFor("VE2ABC", 7));
+    a.noise_floor = kNoClimbNoise;
     const StationSettings b_settings = ofdmSettingsFor("W1AW", 8);
     Station b(b_settings);
     Air air{0, 95, 96, kLevel};

@@ -152,6 +152,17 @@ StationSettings traced(StationSettings settings) {
     return settings;
 }
 
+// A's first burst, its whole window, leaves the air; the path is clean after it.
+bool sendFirstWindow(Station& a, Station& b, Air& air, SampleTime limit) {
+    a.noise_floor = kNoClimbNoise;
+    CHECK(a.core.call(callsignOf("W1AW")));
+    while (a.sent < 2 && air.at < limit)
+        step(a, b, air, air.level);
+    a.noise_floor = 0.0;
+    CHECK(a.sent == 2);
+    return a.sent == 2;
+}
+
 void checkTurn(const StationSettings& caller, Decision decision_path) {
     Station a(traced(caller));
     const StationSettings answerer = slowDecoder();
@@ -162,12 +173,8 @@ void checkTurn(const StationSettings& caller, Decision decision_path) {
     const auto payload = payloadBytes();
     const auto file = fileOf(payload * 20 - link::kFileHeaderBytes, 5);  // 13 + 7 members.
     CHECK(a.core.sendFile(file));
-    CHECK(a.core.call(callsignOf("W1AW")));
     const auto limit = samplesFromSeconds(100.0);
-    while (a.sent < 2 && air.at < limit)
-        step(a, b, air, air.level);
-    CHECK(a.sent == 2);
-    if (a.sent != 2) return;
+    if (!sendFirstWindow(a, b, air, limit)) return;
 
     // The same noise draw in both arms.
     air.noise_a = 63;

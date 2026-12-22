@@ -95,6 +95,7 @@ ULTRA_TEST(aStoppedBurstsCutMembersAreLostCleanlyAndNamedAsHoles) {
     StationSettings answering = ofdmSettingsFor("W1AW", 43, kRung);
     answering.trace_capacity = 4096;
     Station a(sending);
+    a.noise_floor = kNoClimbNoise;
     Station b(answering);
     const std::vector<std::uint8_t> file = fileOf(kFileBytes, 42);
     CHECK(a.core.sendFile(file));

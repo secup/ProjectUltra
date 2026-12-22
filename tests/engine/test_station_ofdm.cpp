@@ -55,6 +55,7 @@ bool everyPerBit(const phy::MemberInformation& information, bool finite) {
 ULTRA_TEST(aFileCrossesInOfdmBursts) {
     constexpr double kLevel = 0.014;
     Station a(ofdmSettingsFor("VE2ABC", 1, kOfdmRung));
+    a.noise_floor = kNoClimbNoise;
     Station b(ofdmSettingsFor("W1AW", 2, kOfdmRung));
     const std::size_t payload =
         wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kOfdmRung)));
@@ -99,6 +100,7 @@ ULTRA_TEST(aFileCrossesInOfdmBursts) {
 // must report the actual slot counts, including the copies of that last frame.
 ULTRA_TEST(aFullOfdmWindowAndItsShortTailAnnounceTheirActualLengths) {
     Station a(ofdmSettingsFor("VE2ABC", 1, kOfdmRung));
+    a.noise_floor = kNoClimbNoise;
     Station b(ofdmSettingsFor("W1AW", 2, kOfdmRung));
     const auto window = dataWindow(Band::Wide, kOfdmRung);
     const std::size_t payload =

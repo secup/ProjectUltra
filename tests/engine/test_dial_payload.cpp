@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -78,8 +79,12 @@ ULTRA_TEST(theSameByteCountCanNeedOneOrSeveralBurstsOnAnAutomaticCall) {
         const auto small = sendAutomatically(Bytes(bytes, 'A'), attempts);
         const auto large = sendAutomatically(fileOf(bytes, 5), attempts);
         CHECK(small.bursts.size() == 1 && small.bursts.front() == alone);
-        CHECK(large.bursts.size() >= 2 && isOfdm(large.first) &&
-              large.bursts.front() == dataWindow(Band::Wide, large.first));
+        // The long one opens with a full window, or with two slots where a faster rung is expected
+        // (link.md, The opening) and a full window after.
+        CHECK(large.bursts.size() >= 2 && isOfdm(large.first));
+        const auto full = std::ranges::find(large.bursts, dataWindow(Band::Wide, large.first));
+        CHECK(full == large.bursts.begin() ||
+              (full == large.bursts.begin() + 1 && large.bursts.front() == link::kOpeningSlots));
         CHECK(small.first != large.first);
     }
 }

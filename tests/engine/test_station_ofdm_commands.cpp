@@ -197,6 +197,7 @@ struct Transfer {
                1005);
 
     bool start() {
+        a.noise_floor = kNoClimbNoise;
         return a.core.sendFile(file) && a.core.call(call.peer.callsign) &&
                firstBurstStart(a, b, air) > 0 && a.sent == 1 && b.sent == 1;
     }

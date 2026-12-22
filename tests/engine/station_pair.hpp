@@ -30,6 +30,9 @@ namespace ultra::engine::station_pair {
 constexpr std::size_t kPeriod = 480;
 constexpr double kPathGain = 0.2;
 constexpr double kQuiet = 0.002;
+// A caller's Station::noise_floor for a full first window: it reads its peer at some 8 dB, where
+// QPSK is all it expects, so it does not open short (link.md, The opening).
+inline constexpr double kNoClimbNoise = 0.08;
 constexpr double kNoisy = 0.8;
 constexpr SampleTime kLinkLost = samplesFromMs(180'000);
 constexpr double kMonitorGain = 0.5;
@@ -78,6 +81,7 @@ struct Station {
     std::vector<RungCode> rungs_sent;             // each FrameSent's burst rung (kNoRung: no data)
     int answered = 0;                             // AckHeard events whose word answered the burst
     bool deaf_to_peer = false;                    // the path from the peer is cut
+    double noise_floor = 0.0;                     // it hears no less noise than this RMS
     std::vector<TransferEnd> failed_why;          // each TransferFailed's reason
     int decoded = 0;                              // frames heard and decoded (FrameHeard)
     std::vector<StationEvent> frames_heard;       // every FrameHeard, decoded or failed
@@ -108,7 +112,7 @@ struct Station {
             const double r = static_cast<double>(splitmix64Next(noise) >> 11) * 0x1.0p-53 - 0.5;
             const double path = deaf_to_peer ? 0.0 : kPathGain;
             heard[i] = static_cast<float>(path * peer.airAt(t) + kMonitorGain * airAt(t) +
-                                          level * std::sqrt(12.0) * r);
+                                          std::max(level, noise_floor) * std::sqrt(12.0) * r);
         }
     }
 

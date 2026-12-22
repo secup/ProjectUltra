@@ -252,6 +252,7 @@ void checkRetiredBurst(const Station& a, const std::vector<CallTrace>& records) 
 // A clean two-burst call, both ends traced, is what the call did (checkSender, checkReceiver).
 ULTRA_TEST(aCleanCallsTraceIsWhatTheCallDid) {
     Station a(traced("VE2ABC", 1, 4096));
+    a.noise_floor = kNoClimbNoise;
     Station b(traced("W1AW", 2, 4096));
     const std::vector<std::uint8_t> file = twoBurstFile();
     const std::size_t stream = file.size() + link::kFileHeaderBytes;
@@ -292,6 +293,7 @@ ULTRA_TEST(aHangUpDuringDataKeepsTheBurstInItsOriginalCallsTrace) {
     Station a(traced("VE2ABC", 1, 4096));
     Station b(traced("W1AW", 2, 4096));
     Station plain_a(traced("VE2ABC", 1, 0));
+    a.noise_floor = plain_a.noise_floor = kNoClimbNoise;
     Station plain_b(traced("W1AW", 2, 0));
     redial(a, b);
     redial(plain_a, plain_b);

@@ -52,6 +52,7 @@ Run transfer(std::optional<DutyLimit> limit) {
     sender.duty_window = kWindow;
     sender.duty_limit = limit;
     Station a(sender);
+    a.noise_floor = kNoClimbNoise;
     Station b(ofdmSettingsFor("W1AW", 43, kRung));
     const std::vector<std::uint8_t> file = fileOf(kFileBytes, 42);
     CHECK(a.core.sendFile(file));

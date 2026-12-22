@@ -77,6 +77,7 @@ struct Transfer {
 Transfer transfer(StationSettings settings) {
     settings.trace_capacity = 4096;
     Station a(settings);
+    a.noise_floor = kNoClimbNoise;
     Station b(ofdmSettingsFor("W1AW", 43, kRung));
     const std::vector<std::uint8_t> file = fileOf(kFileBytes, 42);
     CHECK(a.core.sendFile(file));
@@ -156,6 +157,7 @@ ULTRA_TEST(aStallPastTheAnswerEnvelopeIsReportedAndForgotten) {
 // waits for B's ACK of that burst, so nothing of A's keys between the stop and B's answer.
 ULTRA_TEST(aHangUpInsideAStoppedBurstWaitsForTheAck) {
     Station a(sender(0, RenderStall{.burst = 0, .frame = 5, .cost = 480'000}));
+    a.noise_floor = kNoClimbNoise;
     Station b(ofdmSettingsFor("W1AW", 44, kRung));
     CHECK(a.core.sendFile(fileOf(kFileBytes, 45)));
     CHECK(a.core.call(callsignOf("W1AW")));

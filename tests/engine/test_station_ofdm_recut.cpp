@@ -59,6 +59,7 @@ void checkFirstSteppedWindow(const Station& b) {
 ULTRA_TEST(anOfdmSenderUnheardTwiceStepsDownAndTheReceiverAdopts) {
     CHECK(capacityOf(kFirst) != capacityOf(kStepped));  // the step re-cuts
     Station a(ofdmSettingsFor("VE2ABC", 1, kFirst));
+    a.noise_floor = kNoClimbNoise;
     Station b(ofdmSettingsFor("W1AW", 2, kFirst));
     // Two windows of 13 frames at the first rung and some.
     const std::vector<std::uint8_t> file = fileOf(capacityOf(kFirst) * 30, 7);

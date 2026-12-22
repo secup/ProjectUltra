@@ -92,6 +92,7 @@ StationSettings voxChirpless(const char* callsign, std::uint64_t seed, SampleTim
 
 ULTRA_TEST(theSecondBurstGoesWithoutItsAnchorAndArrives) {
     Station a(chirpless("VE2ABC", 1));
+    a.noise_floor = kNoClimbNoise;
     Station b(chirpless("W1AW", 2));
     CHECK(a.core.sendFile(twoBursts()) && a.core.call(callsignOf("W1AW")));
     CHECK(run(a, b, 300.0, kLevel) > 0.0);
@@ -168,6 +169,7 @@ ULTRA_TEST(behindAVoxLeadInABurstGoesWithoutItsAnchorOnlyWhereItIsSearched) {
         }
         CHECK(validStationSettings(at_a, static_cast<SampleTime>(kPeriod)));
         Station a(at_a);
+        a.noise_floor = kNoClimbNoise;
         Station b(voxChirpless("W1AW", 2, 0));
         CHECK(a.core.sendFile(twoBursts()) && a.core.call(callsignOf("W1AW")));
         CHECK(run(a, b, 300.0, kLevel) > 0.0);
@@ -237,6 +239,7 @@ void checkFlaggedAck(bool slow) {
     }
     CHECK(validStationSettings(settings, static_cast<SampleTime>(kPeriod)));
     Station a(settings);
+    a.noise_floor = kNoClimbNoise;
     Station b(chirpless("W1AW", 2));
     CHECK(a.core.sendFile(twoBursts()));
     CHECK(a.core.call(callsignOf("W1AW")));

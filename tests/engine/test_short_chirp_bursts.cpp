@@ -358,6 +358,7 @@ ULTRA_TEST(aShortTailWithoutItsDescriptorIsAnsweredLateOrResentFull) {
         std::size_t scanned = 0;  // A's air, up to the tail's first sample
         const auto cut = [&](Station& a, Station& b, const std::vector<CallTrace>& at_a,
                              const std::vector<CallTrace>&) {
+            a.noise_floor = kNoClimbNoise;
             const std::size_t keyed = ofKind(at_a, TraceKind::DataKeyDown).size();
             const bool open = ofKind(at_a, TraceKind::AckDisposition).size() < 2;
             a.deaf_to_peer = answer_lost && keyed == 2 && open;
