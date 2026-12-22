@@ -119,6 +119,16 @@ def sent_run(token, remaining):
     return rung, turns
 
 
+def crosses_unheard(rung, previous, turns, last_source, changes):
+    """A sender's own walk down from an OFDM rung across to rung 3 (link.md, Timeouts and failure).
+
+    It takes two turns unheard at the rung left, after a step of its own there or as the last
+    change the epoch bound allows, two before it unconfirmed. The path does not say which words
+    confirmed a change: any two before it are accepted.
+    """
+    return rung == 3 < previous and turns >= 2 and (last_source == "local" or changes >= 2)
+
+
 def sender_moves(call):
     """Use actual DATA runs. Receiver settlements can omit or misread a burst."""
     record = call.record
@@ -136,18 +146,24 @@ def sender_moves(call):
     require(record["first_sent_rung"] == str(previous), "wrong first DATA run")
     totals = {previous: turns}
     remaining -= turns
-    probation = None
+    probation = last_source = None
+    changes = 0  # that re-cut: every one with an OFDM rung at either end
     for i in range(1, len(fields), 2):
         source = fields[i]
+        left = turns
         rung, turns = sent_run(fields[i + 1], remaining)
         require(rung != previous, "adjacent DATA runs on one rung")
         if source == "local":
             # On probation a missed reply can return directly to the robust
             # rung just left. A refused re-cut can extend that run.
-            require(rung == previous - 1 or rung == probation, "invalid local drop")
+            require(rung == previous - 1 or rung == probation or
+                    crosses_unheard(rung, previous, left, last_source, changes),
+                    "invalid local drop")
         else:
             require(source == "command" and record["arm"] == "commands", "invalid move source")
         probation = previous if previous <= 3 < rung else None
+        last_source = source
+        changes += max(rung, previous) > 3
         if probation is not None:
             moves["command_up"] += 1
         elif rung <= 3 < previous:

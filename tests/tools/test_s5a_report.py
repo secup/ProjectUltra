@@ -45,6 +45,25 @@ class SenderPath(unittest.TestCase):
         # A refused re-cut can keep more than one burst at the probationary rung.
         self.assertEqual(moves("3x1 command 5x2 local 3x2", "3=3 5=2")["local_down"], 1)
 
+    def test_a_walk_down_crosses_to_rung_3(self):
+        for path, hist, first in (
+                ("13x2 local 12x2 local 3x1", "3=1 12=2 13=2", "13"),
+                ("8x1 command 10x1 command 9x2 local 3x1", "3=1 8=1 9=2 10=1", "8")):
+            with self.subTest(path=path):
+                self.assertEqual(moves(path, hist, first),
+                                 dict(command_up=0, command_down=0, local_down=1))
+        for path, hist, first in (
+                # Neither a step of its own before it nor two changes.
+                ("13x2 local 3x1", "3=1 13=2", "13"),
+                ("8x1 command 10x2 local 3x1", "3=1 8=1 10=2", "8"),
+                # One turn at the rung it left.
+                ("13x2 local 12x1 local 3x1", "3=1 12=1 13=2", "13"),
+                # Rung 3 is the only one it crosses to.
+                ("13x2 local 12x2 local 10x1", "10=1 12=2 13=2", "13"),
+                ("13x2 local 12x2 local 2x1", "2=1 12=2 13=2", "13")):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "local drop"):
+                moves(path, hist, first)
+
     def test_no_data_is_possible_only_on_failure_without_a_first_turn(self):
         self.assertEqual(moves("", "", "", rate=0),
                          dict(command_up=0, command_down=0, local_down=0))
