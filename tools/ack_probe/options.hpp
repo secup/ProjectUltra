@@ -51,7 +51,7 @@ auto runTrials(const Plan& plan, Trial trial, const Spawn& spawn = startThread) 
     std::vector<std::thread> workers;
     try {
         // Room for every worker first: a push that reallocates could throw with a joinable thread
-        // in hand, and destroying it would terminate the process (Codex P3 on #109).
+        // in hand, and destroying it would terminate the process.
         workers.reserve(plan.jobs);
         for (std::uint64_t j = 0; j < plan.jobs; ++j)
             workers.push_back(spawn([&, j] {

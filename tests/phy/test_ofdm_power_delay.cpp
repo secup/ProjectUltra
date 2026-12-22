@@ -191,13 +191,13 @@ ULTRA_TEST(aNoisyEdgeStatedKeepsTheDelayWithinItsBudget) {
     }
 }
 
-// The mechanism that made P 0 (Codex's 500 Hz QPSK R1/4 frame at -5.3 dB, seed 1308): the LTS
-// pair's noise reading, a chi-square of 42 degrees of freedom there, read 1.94 times the noise,
-// and every observation's power less it read P below 0 (P - 0.94 N at P = N / 2, clamped to 0);
-// the estimate was 0 and every cell's g 20 dB low. Here the same frame at -3 dB a cell (P = 0.5,
-// N = 1) with the noise stated 1.94 times, 40 frames: the power from the observations' pairs is
-// never 0, and its mean is within 3 standard errors of 0.5 (the nearest pairs' model correlation
-// under the stated prior is within 1 % of 1 here), as with the noise stated right.
+// The mechanism that made P 0 (a 500 Hz QPSK R1/4 frame at -5.3 dB, seed 1308): the LTS pair's
+// noise reading, a chi-square of 42 degrees of freedom there, read 1.94 times the noise, and every
+// observation's power less it read P below 0 (P - 0.94 N at P = N / 2, clamped to 0); the estimate
+// was 0 and every cell's g 20 dB low. Here the same frame at -3 dB a cell (P = 0.5, N = 1) with the
+// noise stated 1.94 times, 40 frames: the power from the observations' pairs is never 0, and its
+// mean is within 3 standard errors of 0.5 (the nearest pairs' model correlation under the stated
+// prior is within 1 % of 1 here), as with the noise stated right.
 ULTRA_TEST(aNoiseReadTwiceTooHighLeavesThePowerRead) {
     const OfdmTables tables = ofdmTables({.geometry = kNarrowOfdm,
                                           .modulation = Modulation::Qpsk,

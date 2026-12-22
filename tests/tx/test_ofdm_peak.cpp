@@ -43,10 +43,10 @@ std::vector<float> scaled(const std::vector<float>& audio, float gain) {
 
 }  // namespace
 
-// Codex on b47adbbc: a payload's own mean cell power, not the constellation's unit mean. Frames
-// of one 16QAM point each (labels 10 and 15: one far from the origin, one near it, checked below)
-// at the same gain read that point's power times the gain's square; a reading referenced to the
-// constellation's mean would give the gain's square for both.
+// A payload's own mean cell power, not the constellation's unit mean. Frames of one 16QAM point
+// each (labels 10 and 15: one far from the origin, one near it, checked below) at the same gain
+// read that point's power times the gain's square; a reading referenced to the constellation's mean
+// would give the gain's square for both.
 ULTRA_TEST(aPayloadsOwnPointsSetItsDeliveredPower) {
     const phy::Constellation qam = phy::constellationOf(Modulation::Qam16);
     CHECK(std::norm(qam.points[10]) > 1.5 && std::norm(qam.points[15]) < 0.5);
@@ -60,8 +60,8 @@ ULTRA_TEST(aPayloadsOwnPointsSetItsDeliveredPower) {
     }
 }
 
-// Codex on b47adbbc: a distortion-free copy leaves no residual. In float, summing the cross term
-// over a frame cancels to about -60 dB of spurious distortion; in double it stays under -100.
+// A distortion-free copy leaves no residual. In float, summing the cross term over a frame cancels
+// to about -60 dB of spurious distortion; in double it stays under -100.
 ULTRA_TEST(aCleanCopyLeavesNoResidual) {
     const OneLabelFrame frame = oneLabelFrame(0x5A);
     const DataCellPowers powers =
@@ -111,10 +111,10 @@ TwoCells twoDataCells(const phy::OfdmTables& tables) {
 
 }  // namespace
 
-// Codex on e094c995: a real distortion, not only a scaled copy. Opposite errors +e and -e on two
-// cells of one carrier carrying the same point (one label, 0xAA: 10 in every cell) leave that
-// carrier's coherent gain, so the coherent power, unchanged, and raise the total by 2 |e|^2 / M (M
-// data cells; e in reference pilot units): a reading that returned the total for both would fail.
+// A real distortion, not only a scaled copy. Opposite errors +e and -e on two cells of one carrier
+// carrying the same point (one label, 0xAA: 10 in every cell) leave that carrier's coherent gain,
+// so the coherent power, unchanged, and raise the total by 2 |e|^2 / M (M data cells; e in
+// reference pilot units): a reading that returned the total for both would fail.
 ULTRA_TEST(oppositeErrorsOnOneCarrierRaiseOnlyTheTotal) {
     const OneLabelFrame frame = oneLabelFrame(0xAA);
     const phy::OfdmGeometry& g = frame.tables.shape.geometry;
@@ -134,8 +134,8 @@ ULTRA_TEST(oppositeErrorsOnOneCarrierRaiseOnlyTheTotal) {
     addToCell(g, rendered, cells.first, cells.carrier, e);
     addToCell(g, rendered, cells.second, cells.carrier, -e);
     // The cell moves by e read at the body; the receiver's window, defaultOfdmAdvance earlier,
-    // reads it turned by the carrier's phase over the advance (Codex on 2309949d: 24 samples of
-    // bin 3 at CP 128 turn it 0.44 of |e| away).
+    // reads it turned by the carrier's phase over the advance (24 samples of bin 3 at CP 128 turn
+    // it 0.44 of |e| away).
     const auto moved_at = [&](CellAperture aperture) {
         const std::size_t symbol = phy::kLtsSymbols + cells.first;
         const auto d = symbolCells(g, rendered, symbol, aperture)[cells.carrier] -

@@ -72,8 +72,8 @@ std::size_t differingSymbols(std::span<const std::uint8_t> a, std::span<const st
 // The vectors (an independent encoder's): GF(16) on x^4 + x + 1, alpha = 2, systematic, each word
 // offset by its coset (the generator one degree down: g6 = 1793cac for the call, g5 = 1b4621 for
 // the answer), each symbol in its 14-bit inner word. The call 0x123456 class 7 is the RS word
-// 1234567111832e (without the coset, 1234567068bf82: Codex's encoder and mine agreed on it); the
-// answers with code 1 and 2 are 123456710ac50f and 123456729292d8.
+// 1234567111832e (without the coset, 1234567068bf82; two independent encoders agree); the answers
+// with code 1 and 2 are 123456710ac50f and 123456729292d8.
 ULTRA_TEST(theSignatureWordsMatchTheirVectors) {
     CHECK(wordOf(kCall, {0x12, 0x34, 0x56, 0x70}) ==
           fromHex("aaa9999cccc787b4b5e1ed2d2aaaaaaaaaa01ff3336665e610"));
@@ -90,8 +90,8 @@ ULTRA_TEST(theSignatureWordsMatchTheirVectors) {
 }
 
 // A call and an answer of the same station differ in at least 6 symbols, whatever their fields:
-// without the cosets every call word was also an answer word (Codex). Sampled over random
-// fields, the same hash in both: no pair comes closer than the guard.
+// without the cosets every call word was also an answer word. Sampled over random fields, the same
+// hash in both: no pair comes closer than the guard.
 ULTRA_TEST(aCallAndAnAnswerDifferInAtLeastTheGuard) {
     Gaussian random(16101);
     std::size_t closest = 14;

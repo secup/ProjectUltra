@@ -76,7 +76,7 @@ ULTRA_TEST(aBurstAwaitingItsAnswerHoldsTheNext) {
 }
 
 ULTRA_TEST(anUnusableWordClosesTheWindowAsAMiss) {
-    // Codex on #123: a sealed word whose group the sender never sent, as its window's only event.
+    // A sealed word whose group the sender never sent, as its window's only event.
     ArqSender arq(1);
     ArqReceiver rx;
     arq.push(payloadOf(0));
@@ -152,10 +152,10 @@ ULTRA_TEST(aLostCommandKeepsTheRungAndIsRepeated) {
     CHECK(commander.ackRung() == kRung1);
 }
 
-// Codex on the robust rate controller: rate steps down one rung at a time, and a fade can be
-// deeper than that step. Before, nothing decoding at the commanded rung kept it outstanding, every
-// lower wish was ignored, and the frame ran out of sends there. Now the down step is adopted
-// provisionally, confirmed by the next burst at its mark, and rate may go lower.
+// Rate steps down one rung at a time, and a fade can be deeper than that step. Before, nothing
+// decoding at the commanded rung kept it outstanding, every lower wish was ignored, and the frame
+// ran out of sends there. Now the down step is adopted provisionally, confirmed by the next burst
+// at its mark, and rate may go lower.
 ULTRA_TEST(aDownStepTheChannelCannotCarryFreesTheNextCommand) {
     // Every turn on the air's clock: the receiver's end is the sender's, its ACK in the window.
     ArqSender arq(1);
@@ -207,8 +207,8 @@ ULTRA_TEST(aDownStepTheChannelCannotCarryFreesTheNextCommand) {
 }
 
 ULTRA_TEST(aFadeAtTheStepDoesNotEndTheTransfer) {
-    // Mac on #123: the sender sat at the up step's rung through a fade, 10 sends of its frame,
-    // and then hears the command back. The old rung's sends do not count against the new one.
+    // The sender sat at the up step's rung through a fade, 10 sends of its frame, and then hears
+    // the command back. The old rung's sends do not count against the new one.
     ArqSender arq(1);
     arq.push(payloadOf(0));
     link::SenderTurns turns(arq, kA, {kRung2}, windowOf, 0);
@@ -228,10 +228,10 @@ ULTRA_TEST(aFadeAtTheStepDoesNotEndTheTransfer) {
 }
 
 ULTRA_TEST(aFailedBurstsAckWaitsForItsRenderedEnd) {
-    // Codex on #127: rx's last event of a failed rung 1 burst may carry a shorter shape's end
-    // (rung 2's 303,360). The ACK keys from the chirp's start plus the rendered length of the rung
-    // the mark names: 57,600 + 480 symbols of 1024 + the 1024-sample tail = 550,144, then the
-    // sender's 500 ms of recovery and the guard.
+    // rx's last event of a failed rung 1 burst may carry a shorter shape's end (rung 2's 303,360).
+    // The ACK keys from the chirp's start plus the rendered length of the rung the mark names:
+    // 57,600 + 480 symbols of 1024 + the 1024-sample tail = 550,144, then the sender's 500 ms of
+    // recovery and the guard.
     const link::BurstLength rendered = [](RungCode rung) {
         return rung == kRung1 ? SampleTime{550144} : SampleTime{57600 + 240 * 1024 + 1024};
     };
@@ -247,8 +247,8 @@ ULTRA_TEST(aFailedBurstsAckWaitsForItsRenderedEnd) {
 }
 
 ULTRA_TEST(aShrinkingCommandRefreshesFramesBeyondTheNewWindow) {
-    // Codex on #123: three frames sent 9 times at rung 2 (W 3), then a command to rung 1 (W 1).
-    // The frames outside the new window still had their sends: they get the fresh budget too.
+    // Three frames sent 9 times at rung 2 (W 3), then a command to rung 1 (W 1). The frames outside
+    // the new window still had their sends: they get the fresh budget too.
     ArqSender arq(1);
     ArqReceiver rx;
     for (int n = 0; n < 3; ++n)
@@ -279,8 +279,8 @@ ULTRA_TEST(aShrinkingCommandRefreshesFramesBeyondTheNewWindow) {
 }
 
 ULTRA_TEST(rungCommandsOnALongQueueStayCheap) {
-    // Codex on #123: a whole file queued and the rung alternating every burst. A refresh that
-    // walked the queue visited ~1.2e9 frames here; the sent span keeps it to W each.
+    // A whole file queued and the rung alternating every burst. A refresh that walked the queue
+    // visited ~1.2e9 frames here; the sent span keeps it to W each.
     ArqSender arq(1);
     ArqReceiver rx;
     for (int n = 0; n < 70000; ++n)
@@ -301,7 +301,7 @@ ULTRA_TEST(rungCommandsOnALongQueueStayCheap) {
 }
 
 ULTRA_TEST(theFirstBurstWaitsForThePeerToHearAgain) {
-    // Codex on #123: Connected arrives as the ConnectAck ends, while its sender is still deaf.
+    // Connected arrives as the ConnectAck ends, while its sender is still deaf.
     for (const SampleTime deaf : {SampleTime{0}, SampleTime{24000}, SampleTime{122400}}) {
         ArqSender arq(1);
         arq.push(payloadOf(0));

@@ -33,6 +33,8 @@ ENV_READ = re.compile(r"\b(getenv|_wgetenv|secure_getenv|_dupenv_s)\b")
 EXPERIMENT_IF = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif)\b.*\bULTRA_")
 BANNED_WORD = re.compile(r"(?i:\b(legacy|hack|hacky|kludge)\b)|\b(TODO|FIXME|XXX)\b")
 DATE = re.compile(r"\b20\d\d-\d\d-\d\d\b")
+# Who found it and in which PR or commit: git has both, a comment states the reason alone.
+REVIEW_NOTE = re.compile(r"(//|^\s*\*).*(\b(Codex|win dev|mac dev)\b|\(Mac\b|\bMac on\b|[( ]#\d{2,4}\b)")
 BUG_ID = re.compile(r"\bBUG-[A-Z0-9][A-Z0-9-]*")
 QUOTED_INCLUDE = re.compile(r'^\s*#\s*include\s+"([a-z_]+)/')
 
@@ -91,8 +93,10 @@ def check_line(top, module, line, number, deps):
         found.append(("experiment-if", number, "no #if on an ULTRA_ macro"))
     if top in {"src", "tests"} and BANNED_WORD.search(line):
         found.append(("banned-word", number, BANNED_WORD.search(line).group(0)))
-    if top == "src" and (DATE.search(line) or BUG_ID.search(line)):
+    if (DATE.search(line) or BUG_ID.search(line)):
         found.append(("history", number, "dates and bug IDs belong in git, not code"))
+    if REVIEW_NOTE.search(line):
+        found.append(("review-note", number, "say why, not who found it or in which PR"))
     return found
 
 
@@ -120,6 +124,8 @@ SELF_TEST_CASES = [
     ("src/rx/old.cpp", "void decodeLegacyPath();  // legacy path\n", "banned-word"),
     ("src/rx/todo.cpp", "int n;  // TODO tune\n", "banned-word"),
     ("src/rx/hist.cpp", "// fixed 2026-12-12 (BUG-RX-FOO)\n", "history"),
+    ("tests/rx/credit.cpp", "// A late chirp counts (Codex on #133).\n", "review-note"),
+    ("src/rx/number.cpp", "// place 3 of 14, bit #2\n", None),
 ]
 
 

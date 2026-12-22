@@ -121,9 +121,9 @@ ULTRA_TEST(aDecodedBurstIsAnsweredFromItsEnd) {
 }
 
 ULTRA_TEST(theAnswerTimeConvertsTheBurstWithItsChirpsClockRatio) {
-    // Codex on f81feaf5 (engine.md, One length function): the full burst in this station's
-    // samples is its nominal length times the ratio rx captured at the chirp, rounded once: at
-    // +-200 ppm about 110 samples on this rung-1 burst, 160 on a full rung-3 one.
+    // engine.md, One length function: the full burst in this station's samples is its nominal
+    // length times the ratio rx captured at the chirp, rounded once: at +-200 ppm about 110 samples
+    // on this rung-1 burst, 160 on a full rung-3 one.
     for (const double ratio : {1.0, 1.0002, 0.9998}) {
         engine::DataReceiver receiver(answererSetup(), kB);
         constexpr SampleTime kStart = 1000000;
@@ -348,10 +348,10 @@ ULTRA_TEST(aControlFrameIsNotData) {
 }
 
 ULTRA_TEST(aFailedFrameNoMarkNamedTeachesNothing) {
-    // Codex on v2-engine-data: at rung 1 with nothing on the other mark, a DownUp chirp whose
-    // frame nothing decoded names no burst; rx reported it at its best guess, rung 3's shape. Fed
-    // to rate it read as a down step 3 -> 2, an up step 1 -> 2 to the commander, which the next
-    // real ACK then carried. It is no burst: no ACK, and nothing reaches rate or the commander.
+    // At rung 1 with nothing on the other mark, a DownUp chirp whose frame nothing decoded names no
+    // burst; rx reported it at its best guess, rung 3's shape. Fed to rate it read as a down step 3
+    // -> 2, an up step 1 -> 2 to the commander, which the next real ACK then carried. It is no
+    // burst: no ACK, and nothing reaches rate or the commander.
     engine::DataReceiver stray(answererSetup(), kB);
     engine::DataReceiver clean(answererSetup(), kB);
     rx::RxEvent lone = eventAt(RungCode{3}, 1000000, std::nullopt);

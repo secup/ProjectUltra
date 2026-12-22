@@ -70,8 +70,8 @@ ULTRA_TEST(aFileCrossesANoisyChannel) {
 }
 
 ULTRA_TEST(aReceivedFileWaitsForRoomInTheTakeQueue) {
-    // Codex on 90b2681a: five transfers to one station whose frontend takes nothing. Every file the
-    // sender saw acknowledged is kept: FileReceived only once takeFile() has it to give.
+    // Five transfers to one station whose frontend takes nothing. Every file the sender saw
+    // acknowledged is kept: FileReceived only once takeFile() has it to give.
     Station a(settingsFor("VE2ABC", 3));
     Station b(settingsFor("W1AW", 4));
     Air air{0, 31, 32};
@@ -97,9 +97,9 @@ ULTRA_TEST(aReceivedFileWaitsForRoomInTheTakeQueue) {
 }
 
 ULTRA_TEST(aSenderNeverAnsweredFailsWhenItsSendsRunOut) {
-    // Codex on 90b2681a, fa270e85: once the call is up, nothing from B reaches A. A's first frame
-    // goes in exactly kMaxSends bursts at the bottom rung (no rung below to step down to), then
-    // planning finds its sends spent: one failure and one Disconnect, before link loss could fire.
+    // Once the call is up, nothing from B reaches A. A's first frame goes in exactly kMaxSends
+    // bursts at the bottom rung (no rung below to step down to), then planning finds its sends
+    // spent: one failure and one Disconnect, before link loss could fire.
     Station a(settingsFor("VE2ABC", 5));
     Station b(settingsFor("W1AW", 6));
     Air air{0, 41, 42};
@@ -128,10 +128,10 @@ ULTRA_TEST(aSenderNeverAnsweredFailsWhenItsSendsRunOut) {
 
 ULTRA_TEST(aCallCutBothWaysMidFileFailsOnLinkLostAtBothEnds) {
     // Each end says why its transfer failed (TransferEnd): both paths go once B has part of the
-    // file, so nothing either sends is heard (Mac on 77a724ca: with only A's path cut, B's
-    // Disconnect reached A or met A's resend by alignment alone). Each fails on link lost 180 s
-    // after its own last evidence, a signal start before the cut; which end's came last depends
-    // on where the cut falls (A's next burst may have begun), so neither is asked to fail first.
+    // file, so nothing either sends is heard (with only A's path cut, B's Disconnect reached A or
+    // met A's resend by alignment alone). Each fails on link lost 180 s after its own last
+    // evidence, a signal start before the cut; which end's came last depends on where the cut falls
+    // (A's next burst may have begun), so neither is asked to fail first.
     Station a(settingsFor("VE2ABC", 13));
     Station b(settingsFor("W1AW", 14));
     Air air{0, 51, 52};

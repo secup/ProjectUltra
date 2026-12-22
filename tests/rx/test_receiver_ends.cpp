@@ -107,9 +107,9 @@ ULTRA_TEST(eachEventEndsWhereItsFrameDoes) {
         CHECK_NEAR(static_cast<double>(event.evidence.end), endOf(event, sent, heard), 2.0);
 }
 
-// A burst of one whose member is lost (Codex: the best reading's shape is not the burst's, so its
-// end is not the burst's end): its one event fails, closes the chirp, and carries the chirp's
-// start to the sample, which link's end of the burst is counted from.
+// A burst of one whose member is lost (the best reading's shape is not the burst's, so its end is
+// not the burst's end): its one event fails, closes the chirp, and carries the chirp's start to the
+// sample, which link's end of the burst is counted from.
 ULTRA_TEST(aLostBurstOfOneGivesItsChirpsStart) {
     Transmission sent;
     test::appendBurst(sent, kMember.modulation, kMember.code, 1.0, blocks(1, 80));

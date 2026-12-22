@@ -8,8 +8,8 @@ as rate's OFDM controller counts it); a shift pools every curve of a modem, as r
 kCarrierShiftDb, and ROBUST_MODEMS names each robust rung's modem as robust_fer's rows do (the
 catalog's), every OFDM rung its own; a shift missing a channel has no mean; a channel where the
 target never decides (OFDM 13 failing every Poor frame) is named missing and withholds the shift
-and the prediction, while one deciding on every channel is the four channels' plain mean (Codex
-on #328); frames pair only at one dial; a channel whose decodes are separable shows no curve of its own and leaves the pooled one; a
+and the prediction, while one deciding on every channel is the four channels' plain mean;
+frames pair only at one dial; a channel whose decodes are separable shows no curve of its own and leaves the pooled one; a
 chirp's reading carries onto a carrier scale through its own shift and predicts there, a frame
 without one left out; a file of the header before the chirp reads it as none, one with the
 readings out of order is refused; a line of another width is refused. Predictions match each
@@ -160,7 +160,7 @@ def separating(work):
 def deciding(work):
     """Spread, DQPSK and OFDM 4 and 13 on every channel, OFDM 13 failing every Poor frame: spread
     to 13 names Poor missing, prints no mean and predicts nothing; spread to 4 is the plain mean of
-    its four channels (Codex on #328)."""
+    its four channels."""
     every = {"awgn": 6.0, "good": 5.0, "moderate": 5.0, "poor": 5.0}
     paths = {r: os.path.join(work, f"decide_{r}.csv") for r in (2, 3, 4, 13)}
     for r in (2, 3, 4):

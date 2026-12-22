@@ -181,8 +181,8 @@ ULTRA_TEST(seqsWrapPastTheirSixteenBits) {
 }
 
 ULTRA_TEST(anOldAckSixtyFourSeqsLaterAnswersNothing) {
-    // Codex on #123: the 6-bit group maps a word 64 seqs old into the current span. A word counts
-    // only as the answer to the burst in flight, and each burst is answered once.
+    // The 6-bit group maps a word 64 seqs old into the current span. A word counts only as the
+    // answer to the burst in flight, and each burst is answered once.
     ArqSender tx(1);
     ArqReceiver rx;
     for (int n = 0; n <= 64; ++n)
@@ -216,8 +216,8 @@ ULTRA_TEST(anAckWithNoBurstInFlightIsRefused) {
 }
 
 ULTRA_TEST(aLongQueueAndAShrinkingWindowKeepTheStream) {
-    // Codex on #123: a queue far past the window (the whole file at once), and a window shrunk
-    // from 3 to 1 with frames sent at 3 still unacknowledged.
+    // A queue far past the window (the whole file at once), and a window shrunk from 3 to 1 with
+    // frames sent at 3 still unacknowledged.
     ArqSender tx(3);
     ArqReceiver rx;
     for (int n = 0; n < 70000; ++n)
@@ -240,10 +240,10 @@ ULTRA_TEST(aLongQueueAndAShrinkingWindowKeepTheStream) {
 }
 
 ULTRA_TEST(aTransferWithNoProgressFailsWhateverTheRungChanges) {
-    // Codex on #141: rung changes restart the sends, so a loss pattern that keeps changing rungs
-    // would otherwise never fail. Here a change every 4 bursts, every ACK heard and empty, every
-    // other burst unanswered: the frames never reach kMaxSends, and the transfer still fails on
-    // the 30th burst with nothing newly acknowledged.
+    // Rung changes restart the sends, so a loss pattern that keeps changing rungs would otherwise
+    // never fail. Here a change every 4 bursts, every ACK heard and empty, every other burst
+    // unanswered: the frames never reach kMaxSends, and the transfer still fails on the 30th burst
+    // with nothing newly acknowledged.
     static_assert(link::kRobustDataRungs == 3 && link::kMaxBurstsWithoutProgress == 30);
     ArqSender tx(2);
     ArqReceiver rx;  // decodes nothing
@@ -306,7 +306,7 @@ ArqSender atStreak29() {
 }  // namespace
 
 ULTRA_TEST(onlyNewProgressSavesTheLastBurst) {
-    // Codex on #142, at the boundary: the 30th answer.
+    // At the boundary: the 30th answer.
     {
         ArqSender tx = atStreak29();
         ArqReceiver rx;
@@ -336,8 +336,8 @@ ULTRA_TEST(onlyNewProgressSavesTheLastBurst) {
 }
 
 ULTRA_TEST(aMaskBitBeyondAShrunkWindowIsProgress) {
-    // Codex on #142: 0, 1, 2 at W 3; B holds 2 and its ACK is lost; the window shrinks to 1 and
-    // the resent 0 is lost too. B's next word newly acknowledges 2 while the base stays 0.
+    // 0, 1, 2 at W 3; B holds 2 and its ACK is lost; the window shrinks to 1 and the resent 0 is
+    // lost too. B's next word newly acknowledges 2 while the base stays 0.
     ArqSender tx(3);
     ArqReceiver rx;
     for (int n = 0; n < 3; ++n)

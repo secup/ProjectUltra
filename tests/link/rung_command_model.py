@@ -14,7 +14,7 @@ Each run draws its per-turn variates first, so every design meets the same chann
 
 An ACK reaches the sender when it is not lost and starts inside the sender's window: keyed from
 the sender's true end, or (with `overlap`) from the other of rungs 2 and 3, whose windows overlap
-(Codex on #137: an end 6,144 samples off plus allowed lateness). The score is the longest run of
+(an end 6,144 samples off plus allowed lateness). The score is the longest run of
 bursts with nothing decoded after the faults stop (30 or more: stalled), and the decoded share.
 No sample clock, send budget or link-lost timer: a state check, not a timing one.
 

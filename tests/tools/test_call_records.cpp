@@ -245,8 +245,8 @@ ULTRA_TEST(aClimbExcludesTheCallsignAndCompressedItemHeader) {
     }
 }
 
-// A run serves file bytes, not stream bytes (Codex's counterexamples on 9145dda4): the header is
-// no file byte, and a range a re-cut repeats is new only past what was delivered.
+// A run serves file bytes, not stream bytes: the header is no file byte, and a range a re-cut
+// repeats is new only past what was delivered.
 ULTRA_TEST(aRunServesNewFileBytesOnly) {
     // 4: [0,108) is 100 file bytes; 5: [108,212) 104 new; 4: [212,312). 104 > 100: paid.
     std::vector<engine::CallTrace> header;

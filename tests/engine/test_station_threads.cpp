@@ -276,9 +276,9 @@ ULTRA_TEST(aHeldReceiverReportsTheUnprocessedSamples) {
 }
 
 ULTRA_TEST(aFileCrossesBetweenThreadedStations) {
-    // M3 in Threads (Codex on 90b2681a: the Inline transfer proves nothing of the threads): the
-    // receiver thread applies the data expectation and every ACK window from control's request
-    // queue, and hands DATA and ACK events back; the file arrives whole and the call ends.
+    // M3 in Threads (the Inline transfer proves nothing of the threads): the receiver thread
+    // applies the data expectation and every ACK window from control's request queue, and hands
+    // DATA and ACK events back; the file arrives whole and the call ends.
     const std::array<sim::StationConfig, 2> configs{radio(), radio()};
     Card a(threaded("VE2ABC", configs[0], 1));
     // B's first period waits for a receiver held for two card periods. Simulated time stands still.
@@ -313,8 +313,8 @@ ULTRA_TEST(aFileCrossesBetweenThreadedStations) {
     CHECK(end_a.acks_answered >= 1);
     // B decoded the Connect, the Disconnect and at least two of the file's frames.
     CHECK(end_b.frames_decoded >= 4);
-    // B's call ended on A's Disconnect, not its own link-lost timer (Codex on 17eab98a): within
-    // seconds of the FileSent (the cards run one clock), far inside the 180 s of silence.
+    // B's call ended on A's Disconnect, not its own link-lost timer: within seconds of the FileSent
+    // (the cards run one clock), far inside the 180 s of silence.
     CHECK(end_b.down_at > end_a.file_sent_at &&
           end_b.down_at < end_a.file_sent_at + samplesFromMs(20'000));
     std::vector<std::uint8_t> received;
@@ -323,9 +323,9 @@ ULTRA_TEST(aFileCrossesBetweenThreadedStations) {
 }
 
 ULTRA_TEST(aThreadedClosingReceiverWithARedialQueuedIsNotSettled) {
-    // Codex on b691c307, in Threads (station_live's shutdown reads settled() there): B hangs up
-    // its connected call and calls another station; the Connect waits behind the held Disconnect,
-    // so B is not settled, though its playout is quiet, until it cancels that call.
+    // In Threads (station_live's shutdown reads settled() there): B hangs up its connected call and
+    // calls another station; the Connect waits behind the held Disconnect, so B is not settled,
+    // though its playout is quiet, until it cancels that call.
     const std::array<sim::StationConfig, 2> configs{radio(), radio()};
     Card a(threaded("VE2ABC", configs[0], 1));
     Card b(threaded("W1AW", configs[1], 2));

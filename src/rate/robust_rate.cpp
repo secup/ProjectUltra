@@ -99,8 +99,8 @@ RungCode RobustRate::burst(RungCode rung, std::span<const FrameReading> frames) 
     window_.emplace_back(frames.begin(), frames.end());
     if (window_.size() > kWindowBursts) window_.erase(window_.begin());
 
-    // Down to the best rung below, however far: a fade that kills the rung above a usable one
-    // would otherwise cost a dead burst per rung on the way down (Codex on the rate branch).
+    // Down to the best rung below, however far: a fade that kills the rung above a usable one would
+    // otherwise cost a dead burst per rung on the way down.
     RungCode best = current_;
     double best_goodput = goodput(current_);
     for (int step = -1; const std::optional<RungCode> down = neighbour(current_, step); --step) {

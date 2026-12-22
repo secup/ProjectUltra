@@ -48,8 +48,8 @@ ULTRA_TEST(acceptedFramesCertifyTheirGrid) {
 }
 
 // Every frame read at a grid 3 Hz from what it measured: a common offset, not noise. One frame or
-// fourteen, the bound keeps it (Codex on #360: as independent reads, 14 certified 2.41 Hz), and
-// the drift allowance adds to it.
+// fourteen, the bound keeps it (as independent reads, 14 certified 2.41 Hz), and the drift
+// allowance adds to it.
 ULTRA_TEST(aCommonOffsetStaysInTheBound) {
     for (const std::size_t frames : {1U, 3U, 14U}) {
         CfoTracker tracker;

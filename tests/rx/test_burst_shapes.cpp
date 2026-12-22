@@ -119,12 +119,12 @@ ULTRA_TEST(membersReadAheadAtTheNamedPlacesAreDroppedForTheDecodedShape) {
     CHECK(received.held == 0);
 }
 
-// Codex's gate on #141: a burst of one member whose data never reached the air, under a mark
-// naming it, ends in exactly one event, refused, reported at the named shape and marked last: not
-// before the longest shape's frame has arrived (its first frame is tried as every shape), and by
-// the burst's last place plus closureLag. Nothing follows it. For rung 1, the longest shape, that
-// is the decision lag plus the chirp's stretch (29), the rounding (2) and the spread read's tail
-// (kRungOneTail); a DQPSK burst waits for rung 1's length.
+// A burst of one member whose data never reached the air, under a mark naming it, ends in exactly
+// one event, refused, reported at the named shape and marked last: not before the longest shape's
+// frame has arrived (its first frame is tried as every shape), and by the burst's last place plus
+// closureLag. Nothing follows it. For rung 1, the longest shape, that is the decision lag plus the
+// chirp's stretch (29), the rounding (2) and the spread read's tail (kRungOneTail); a DQPSK burst
+// waits for rung 1's length.
 ULTRA_TEST(anErasedBurstClosesOnceWithinItsClosureLag) {
     const RobustShape longest = shapeOf(1);
     const std::vector<RobustShape> shapes{longest, shapeOf(2), shapeOf(3)};

@@ -77,8 +77,8 @@ ULTRA_TEST(theMembersOutvoteAFalseEarlyDescriptor) {
     }
 }
 
-// As many arrivals can fit a refitted line as before without being the same ones (Codex on
-// ff126d8e): a refit that stopped at the count kept a costlier line, the last frame at 39.9.
+// As many arrivals can fit a refitted line as before without being the same ones: a refit that
+// stopped at the count kept a costlier line, the last frame at 39.9.
 ULTRA_TEST(aRefitEndsOnlyWhenTheSameArrivalsFit) {
     BurstLine line(kPlace);
     line.add(0.0, 6.0);

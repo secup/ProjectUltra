@@ -139,14 +139,13 @@ double mostM(const RxEvent& refused) {
 }  // namespace
 
 // A burst of four DQPSK R1/4 data frames at -5 dB sent again bit for bit: every member the first
-// burst lost joins its first copy in the second and decodes. Measured over 640 members: 639
-// joined, none decoded alone (rare at -5 dB, it happens on this seed: that frame's copy has
-// nothing to join, and on the air would not be resent); the two-copy floor is -6.1 dB, the
-// single copy's -4.0 (docs/design/rx.md). Under the Connect's three copies per shape each hold
-// pushed out the copy the next member needed, and the members failed. The same under a DownUp
-// chirp, alone or beside a lone frame's UpDown (Codex on #133: such a burst was sized by the
-// UpDown expectation, three copies for its shape), and under an UpDown chirp beside a lone
-// DownUp.
+// burst lost joins its first copy in the second and decodes. Measured over 640 members: 639 joined,
+// none decoded alone (rare at -5 dB, it happens on this seed: that frame's copy has nothing to
+// join, and on the air would not be resent); the two-copy floor is -6.1 dB, the single copy's -4.0
+// (docs/design/rx.md). Under the Connect's three copies per shape each hold pushed out the copy the
+// next member needed, and the members failed. The same under a DownUp chirp, alone or beside a lone
+// frame's UpDown (such a burst was sized by the UpDown expectation, three copies for its shape),
+// and under an UpDown chirp beside a lone DownUp.
 ULTRA_TEST(aBurstSentAgainJoinsEveryMember) {
     const std::vector<Named> nameds{{.order = sync::ChirpOrder::UpDown, .other_lone = false},
                                     {.order = sync::ChirpOrder::DownUp, .other_lone = false},
@@ -183,8 +182,8 @@ ULTRA_TEST(decodedFramesKeepTheCopiesTheyCannotProve) {
 }
 
 // The same two bursts with a new session between them, the acceptance unchanged (a call renewed by
-// the same peer, Codex on #133): the second burst's members join nothing of the first's, so at
-// -5 dB none decodes with a second copy, where without the new session every lost member did.
+// the same peer): the second burst's members join nothing of the first's, so at -5 dB none decodes
+// with a second copy, where without the new session every lost member did.
 ULTRA_TEST(aNewSessionsFramesJoinNoEarlierReception) {
     const Transmission sent = sentTwice(1.0, 100);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -5.0, .seed = 1});
@@ -199,8 +198,7 @@ ULTRA_TEST(aNewSessionsFramesJoinNoEarlierReception) {
 // A rung-2 burst (spread R3/7) every shape refuses (-17 dB) under a receiver that also reads rung
 // 1's (spread R3/14): each member, the chirp's own frame too, is reported as the named burst's
 // shape. Reported as the shape it most resembled, the chirp's own frame named either shape of the
-// one modulation, and rate dropped those (Codex on the rate branch, when rungs 1 and 2 were both
-// 16-FSK, as they are both the spread modem's now).
+// one modulation, and rate dropped those (rungs 1 and 2 are both the spread modem's).
 ULTRA_TEST(aRefusedMemberIsReportedAsTheNamedBurstsShape) {
     const RobustShape half = robustDataShape(*rungOfCode(RungCode{2}));
     const RobustShape whole = robustDataShape(*rungOfCode(RungCode{1}));
@@ -296,12 +294,11 @@ bool retryJoined(const std::vector<RxEvent>& events, std::size_t between) {
 
 }  // namespace
 
-// Codex on #140: a hold aged on every chirp under a burst expectation, a decoded control
-// frame's too, which carried no copy of anything; nine of them pushed a lost member's copy out
-// before its retry. Only a burst proven its shape (a frame of it decoded at that shape) ages
-// that shape's holds: after nine control frames A's retry still joins its copy, as after nine
-// data bursts; after kMaxSends data bursts the copy is gone (a frame is sent at most kMaxSends
-// times).
+// A hold aged on every chirp under a burst expectation, a decoded control frame's too, which
+// carried no copy of anything; nine of them pushed a lost member's copy out before its retry. Only
+// a burst proven its shape (a frame of it decoded at that shape) ages that shape's holds: after
+// nine control frames A's retry still joins its copy, as after nine data bursts; after kMaxSends
+// data bursts the copy is gone (a frame is sent at most kMaxSends times).
 ULTRA_TEST(onlyBurstsProvenTheirShapeAgeAHold) {
     CHECK(retryJoined(aAround({.frames = 9, .data = false}), 9));
     const auto sends = static_cast<std::size_t>(kMaxSends);
@@ -358,11 +355,11 @@ bool aJoinsAfterLostFirsts(std::size_t between, bool long_shape) {
 
 }  // namespace
 
-// Codex on #140: a burst whose first member was refused while its second, read ahead, decoded
-// was proven by that member, but opening the burst on the refused first frame cleared the proof,
-// so it aged nothing. Proof is sticky now: whether the second member decoded in turn or ahead, A's
-// held copy joins its retry after its own burst and eight more, and is gone after nine (the count
-// is inclusive of the hold's own burst).
+// A burst whose first member was refused while its second, read ahead, decoded was proven by that
+// member, but opening the burst on the refused first frame cleared the proof, so it aged nothing.
+// Proof is sticky now: whether the second member decoded in turn or ahead, A's held copy joins its
+// retry after its own burst and eight more, and is gone after nine (the count is inclusive of the
+// hold's own burst).
 ULTRA_TEST(aBurstProvenByAMemberReadAheadAgesHolds) {
     const auto sends = static_cast<std::size_t>(kMaxSends);
     for (const bool long_shape : {false, true}) {

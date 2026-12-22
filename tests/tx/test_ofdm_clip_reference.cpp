@@ -121,10 +121,10 @@ std::size_t highestCrest(const BuiltFrame& frame) {
 
 }  // namespace
 
-// Codex on 862073ab: one pass against an independent reference. On the highest-crest data symbol
-// of each geometry, whose peak provably exceeds the clipping level, controlOfdmPeaks' body (one
-// pass, gain on and off) equals the pass by its definition in double (clipOnce) within float's
-// floor, while the clip moved it far more than that: a limiter that did nothing would fail.
+// One pass against an independent reference. On the highest-crest data symbol of each geometry,
+// whose peak provably exceeds the clipping level, controlOfdmPeaks' body (one pass, gain on and
+// off) equals the pass by its definition in double (clipOnce) within float's floor, while the clip
+// moved it far more than that: a limiter that did nothing would fail.
 ULTRA_TEST(onePassMatchesTheClipByItsDefinition) {
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
         const BuiltFrame frame = builtFrame(g, Modulation::Qam16);

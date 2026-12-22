@@ -119,7 +119,7 @@ ULTRA_TEST(aLostDescriptorNeverClimbsAndAddsNothing) {
     CHECK(controller.settled() == kSix);
 }
 
-// The reviewer's case (2026-12-15): a drop 8 -> 5 commanded and applied, then 5's descriptor lost
+// A drop 8 -> 5 commanded and applied, then 5's descriptor lost
 // with a member accepted at 5. Holding 8 would measure the next wish from a rung the sender left.
 ULTRA_TEST(aLostDescriptorWithAnAcceptedMemberSettlesWhereItWasRead) {
     auto controller = controllerFor(config(RungCode{8}));

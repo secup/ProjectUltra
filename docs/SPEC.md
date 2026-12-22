@@ -71,7 +71,7 @@ These rules are not guidelines. A PR that breaks one is not merged, and CI check
 ### Names and comments
 
 13. Names come from the domain: `ChannelSnrDb`, `CfoTracker`, `estimateLtsCfo`. Units are suffixes: `_hz`, `_db`, `_samples`, `_s`. Identifiers never contain a modulation name (on shared code), `v2`, `new`, `legacy`, `fix`, a bug ID or a date.
-14. Comments explain why, in the present tense, about the code as it is. History belongs in git, so write no "was", "until" or bug stories in code.
+14. Comments explain why, in the present tense, about the code as it is. History belongs in git, so write no "was", "until" or bug stories in code, and never who found something or in which PR.
 15. Each module has one design note (`docs/design/<module>.md`, at most 2 pages). It covers purpose, interface, invariants, the physics relied on and how it is tested. The note changes in the same PR as the code.
 
 ### Language and tooling

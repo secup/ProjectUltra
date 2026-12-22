@@ -1,6 +1,6 @@
-// The CONNECT exchange when work from different attempts or calls overlaps (Codex's review of the
-// first CallControl): stale reports, retries overtaken by their answer, the announced deaf-after,
-// duplicate and old receptions, and seeds (call_harness.hpp).
+// The CONNECT exchange when work from different attempts or calls overlaps: stale reports,
+// retries overtaken by their answer, the announced deaf-after, duplicate and old receptions, and
+// seeds (call_harness.hpp).
 
 #include <cstdint>
 #include <optional>
@@ -306,7 +306,7 @@ ULTRA_TEST(anOlderConnectCannotReopenTheCall) {
     b.control.heard(heardOf(renewed));
     CHECK(b.control.state() == CallState::Answered && b.control.takeJob().has_value());
     // Another call with the same peer and acceptance: only its seq says so (the engine's session
-    // boundary, Codex on #133).
+    // boundary).
     CHECK(b.control.acceptance() == Acceptance::FromPeer && b.control.peer() == a.hash);
     CHECK(b.control.callSeq() == renewed.frame.seq);
 }
@@ -359,8 +359,8 @@ ULTRA_TEST(aLostFinalAnswerLeavesOnlyTheAnswererConnected) {
 }
 
 ULTRA_TEST(aRedialStillTearsDownTheCallBefore) {
-    // From Codex's review: hang up on B and call C before any job is taken. B still gets its
-    // Disconnect (B's seq), first; C's Connect follows.
+    // Hang up on B and call C before any job is taken. B still gets its Disconnect (B's seq),
+    // first; C's Connect follows.
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
     b.control.takeCalls(true);

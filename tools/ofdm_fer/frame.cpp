@@ -216,8 +216,8 @@ Received transmit(const FrameSetup& setup, const phy::OfdmTables& tables, const 
 
 // The noise a receiver's reading would hold: the noise and the Doppler's ICI, (pi sigma_f T)^2 / 3
 // of a cell's power (until rx reads it: docs/design/phy.md, Channel estimate). The cell power is
-// the frame's own as it arrives (Codex on 2601e25b: with tx the rendered frame's, not phy's at
-// kRms), its mean over the data cells: the ICI's average over the carriers and symbols.
+// the frame's own as it arrives (with tx the rendered frame's, not phy's at kRms), its mean over
+// the data cells: the ICI's average over the carriers and symbols.
 double noiseReading(const FrameSetup& setup, double noise_per_bin, double cell_power) {
     const phy::OfdmGeometry& g = setup.geometry;
     const double sigma_f = setup.fading ? setup.fading->spread_hz / 2.0 : 0.0;

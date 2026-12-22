@@ -79,10 +79,10 @@ ULTRA_TEST(aLostFirstBurstsPriceIsTheSendersOwnWait) {
     }
 }
 
-// Codex's case on rung 1 at -2.7 dB, where the table's extra loss is 5.05 %: 1 s recoveries at
-// both ends make a lost first burst cost 16.85 s, more than the 0.822 s saving over that share
-// (16.3 s), so the anchor is named Full; a 100 ms answerer brings it to 15.95 s, and Short pays.
-// The prior is a frame just read at its own full chirp.
+// Rung 1 at -2.7 dB, where the table's extra loss is 5.05 %: 1 s recoveries at both ends make a
+// lost first burst cost 16.85 s, more than the 0.822 s saving over that share (16.3 s), so the
+// anchor is named Full; a 100 ms answerer brings it to 15.95 s, and Short pays. The prior is a
+// frame just read at its own full chirp.
 ULTRA_TEST(aSlowAnswerersRecoveryKeepsTheFirstAnchorFull) {
     constexpr double kReadingDb = -2.7;
     constexpr double kReadBoundHz = sync::phantomBoundHz(sync::kWideChirp);

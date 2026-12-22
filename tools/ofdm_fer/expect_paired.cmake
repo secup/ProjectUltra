@@ -54,10 +54,10 @@ expect_rows(good "| 5 | wide/cp96 | good | none | 7.3 | 8 | 0 | 0 | design | phy
 expect(0 reversed --arms b a ${DIR}/good.csv)
 expect_rows(reversed "| 5 | wide/cp96 | good | none | 7.3 | 8 | 0 | 0 | design | phy | 10 | 2 | 1 | 0 | 1 | 0 |"
             "| wide/cp96 | good | none | 7.3 | 0 | 0 | design | phy | 4 | 2 | 0 | 1 | -25.00 pp | -67.44 to +17.44 | -50.00 to +0.00 |")
-# Arms read at another timing are other frames, never paired (Codex: a truth arm at the default
-# advance 48 and a residual arm at 4, both 8 samples late, booked a timing effect as the noise
-# estimator's): another advance, or another lock error alone, leaves each arm's frame unmatched.
-# The same timing pairs.
+# Arms read at another timing are other frames, never paired (a truth arm at the default advance 48
+# and a residual arm at 4, both 8 samples late, booked a timing effect as the noise estimator's):
+# another advance, or another lock error alone, leaves each arm's frame unmatched. The same timing
+# pairs.
 lines(other_advance "r1,5,narrow,good,none,7.3,6,48,8,design,a,phy,10,1,1,0"
       "r2,5,narrow,good,none,7.3,6,4,8,design,b,phy,10,1,1,0")
 expect(1 other_advance --arms a b ${DIR}/other_advance.csv)
@@ -133,14 +133,14 @@ expect_rows(by_tx "| 5 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | re
 expect(2 by_another_column --arms clip1.3 plain --by snr_db ${DIR}/tx.csv)
 expect(2 by_nothing --arms clip1.3 plain --by)
 # phy's SNR (per-carrier Es/N0) and a rendered TX's (PEP over the noise in 3 kHz) never pair, in
-# either order: a usage error before any table (Codex on 2601e25b).
+# either order: a usage error before any table.
 expect(2 phy_against_plain --arms phy plain --by tx ${DIR}/tx.csv)
 expect(2 clip_against_phy --arms clip1.3 phy --by tx ${DIR}/tx.csv)
-# --shift: each curve's 50 % points, B - A, and a seed-block interval. Rung 5: plain FER 4/4,
-# 3/4, 1/4 at 6, 8, 10 dB crosses midway in logit between 8 and 10 (9.00), clip 3/4, 1/4, 0
-# between 6 and 8 (7.00): -2.00. Rung 6: plain, 3/4 lost at 10 dB, never down to 50 %: its point
-# is above 10, so B - A is below 7 - 10 = -3 (Codex on b47adbbc: one side only). Rung 7: plain
-# 3/4, 1/4, 3/4 crosses first between 6 and 8 (7.00), as clip: +0.00.
+# --shift: each curve's 50 % points, B - A, and a seed-block interval. Rung 5: plain FER 4/4, 3/4,
+# 1/4 at 6, 8, 10 dB crosses midway in logit between 8 and 10 (9.00), clip 3/4, 1/4, 0 between 6 and
+# 8 (7.00): -2.00. Rung 6: plain, 3/4 lost at 10 dB, never down to 50 %: its point is above 10, so B
+# - A is below 7 - 10 = -3 (one side only). Rung 7: plain 3/4, 1/4, 3/4 crosses first between 6 and
+# 8 (7.00), as clip: +0.00.
 set(shift_rows
       "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,1,0,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,2,0,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,3,0,0"
       "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,4,0,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,8,1,1,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,8,2,0,0"
@@ -237,7 +237,7 @@ expect(2 joint_one_file --arms plain clip1.3 --by tx --joint ${DIR}/joint_five.c
 expect(2 joint_and_files --arms plain clip1.3 --by tx --joint ${DIR}/joint_five.csv,${DIR}/joint_seven.csv
        ${DIR}/shift.csv)
 expect(2 joint_and_shift --arms plain clip1.3 --by tx --shift --joint ${DIR}/joint_five.csv,${DIR}/joint_seven.csv)
-# --max-penalty L (Codex on 5e1aca5b): a column "within L" of yes or no; a number, with --shift only.
+# --max-penalty L: a column "within L" of yes or no; a number, with --shift only.
 expect(0 within --arms plain clip1.3 --by tx --shift --max-penalty 0.5 ${DIR}/shift.csv)
 string(REGEX MATCH "one-sided 95 % upper \\| within 0.5 \\|" within_column "${output}")
 string(REGEX MATCH "\\| 7 \\| wide/cp96 [^\n]*\\| (yes|no) \\| [0-9]+ \\|\n" seven "${output}")
@@ -246,10 +246,10 @@ if(NOT within_column OR NOT seven)
 endif()
 expect(2 penalty_without_shift --arms plain clip1.3 --by tx --max-penalty 0.5 ${DIR}/shift.csv)
 expect(2 penalty_not_a_number --arms plain clip1.3 --by tx --shift --max-penalty x ${DIR}/shift.csv)
-# Codex's case: 10 seeds, 6 and 10 dB. A loses all ten at 6 and 1-5 at 10 (on the grid at 10, by
-# half); B loses 1-7 at 6 and 1-2 at 10 (crosses between). A draw with five or more of seeds 1-2
-# and one or more of 3-5 puts B at 10 exactly and A above: A - B's minimum is 0 there. The lower
-# bound of A - B (rank 250 of the minima) reaches 0 or below: an open draw is never dropped.
+# 10 seeds, 6 and 10 dB. A loses all ten at 6 and 1-5 at 10 (on the grid at 10, by half); B loses
+# 1-7 at 6 and 1-2 at 10 (crosses between). A draw with five or more of seeds 1-2 and one or more of
+# 3-5 puts B at 10 exactly and A above: A - B's minimum is 0 there. The lower bound of A - B (rank
+# 250 of the minima) reaches 0 or below: an open draw is never dropped.
 set(rows "")
 foreach(seed RANGE 1 10)
   foreach(case "A;6;10" "A;10;5" "B;6;7" "B;10;2")
@@ -271,8 +271,8 @@ if(NOT row OR NOT CMAKE_MATCH_1 MATCHES "^(-|\\+0[.]00$)")
   message(FATAL_ERROR "censored: the lower bound must reach 0 or below (${CMAKE_MATCH_1}):\n${output}")
 endif()
 # One spelling per SNR: 0 and -0, 10 and 10.0, are one point: a frame given twice, named at its
-# line. Both spellings in both arms (Codex on ede2b494): without the one spelling each would find
-# its partner and the file would pass, so only the duplicate check can refuse it.
+# line. Both spellings in both arms: without the one spelling each would find its partner and the
+# file would pass, so only the duplicate check can refuse it.
 foreach(pair "0;-0" "10;10.0")
   list(GET pair 0 first)
   list(GET pair 1 second)
@@ -293,14 +293,14 @@ expect(0 across_arms --arms plain clip1.3 --by tx ${DIR}/spelled.csv)
 lines(spelled "r1,${tx_setting},residual,plain,10,1,1,0" "r1,${tx_setting},residual,plain,10.25,1,1,0"
       "r1,${tx_setting},residual,clip1.3,10,1,1,0" "r1,${tx_setting},residual,clip1.3,10.25,1,1,0")
 expect(0 two_snrs --arms plain clip1.3 --by tx ${DIR}/spelled.csv)
-# One seed has no spread to resample, and its clamped FERs are 0.5 at both ends (Codex on
-# ede2b494): its shift and interval are unavailable, its counts still printed.
+# One seed has no spread to resample, and its clamped FERs are 0.5 at both ends: its shift and
+# interval are unavailable, its counts still printed.
 lines(one_seed "r1,${tx_setting},residual,plain,6,1,0,0" "r1,${tx_setting},residual,plain,10,1,1,0"
       "r1,${tx_setting},residual,plain,11,1,1,0" "r1,${tx_setting},residual,clip1.3,6,1,0,0"
       "r1,${tx_setting},residual,clip1.3,10,1,0,0" "r1,${tx_setting},residual,clip1.3,11,1,1,0")
 expect(0 one_seed --arms plain clip1.3 --by tx --shift ${DIR}/one_seed.csv)
 expect_prefixes(one_seed "| 5 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | one seed: none | ")
-# Its pooled row too (Codex on 79a7413d): one plain-only win in three frames, no seed-block interval.
+# Its pooled row too: one plain-only win in three frames, no seed-block interval.
 string(FIND "${output}" "| 3 | 1 | 1 | 0 | +33.33 pp | " pooled)
 string(FIND "${output}" " | one seed: none |\n" blocked)
 if(pooled EQUAL -1 OR blocked EQUAL -1)

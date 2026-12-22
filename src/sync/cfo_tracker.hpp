@@ -56,11 +56,11 @@ class CfoTracker {
     // stood here now.
     void chirp(double cfo_hz, double phantom_bound_hz, SampleTime at);
     // A burst's frames whose CRC passed, read at `at`, certify: the value is the read grid nearest
-    // what they measured (their sigma^-2 weighted mean), so it is always a grid a CRC passed at
-    // and never walks on the readings' noise; the bound is that grid's distance from the mean
-    // plus three of the mean's sigmas. A common offset (every frame read at a grid 3 Hz off) is a
-    // bias no number of frames averages away: it stays in the bound (Codex on #360). Frames
-    // without a reading add nothing; with none, the tracker holds.
+    // what they measured (their sigma^-2 weighted mean), so it is always a grid a CRC passed at and
+    // never walks on the readings' noise; the bound is that grid's distance from the mean plus
+    // three of the mean's sigmas. A common offset (every frame read at a grid 3 Hz off) is a bias
+    // no number of frames averages away: it stays in the bound. Frames without a reading add
+    // nothing; with none, the tracker holds.
     void accepted(std::span<const CfoReading> reads, SampleTime at);
     // The prior for a burst at `at`: none before any chirp. The bound grows with the drift
     // allowance since the last update.

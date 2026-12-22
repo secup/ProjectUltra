@@ -22,9 +22,9 @@ using test::limits;
 using test::payload;
 using test::robustFrameSamples;
 
-// Members follow the chirp the record names (Codex on 6e66863f): five whole members behind either
-// length, OFDM (after the anchor and the descriptor) and robust (after the head), at the frames'
-// own lengths, and a cut one sample before the last member's end leaves exactly four.
+// Members follow the chirp the record names: five whole members behind either length, OFDM (after
+// the anchor and the descriptor) and robust (after the head), at the frames' own lengths, and a cut
+// one sample before the last member's end leaves exactly four.
 ULTRA_TEST(membersFollowTheChirpLengthTheRecordNames) {
     constexpr std::uint16_t kMembers = 5;
     const auto descriptor = tx::ofdmDescriptorShape(phy::kWideOfdm);

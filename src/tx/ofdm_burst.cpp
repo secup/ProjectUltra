@@ -26,7 +26,7 @@ namespace {
 
 // A held band's taps. Its design cannot fail on the two held bands (test theHeldBandsDesign); if it
 // ever did, this throws in every build rather than leave empty taps, whose (size - 1) / 2 would
-// wrap and give link a garbage burst end to key the ACK from (Mac on 3df290a3).
+// wrap and give link a garbage burst end to key the ACK from.
 std::vector<float> designedTaps(const phy::OfdmGeometry& geometry) {
     std::optional<std::vector<float>> taps =
         bandFilterTaps(ofdmBand(geometry, sync::ofdmChirp(geometry)));

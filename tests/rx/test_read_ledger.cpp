@@ -27,25 +27,36 @@
 
 namespace ultra::rx {
 
+namespace {
+
+bool tryRun(ReadLedger& ledger, SampleTime ready, SampleTime cost, SampleTime limit,
+            const Reservation& reserved) {
+    if (!ledger.canRun(ready, cost, limit, reserved)) return false;
+    ledger.run(ready, cost);
+    return true;
+}
+
+}  // namespace
+
 // rx.md, Read budget: one CPU, so a read starts once its frame has arrived and the reads before
 // it have ended; a further read runs only if the reserved primaries after it still end by the
 // deadline, or no later than without it.
 ULTRA_TEST(aFurtherReadRunsOnlyIfTheReservedPrimariesStayOnTime) {
     const Reservation last{{.ready = 1000, .cost = 100, .deadline = 1200}};
     ReadLedger ledger;
-    CHECK(ledger.tryRun(500, 300, 5000, last));   // ends 800: the primary still ends at 1100
-    ledger.run(900, 50);                          // busy until 950
-    CHECK(!ledger.tryRun(900, 200, 5000, last));  // 1150: the primary would end at 1250
-    CHECK(ledger.tryRun(900, 100, 5000, last));   // 1050: it ends at 1150
-    CHECK(!ledger.tryRun(0, 1, 1050, last));      // past its own frame's limit
+    CHECK(tryRun(ledger, 500, 300, 5000, last));   // ends 800: the primary still ends at 1100
+    ledger.run(900, 50);                           // busy until 950
+    CHECK(!tryRun(ledger, 900, 200, 5000, last));  // 1150: the primary would end at 1250
+    CHECK(tryRun(ledger, 900, 100, 5000, last));   // 1050: it ends at 1150
+    CHECK(!tryRun(ledger, 0, 1, 1050, last));      // past its own frame's limit
 }
 
 ULTRA_TEST(aReadThatDelaysNoReservedPrimaryRunsThoughTheDeadlineIsLost) {
     const Reservation lost{{.ready = 1000, .cost = 500, .deadline = 1200}};
     ReadLedger ledger;
-    CHECK(ledger.tryRun(0, 400, 5000, lost));           // ends before the primary's frame arrives
-    CHECK(!ledger.tryRun(0, 700, 5000, lost));          // 1100: it would push the primary to 1600
-    CHECK(ledger.tryRun(0, 600, 5000, Reservation{}));  // nothing reserved
+    CHECK(tryRun(ledger, 0, 400, 5000, lost));           // ends before the primary's frame arrives
+    CHECK(!tryRun(ledger, 0, 700, 5000, lost));          // 1100: it would push the primary to 1600
+    CHECK(tryRun(ledger, 0, 600, 5000, Reservation{}));  // nothing reserved
 }
 
 // A control frame the chirp may head has its own deadline, before the anchor's: a further read of
@@ -226,10 +237,10 @@ ULTRA_TEST(aLateAnchorLeavesTheLastOfFivePrimariesOnTime) {
     }
 }
 
-// Codex on #333: the hypothesis's third member is read 6k samples before member 11 ends, so
-// member 11's alternate and re-read beside it would end the last member's primary 2.5k samples
-// past its deadline; the re-read yields to it. Listed only, nothing shares the time and member 11
-// is re-read. Either way member 12 decodes.
+// The hypothesis's third member is read 6k samples before member 11 ends, so member 11's alternate
+// and re-read beside it would end the last member's primary 2.5k samples past its deadline; the
+// re-read yields to it. Listed only, nothing shares the time and member 11 is re-read. Either way
+// member 12 decodes.
 ULTRA_TEST(aReReadBesideTheRobustHypothesisYieldsToTheLastPrimary) {
     for (const std::uint64_t seed : {52016U, 52017U}) {
         const auto [listed, named] = listedAndNamed(11, seed);

@@ -33,8 +33,8 @@ ULTRA_TEST(aChirplessBurstInTheReplyWindowIsReadByItsStructure) {
 }
 
 // A push reports its own work: the structure search's counts are the same however the audio
-// arrives, and the finish after one whole push adds none (Codex on #360: clear() kept the
-// structure counts, so 256-sample pushes charged 683 descriptor reads for one).
+// arrives, and the finish after one whole push adds none (clear() kept the structure counts, so
+// 256-sample pushes charged 683 descriptor reads for one).
 ULTRA_TEST(theStructureWorkIsTheSameHoweverTheAudioArrives) {
     const auto& g = phy::kWideOfdm;
     const Turns sent = turns(g, {.chirpless = true});

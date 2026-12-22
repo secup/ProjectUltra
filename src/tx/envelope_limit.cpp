@@ -188,8 +188,8 @@ double localEnvelopePeak(std::span<const float> audio) {
 namespace detail {
 
 // No taps, no band: the limit's correction is the band filter's, so without one there is none to
-// make. The audio stays as it is and the outcome reports its PEP (Codex: the taps' analytic form
-// has no centre without taps).
+// make. The audio stays as it is and the outcome reports its PEP (the taps' analytic form has no
+// centre without taps).
 LimitOutcome bandless(std::span<const float> audio, double level) {
     const double ratio = detail::localPeak(audio) / level;
     return {.runs = 0,

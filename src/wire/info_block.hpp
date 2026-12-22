@@ -28,11 +28,11 @@ inline constexpr std::size_t kHeadBytes = 9;
 // A block's content is whitened in two streams: its head by a fixed stream, the rest by a stream
 // keyed by the head's plain bytes. Whitening, the CRC and the code are linear, so under one fixed
 // stream two frames differing in a few bits (seqs a and a+1 of equal payload, a Connect and its
-// next retry) shared 70-85 % of their air bits, past what rx's copy test can tell from a copy (Mac,
-// Codex on #133). Keyed by the head, frames differing there (in seq, kind or either station)
-// share about half: a copy is bit-identical, a distinct frame is not. Not keyed by the CRC: a
-// head known in advance (a ConnectAck's) keeps its whole stream known, so its known bits stay
-// pinnable (known_block.hpp); a CRC is never known.
+// next retry) shared 70-85 % of their air bits, past what rx's copy test can tell from a
+// copy. Keyed by the head, frames differing there (in seq, kind or either station) share about
+// half: a copy is bit-identical, a distinct frame is not. Not keyed by the CRC: a head known in
+// advance (a ConnectAck's) keeps its whole stream known, so its known bits stay pinnable
+// (known_block.hpp); a CRC is never known.
 
 // XORs the fixed whitening stream onto `bytes`: whitening and de-whitening are the same
 // operation. The tone ACK's content uses it alone (ack_word.hpp); a block's head uses its start.

@@ -130,16 +130,15 @@ Step stepOf(const PriorTermEvidence& e) {
 }
 
 // The term's step on the pool and the frame together, unless the frame's own errors sum more than
-// one standard error above its own choice at that step, in either direction: the pool decides
-// only what the frame cannot. Wider than the frame's: the channel changed, or a fade's single
+// one standard error above its own choice at that step, in either direction: the pool decides only
+// what the frame cannot. Wider than the frame's: the channel changed, or a fade's single
 // realisation (ITU Good's 0.1 Hz holds one draw over a frame) is smoother than its ensemble, which
-// the frame measures and the pool does not (pooled without this, Good's estimates erred 9-11 %
-// more at 500 Hz -2 dB and at 20 dB). Narrower: the fade began.
-// The least is the frame's own either way: it prices this frame's estimate and residual (the fit).
-// A pooled fit is stale after a change: learned on a still channel it reads a fading frame's noise
-// high (Codex, white then Poor, 2000 sessions: the first Poor frames' meter 0.09-0.12 dB below the
-// frame alone's, the fit carrying all of it); learned on a fading one it would read a still
-// frame's noise low, the meter optimistic.
+// the frame measures and the pool does not (pooled without this, Good's estimates erred 9-11 % more
+// at 500 Hz -2 dB and at 20 dB). Narrower: the fade began. The least is the frame's own either way:
+// it prices this frame's estimate and residual (the fit). A pooled fit is stale after a change:
+// learned on a still channel it reads a fading frame's noise high (white then Poor, 2000 sessions:
+// the first Poor frames' meter 0.09-0.12 dB below the frame alone's, the fit carrying all of it);
+// learned on a fading one it would read a still frame's noise low, the meter optimistic.
 Step decide(const PriorTermEvidence& pooled, const PriorTermEvidence& frame, bool& contradicted) {
     PriorTermEvidence total = pooled;
     total.add(frame);

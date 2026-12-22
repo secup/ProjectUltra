@@ -128,7 +128,7 @@ ULTRA_TEST(aTableHoldsAtThePriorsRxReadsAt) {
 }
 
 // A shape never measured behind the short chirp takes the full one, at any reading and however
-// cheap a retry (Codex on cut23): a full Connect's frame.
+// cheap a retry: a full Connect's frame.
 ULTRA_TEST(anUnmeasuredShapeTakesTheFullChirp) {
     const rx::RobustShape next{.modulation = Modulation::Spread,
                                .code = {.info_bits = 304, .air_bits = 1408}};

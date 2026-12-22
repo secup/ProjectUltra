@@ -43,9 +43,9 @@ bool ChirplessBurst::unheaded(const Found& found, const ChirpClaims& claims, boo
     return ended || (claims.through > at && !held(claims, at));
 }
 
-// The second hypothesis puts the descriptor one descriptor before the candidate: the window's
-// start is the earliest a descriptor may start, so that one must start inside it too (Codex on
-// #360: member 0 near the window's start backdated the burst before it).
+// The second hypothesis puts the descriptor one descriptor before the candidate: the window's start
+// is the earliest a descriptor may start, so that one must start inside it too (member 0 near the
+// window's start backdated the burst before it).
 bool ChirplessBurst::zeroInWindow(SampleTime origin) const {
     const double descriptor = clock_.ratio * static_cast<double>(plan_.places.memberStart(0));
     return static_cast<double>(input(origin)) - descriptor >=
@@ -99,10 +99,9 @@ void ChirplessBurst::search(std::span<const dsp::Complex> history, SampleTime hi
     }
 }
 
-// Each candidate in turn, read once as the descriptor (its reader kept, so a refusal is never
-// read again). The first accepted places the burst once no chirp can head it (Codex on #360: a
-// burst a chirp also found was read twice). A candidate in a span a chirp holds waits unread, and
-// every later one with it.
+// Each candidate in turn, read once as the descriptor (its reader kept, so a refusal is never read
+// again). The first accepted places the burst once no chirp can head it (a burst a chirp also found
+// was read twice). A candidate in a span a chirp holds waits unread, and every later one with it.
 void ChirplessBurst::readCandidates(std::span<const dsp::Complex> history, SampleTime history_start,
                                     const ChirpClaims& claims, bool ended,
                                     std::vector<RxEvent>& events) {

@@ -10,10 +10,10 @@
 #include <exception>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "ofdm_fer/frame.hpp"
+#include "sweep_common/workers.hpp"
 
 namespace ultra::ofdmfer {
 
@@ -62,26 +62,6 @@ void sumFrames(const PerFrame& per_frame, Point& point) {
     }
 }
 
-// Room for every worker first, and a worker that fails to start stops the others and joins them
-// before it is reported: a joinable thread destroyed while unwinding ends the process. `stop`
-// sends every running worker past the last frame.
-template <typename Worker, typename Stop>
-void runWorkers(std::uint64_t jobs, const Worker& worker, const Stop& stop) {
-    std::vector<std::thread> threads;
-    threads.reserve(jobs);
-    try {
-        for (std::uint64_t j = 0; j < jobs; ++j)
-            threads.emplace_back(worker);
-    } catch (...) {
-        stop();
-        for (std::thread& thread : threads)
-            thread.join();
-        throw;
-    }
-    for (std::thread& thread : threads)
-        thread.join();
-}
-
 }  // namespace
 
 Point measure(const FrameSetup& setup, std::uint64_t frames, std::uint64_t seed,
@@ -108,7 +88,7 @@ Point measure(const FrameSetup& setup, std::uint64_t frames, std::uint64_t seed,
             next = frames;
         }
     };
-    runWorkers(jobs, worker, [&] { next = frames; });
+    sweep::runWorkers(jobs, worker, [&] { next = frames; });
     if (failure) std::rethrow_exception(failure);
     sumFrames(per_frame, point);
     return point;

@@ -185,7 +185,7 @@ ULTRA_TEST(theSceneCallsignsHashApartButTheSharedOne) {
     CHECK(contentionOf("two_callers") == Contention::TwoCallers && !contentionOf("two"));
 }
 
-// Codex's case: 20 consecutive two-call trials gave 21 distinct files of 40.
+// 20 consecutive two-call trials gave 21 distinct files of 40.
 ULTRA_TEST(everyCallOfEveryTrialSendsItsOwnFile) {
     std::vector<std::vector<std::uint8_t>> files;
     for (std::uint64_t seed = 1000; seed < 1020; ++seed)
@@ -319,8 +319,7 @@ ULTRA_TEST(aFullConnectAfterAShortAttemptIsAFallback) {
     CHECK(scored.fallback && scored.retries == 1 && scored.ident_rekeys == 1);
 }
 
-// Codex's case: A's first burst is missed whole, its retry at 15 s is heard: the retry is not the
-// first burst.
+// A's first burst is missed whole, its retry at 15 s is heard: the retry is not the first burst.
 ULTRA_TEST(aMissedFirstBurstIsNotCreditedToItsRetry) {
     CleanCall call;
     for (StationEvent& made : call.stations[1].events)

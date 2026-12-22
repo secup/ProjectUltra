@@ -72,8 +72,8 @@ void checkProbe() {
     }
 }
 
-// resoft's reliability bins on each operand widened (Codex on b12fb3dd): 4 - 2^-25 lies under the
-// edge 4, which a float difference rounded onto it.
+// resoft's reliability bins on each operand widened: 4 - 2^-25 lies under the edge 4, which a float
+// difference rounded onto it.
 void checkReliabilityBins() {
     check(reliabilityBin(std::abs(scaledExtrinsic(4.0F, 0x1p-25F, 1.0))) == 4,
           "4 - 2^-25 binned at 4");

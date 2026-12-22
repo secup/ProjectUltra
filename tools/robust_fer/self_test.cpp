@@ -239,7 +239,7 @@ void checkReadBudget() {
           "a budget of the read alone runs no later pass");
 }
 
-// --if-filter (sweep::parseIfFilter): #248's 2.4 kHz filter tilted -6 dB parses whole, named as
+// --if-filter (sweep::parseIfFilter): a 2.4 kHz filter tilted -6 dB parses whole, named as
 // rows and outcomes name it, its skirt and tilt at their defaults when not given; a fifth field is
 // refused. It is the receiving station's (stationConfigs), the sender's radio unfiltered, and a
 // rung-1 (spread) frame at -10 dB AWGN decodes through it. (A filter's stopband cannot show itself

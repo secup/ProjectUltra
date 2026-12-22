@@ -18,7 +18,7 @@ constexpr StationHash kHash{0x123456};
 
 }  // namespace
 
-// Codex's vectors start with these info nibbles: hash, class, then the code (none on a call).
+// The vectors' first info nibbles: hash, class, then the code (none on a call).
 ULTRA_TEST(aSignaturePacksItsHashFirstThenTheClassAndTheCode) {
     const Signature call{SignatureKind::Call, kHash, 7, std::nullopt};
     CHECK((packSignature(call) == std::array<std::uint8_t, 4>{0x12, 0x34, 0x56, 0x70}));

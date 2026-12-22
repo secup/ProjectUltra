@@ -71,10 +71,10 @@ SampleTime ChirpDetector::reportLag() const {
     return correlator_.lag() + pairingDelay(geometry_);
 }
 
-// Every sweep may end a pair and begin another, and a stray sweep one spacing before a chirp
-// could take its first sweep (Codex on #130). So a pair is decided only once every pair that
-// competes for one of its sweeps is known, and the stronger pair takes the sweeps: each sweep is
-// in at most one chirp, and the likelier pairing of them wins.
+// Every sweep may end a pair and begin another, and a stray sweep one spacing before a chirp could
+// take its first sweep. So a pair is decided only once every pair that competes for one of its
+// sweeps is known, and the stronger pair takes the sweeps: each sweep is in at most one chirp, and
+// the likelier pairing of them wins.
 void ChirpDetector::push(std::span<const float> audio, std::vector<ChirpDetection>& found) {
     for (const float sample : audio) {
         const ChirpStatistic statistic = correlator_.step(sample);
@@ -180,10 +180,10 @@ bool ChirpDetector::takenAmongKnown(const Pairing& pairing) const {
 
 // Each pair due by `now` is settled for good on the pairs known then (takenAmongKnown): taken, it
 // becomes a chirp and the pairs sharing a sweep with it are dropped; not taken, it alone is
-// dropped. Every pair that shares a sweep with it is known by its due, but such a pair's own
-// rivals may not be (Codex on #130): waiting on them chained each decision to the next sweep's,
-// past reportLag(). A pair dropped for one that loses later is a chirp missed, which a retry
-// recovers; one reported late let rx judge a frame under the wrong acceptance.
+// dropped. Every pair that shares a sweep with it is known by its due, but such a pair's own rivals
+// may not be: waiting on them chained each decision to the next sweep's, past reportLag(). A pair
+// dropped for one that loses later is a chirp missed, which a retry recovers; one reported late let
+// rx judge a frame under the wrong acceptance.
 void ChirpDetector::decide(SampleTime now, std::vector<ChirpDetection>& found) {
     for (std::size_t n = 0; n < pending_.size();) {
         if (pending_[n].due > now) {

@@ -62,19 +62,14 @@ struct PeerTiming {
 };
 
 // Windows in a row with no usable answer before a sender steps down on its own (v1's two missed
-// ACKs). One lost ACK is ARQ's to absorb; a second means the loop between the stations is broken
-// at this rung (Codex on #137: a receiver that misnames the rung never reaches the sender).
+// ACKs). One lost ACK is ARQ's to absorb; a second means the loop between the stations is broken at
+// this rung (a receiver that misnames the rung never reaches the sender).
 inline constexpr int kUnheardTurnsToStepDown = 2;
 
 // A rung's frame capacity: the stream bytes one of its DATA frames carries (the engine's, from
 // the rung's block).
 using CapacityRule = std::function<std::size_t(RungCode)>;
 
-// A call's data rungs as the sender may run them: `first`, its first burst's. A call has no type:
-// any catalog rung may be commanded, and unheard turns step down to the slowest rung, crossing
-// from the lowest OFDM rung to rung 3 on the way. `capacity`, if set, re-cuts the unacknowledged
-// bytes at a change between rungs of different capacities (ArqSender::recut); unset, every rung
-// carries the same frames.
 // What the tail rule weighs (link::tailSlots), the engine's per rung: a burst's air at n slots,
 // its ACK's, and the fewest slots a tail of so many frames may carry behind a Short chirp or a
 // Full one (W where a burst never shortens). Unset, every burst fills its W slots.
@@ -84,6 +79,11 @@ struct TailCosts {
     std::function<std::size_t(RungCode, std::size_t, bool short_chirp)> floor{};
 };
 
+// A call's data rungs as the sender may run them: `first`, its first burst's. A call has no type:
+// any catalog rung may be commanded, and unheard turns step down to the slowest rung, crossing
+// from the lowest OFDM rung to rung 3 on the way. `capacity`, if set, re-cuts the unacknowledged
+// bytes at a change between rungs of different capacities (ArqSender::recut); unset, every rung
+// carries the same frames.
 struct SenderRungs {
     RungCode first;
     CapacityRule capacity{};
@@ -158,8 +158,8 @@ class SenderTurns {
     // When the peer hears again after its last answer (or the call's ConnectAck), done or not.
     SampleTime peerFreeAt() const { return free_at_; }
     // The same, with a burst's answer still possible: its latest end (the window's latest start
-    // plus `ack_samples`) plus the peer's deaf-after and the guard. For a teardown that cannot
-    // wait for the window (Codex on 2af05a14).
+    // plus `ack_samples`) plus the peer's deaf-after and the guard. For a teardown that cannot wait
+    // for the window.
     SampleTime peerFreeBound(SampleTime ack_samples) const;
     // A burst planned (next) whose end is not yet known (sent): no bound on its answer exists yet.
     bool awaitingEnd() const { return arq_.awaitingAck() && !window_; }
@@ -188,18 +188,18 @@ class SenderTurns {
     // word, whose air ended at `ack_end`; a word that cannot answer the burst (ArqSender::onAck
     // refuses it: an impossible group, another epoch) counts as a miss, its sender free past its
     // end, and its command is not obeyed. An applied word's command that differs from the rung
-    // moves the next burst to it, re-cuts if its capacity differs, flips the mark (not between
-    // OFDM rungs: their descriptor names the rung) and resizes the window; a re-cut refused
-    // (the span or epoch bound) keeps the rung. Two windows in a row with no usable word, or with
-    // one commanding the sender's own rung (the receiver never saw its last flip), step the
-    // sender down one rung on its own, to the slowest rung at the lowest (kUnheardTurnsToStepDown):
-    // only a fault no command can reach. An up-crossing is on probation (link.md, The crossing):
-    // until a usable word answers a burst at the new waveform, one window with none steps the
-    // sender back to the rung it left. A frame's sends spent at the rung, whatever the answers,
-    // step it down too, and fail the transfer only at the slowest. `missed`: none decoded
-    // (`ack_samples`: an ACK's length, which one sent at the window's latest start would have).
-    // `acked` returns whether the word answered the burst (ArqSender took it): the only ACK that
-    // shows the peer is in this call and heard it (the link-lost timer's evidence; Codex on #141).
+    // moves the next burst to it, re-cuts if its capacity differs, flips the mark (not between OFDM
+    // rungs: their descriptor names the rung) and resizes the window; a re-cut refused (the span or
+    // epoch bound) keeps the rung. Two windows in a row with no usable word, or with one commanding
+    // the sender's own rung (the receiver never saw its last flip), step the sender down one rung
+    // on its own, to the slowest rung at the lowest (kUnheardTurnsToStepDown): only a fault no
+    // command can reach. An up-crossing is on probation (link.md, The crossing): until a usable
+    // word answers a burst at the new waveform, one window with none steps the sender back to the
+    // rung it left. A frame's sends spent at the rung, whatever the answers, step it down too, and
+    // fail the transfer only at the slowest. `missed`: none decoded (`ack_samples`: an ACK's
+    // length, which one sent at the window's latest start would have). `acked` returns whether the
+    // word answered the burst (ArqSender took it): the only ACK that shows the peer is in this call
+    // and heard it (the link-lost timer's evidence).
     bool acked(const wire::AckWord& word, SampleTime ack_end);
     void missed(SampleTime ack_samples);
     // The last acked word's fate (a missed window has no word: its verdict is the caller's), and

@@ -19,7 +19,7 @@
 // mean turbo iterations, and v1's 50 %-FER point where v1 measured one (wideband, ITU Good, its
 // in-band SNR + 0.35 dB). SNR is per-carrier Es/N0. Frame f of a point is seed + f, so a row is
 // the same for any --jobs. --prior chosen (the default, the receiver's): each frame's own,
-// phy::choosePrior; design: the design channel's (ITU Poor; every measurement before 2026-12-14);
+// phy::choosePrior; design: the design channel's (ITU Poor);
 // channel: the profile's own. --pilot-spacing 0 is the
 // geometry's own (phy::pilotSpacing), 1 is refused. --noise: what the receiver's estimate and soft
 // bits take as each carrier's noise: truth (the noise and the Doppler's ICI through the IF filter),

@@ -65,17 +65,16 @@ struct PriorChoice {
 // and widens past the design's only where the wider step sums more than one standard error below
 // it. The pool decides only what the frame cannot: a frame whose own errors sum more than one
 // standard error above its own choice at the pooled one, wider or narrower, keeps its own
-// (`contradicted`). The fit's least is the frame's own: the pool sets the choice, not how well
-// this frame fits it. inputs.prior and inputs.fit are not read. The design channel's when the
-// inputs do not fit.
-// Why: one prior for every frame (the design channel's, ITU Poor) averaged a still, flat channel
-// over far fewer pilots than it allows and overstated the estimate's error there, and
-// understated it on Poor's own fades (Codex, 24,000 development frames: on AWGN the matched prior
-// decoded 9 % more frames at 500 Hz QPSK R1/4, 9 % wideband, 19 % at wideband r11, same level).
-// Why pooled: a channel's second-order statistics hold for minutes, and one frame's pilots at low
-// SNR cannot resolve a slow channel's Doppler (Codex, 800 seeds at 500 Hz QPSK R1/4 white: the
-// meter's +0.10 dB optimism is the 1683 of 4000 frames whose fitted Doppler stayed above an
-// eighth of the design's, +0.21 dB each; the 2317 at an eighth, +0.02 dB).
+// (`contradicted`). The fit's least is the frame's own: the pool sets the choice, not how well this
+// frame fits it. inputs.prior and inputs.fit are not read. The design channel's when the inputs do
+// not fit. Why: one prior for every frame (the design channel's, ITU Poor) averaged a still, flat
+// channel over far fewer pilots than it allows and overstated the estimate's error there, and
+// understated it on Poor's own fades (24,000 development frames: on AWGN the matched prior decoded
+// 9 % more frames at 500 Hz QPSK R1/4, 9 % wideband, 19 % at wideband r11, same level). Why pooled:
+// a channel's second-order statistics hold for minutes, and one frame's pilots at low SNR cannot
+// resolve a slow channel's Doppler (800 seeds at 500 Hz QPSK R1/4 white: the meter's +0.10 dB
+// optimism is the 1683 of 4000 frames whose fitted Doppler stayed above an eighth of the design's,
+// +0.21 dB each; the 2317 at an eighth, +0.02 dB).
 PriorChoice choosePrior(const OfdmTables& tables, const OfdmCells& cells,
                         const ChannelInputs& inputs, const PriorEvidence& pooled = {});
 

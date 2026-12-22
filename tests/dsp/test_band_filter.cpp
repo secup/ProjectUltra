@@ -16,9 +16,9 @@ BandFilterSpec narrowAt(double stopband_db) {
 
 }  // namespace
 
-// Codex on 06ae868b: Kaiser's estimate at a low rejection is negative (6 dB: about -64) or a
-// single tap (7.95 dB), which the window cannot take (its centre divides by zero). Under three
-// taps the spec is refused, never designed; 60 dB (tx's and sim's) designs finite taps.
+// Kaiser's estimate at a low rejection is negative (6 dB: about -64) or a single tap (7.95 dB),
+// which the window cannot take (its centre divides by zero). Under three taps the spec is refused,
+// never designed; 60 dB (tx's and sim's) designs finite taps.
 ULTRA_TEST(aRejectionTooLowForThreeTapsIsRefused) {
     for (const double db : {6.0, 7.95}) {
         CHECK(!isValid(narrowAt(db)));

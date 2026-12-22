@@ -196,7 +196,7 @@ inline std::vector<sync::ChirpLength> takeDataChirps(Station& station) {
 inline std::vector<std::pair<SampleTime, SampleTime>> transmissions(const Station& station) {
     std::vector<std::pair<SampleTime, SampleTime>> spans;
     // Silence longer than this separates two key-downs: within one, the longest is the chirp's
-    // 4,800-sample gap between its sweeps (Codex on f6541dd6: 4,800 split a chirp in two).
+    // 4,800-sample gap between its sweeps (4,800 split a chirp in two).
     constexpr SampleTime kGap = 24000;
     for (std::size_t i = 0; i < station.air.size(); ++i) {
         if (station.air[i] == 0.0F) continue;
@@ -228,7 +228,7 @@ struct Air {
 inline void playCaptured(Station& a, Station& b, Air& air) {
     a.transmit(air.at, a.core.period(a.heard, a.played));
     b.transmit(air.at, b.core.period(b.heard, b.played));
-    // Both cores took this period: the air moves on before any return (Codex on 2af05a14).
+    // Both cores took this period: the air moves on before any return.
     air.at += static_cast<SampleTime>(kPeriod);
     a.poll();
     b.poll();
@@ -283,7 +283,7 @@ inline double run(Station& a, Station& b, double seconds, double level = kQuiet,
 }
 
 // A's Disconnect (its last transmission) must not start while B is deaf after its last one: B
-// announced a 2 s recovery (Codex on 90b2681a, 2af05a14).
+// announced a 2 s recovery.
 inline void checkDisconnectWaitsForB(const Station& a, const Station& b, SampleTime b_deaf) {
     const std::vector<std::pair<SampleTime, SampleTime>> mine = transmissions(a);
     const std::vector<std::pair<SampleTime, SampleTime>> theirs = transmissions(b);

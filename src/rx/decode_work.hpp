@@ -52,8 +52,8 @@ struct DecodeWork {
         return *this;
     }
 
-    // Every count to 0 (a count added later included: Codex on #360, the structure counts were
-    // left out and every push re-charged the earlier ones), the readings' storage kept.
+    // Every count to 0 (a count left out is charged again on every push), the readings' storage
+    // kept.
     void clear() {
         std::vector<SignatureReading> kept = std::move(signatures);
         kept.clear();

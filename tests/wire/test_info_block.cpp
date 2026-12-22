@@ -52,8 +52,8 @@ ULTRA_TEST(aSealedBlockMatchesThePinnedVector) {
 }
 
 ULTRA_TEST(theHeadsLastByteKeysTheBodyInTheSecondSeedRound) {
-    // Codex's vectors on #135, agreeing with the Python reference: a 10-byte content, the head's
-    // 9th byte its own seed word.
+    // Vectors that agree with an independent Python reference: a 10-byte content, the head's 9th
+    // byte its own seed word.
     std::vector<std::uint8_t> content = counting(10);
     const std::vector<std::uint8_t> counted = {0x53, 0xc3, 0xbc, 0x8f, 0x45, 0x45, 0x4a,
                                                0xf3, 0xd5, 0x12, 0xe3, 0x14, 0xf7, 0xeb};
@@ -78,9 +78,9 @@ ULTRA_TEST(everyLengthAroundTheHeadOpensToItsContent) {
 }
 
 ULTRA_TEST(framesDifferingInTheirHeadAloneAreHalfApart) {
-    // Mac and Codex on #133: equal payloads under seqs a and a+1 (or 63/64, 16383/16384) shared
-    // 70-85 % of their air bits under one fixed stream; so would two callers' Connects at one seq.
-    // Keyed by the head, their bodies are about half apart, and a copy is still bit-identical.
+    // Equal payloads under seqs a and a+1 (or 63/64, 16383/16384) shared 70-85 % of their air bits
+    // under one fixed stream; so would two callers' Connects at one seq. Keyed by the head, their
+    // bodies are about half apart, and a copy is still bit-identical.
     const std::uint32_t key = keyOf("VE2ABC", "W1AW");
     // Head byte 5 is a control frame's low byte of `from`.
     const auto frame = [&key](unsigned seq, std::uint8_t from_low) {

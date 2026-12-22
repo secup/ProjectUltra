@@ -35,8 +35,8 @@ namespace {
 // (theLocalPeakReadMatchesTheTransform: 1.34e-5 wideband, 3.27e-5 at 500 Hz, measured).
 constexpr double kPeakReadTolerance = 1e-3;
 
-// The limiter's reported PEP ratio against the transform's reading of the very samples it
-// returned: a limiter that reports success on audio it then mis-wrote fails here (Codex, f6d110b0).
+// The limiter's reported PEP ratio against the transform's reading of the very samples it returned:
+// a limiter that reports success on audio it then mis-wrote fails here.
 void reportedMatchesTheAudio(double reported, double measured) {
     CHECK(std::isfinite(reported) && reported > 0.0);
     CHECK(std::isfinite(measured) && measured > 0.0);

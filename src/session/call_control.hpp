@@ -59,7 +59,7 @@ class CallControl {
     void hangUp();
     // The queued Disconnect (one a hang-up left, not yet taken) keys no earlier than `not_before`.
     // The engine holds it while a DATA burst it committed is on the air and its end unknown, then
-    // sets the peer's latest possible answer's end (Codex on f6541dd6). Jobs behind it wait.
+    // sets the peer's latest possible answer's end. Jobs behind it wait.
     void retimeDisconnect(SampleTime not_before);
     // The queued Disconnect is not needed (the peer's own Disconnect ended its call, or the peer
     // gave it up): it goes, and with it its Ident, so this station identifies alone if it owes it.
@@ -113,7 +113,7 @@ class CallControl {
     void dataAnswered();
     void dataUnanswered(SampleTime peer_free_at);
     // The peer is deaf until `free_at` (learned outside session: a data turn's ACK, its sender's
-    // announced deaf-after and the guard); a Disconnect waits for it (Codex on 90b2681a).
+    // announced deaf-after and the guard); a Disconnect waits for it.
     void peerBusyUntil(SampleTime free_at) { peer_free_at_ = std::max(peer_free_at_, free_at); }
     std::optional<ControlJobInfo> nextJob() const;  // the one takeJob gives next
     std::optional<tx::TxJob> takeJob();
@@ -123,7 +123,7 @@ class CallControl {
     // exchange ends (a hang-up, a failure, a Disconnect, a renewed call - which can end one without
     // a Disconnected event while Answered) and until the next publication. The engine compares it
     // after every step and drops a setup it installed that is no longer current, with its windows,
-    // jobs and expectation (Codex on #143).
+    // jobs and expectation.
     std::optional<std::uint32_t> setupGeneration() const;
 
     CallState state() const { return state_; }

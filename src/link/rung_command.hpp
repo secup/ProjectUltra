@@ -3,10 +3,10 @@
 // The receiver's side of a rung change (docs/design/link.md, Rung changes): at most one command
 // outstanding, repeated in every ACK until a DATA member of this call decodes at the commanded
 // rung. A decoded member's shape is the sender's rung, beyond doubt; a burst's chirp mark (the
-// parity of the sender's rung changes) only names its likely rung, for the ACK's timing, and
-// moves the commander only on a step nothing decoded at. Each mark keeps a rung; what two marks
-// cannot tell apart (rungs 1 and 3, two changes apart) the sender's own step-down after two
-// unheard windows ends (SenderTurns; Codex on #123 and #137).
+// parity of the sender's rung changes) only names its likely rung, for the ACK's timing, and moves
+// the commander only on a step nothing decoded at. Each mark keeps a rung; what two marks cannot
+// tell apart (rungs 1 and 3, two changes apart) the sender's own step-down after two unheard
+// windows ends (SenderTurns).
 
 #include <functional>
 #include <optional>
@@ -35,23 +35,22 @@ class RungCommander {
 
     // A found burst: its chirp's start and mark, and `decoded_at`: the rung at whose shape a DATA
     // member of this call (sealed with its data key) decoded, if any. A control frame under the
-    // chirp is not one: it proves nothing about the rung (Codex on #130). Returns the end its ACK
-    // keys from (link::replyNotBefore): that of the rung the evidence or the mark names, or
-    // nullopt for a flipped mark that names nothing.
+    // chirp is not one: it proves nothing about the rung. Returns the end its ACK keys from
+    // (link::replyNotBefore): that of the rung the evidence or the mark names, or nullopt for a
+    // flipped mark that names nothing.
     // - A decoded member is the sender's rung, whatever the mark said: the commander follows it
     //   (DATA-proven), settling a command it carries, and re-synchronising after misreads.
-    // - Without one the mark names the rung (0 reversals in 3,905 found chirps, link.md), and
-    //   moves the commander only on a step nothing decoded at: an up step is commanded back; a
-    //   down step is adopted provisionally (Codex on the robust rate controller: a fade deeper
-    //   than rate's one step otherwise repeated a dead rung), confirmed by the next burst at its
-    //   mark (mark-confirmed, never DATA-proven), healed by a flip back.
-    // - The rung last left is what the other mark names while no command is outstanding: a
-    //   flipped mark then adopts it provisionally, as a down step is, so a sender misreads left
-    //   behind is answered at its end and rate's next wish is about its real rung (Codex on
-    //   #137).
+    // - Without one the mark names the rung (0 reversals in 3,905 found chirps, link.md), and moves
+    //   the commander only on a step nothing decoded at: an up step is commanded back; a down step
+    //   is adopted provisionally (a fade deeper than rate's one step otherwise repeated a dead
+    //   rung), confirmed by the next burst at its mark (mark-confirmed, never DATA-proven), healed
+    //   by a flip back.
+    // - The rung last left is what the other mark names while no command is outstanding: a flipped
+    //   mark then adopts it provisionally, as a down step is, so a sender misreads left behind is
+    //   answered at its end and rate's next wish is about its real rung.
     // - The decoded rung's parity is the observed mark's: a misread there can leave the commander
     //   naming the wrong end, which the sender ends by stepping down (SenderTurns); a predicted
-    //   parity would instead lock in an inversion (Codex on #137).
+    //   parity would instead lock in an inversion.
     std::optional<SampleTime> burst(SampleTime chirp_start, bool mark,
                                     std::optional<RungCode> decoded_at);
 

@@ -116,12 +116,11 @@ void finishPilots(const CarrierCellSums& pool, ClipEffect& effect) {
 }
 
 // One seeded frame's contribution to every candidate pair's sums: per clip ratio, the frame as
-// ofdmFrameOnAir renders it, before G (only ratios are read), then limited at each L as a
-// key-down is (its cells at its PEP, the level within kLimitTolerance; where the frame never
-// reaches it, under, and P a lower bound). The candidates are the first frame's; a later frame
-// adds to them, and drops a pair whose L its own data RMS puts under the LTS's own peak (the
-// screen holds on every measuring frame, so the set does not depend on the payloads' order: Codex
-// on cb5a98ca).
+// ofdmFrameOnAir renders it, before G (only ratios are read), then limited at each L as a key-down
+// is (its cells at its PEP, the level within kLimitTolerance; where the frame never reaches it,
+// under, and P a lower bound). The candidates are the first frame's; a later frame adds to them,
+// and drops a pair whose L its own data RMS puts under the LTS's own peak (the screen holds on
+// every measuring frame, so the set does not depend on the payloads' order).
 void addFrame(const MeasuringFrame& m, std::span<const float> reference, bool first,
               std::vector<ClipEffect>& effects, std::vector<CarrierCellSums>& pilots) {
     const std::size_t symbol = phy::symbolSamples(m.geometry);

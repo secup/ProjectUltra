@@ -73,11 +73,11 @@ inline std::optional<double> awgnThresholdDb(const phy::OfdmGeometry& geometry, 
 }
 
 // The margin a floor needs under the noise so that a reader taking floor plus noise for the noise
-// misses by no more than 0.4 dB: -10 log10(1 - 10^(-m/10)) = 0.4 dB at m = 10.556 dB (Mac and
-// Codex; the strict threshold-cost form, since deterministic distortion need not act Gaussian).
-// Conservative: a floor m dB under the noise biases the reading by 10 log10(1 + 10^(-m/10)), so
-// 0.367 dB at this margin (exactly 0.4 at 10.155 dB), consistent with the floor rule.
-// A literal (log10 is not constexpr); test_clip_rule.cpp pins it to the formula.
+// misses by no more than 0.4 dB: -10 log10(1 - 10^(-m/10)) = 0.4 dB at m = 10.556 dB (the strict
+// threshold-cost form, since deterministic distortion need not act Gaussian). Conservative: a floor
+// m dB under the noise biases the reading by 10 log10(1 + 10^(-m/10)), so 0.367 dB at this margin
+// (exactly 0.4 at 10.155 dB), consistent with the floor rule. A literal (log10 is not constexpr);
+// test_clip_rule.cpp pins it to the formula.
 inline constexpr double kLeakMarginDb = 10.555708251498663;
 
 }  // namespace ultra::test

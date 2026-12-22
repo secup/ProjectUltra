@@ -71,10 +71,10 @@ std::optional<prior::Correlations> fitCorrelations(const OfdmTables& tables, con
 }
 
 // A left-out observation's predicted error under the fit prior, with the estimate's own (the
-// prior's) weights: E|H - h|^2 = P - 2 cross + w^T (P R + N) w. The prior's claim would price
-// the roughness of a channel as wide as the prior, which a channel nearer the fit has not: the
-// residual less that claim read the noise low (Codex, white wideband QPSK R1/4: the first
-// residual 0.981 of the noise). Equal to the claim where the fit is the prior.
+// prior's) weights: E|H - h|^2 = P - 2 cross + w^T (P R + N) w. The prior's claim would price the
+// roughness of a channel as wide as the prior, which a channel nearer the fit has not: the residual
+// less that claim read the noise low (white wideband QPSK R1/4: the first residual 0.981 of the
+// noise). Equal to the claim where the fit is the prior.
 double fitError(const CellEstimator& cell, const prior::Correlations& fit, const Observation& o,
                 double power, double claim) {
     double cross = 0.0;
@@ -149,14 +149,14 @@ ResidualNoise residualNoise(const OfdmTables& tables, const OfdmCells& cells,
 
 namespace {
 
-// The estimate regressed on the channel as the frame's best-fitting prior describes it, where
-// that prior is narrower than the estimate's. The one-standard-error rule keeps a prior wider
-// than the best fit, which averages fewer pilots than the channel allows; its estimate carries
-// noise the soft cells would count as signal (Codex, 2000 white frames at wideband QPSK R1/4:
-// the channel's regression on the estimate 0.948, the meter 0.26 dB optimistic). Each cell's
-// beta = P w^T r / w^T (P R + N) w under the fit's correlations; shrink only (beta above 1 is an
-// estimate smoother than the fit, kept as it is), and the error never below the claim. Under its
-// own prior a Wiener estimate gives beta 1. The power P cancels from beta but for the noise.
+// The estimate regressed on the channel as the frame's best-fitting prior describes it, where that
+// prior is narrower than the estimate's. The one-standard-error rule keeps a prior wider than the
+// best fit, which averages fewer pilots than the channel allows; its estimate carries noise the
+// soft cells would count as signal (2000 white frames at wideband QPSK R1/4: the channel's
+// regression on the estimate 0.948, the meter 0.26 dB optimistic). Each cell's beta = P w^T r / w^T
+// (P R + N) w under the fit's correlations; shrink only (beta above 1 is an estimate smoother than
+// the fit, kept as it is), and the error never below the claim. Under its own prior a Wiener
+// estimate gives beta 1. The power P cancels from beta but for the noise.
 struct CellAt {
     std::size_t half_symbol;
     std::size_t carrier;

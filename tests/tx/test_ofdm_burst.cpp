@@ -179,12 +179,12 @@ double energyChangeDb(const Joined& j, const OfdmMembers& joined, std::size_t fr
 }
 
 // The receiver estimates a member's channel on its LTS and its pilots together, and meters its SNR
-// on the LTS (Mac on da41880f): a join that moves the first data symbol's level against the LTS
-// steps the estimate there and biases the meter by the step. Corrected one join at a time, the
-// step stays inside the meter's own spread (0.05 dB) and the second data symbol is untouched; the
-// whole-burst pass it replaced stepped them 0.12-0.59 dB and moved every symbol. (Cutting the LTS's
-// excess at its source instead, in the previous member's data, was measured and dropped: clipped
-// it took that member's last symbol down 1.4 dB, solved for the least-energy data change +20 dB.)
+// on the LTS: a join that moves the first data symbol's level against the LTS steps the estimate
+// there and biases the meter by the step. Corrected one join at a time, the step stays inside the
+// meter's own spread (0.05 dB) and the second data symbol is untouched; the whole-burst pass it
+// replaced stepped them 0.12-0.59 dB and moved every symbol. (Cutting the LTS's excess at its
+// source instead, in the previous member's data, was measured and dropped: clipped it took that
+// member's last symbol down 1.4 dB, solved for the least-energy data change +20 dB.)
 ULTRA_TEST(aJoinKeepsTheLtsToDataScale) {
     constexpr double kMeterSpreadDb = 0.05;
     const std::size_t symbol = phy::symbolSamples(phy::kWideOfdm);
@@ -277,9 +277,9 @@ ULTRA_TEST(theJoinPassLeavesEverySampleFarFromAJoin) {
     CHECK(near_moved > 0);
 }
 
-// Both held bands design (Mac on 3df290a3): ofdmBurst's taps come from them, and empty taps would
-// wrap the layout's lead. Their supports are link.md's: 1,772 samples wideband at T 100, 3,536 at
-// 500 Hz at T 50, so the lead is half of each.
+// Both held bands design: ofdmBurst's taps come from them, and empty taps would wrap the layout's
+// lead. Their supports are link.md's: 1,772 samples wideband at T 100, 3,536 at 500 Hz at T 50, so
+// the lead is half of each.
 ULTRA_TEST(theHeldBandsDesign) {
     for (const phy::OfdmGeometry* g : {&phy::kWideOfdm, &phy::kNarrowOfdm}) {
         const std::optional<std::vector<float>> taps =
@@ -297,9 +297,9 @@ ULTRA_TEST(theHeldBandsDesign) {
     }
 }
 
-// The exhausted-join fallback (Codex on 3df290a3): a key-down whose envelope ends over the peak
-// (a join that ran out of runs at 1.02, say) comes down by one gain to the peak exactly, every
-// sample by the same factor, nothing moved or cut; one already under it is untouched.
+// The exhausted-join fallback: a key-down whose envelope ends over the peak (a join that ran out of
+// runs at 1.02, say) comes down by one gain to the peak exactly, every sample by the same factor,
+// nothing moved or cut; one already under it is untouched.
 ULTRA_TEST(aBurstOverItsPeakComesDownByOneGain) {
     std::vector<float> over(8192);
     for (std::size_t n = 0; n < over.size(); ++n)

@@ -306,7 +306,7 @@ class PairedCalls(unittest.TestCase):
 
     def test_each_auto_start_belongs_to_its_seed(self):
         for folder in (self.a, self.b):
-            # An auto arm names no starting rung, so no raw rate (#348).
+            # An auto arm names no starting rung, so no raw rate.
             write(folder / "summary.csv",
                   [dict(r, initial_rung="auto", raw_bps="") for r in audited(folder)])
             calls = read(folder / "calls.csv")
@@ -333,7 +333,7 @@ class PairedCalls(unittest.TestCase):
         self.compare("pick without a connection")
         write(path, calls)
         self.compare()
-        # A raw rate on an auto arm is refused (#348): it would name one starting rung.
+        # A raw rate on an auto arm is refused: it would name one starting rung.
         rows = read(self.a / "summary.csv")
         rows[0]["raw_bps"] = "1229"
         write(self.a / "summary.csv", rows)
@@ -397,8 +397,8 @@ class PairedCalls(unittest.TestCase):
         self.compare()
 
     def test_the_transfer_ends_before_the_call(self):
-        # Codex on cut19: each field alone was range-checked, so connected at 1 s with a 20 s
-        # transfer passed in a 20 s call.
+        # Each field alone was range-checked, so connected at 1 s with a 20 s transfer passed in a
+        # 20 s call.
         path = self.b / "calls.csv"
         calls = read(path)
         at = next(i for i, row in enumerate(calls) if row["delivered_bytes"] != "0")

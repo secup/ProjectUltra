@@ -111,9 +111,9 @@ ULTRA_TEST(aKeyDownHandedOverLateReportsItsLateKey) {
 }
 
 ULTRA_TEST(pttCoversTheFrameAtTheRadioInput) {
-    // From Codex's review. The last sample leaves the callback at 1539 and reaches the radio at
-    // 2499; its 100-sample tail ends at 2600. The release command takes 240, so PTT may fall from
-    // 2360: at the period start 2400, and the radio drops at 2640.
+    // The last sample leaves the callback at 1539 and reaches the radio at 2499; its 100-sample
+    // tail ends at 2600. The release command takes 240, so PTT may fall from 2360: at the period
+    // start 2400, and the radio drops at 2640.
     KeyingTiming timing = kCat;
     timing.output_latency = 960;
     Playout playout(timing, 2);
@@ -129,7 +129,7 @@ ULTRA_TEST(pttCoversTheFrameAtTheRadioInput) {
 }
 
 ULTRA_TEST(eachReportedPttReleaseHasAFallingEdge) {
-    // From Codex's review: two key-downs back to back still release in between.
+    // Two key-downs back to back still release in between.
     Playout playout(kCat, 2);
     CHECK(playout.submit(ones(0, 600)));
     CHECK(playout.submit(ones(0, 100)));
@@ -216,9 +216,9 @@ std::size_t firstOtherThan(const std::vector<bool>& deaf, std::size_t from, std:
 }  // namespace
 
 ULTRA_TEST(aDelayedCaptureStaysMutedAcrossKeyDowns) {
-    // From Codex's review: capture arrives 1440 samples late. The second key-down starts before
-    // the receiver recovered from the first; a query for the first's own frame [720, 1320), made
-    // after the second keyed, must still be deaf, and the two spans join without a gap.
+    // Capture arrives 1440 samples late. The second key-down starts before the receiver recovered
+    // from the first; a query for the first's own frame [720, 1320), made after the second keyed,
+    // must still be deaf, and the two spans join without a gap.
     Playout playout(kCat, 2);
     CHECK(playout.submit(ones(0, 600)));
     CHECK(playout.submit(ones(0, 100)));

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The study's reader on outcomes transfer_sweep wrote (Codex on cut25): the tool's own header and
+"""The study's reader on outcomes transfer_sweep wrote: the tool's own header and
 rows through short_call.read, the 40 columns of a file written before the chirp columns, a
 frame 4 that never went, a malformed header and a forced arm's row.
 Usage: test_short_call_written.py TRANSFER_SWEEP"""

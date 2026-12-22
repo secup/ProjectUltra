@@ -36,9 +36,9 @@ struct StreamSpan {
 
 // What the step's chirps say to a window: every chirp that starts before `through` has been
 // reported, and `held` are the spans of the bursts chirps armed that nothing has proven or
-// cancelled yet. A candidate inside one waits, neither read nor placed: the span is settled
-// either way only once one reading is proven (RobustReceiver::settleSpan; Codex on #360, a chirp
-// later decoded as a control had erased the warm burst behind it).
+// cancelled yet. A candidate inside one waits, neither read nor placed: the span is settled either
+// way only once one reading is proven (RobustReceiver::settleSpan: a chirp that later decodes as a
+// control must not erase the warm burst behind it).
 struct ChirpClaims {
     SampleTime through;
     std::span<const StreamSpan> held;
@@ -66,7 +66,7 @@ class ChirplessBurst {
     // Holds a candidate whose origin lies in `span`.
     bool holdsCandidateIn(StreamSpan span) const;
     // A new acceptance from input sample `at` on (a new call, a new key): the window keeps only the
-    // origins before it (Codex on #360). A burst it already placed stays: its events are out.
+    // origins before it. A burst it already placed stays: its events are out.
     void endBefore(SampleTime at);
 
     const ReplyWindow& window() const { return plan_.window; }

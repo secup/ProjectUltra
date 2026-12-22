@@ -1,9 +1,9 @@
 // A robust epoch is announced by its first frame (link.md, The receiver adopts a re-cut): a robust
 // burst has no descriptor, so after a re-cut into a robust rung (a crossing down) the epoch's first
 // frame carries epoch_rebase on every send, and the receiver adopts the epoch at that frame's own
-// seq, all 16 bits (the engine's DataSender and DataReceiver). Codex on #328: that frame lost,
-// the later ones are staged and nothing is delivered or acknowledged in the new epoch; its resend
-// adopts the epoch and places them, each byte once; again across the 16-bit seq wrap.
+// seq, all 16 bits (the engine's DataSender and DataReceiver). That frame lost, the later ones are
+// staged and nothing is delivered or acknowledged in the new epoch; its resend adopts the epoch and
+// places them, each byte once; again across the 16-bit seq wrap.
 
 #include <algorithm>
 #include <cstddef>

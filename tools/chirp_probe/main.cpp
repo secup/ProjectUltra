@@ -121,8 +121,7 @@ std::optional<Options> parse(std::span<const std::string> args) {
 }
 
 // A dual chirp kLead samples into the stream, through the path and the receiver, then quiet: 2 s,
-// or as long as the detector needs to report a chirp at kLead (a 500 Hz chirp needs more, Codex on
-// cut21).
+// or as long as the detector needs to report a chirp at kLead (a 500 Hz chirp needs more).
 std::vector<float> received(const Options& options, double snr_db, std::uint64_t seed,
                             SampleTime report_lag) {
     const sync::ChirpGeometry& geometry = options.geometry;
@@ -191,9 +190,9 @@ Point measure(const Options& options, double snr_db) {
 }
 
 // The wideband chirp as sync.md measures it (AWGN, -14 dB: every seed found, under a sample of
-// spread, the CFO at its bound), a quarter-length sweep found on every seed at 0 dB, and the
-// 500 Hz chirp found once and timed within a sample at 20 dB, 0 Hz.
-// Codex on cut22: the command line refuses what it cannot run as written.
+// spread, the CFO at its bound), a quarter-length sweep found on every seed at 0 dB, and the 500 Hz
+// chirp found once and timed within a sample at 20 dB, 0 Hz. The command line refuses what it
+// cannot run as written.
 bool commandLineOk() {
     const auto parsed = [](std::vector<std::string> args) {
         args.insert(args.begin(), {"--snr-db", "0"});

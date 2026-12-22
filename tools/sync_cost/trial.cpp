@@ -234,9 +234,8 @@ std::vector<Lock> acquire(const Recording& recording, const Setup& setup) {
 // S7: every LTS pair the search finds in the reply window rx would search, earliest first, each an
 // origin at the prior's CFO (the true dial off by the registered error) on a cold clock, as the
 // chirp arm's. The window is the receiver's own (its filter's delay and its clock): it ends at the
-// frame's first arrival, the latest legal start, and the search reads the design delay past it
-// for the peaks that place an origin there (Codex on #357). The reader's phantom bound stays the
-// chirp's.
+// frame's first arrival, the latest legal start, and the search reads the design delay past it for
+// the peaks that place an origin there. The reader's phantom bound stays the chirp's.
 std::vector<Lock> acquireStructure(const Recording& recording, const Setup& setup) {
     const sync::LtsSearch search(setup.geometry,
                                  static_cast<std::size_t>(link::replyWindowStarts()));

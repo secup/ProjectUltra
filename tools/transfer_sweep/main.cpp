@@ -46,6 +46,7 @@
 #include <vector>
 
 #include "phy/robust_family.hpp"
+#include "sweep_common/end_name.hpp"
 #include "sweep_common/options.hpp"
 #include "sweep_common/robust_names.hpp"
 #include "sweep_common/stations.hpp"
@@ -150,26 +151,6 @@ std::vector<TransferResult> runAll(const TransferCell& cell, const Plan& plan) {
     return runs;
 }
 
-const char* nameOf(engine::TransferEnd end) {
-    switch (end) {
-        case engine::TransferEnd::SendsSpent:
-            return "sends spent";
-        case engine::TransferEnd::NoProgress:
-            return "no progress";
-        case engine::TransferEnd::LinkLost:
-            return "link lost";
-        case engine::TransferEnd::FileCorrupt:
-            return "file corrupt";
-        case engine::TransferEnd::PeerClosed:
-            return "peer closed";
-        case engine::TransferEnd::PeerUnidentified:
-            return "peer unidentified";
-        case engine::TransferEnd::None:
-            break;
-    }
-    return "none";
-}
-
 // The M3 report, its table and its stderr lines, names the stations: its calls are A to B, A the
 // sender and B the receiver (whole calls alone swap them).
 
@@ -177,8 +158,8 @@ const char* nameOf(engine::TransferEnd end) {
 // the sender's verdict ends the transfer), or the timeout.
 std::string causeOf(const TransferResult& run) {
     if (run.sender_call_failed) return "handshake";
-    if (run.sender_failed) return std::string("A: ") + nameOf(run.sender_end);
-    if (run.receiver_failed) return std::string("B: ") + nameOf(run.receiver_end);
+    if (run.sender_failed) return std::string("A: ") + sweep::endName(run.sender_end);
+    if (run.receiver_failed) return std::string("B: ") + sweep::endName(run.receiver_end);
     return run.delivered ? "none" : "timeout";
 }
 

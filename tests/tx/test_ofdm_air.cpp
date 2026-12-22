@@ -115,7 +115,7 @@ ULTRA_TEST(aKeyDownPeaksAtThePepWithItsChirp) {
     }
 }
 
-// Codex on e094c995: no pass is no change, bit for bit, so `changed` above means the clip acted.
+// No pass is no change, bit for bit, so `changed` above means the clip acted.
 ULTRA_TEST(zeroPassesReturnTheFrameExactly) {
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
         const BuiltFrame frame = builtFrame(g, Modulation::Qam16);
@@ -183,11 +183,10 @@ void checkChirpLevel(const phy::OfdmGeometry& g, sync::ChirpOrder order,
                           .order = order},
                          sync::ofdmChirp(g), 0.0);
     CHECK_NEAR(power / (plateau * plateau), 1.0, 4e-3);
-    // Codex on 862073ab: the chirp's level against the PEP itself, not only against the reported
-    // plateau. The chirp sets the key-down's peak (its own filtered overshoot where each sweep
-    // ramps), so its plateau sits a per-geometry constant under the PEP, whatever the payload. In
-    // dB, TX alone (the reported plateau, from the 4x reading) and through rx's analytic filter
-    // (sync's meter) apart.
+    // The chirp's level against the PEP itself, not only against the reported plateau. The chirp
+    // sets the key-down's peak (its own filtered overshoot where each sweep ramps), so its plateau
+    // sits a per-geometry constant under the PEP, whatever the payload. In dB, TX alone (the
+    // reported plateau, from the 4x reading) and through rx's analytic filter (sync's meter) apart.
     const double tx_db = 20.0 * std::log10(key_down.chirp_amplitude);
     const double heard_db = 10.0 * std::log10(power / (kPep * kPep));
     // Deterministic, no noise: -0.0075 dB wideband, -0.227 dB at 500 Hz, where the band stops at
@@ -244,11 +243,10 @@ bool readsOrder(RungCode rung, sync::ChirpOrder order) {
 
 }  // namespace
 
-// Codex on 1c5d18a3: the chirp under the final limit, every OFDM rung at its held (C, L) (its own
-// payload, single- and multi-run limits among them), both geometries and orders, keeps the level
-// the filter alone gives it: the limit never cuts it, and tx places it by its filtered crest. A
-// debug or sanitizer build reads each rung in one order, alternating, so both orders and every
-// held (C, L) still run.
+// The chirp under the final limit, every OFDM rung at its held (C, L) (its own payload, single- and
+// multi-run limits among them), both geometries and orders, keeps the level the filter alone gives
+// it: the limit never cuts it, and tx places it by its filtered crest. A debug or sanitizer build
+// reads each rung in one order, alternating, so both orders and every held (C, L) still run.
 ULTRA_TEST(theFinalLimitLeavesTheChirpsLevel) {
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
         const std::optional<std::vector<float>> taps =
@@ -281,8 +279,8 @@ ULTRA_TEST(theFinalLimitLeavesTheChirpsLevel) {
     }
 }
 
-// Codex on e094c995: where the chirp and the frame lie, checked exactly in the metadata and on the
-// waveform, and the chirp's level as sync reads it; both geometries, both orders.
+// Where the chirp and the frame lie, checked exactly in the metadata and on the waveform, and the
+// chirp's level as sync reads it; both geometries, both orders.
 ULTRA_TEST(aKeyDownLaysOutItsChirpAndFrameExactly) {
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
         const std::optional<std::vector<float>> taps =

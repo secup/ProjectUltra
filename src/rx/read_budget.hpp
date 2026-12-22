@@ -113,11 +113,6 @@ class ReadLedger {
     }
     // The control frames' first reads, held beside every read's own reservation from here on.
     void expectControls(Reservation controls) { controls_ = std::move(controls); }
-    bool tryRun(SampleTime ready, SampleTime cost, SampleTime limit, const Reservation& reserved) {
-        if (!canRun(ready, cost, limit, reserved)) return false;
-        run(ready, cost);
-        return true;
-    }
 
    private:
     Reservation controls_{};

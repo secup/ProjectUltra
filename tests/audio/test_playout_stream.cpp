@@ -280,10 +280,9 @@ ULTRA_TEST(aFullReportQueueKeepsTheBufferAndTheNextKeyDown) {
 }
 
 ULTRA_TEST(aPrefixMissingAtAPeriodStartReleasesAsAWholeJobWould) {
-    // From Codex's review: 480 of 960 samples published, the audio from 960 (a period start).
-    // The first missing sample falls at the next period start, 1440: PTT falls there, as it does
-    // for a whole 480-sample key-down, never a period later, and the deaf-after stays within the
-    // announced bound.
+    // 480 of 960 samples published, the audio from 960 (a period start). The first missing sample
+    // falls at the next period start, 1440: PTT falls there, as it does for a whole 480-sample
+    // key-down, never a period later, and the deaf-after stays within the announced bound.
     for (const bool whole : {true, false}) {
         // The whole job is the 480 samples; the faulting one is 960 long with 480 published.
         auto audio = std::make_unique<KeyDownAudio>(std::size_t{whole ? 480U : 960U});

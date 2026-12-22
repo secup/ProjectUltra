@@ -131,7 +131,7 @@ class DataReceiver {
 
     // A burst being read (its chirp heard, not yet closed): when its sender surely hears again,
     // from its start plus the longest robust burst, its deaf-after and the guard; else 0. For a
-    // hang-up that cannot wait for the burst to close (Codex on f6541dd6).
+    // hang-up that cannot wait for the burst to close.
     SampleTime openBurstAnswerBound(SampleTime input_latency) const;
 
     // A local hang-up or a rejected file makes this burst's answer and every retry a Close,

@@ -77,9 +77,8 @@ double decodeOdds(const FrameReading& frame, RungCode target) {
     // Any other pair reads the frame's chirp, the one every robust frame is found by and the
     // connect pick reads (spread's carrier SNR saturates with the channel's; S6 checked spread's
     // chirps against every rung held out). Any robust frame's chirp is that one measurement
-    // (DQPSK's and spread's agree to 0.0001 dB on paired frames, Codex on #349); only spread's is
-    // asked for, the robust controller climbing no higher than rung 4. An OFDM member has no chirp:
-    // no odds.
+    // (DQPSK's and spread's agree to 0.0001 dB on paired frames); only spread's is asked for, the
+    // robust controller climbing no higher than rung 4. An OFDM member has no chirp: no odds.
     const std::optional<double> chirp = chirpShiftDb(*aim);
     if (source->ofdm != kNoRung || !chirp || !std::isfinite(frame.chirp_snr_db)) return 0.0;
     return curve->at(frame.chirp_snr_db + *chirp);

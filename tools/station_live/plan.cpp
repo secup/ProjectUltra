@@ -1,35 +1,19 @@
 #include "station_live/plan.hpp"
 
-#include <cctype>
-#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
-#include <map>
 #include <set>
 
 #include "base/sample_time.hpp"
 #include "session/call_control.hpp"
+#include "sweep_common/options.hpp"
 
 namespace ultra::live {
 
 namespace {
 
-using Options = std::map<std::string, std::string>;
-
-// strtod, not from_chars: Apple's libc++ has no floating-point from_chars. The tool never sets a
-// locale, so the decimal point is '.'.
-std::optional<double> numberOf(const std::string& text) {
-    if (text.empty() || std::isspace(static_cast<unsigned char>(text.front())) != 0)
-        return std::nullopt;
-    char* end = nullptr;
-    errno = 0;
-    const double value = std::strtod(text.c_str(), &end);
-    if (errno != 0 || end != text.c_str() + text.size() || !std::isfinite(value))
-        return std::nullopt;
-    return value;
-}
+using sweep::Options;
 
 std::optional<Options> optionsOf(const std::vector<std::string>& args, std::string& error) {
     static const std::set<std::string> flags{"list", "self-test"};
@@ -77,7 +61,7 @@ struct Reader {
     bool within(const char* key, double low, double high, double& value) const {
         const auto found = options.find(key);
         if (found == options.end()) return true;
-        const std::optional<double> parsed = numberOf(found->second);
+        const std::optional<double> parsed = sweep::parseNumber(found->second);
         if (parsed && *parsed >= low && *parsed <= high) {
             value = *parsed;
             return true;

@@ -164,15 +164,14 @@ ULTRA_TEST(aPairWithoutACarrierShiftReadsTheChirp) {
 }
 
 // A shift is keyed by scale, as rate_curves.py pools a scale's frames: a robust modulation's
-// (spread R3/14 and R3/7 share theirs) or one OFDM rung's. The pairs are those a controller
-// carries a reading between that passed the held-out check (S6 RESULTS): the two robust
-// modulations either way; DQPSK to rung 4, the robust controller's neighbour across; every OFDM
-// rung to spread, the OFDM controller's drop. A pair of one robust modulation has none (bit
-// information carries it), nor two OFDM rungs (per-carrier information), nor a robust modulation
-// to a rung above 4 (the connect pick reads the chirp), nor the two the check refused (OFDM to
-// DQPSK, spread to rung 4). Each entry is such a pair's, once: no OFDM reading is carried to a
-// robust rung on a robust modem's scale (OFDM QPSK at 0 dB read as 17.4 dB on spread's, Codex on
-// 8563f647).
+// (spread R3/14 and R3/7 share theirs) or one OFDM rung's. The pairs are those a controller carries
+// a reading between that passed the held-out check (S6 RESULTS): the two robust modulations either
+// way; DQPSK to rung 4, the robust controller's neighbour across; every OFDM rung to spread, the
+// OFDM controller's drop. A pair of one robust modulation has none (bit information carries it),
+// nor two OFDM rungs (per-carrier information), nor a robust modulation to a rung above 4 (the
+// connect pick reads the chirp), nor the two the check refused (OFDM to DQPSK, spread to rung 4).
+// Each entry is such a pair's, once: no OFDM reading is carried to a robust rung on a robust
+// modem's scale (OFDM QPSK at 0 dB read as 17.4 dB on spread's).
 ULTRA_TEST(theShiftsAreThePairsOfScalesAcrossTheLadder) {
     const auto ofdm = [](CarrierScale scale) { return scale.ofdm != kNoRung; };
     for (const Rung& from : kRungs) {

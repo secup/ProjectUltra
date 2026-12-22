@@ -127,7 +127,7 @@ def read(paths, arms, by, columns):
                         fail(f"{path}:{number}: {field} '{line[field]}', expected 0 or 1")
                 if line[by] not in frames:
                     continue
-                # One spelling per SNR (Codex on b47adbbc: 0 and -0, 10 and 10.0 are one point).
+                # One spelling per SNR (0 and -0, 10 and 10.0 are one point).
                 snr = number_of(line["snr_db"])
                 if snr is None:
                     fail(f"{path}:{number}: snr_db '{line['snr_db']}' is not a finite number")
@@ -205,7 +205,7 @@ def print_shifts(a, b, columns, arms, fer, state, max_penalty=None, exact=False)
     for name in sorted(curves):
         seeds, snrs = seeds_of(name, curves[name])
         if len(seeds) < 2:
-            # Codex on ede2b494: one seed clamps both ends' FER to 0.5 and has no spread to resample.
+            # One seed clamps both ends' FER to 0.5 and has no spread to resample.
             print(f"| {' | '.join(name)} | one seed: none | - | - | - | - | - |"
                   + ("" if max_penalty is None else " - |") + " 0 |")
             continue
@@ -294,7 +294,7 @@ def print_tables(a, b, columns, pool_columns, arms, state):
             if tuple(line[c] for c in pool_columns) == pool and decoded_a != b[key]:
                 cells[0 if decoded_a else 1] += 1
         low, high = paired_interval(cells[0], cells[1], n)
-        # Codex on 79a7413d: one seed resamples itself; there is no spread between seeds to show.
+        # One seed resamples itself; there is no spread between seeds to show.
         blocked = "one seed: none"
         if len(blocks) >= 2:
             block_low, block_high = seed_blocks({s: tuple(v) for s, v in blocks.items()}, state)
@@ -380,8 +380,8 @@ def main(argv):
     by, state = options["by"], options["state"]
     fer = 0.5 if options["fer"] is None else options["fer"]
     if by == "tx" and "phy" in arms:
-        # Codex on 2601e25b: phy's SNR is per-carrier Es/N0, a rendered TX's is PEP over the noise
-        # in 3 kHz; equal numbers are different powers, and the TX filter shifts the frame.
+        # phy's SNR is per-carrier Es/N0, a rendered TX's is PEP over the noise in 3 kHz; equal
+        # numbers are different powers, and the TX filter shifts the frame.
         print("phy and a rendered TX (plain, clipC) run on different SNR scales: never paired",
               file=sys.stderr)
         return 2

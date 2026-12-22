@@ -37,10 +37,9 @@ void RobustReceiver::noteAck(const AckEvent& event) {
 void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
     // A new epoch: a reception refused under the earlier acceptance belongs to an exchange that
     // ended, and joined with a frame of the next it adds only what their structure shares
-    // (docs/design/rx.md). Receptions join only within an epoch.
-    // A burst keeps kHeldCopies per place of its window, under either chirp order and at any shape
-    // it may come in (Codex on #133: a DownUp burst sized by the UpDown one pushed each member's
-    // copy out before its retry).
+    // (docs/design/rx.md). Receptions join only within an epoch. A burst keeps kHeldCopies per
+    // place of its window, under either chirp order and at any shape it may come in (a DownUp burst
+    // sized by the UpDown one pushed each member's copy out before its retry).
     assert(burstsAreShapes(expected));  // a burst of no shape the receiver reads is never read
     const auto ofdm = prepareOfdmBurst(expected.ofdm_burst, geometry_, priorPool(expected),
                                        expected.read_budget, formats_.get());
@@ -68,8 +67,8 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
         candidate.epoch = epoch;
         armBurst(candidate, ofdm);  // link may name it after its chirp was found
     }
-    // A window keeps only the origins before the new acceptance; the new one's start there
-    // (Codex on #360: a window across a call change read the new call's burst at the old key).
+    // A window keeps only the origins before the new acceptance; the new one's start there (a
+    // window across a call change read the new call's burst at the old key).
     std::erase_if(chirpless_, [from](const ChirplessBurst& burst) {
         return !burst.placed() && burst.window().from >= from;
     });
@@ -115,8 +114,7 @@ void RobustReceiver::nameShortChirp(std::optional<sync::CfoPrior> prior, SampleT
 }
 
 bool chirplessEligible(const Expectation& expected, const sync::CfoTracker& path_cfo) {
-    // Only a window the receiver will search (Codex on #360): what prepareOfdmBurst refuses is
-    // never searched.
+    // Only a window the receiver will search: what prepareOfdmBurst refuses is never searched.
     if (!expected.ofdm_burst || !isPreparable(*expected.ofdm_burst) ||
         !expected.ofdm_burst->reply_window || *expected.ofdm_burst->geometry != phy::kWideOfdm)
         return false;
@@ -329,13 +327,13 @@ StreamSpan RobustReceiver::chirpSpan(const Candidate& candidate) {
 }
 
 // A chirp armed as an OFDM burst and a reply window's structure search may claim one span, and
-// neither settles it before a reading is proven (Codex on #360: dropped at the chirp's detection,
-// the warm burst behind a chirp later decoded as a control was lost). A frame decoded under the
-// chirp proves its burst: the span is the chirp's and every window drops its candidates there.
-// Unproven while a window may still read the span, the chirp's events wait (and the window waits
-// on the span, ChirpClaims). Read to its end with none decoded, the span is the window's if it
-// holds a candidate there (the chirp's events are not reported: no frame is reported twice), else
-// the chirp's. A chirp decoded as a robust frame cancels its burst, and the span with it.
+// neither settles it before a reading is proven (dropped at the chirp's detection, the warm burst
+// behind a chirp later decoded as a control was lost). A frame decoded under the chirp proves its
+// burst: the span is the chirp's and every window drops its candidates there. Unproven while a
+// window may still read the span, the chirp's events wait (and the window waits on the span,
+// ChirpClaims). Read to its end with none decoded, the span is the window's if it holds a candidate
+// there (the chirp's events are not reported: no frame is reported twice), else the chirp's. A
+// chirp decoded as a robust frame cancels its burst, and the span with it.
 RobustReceiver::SpanOwner RobustReceiver::settleSpan(Candidate& candidate) {
     if (candidate.span_settled || !candidate.ofdm) return SpanOwner::Chirp;
     const OfdmBurstReader& anchored = *candidate.ofdm;

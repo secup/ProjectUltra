@@ -120,10 +120,10 @@ ULTRA_TEST(aKeyDownPastTheLimitsLongestIsReported) {
 }
 
 // A VOX radio stays keyed through its hang: a call hung up and redialled at once keys its second
-// Connect inside the first one's hang, and the radio radiates it from its first sample (Codex on
-// #359: the meter took a second attack off it and missed its KeyDownTooLong). The span reported
-// is the air's: silent just before it (the hang), its lead audible from its first samples, and
-// its end the key-down's.
+// Connect inside the first one's hang, and the radio radiates it from its first sample (the meter
+// took a second attack off it and missed its KeyDownTooLong). The span reported is the air's:
+// silent just before it (the hang), its lead audible from its first samples, and its end the
+// key-down's.
 ULTRA_TEST(aRedialInsideTheVoxHangIsMeteredWhole) {
     StationSettings settings = settingsFor("VE2ABC", 41);
     settings.keying.method = audio::KeyingMethod::Vox;

@@ -140,8 +140,8 @@ void checkNoisy(const Row& row, double sigma, std::uint64_t seed, bool found_as_
     CHECK(found_as_in_silence ? within(found.size(), expected(row)) : found.size() <= 1);
 }
 
-// Every cut of every sweep for one geometry and order: Codex's grid, kept shares 0-100 % (a
-// sanitizer build walks the same cuts at four shares).
+// Every cut of every sweep for one geometry and order: kept shares 0-100 % (a sanitizer build walks
+// the same cuts at four shares).
 void checkGrid(const ChirpGeometry& geometry, ChirpOrder order, std::uint64_t seed) {
     const std::vector<int> percents = test::kSanitizerSized
                                           ? std::vector<int>{0, 5, 50, 100}

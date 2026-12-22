@@ -109,7 +109,7 @@ bool roundTrips(const fec::CodeSpec& code) {
 
 }  // namespace
 
-// Every OFDM rung's data member on both geometries (Mac, M5 S1): phy builds its shape; its code
+// Every OFDM rung's data member on both geometries: phy builds its shape; its code
 // carries whole bytes, no more than the rung's rate allows, is one fec builds and round-trips, and
 // leaves wire a positive payload. Wideband QPSK R1/4 {1296, 5184} and 64QAM R3/4 {11664, 15552}
 // are pinned.

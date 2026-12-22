@@ -42,9 +42,9 @@ struct LtsCandidate {
 };
 
 // Whether a candidate stays in a window cut before `at` (a new expectation from then: a logical
-// boundary, not proof of another transmitter): its origin precedes the cut, unless the window's
-// end stood in for its first arrival and its raw peak lies from the cut on (Codex on #357). The cut
-// never places an origin; scans and pending candidates apply this one rule.
+// boundary, not proof of another transmitter): its origin precedes the cut, unless the window's end
+// stood in for its first arrival and its raw peak lies from the cut on. The cut never places an
+// origin; scans and pending candidates apply this one rule.
 bool beforeCut(const LtsCandidate& candidate, SampleTime at);
 
 struct LtsFind {

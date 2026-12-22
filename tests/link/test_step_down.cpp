@@ -1,7 +1,7 @@
-// The sender's own step-down (docs/design/link.md, Timeouts and failure): two windows in a row
-// with no usable answer move it one rung down, flip its mark and restart its sends. And Codex's
-// traces on #137 end to end: a commander that misnames the sender's rung never reaches it, and
-// the step-down is what ends that.
+// The sender's own step-down (docs/design/link.md, Timeouts and failure): two windows in a row with
+// no usable answer move it one rung down, flip its mark and restart its sends. And whole traces,
+// end to end: a commander that misnames the sender's rung never reaches it, and the step-down is
+// what ends that.
 
 #include <cstddef>
 #include <cstdint>
@@ -227,12 +227,11 @@ ULTRA_TEST(aStepDownRestartsTheSends) {
 
 namespace {
 
-// Two stations on one clock: A's turns and arq, B's commander and arq. A burst's members decode
-// at B only if its rung is at most `carries` (a channel that carries a rung carries every slower
-// one; kNoRung: none); its mark is read inverted if `misread`. B keys its ACK from the end its
-// commander names, `lateness` past its not_before (inside the answer envelope); A takes it if it
-// starts inside A's window from A's true end, which an end two rungs apart can (Codex on #137),
-// and not if `lost`.
+// Two stations on one clock: A's turns and arq, B's commander and arq. A burst's members decode at
+// B only if its rung is at most `carries` (a channel that carries a rung carries every slower one;
+// kNoRung: none); its mark is read inverted if `misread`. B keys its ACK from the end its commander
+// names, `lateness` past its not_before (inside the answer envelope); A takes it if it starts
+// inside A's window from A's true end, which an end two rungs apart can, and not if `lost`.
 struct Call {
     ArqSender arq{1};
     ArqReceiver rx;
@@ -298,10 +297,10 @@ struct Call {
 }  // namespace
 
 ULTRA_TEST(aMisreadUnderADecodeThenADeadUpStepRecovers) {
-    // Codex on #137: a decode at 1 under a misread mark inverts B's parity; B commands 2, which A
-    // obeys; 2 is dead, and A's correctly read mark equals B's stored one, so B keys every ACK
-    // from 1's end, far outside A's window. Two unheard windows step A down to 1, where its
-    // decode resynchronises B.
+    // A decode at 1 under a misread mark inverts B's parity; B commands 2, which A obeys; 2 is
+    // dead, and A's correctly read mark equals B's stored one, so B keys every ACK from 1's end,
+    // far outside A's window. Two unheard windows step A down to 1, where its decode resynchronises
+    // B.
     Call call(kRung1, 6);
     call.turn(kRung1, true, false, kRung2);
     CHECK(call.commander.current() == kRung1 && call.commander.mark());  // inverted
@@ -312,9 +311,9 @@ ULTRA_TEST(aMisreadUnderADecodeThenADeadUpStepRecovers) {
 }
 
 ULTRA_TEST(aSenderTwoChangesAwayRecovers) {
-    // Codex on #137: A at 3, B's command to 2 lost, then two failed bursts at 3 read with the
-    // wrong mark, on a channel that carries only rung 1. Whatever B makes of them, A's step-down
-    // and its first decoded member at 1 end it.
+    // A at 3, B's command to 2 lost, then two failed bursts at 3 read with the wrong mark, on a
+    // channel that carries only rung 1. Whatever B makes of them, A's step-down and its first
+    // decoded member at 1 end it.
     Call call(kRung3, 6);
     const std::optional<link::BurstPlan> first = call.turn(kRung1, false, true, kRung2);
     const std::optional<link::BurstPlan> second = call.turn(kRung1, true, false, kRung1);
@@ -328,9 +327,9 @@ ULTRA_TEST(aSenderTwoChangesAwayRecovers) {
 }
 
 ULTRA_TEST(anInvertedParityOnOneRungStillStepsDown) {
-    // Codex on #137: both at 2; a decode at 2 under a misread mark; then 2 stops carrying and
-    // only 1 works. B's ACKs, correctly timed, used to recall A to 2, its own rung, and A heard
-    // usable words for ever. Now B adopts 2 at A's mark and commands 1.
+    // Both at 2; a decode at 2 under a misread mark; then 2 stops carrying and only 1 works. B's
+    // ACKs, correctly timed, used to recall A to 2, its own rung, and A heard usable words for
+    // ever. Now B adopts 2 at A's mark and commands 1.
     Call call(kRung2, 9);
     call.turn(kRung2, true, false, kNoRung);
     call.runOut(kRung1);
@@ -338,11 +337,11 @@ ULTRA_TEST(anInvertedParityOnOneRungStillStepsDown) {
 }
 
 ULTRA_TEST(aCommandForTheSendersOwnRungIsUnheard) {
-    // Codex on #137: both at 2; a decode at 2 under a misread mark; B commands 3, A obeys (3/1,
-    // B's stored mark). 3 does not carry. B keys from 2's end: from 5,664 samples of answer
-    // lateness its ACK, repeating 3, lands inside A's window from 3's end. Usable words for ever,
-    // none of them progress: as unheard, two of them step A down to 2. Below 5,664 the same
-    // words miss the window; both ways A steps down.
+    // Both at 2; a decode at 2 under a misread mark; B commands 3, A obeys (3/1, B's stored mark).
+    // 3 does not carry. B keys from 2's end: from 5,664 samples of answer lateness its ACK,
+    // repeating 3, lands inside A's window from 3's end. Usable words for ever, none of them
+    // progress: as unheard, two of them step A down to 2. Below 5,664 the same words miss the
+    // window; both ways A steps down.
     for (const SampleTime lateness : {SampleTime{5663}, SampleTime{5664}, SampleTime{7200}}) {
         Call call(kRung2, 12);
         call.lateness = lateness;
@@ -357,12 +356,12 @@ ULTRA_TEST(aCommandForTheSendersOwnRungIsUnheard) {
 }
 
 ULTRA_TEST(aStaleCommandCanStepAWorkingLinkDown) {
-    // Codex on #137: a word commanding the sender's own rung shows the two ends disagree, not
-    // that the sender flipped. Both at 2: B decodes and asks for 3, the ACK is lost; A's next
-    // burst at 2 is undecoded and its mark misread, so B takes it for an uncarried up step and
-    // commands 2 back, from 3's end, which lands in 2's window (up to 79,680 samples late). The
-    // cumulative word still retires the three frames delivered; as the second unheard window it
-    // steps A to 1, where a decode brings B back: one rung lost, rate's to win back.
+    // A word commanding the sender's own rung shows the two ends disagree, not that the sender
+    // flipped. Both at 2: B decodes and asks for 3, the ACK is lost; A's next burst at 2 is
+    // undecoded and its mark misread, so B takes it for an uncarried up step and commands 2 back,
+    // from 3's end, which lands in 2's window (up to 79,680 samples late). The cumulative word
+    // still retires the three frames delivered; as the second unheard window it steps A to 1, where
+    // a decode brings B back: one rung lost, rate's to win back.
     for (const SampleTime lateness : {SampleTime{0}, SampleTime{79680}, SampleTime{79681}}) {
         Call call(kRung2, 9);
         call.lateness = lateness;

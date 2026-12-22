@@ -122,12 +122,12 @@ ULTRA_TEST(anOfdmSendersStepDownAcrossIsHeard) {
                                      engine::burstExpectation(Band::Wide, kRung3).member.code);
 }
 
-// Codex on #328: both rung-3 turns lost whole, chirps too, then rung 2 under UpDown while the
-// receiver last identified rung 4 there. It is listed with the OFDM burst, read, delivered and
-// answered once in rung 2's ACK shape, and the sender obeys that answer: no fall of its own. Again
-// with its first member lost in a fade (Codex on #332): a later member proves rung 2. The events
-// are rx's once it reads both hypotheses under an anchor whose descriptor is lost; until then rx
-// reports that burst as a lost OFDM one, and the step to rung 1 recovers the call.
+// Both rung-3 turns lost whole, chirps too, then rung 2 under UpDown while the receiver last
+// identified rung 4 there. It is listed with the OFDM burst, read, delivered and answered once in
+// rung 2's ACK shape, and the sender obeys that answer: no fall of its own. Again with its first
+// member lost in a fade: a later member proves rung 2. The events are rx's once it reads both
+// hypotheses under an anchor whose descriptor is lost; until then rx reports that burst as a lost
+// OFDM one, and the step to rung 1 recovers the call.
 namespace {
 
 void stepDownPastUnheardRung3(std::optional<std::size_t> lost) {
@@ -182,9 +182,9 @@ ULTRA_TEST(aStepDownPastAnUnheardRung3IsHeardAtRung2) {
     stepDownPastUnheardRung3(0);
 }
 
-// Codex on 94322e16: a station that commands nothing (a study's hold arm) still steps down on its
-// lost answers, and its peer follows; the robust side's controller must not then command the
-// climb back on a strong rung-3 burst. With commands, the same bursts request rung 4.
+// A station that commands nothing (a study's hold arm) still steps down on its lost answers, and
+// its peer follows; the robust side's controller must not then command the climb back on a strong
+// rung-3 burst. With commands, the same bursts request rung 4.
 namespace {
 
 // A strong rung-3 burst would command rung 4 unless the receiver is waiting to retry.
@@ -236,9 +236,9 @@ ULTRA_TEST(aStationThatCommandsNothingNeverCommandsTheClimbBack) {
     CHECK(commandedAfterStepDown(true) == climbing);
 }
 
-// Codex on 1112da0d: a scripted wish taken on the OFDM side whose ACK is lost, the sender then
-// stepping down on its own: the robust burst that proves rung 3 ends the script (Retired, link
-// dropped it), commands nothing, and the next burst ends nothing again.
+// A scripted wish taken on the OFDM side whose ACK is lost, the sender then stepping down on its
+// own: the robust burst that proves rung 3 ends the script (Retired, link dropped it), commands
+// nothing, and the next burst ends nothing again.
 namespace {
 
 // An OFDM burst at `rung` whose descriptor decoded and whose every member failed.

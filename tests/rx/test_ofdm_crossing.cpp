@@ -111,11 +111,11 @@ ULTRA_TEST(aHeardOfdmBurstCostsNoRobustDataRead) {
     if (!listed.events.empty()) CHECK(listed.events.front().kind == RxEventKind::DescriptorDecoded);
 }
 
-// The same step-down burst with its first member lost too (Codex on #332): neither the descriptor
-// nor any robust shape reads the chirp's own frame, so the burst the chirp's order names is read on
-// at its places beside the anchor's. Its members decode, so the burst is robust: its first frame
-// reported lost as the named shape, then the members, and none of the anchor's readings. Without
-// the step-down named, the anchor's readings stand.
+// The same step-down burst with its first member lost too: neither the descriptor nor any robust
+// shape reads the chirp's own frame, so the burst the chirp's order names is read on at its places
+// beside the anchor's. Its members decode, so the burst is robust: its first frame reported lost as
+// the named shape, then the members, and none of the anchor's readings. Without the step-down
+// named, the anchor's readings stand.
 ULTRA_TEST(aStepDownBurstWithItsFirstMemberLostKeepsItsLaterMembers) {
     test::Transmission sent;
     std::vector<std::vector<std::uint8_t>> infos;

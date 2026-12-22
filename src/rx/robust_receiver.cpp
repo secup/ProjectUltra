@@ -188,9 +188,8 @@ bool RobustReceiver::advanceClosing(Candidate& candidate, bool ended,
     if (done && events.size() > before) {
         events.back().last = true;
         if (candidate.ofdm) events.back().path_cfo = candidate.ofdm->pathCfo();  // taught by now
-        // Only a burst proven its shape ages that shape's holds (Codex on #140): a chirp whose
-        // frame decoded as a control frame, or that nothing decoded under, carried no copy anyone
-        // can count on.
+        // Only a burst proven its shape ages that shape's holds: a chirp whose frame decoded as a
+        // control frame, or that nothing decoded under, carried no copy anyone can count on.
         if (candidate.burst_proven) combiner_.noteBurst(candidate.member_shape);
     }
     return done;
@@ -207,11 +206,11 @@ bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEve
 }
 
 // Tries each shape whose frame has arrived (every shape once the stream has ended); true once the
-// chirp's own frame has its event. A frame no shape decodes is reported as the member shape of
-// the burst its chirp names, if any: link expects that shape there, and rate counts every refused
-// frame at the marked rung (Codex on the rate branch). A carrier reading cannot distinguish the two
-// spread rungs reliably. Dropping failures attributed to the other rung would bias the
-// window. Outside a named burst report the strongest carrier reading.
+// chirp's own frame has its event. A frame no shape decodes is reported as the member shape of the
+// burst its chirp names, if any: link expects that shape there, and rate counts every refused frame
+// at the marked rung. A carrier reading cannot distinguish the two spread rungs reliably. Dropping
+// failures attributed to the other rung would bias the window. Outside a named burst report the
+// strongest carrier reading.
 bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<RxEvent>& events) {
     if (insideDecodedFrame(candidate.chirp.start)) {
         combiner_.forget(candidate.held);

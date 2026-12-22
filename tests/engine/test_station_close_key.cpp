@@ -1,9 +1,9 @@
-// A Close counts only under its call's ACK key (docs/design/link.md, Close; Codex on 144d6ee4 and
-// b691c307): the sender's ACK window checks the key's CRC before the word reaches the transfer, so
-// a Close sealed for another call is noise. B hangs up after A's first burst; while A hears B's
-// first Close, the test plays A a Close rendered here instead, at the same instant, under a key of
-// its choosing. Under the call's key it ends A's transfer at once (the injection is heard); under
-// another call's key A retries, and only B's own next Close ends it.
+// A Close counts only under its call's ACK key (docs/design/link.md, Close): the sender's ACK
+// window checks the key's CRC before the word reaches the transfer, so a Close sealed for another
+// call is noise. B hangs up after A's first burst; while A hears B's first Close, the test plays A
+// a Close rendered here instead, at the same instant, under a key of its choosing. Under the call's
+// key it ends A's transfer at once (the injection is heard); under another call's key A retries,
+// and only B's own next Close ends it.
 
 #include <cstdint>
 #include <optional>
@@ -27,7 +27,7 @@ namespace {
 constexpr SampleTime kSecond = samplesFromMs(1000);
 constexpr std::uint64_t kSeedA = 43;
 constexpr std::uint64_t kSeedB = 44;
-// B's output latency: non-zero, so an origin that counted it twice would miss (Codex on ba5be347).
+// B's output latency: non-zero, so an origin that counted it twice would miss.
 constexpr SampleTime kOutputLatencyB = 960;
 constexpr std::uint64_t kGolden = 0x9E3779B97F4A7C15ULL;  // session's seq stream (call_control)
 
@@ -77,8 +77,7 @@ SampleTime runToHangUp(Station& a, Station& b, Air& air) {
 
 // Where B's first Close after the hang-up starts its rendered audio on the air: a reference pass
 // with the same seeds, its FrameSent's end (on the air: Playout adds the output latency) less the
-// rendered length (Codex on 2bbb91b5: the first audible sample sits inside peak control's lead,
-// not at its start).
+// rendered length (the first audible sample sits inside peak control's lead, not at its start).
 SampleTime firstCloseOrigin() {
     Station a(settingsFor("VE2ABC", kSeedA));
     Station b(settingsB());

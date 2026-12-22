@@ -42,15 +42,14 @@ inline constexpr std::size_t kMaxOpenEpochs = wire::kEpochs;
 using ultra::kMaxSends;
 // The robust waveform's data rungs (the catalog's spread and DQPSK entries).
 inline constexpr int kRobustDataRungs = static_cast<int>(kRobustRungCodes.size());
-// Bursts in a row, across rung changes, with no frame newly acknowledged before the transfer fails
-// (Codex on #141): each rung change restarts the frames' sends, so a loss pattern that keeps
-// changing rungs (the chirp lost at one rung, the members at the other) could otherwise run with
-// nothing delivered while both ends still hear each other. A policy bound, not a channel result
-// (Codex on #142): a frame's sends at every robust rung once, which no rung change forces to be
-// visited - a cycle between two upper rungs can spend it without trying rung 1, giving up on a
-// channel that would clear on the next turn. Independent protection beside the link-lost timer,
-// which in a timed call usually ends a stalled transfer first (30 turns of rung 1 alone last
-// over 390 s).
+// Bursts in a row, across rung changes, with no frame newly acknowledged before the transfer fails:
+// each rung change restarts the frames' sends, so a loss pattern that keeps changing rungs (the
+// chirp lost at one rung, the members at the other) could otherwise run with nothing delivered
+// while both ends still hear each other. A policy bound, not a channel result: a frame's sends at
+// every robust rung once, which no rung change forces to be visited - a cycle between two upper
+// rungs can spend it without trying rung 1, giving up on a channel that would clear on the next
+// turn. Independent protection beside the link-lost timer, which in a timed call usually ends a
+// stalled transfer first (30 turns of rung 1 alone last over 390 s).
 inline constexpr int kMaxBurstsWithoutProgress = kMaxSends * kRobustDataRungs;
 
 class ArqSender {

@@ -284,7 +284,7 @@ set_tests_properties(ack_probe_rejects_unknown ack_probe_rejects_noise_snr
 
 # The M2 gate: two whole stations CONNECT over the simulated air (docs/design/tools.md).
 # The sweeps' stations and command line: connect_sweep and transfer_sweep run the same stations.
-add_library(sweep_common STATIC sweep_common/if_filter.cpp sweep_common/options.cpp
+add_library(sweep_common STATIC sweep_common/end_name.cpp sweep_common/if_filter.cpp sweep_common/options.cpp
                                 sweep_common/outcomes.cpp sweep_common/stations.cpp
                                 sweep_common/statistics.cpp)
 target_include_directories(sweep_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -428,7 +428,7 @@ add_test(NAME lts_null_report
 # station_live: one station on a real sound card. CI has no card: it checks the command line.
 add_executable(station_live station_live/main.cpp station_live/plan.cpp station_live/self_test.cpp)
 target_include_directories(station_live PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(station_live PRIVATE ultra_audio ultra_engine)
+target_link_libraries(station_live PRIVATE sweep_common ultra_audio ultra_engine)
 ultra_apply_standards(station_live)
 add_test(NAME station_live_self_test COMMAND station_live --self-test)
 
@@ -622,7 +622,7 @@ foreach(study IN ITEMS s5a s5a_report air_picture)
   add_test(NAME transfer_sweep_${study}
            COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_${study}.py)
 endforeach()
-# The Pi render timing's merge refuses an incomplete run (docs/study/pi_timing, Codex on #351).
+# The Pi render timing's merge refuses an incomplete run (docs/study/pi_timing).
 add_test(NAME pi_render_merge
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/docs/study/pi_timing/render/test_merge.py)
 # The Pi runner against stand-in tools: it is a bash script, so where bash runs it.

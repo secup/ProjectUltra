@@ -210,10 +210,9 @@ ULTRA_TEST(aRecutIsRefusedPastItsBounds) {
     CHECK(done.sender.openEpochs() == 1);
 }
 
-// Codex's table: changes 13 -> 9 with descriptors, members and answers lost, then the receiver's
-// real empty ACK: it retires nothing (its group is a legal next in epoch 0, at the base), the
-// re-cuts stay open; the next descriptor heard is adopted and the stream is delivered exactly;
-// across the wrap too.
+// Changes 13 -> 9 with descriptors, members and answers lost, then the receiver's real empty ACK:
+// it retires nothing (its group is a legal next in epoch 0, at the base), the re-cuts stay open;
+// the next descriptor heard is adopted and the stream is delivered exactly; across the wrap too.
 ULTRA_TEST(lostRecutsRetireNothingUntilTheNewBaseIsEstablished) {
     for (const std::size_t start : kStarts) {
         Link link(bytesFor(start + 300));
@@ -259,9 +258,9 @@ ULTRA_TEST(aTransferNoAckConfirmsFailsBounded) {
     CHECK(turns < 1000);
 }
 
-// Codex on ee799250: 630 windows of one epoch bring next to 8190. A repeated descriptor (its base
-// field 0, 8192 if read) is idempotent, and the empty ACK it draws (group 62) retires nothing;
-// a real change to epoch 1 with the same 13 bits is adopted at 8192. Across the wrap the same.
+// 630 windows of one epoch bring next to 8190. A repeated descriptor (its base field 0, 8192 if
+// read) is idempotent, and the empty ACK it draws (group 62) retires nothing; a real change to
+// epoch 1 with the same 13 bits is adopted at 8192. Across the wrap the same.
 ULTRA_TEST(aRepeatedDescriptorIsNotReadAgain) {
     for (const std::size_t start : {std::size_t{0}, std::size_t{57330}}) {
         Link link(bytesFor(start + 8190 + 60));
@@ -342,9 +341,9 @@ ULTRA_TEST(onlyAnAckNamingTheNewEpochConfirmsIt) {
     CHECK(link.sender.epoch() == 1);
 }
 
-// Codex on e8a0113b: epoch 0 as 0-12 with its ACK lost, epoch 1 from 13 with its descriptor lost
-// and one, then several, members decoded. They are staged: the ACK stays at 13 under epoch 0, the
-// retry's descriptor is adopted at 13, and the stream completes exactly; across the wrap too.
+// Epoch 0 as 0-12 with its ACK lost, epoch 1 from 13 with its descriptor lost and one, then
+// several, members decoded. They are staged: the ACK stays at 13 under epoch 0, the retry's
+// descriptor is adopted at 13, and the stream completes exactly; across the wrap too.
 namespace {
 
 // Epoch 0's frames up to `start` + 13 sent and its last ACK lost, epoch 1 re-cut from there with

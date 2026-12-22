@@ -3,8 +3,8 @@
 // One reply window's structure search over a stream that arrives in blocks (docs/design/sync.md,
 // Structure acquisition): LtsSearch::find on each block with the context it needs, every candidate
 // once, and the window complete only once every origin in it is decided. A peak decides an origin
-// up to the design delay before it, so the search reads past the window's end by that much (Codex
-// on #357: a delayed stronger path at the window's edge was lost between blocks).
+// up to the design delay before it, so the search reads past the window's end by that much (a
+// delayed stronger path at the window's edge was lost between blocks).
 
 #include <algorithm>
 #include <limits>

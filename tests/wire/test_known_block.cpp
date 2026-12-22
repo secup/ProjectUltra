@@ -121,8 +121,8 @@ ULTRA_TEST(theCrcIsNeverPinned) {
 }
 
 ULTRA_TEST(aKnownHeadKeepsItsBitsWhateverTheBody) {
-    // A descriptor whose receiver knows both stations knows its head (kind, seq 0, both hashes):
-    // 72 bits, true of every descriptor body (Codex on #135).
+    // A descriptor whose receiver knows both stations knows its head (kind, seq 0, both hashes): 72
+    // bits, true of every descriptor body.
     std::uint64_t rng = 0x5EED;
     const StationHash from = hashCallsign(callsignOf("VE2ABC"));
     const StationHash to = hashCallsign(callsignOf("W1AW"));
