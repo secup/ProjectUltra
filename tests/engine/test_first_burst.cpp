@@ -73,7 +73,7 @@ ULTRA_TEST(aFirstBurstOpensTheCallAndDeliversInIt) {
     rows.resize(a.core.takeTraces(rows));
     const auto sent = std::ranges::find(rows, TraceKind::DataKeyDown, &CallTrace::kind);
     CHECK(sent != rows.end());
-    if (sent == rows.end() || b.connected.empty()) return;
+    if (sent == rows.end() || a.connected.empty() || b.connected.empty()) return;
     CHECK(sent->seq == b.connected.front().seq && sent->seq == a.connected.front().seq);
     CHECK(sent->count == 1);  // its one frame alone, behind the Short chirp
     CHECK(sent->chirp_at < sent->at && sent->at < a.timeOf(StationEventKind::Connected));
