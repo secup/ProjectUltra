@@ -42,6 +42,25 @@ ULTRA_TEST(theRobustDataRungsAreTheCatalogsThree) {
     CHECK((kRobustRungCodes == std::array{kRung1, kRung2, kRung3}));
 }
 
+ULTRA_TEST(aShortStreamsWindowIsWhatItNeedsAtTheLowestOfdmRung) {
+    const RungCode lowest = kOfdmRungCodes.front();
+    const std::size_t each = engine::senderRungs(Band::Wide, lowest).capacity(lowest);
+    const std::size_t full = engine::dataWindow(Band::Wide, lowest);
+    for (const RungCode rung : kOfdmRungCodes) {
+        CHECK(engine::streamWindow(Band::Wide, rung, 1) == engine::kWideOfdmLastFrameFloor);
+        CHECK(engine::streamWindow(Band::Wide, rung, each) == engine::kWideOfdmLastFrameFloor);
+        CHECK(engine::streamWindow(Band::Wide, rung, each + 1) == engine::kWideOfdmTailFloor);
+        CHECK(engine::streamWindow(Band::Wide, rung, 7 * each) == 7);
+        CHECK(engine::streamWindow(Band::Wide, rung, 7 * each + 1) == 8);
+        for (const std::size_t bytes : {std::size_t{0}, full * each, std::size_t{65535}})
+            CHECK(engine::streamWindow(Band::Wide, rung, bytes) == full);
+    }
+    for (const RungCode rung : kRobustRungCodes)
+        CHECK(engine::streamWindow(Band::Wide, rung, 1) == engine::dataWindow(Band::Wide, rung));
+    CHECK(engine::streamWindow(Band::Narrow, lowest, 1) ==
+          engine::dataWindow(Band::Narrow, lowest));
+}
+
 ULTRA_TEST(eachRungsWindowIsTheLargestWithin19Seconds) {
     // The nominal burst sets W at both stations, independent of either station's lead.
     constexpr SampleTime kNominal = samplesFromMs(19'000);

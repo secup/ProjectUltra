@@ -523,7 +523,8 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
 - **Contents and headers:** as the robust burst, each frame sealed under the call's data key; its
   header carries the stream offset (wire.md, OFDM data frames and the descriptor).
 - **Descriptor lost, anchor heard.** The descriptor starts a fixed time after the anchor's end
-  and `W` is one number per geometry and anchor, so the receiver still places every member, at
+  and `W` is one number per geometry, anchor and announced stream (The tail), so the receiver still
+  places every member, at
   rho x (Ld + k x Lf) from where the descriptor would start, and the burst's end (the same
   `e`, Ltail included), and keys its ACK on time. What it lacks is the rung and the window base:
   - the rung: the first member is tried at each rung the sender can be at (the current one, the
@@ -619,6 +620,15 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   first's decision fails; the gap between them is never searched (rx.md). One miss is charged,
   at the late window's event, and the peer is free only past its latest start
   (`SenderTurns::sent(end, w_end)`).
+- **A short stream's W.** Both ends hold the stream's announced bytes (`DataSetup::payload_bytes`),
+  and a call carries that one stream. So for its OFDM bursts both take W as the slots those bytes
+  need at the lowest OFDM rung, the floor f included, where that is less (`engine::streamWindow`):
+  2 for one frame, 5 for up to five, then one a frame. The lowest rung's members carry the least
+  and every rung's have the same air, so it is one number for every rung: a rung change or a retry
+  needs no more, and the receiver need not know the sender's rung. The sender's copies stop there
+  too. Before, a 40-byte message that lost its header waited out 13 members, some 17 s. No
+  announced size, a saturated one, a robust burst and the 500 Hz band keep the full W, and a
+  callee that has read no header of a first burst yet knows no size and searches the full W.
 - **A short message, whole calls.** Three builds on the same channels: `0cbe74ee` (five slots for one
   last frame, frames 3 and 4 behind the full chirp), `9e72e545` (the tail of two) and `79a75e1d`
   (with the short frames 3 and 4 too). `transfer_sweep --arm commands --rung auto --file-bytes 20

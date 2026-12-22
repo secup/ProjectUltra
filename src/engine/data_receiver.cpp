@@ -90,6 +90,7 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
     : me_(me),
       peer_(setup.peer),
       band_(setup.band),
+      payload_bytes_(setup.payload_bytes),
       control_(session::Acceptance::FromPeer, me, setup.peer, std::nullopt, setup.keys),
       data_key_(wire::dataKey(wire::callPairKey(setup.peer, me, setup.keys.callee), setup.seq)),
       ack_key_(wire::ackKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq)),
@@ -98,7 +99,8 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
       // The sender's burst in this station's samples (heardChirpToEnd, engine.md).
       commander_(setup.first_rung,
                  [this](RungCode rung) {
-                     const auto members = burst_members_.value_or(dataWindow(band_, rung));
+                     const auto members =
+                         burst_members_.value_or(streamWindow(band_, rung, payload_bytes_));
                      return heardChirpToEnd(band_, rung, members, burst_clock_ratio_, burst_chirp_);
                  }),
       side_(setup.first_rung),
@@ -363,6 +365,7 @@ rx::Expectation DataReceiver::expectation() const {
                 band_, *rung, mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown, me_,
                 reducer_);
             expected.ofdm_burst->from = peer_;
+            expected.ofdm_burst->window = streamWindow(band_, *rung, payload_bytes_);
             expected.ofdm_burst->reply_window = reply_window_;
             expected.ofdm_burst->accepts = expected.accepts;
             expected.ofdm_burst->repeated = first_head_;

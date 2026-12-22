@@ -108,6 +108,13 @@ std::size_t tailFloor(Band band, RungCode rung, std::size_t due, sync::ChirpLeng
 inline constexpr std::size_t kWideOfdmTailFloor = 5;
 inline constexpr std::size_t kWideOfdmLastFrameFloor = 2;
 
+// The most slots an OFDM burst of the call's announced stream takes, the same at both ends
+// (link.md, The tail): dataWindow, or fewer where `payload_bytes` (DataSetup's) need fewer
+// at the lowest OFDM rung, whose members carry the least, the tail's floor included. One number for
+// every OFDM rung, so neither a rung change nor a retry needs more. No announced size, a saturated
+// one, a robust rung or the 500 Hz band keeps dataWindow.
+std::size_t streamWindow(Band band, RungCode rung, std::size_t payload_bytes);
+
 // The answerer prices exactly the frame cuts, tail floor and air the caller will use.
 link::SenderRungs senderRungs(Band band, RungCode first);
 
@@ -116,8 +123,8 @@ SampleTime fullBurstSamples(Band band, RungCode rung);
 
 // The receiver's expectation of a burst at a robust `rung`: its data shape and window.
 rx::BurstExpectation burstExpectation(Band band, RungCode rung);
-// The same at an OFDM `rung`, headed by a descriptor to `to` in `order`; the sender, its key and a
-// reply window are the caller's to add.
+// The same at an OFDM `rung`, headed by a descriptor to `to` in `order`; the sender, its key, a
+// reply window and a shorter window (streamWindow) are the caller's to add.
 rx::OfdmBurstExpectation ofdmBurstExpectation(Band band, RungCode rung, sync::ChirpOrder order,
                                               wire::StationHash to,
                                               const rate::OfdmReducer* reducer);

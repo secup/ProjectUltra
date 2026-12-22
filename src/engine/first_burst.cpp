@@ -56,7 +56,7 @@ namespace {
 // The slots a first burst of `bytes` puts on the air at `rung`.
 std::size_t firstBurstSlots(Band band, RungCode rung, const session::FirstBurstOffer& offer,
                             SampleTime caller_deaf_after) {
-    const std::size_t window = dataWindow(band, rung);
+    const std::size_t window = streamWindow(band, rung, offer.bytes);
     const link::PeerTiming timing{caller_deaf_after, offer.callee_deaf_after};
     const link::DeliveryCost burst = link::deliveryCost(
         offer.bytes, senderRungs(band, rung), window, timing, {.full_turn = 0, .member_loss = 0.0});

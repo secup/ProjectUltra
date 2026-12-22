@@ -183,7 +183,8 @@ class DataSender {
     std::uint32_t ack_key_;
     wire::StationHash me_;
     wire::StationHash peer_;
-    Band band_;  // the call's (session::DataSetup::band)
+    Band band_;                    // the call's (session::DataSetup::band)
+    std::uint16_t payload_bytes_;  // the call's announced stream (streamWindow)
     double chirpless_floor_db_;
     // Until a burst is answered, where the first opens the call (DataSetup::by_burst): its head
     // but for the members and the rung, at the call's seq.

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <optional>
 
 #include "base/units.hpp"
@@ -125,6 +127,18 @@ std::size_t tailFloor(Band band, RungCode rung, std::size_t due, sync::ChirpLeng
     if (band != Band::Wide || !isOfdm(*rungOfCode(rung))) return window;
     if (due > 1) return std::min(kWideOfdmTailFloor, window);
     return chirp == sync::ChirpLength::Short ? 1 : std::min(kWideOfdmLastFrameFloor, window);
+}
+
+std::size_t streamWindow(Band band, RungCode rung, std::size_t payload_bytes) {
+    const std::size_t window = dataWindow(band, rung);
+    const bool unknown =
+        payload_bytes == 0 || payload_bytes >= std::numeric_limits<std::uint16_t>::max();
+    if (unknown || band != Band::Wide || !isOfdm(*rungOfCode(rung))) return window;
+    const RungCode lowest = kOfdmRungCodes.front();
+    const std::size_t each = capacityOf(band, lowest);
+    const std::size_t frames = (payload_bytes + each - 1) / each;
+    return std::min(window,
+                    std::max(frames, tailFloor(band, lowest, frames, sync::ChirpLength::Full)));
 }
 
 link::SenderRungs senderRungs(Band band, RungCode first) {
