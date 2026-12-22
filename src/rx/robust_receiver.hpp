@@ -219,9 +219,9 @@ class RobustReceiver {
         double own_cfo_hz = 0.0;
         Expectation expected;
         std::size_t epoch = 0;       // which expectation: refused readings join only within one
-        std::size_t next_shape = 0;  // shapes before it were tried and refused
-        // The refused attempt the frame is reported as: the named burst's member shape, else the
-        // one it most resembles.
+        std::size_t next_shape = 0;  // shapes before it were tried and refused, but for these
+        std::vector<std::size_t> postponed{};  // until the controls are read (postpones)
+        // The refused attempt it is reported as: the named burst's shape, else the likeliest.
         std::optional<RxEvent> best;
         std::vector<ShapeReading> tried{};  // the readings of every shape refused so far
         std::vector<std::size_t> held;      // its refused readings, held provisionally
@@ -244,14 +244,12 @@ class RobustReceiver {
         // Every read's time, with a read budget (rx.md); it limits them once an anchor was armed.
         std::shared_ptr<ReadLedger> ledger{};
         bool ledger_limits = false;
-        // Under an anchor whose descriptor was lost, the chirp's own frame refused as every listed
-        // robust DATA shape: the robust burst the chirp's order names is read on at its places
-        // beside the anchor's members until a member of either decodes (holdRobustHypothesis).
+        // The descriptor lost and the chirp's own frame refused as every robust DATA shape: the
+        // robust burst its order names is read on beside the anchor's (holdRobustHypothesis).
         bool robust_hypothesis = false;
         std::vector<RxEvent> robust_ahead{};  // its members read so far, their holds member_held
     };
-    // A decoded frame on the air: from its chirp's start to its last symbol's end.
-    struct Occupied {
+    struct Occupied {  // a decoded frame on the air: its chirp's start to its last symbol's end
         SampleTime start;
         SampleTime end;
     };
@@ -278,7 +276,8 @@ class RobustReceiver {
     bool advance(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
     bool advanceClosing(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
     bool advanceFirst(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
-    void tryFirstShape(Candidate& candidate, double length, std::vector<RxEvent>& events);
+    void tryFirstShape(Candidate& candidate, std::size_t tried, std::vector<RxEvent>& events);
+    bool tryPostponed(Candidate& candidate, std::vector<RxEvent>& events);
     bool advanceMembers(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
     bool readAhead(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
     std::optional<RxEvent> readMember(Candidate& candidate, bool ended);
@@ -319,7 +318,8 @@ class RobustReceiver {
     void startAllowance(const Candidate& candidate, std::size_t shape, std::size_t member);
     SampleTime readyAt(const Candidate& candidate, std::size_t shape, std::size_t member) const;
     Reservation controlReads(const Candidate& candidate, std::size_t from) const;
-    SampleTime worstWork(std::size_t shape) const;
+    bool postpones(const Candidate& candidate, std::size_t shape) const;
+    SampleTime worstWork(std::size_t shape, const RobustReadCosts& costs) const;
     fec::DecodeOutcome decodeBlock(std::size_t shape, phy::Rereader& rereader,
                                    std::span<std::uint8_t> info);
     fec::DecodeOutcome decodeAgain(std::size_t shape, phy::Rereader& rereader,

@@ -2005,10 +2005,15 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   settle whether the chirp heads a control frame at all, and one refused can cost the whole burst
   (one of twelve ITU Poor calls lost 14 s to it). With the setup frames read as well the control
   waited 35,242 samples, past the bound; at the codes a session lists it waits 15,598. The first decoded descriptor or member drops the
-  reservation (`decideBurst`), so a burst whose descriptor is heard loses no read. The robust DATA
-  frames a lost descriptor opens the chirp to are held to it too (`startAllowance`): one's second
-  reading and passes had put 33 of 36 calls' last control past the bound. The first readings
-  stay unconditional: a robust member's first reading beside the anchor can still delay the
+  reservation (`decideBurst`), so a burst whose descriptor is heard loses no read. A robust
+  DATA frame a lost descriptor opens the chirp to can end just before a control does. Where its
+  whole decode would put that control's first read past its time it is read behind it
+  (`RobustReceiver::postpones`), whole: it heads a burst, whose answer is due frames later. Read
+  at once with all its passes it had put the last control of 33 of 36 calls past the bound; read
+  at once with the passes the control leaves, rung 3 lost up to 6 of 400 first frames near its
+  50 % point. Read behind it, rungs 2 and 3 lose none of 400 at four points each; rung 1, whose
+  end the shorter frames' reads now come nearer to, loses 3 and 1 of 400 at its two hardest and
+  none at the other two. No later member is lost. The first readings stay unconditional: a robust member's first reading beside the anchor can still delay the
   anchor's last primary, by at most that reading. Tests
   (`test_read_ledger.cpp`): the reservation's rule on numbers; Codex's case at seeds 52016 and
   52017 (descriptor and members 0-10 silent, member 11 cut after six symbols, pushes of 480,

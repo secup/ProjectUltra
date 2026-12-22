@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <iterator>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "air.hpp"
@@ -137,31 +138,73 @@ ULTRA_TEST(aControlUnderAnOfdmAnchorWaitsForTheOfdmReadsBeforeIt) {
     CHECK(delays[1] > kRead && delays[1] <= kOfdmRead);
 }
 
-// A lost descriptor opens the chirp to the robust DATA frames too: the passes of one that ends
-// before the control give way to it as the members' further reads do.
+// What a station expects in a call on OFDM: its control list, and every robust DATA frame, which a
+// lost descriptor opens the chirp to; the slowest station's costs, the differential modem's row
+// then the spread modem's.
+struct StationAir {
+    std::vector<RobustShape> shapes{test::kControlShapes.begin(), test::kControlShapes.end()};
+    Expectation expected = burst_test::expect(phy::kWideOfdm, sync::ChirpOrder::UpDown, 13);
+
+    explicit StationAir(const test::Transmission& sent) {
+        expected.accepts = test::sentBlocks(sent.infos);
+        expected.controls = ordinaryControls();
+        for (const RungCode rung : kRobustRungCodes) {
+            shapes.push_back(robustDataShape(*rungOfCode(rung)));
+            expected.other_bursts.push_back({.member = shapes.back(), .members = 6});
+        }
+        expected.read_budget =
+            ReadBudget{.decode_bound = kOfdmRead,
+                       .ofdm = {.read = kOfdmRead, .reread = kOfdmReread},
+                       .robust = {{{.read = 2'816, .pass = 963}, {.read = kRead, .pass = 785}}}};
+    }
+};
+
+// A robust DATA frame that ends just before the control, whose passes would delay it, is read
+// behind it: a control that decodes has waited for none of its reads.
 ULTRA_TEST(aControlUnderAnOfdmAnchorDoesNotWaitForARobustFramesPasses) {
     const test::Transmission sent = shortControl();
-    std::vector<RobustShape> shapes(test::kControlShapes.begin(), test::kControlShapes.end());
-    Expectation expected = burst_test::expect(phy::kWideOfdm, sync::ChirpOrder::UpDown, 13);
-    expected.accepts = test::sentBlocks(sent.infos);
-    expected.controls = ordinaryControls();
-    for (const RungCode rung : kRobustRungCodes) {
-        shapes.push_back(robustDataShape(*rungOfCode(rung)));
-        expected.other_bursts.push_back({.member = shapes.back(), .members = 4});
-    }
-    // The slowest station's rows: the differential modem's read, then the spread modem's.
-    expected.read_budget =
-        ReadBudget{.decode_bound = kOfdmRead,
-                   .ofdm = {.read = kOfdmRead, .reread = kOfdmReread},
-                   .robust = {{{.read = 2'816, .pass = 963}, {.read = kRead, .pass = 785}}}};
-    const Reception got = receive(sent.audio, shapes, expected);
-    CHECK(got.events.size() == 1);
+    const StationAir air(sent);
+    const Reception got = receive(sent.audio, air.shapes, air.expected);
+    CHECK(got.events.size() == 1 && got.reads == 1);
     if (got.events.size() != 1) return;
     CHECK(got.events[0].kind == RxEventKind::FrameDecoded);
     std::printf("read delay with the robust DATA frames read: %lld\n",
                 static_cast<long long>(got.events[0].read_delay));
-    CHECK(got.reads > 1);
     CHECK(got.events[0].read_delay <= kOfdmRead);
+}
+
+// Put off, not cut short: at this seed the first frame of a rung-3 burst in the OFDM order decodes
+// on its later passes, and with the passes the control's time allows it is lost.
+ULTRA_TEST(aRobustFramePutBehindAControlKeepsItsPasses) {
+    constexpr std::uint64_t kSeed = 87362;
+    const RobustShape shape = robustDataShape(*rungOfCode(RungCode{3}));
+    std::vector<std::vector<std::uint8_t>> infos;
+    infos.reserve(6);
+    for (std::uint64_t k = 0; k < 6; ++k)
+        infos.push_back(test::randomInfo(shape.code.info_bits / 8, 1000 * kSeed + k));
+    test::Transmission sent;
+    test::appendMarkedBurst(sent, shape, 1.0, std::move(infos), sync::ChirpOrder::UpDown);
+    sent.audio.resize(sent.audio.size() + 288'000, 0.0F);
+    const test::Heard heard =
+        test::overTheAir(sent.audio, {.snr_db = -4.2, .dial_offset_hz = 7.3, .seed = kSeed});
+    const StationAir air(sent);
+    const auto first_decoded = [&](const Expectation& expected) {
+        // The report lag of a station that takes short calls.
+        RobustReceiver receiver(sync::kWideChirp, air.shapes, expected.accepts, 103'628);
+        receiver.setExpectation(expected, 0);
+        std::vector<RxEvent> events;
+        const std::span<const float> audio(heard.audio);
+        for (std::size_t at = 0; at < audio.size(); at += kPeriod)
+            receiver.push(audio.subspan(at, std::min(kPeriod, audio.size() - at)), events);
+        return std::ranges::any_of(events, [](const RxEvent& event) {
+            return event.kind == RxEventKind::FrameDecoded && event.member == 0;
+        });
+    };
+    CHECK(first_decoded(air.expected));
+    // It needs them: with time for its first reading alone it is lost.
+    Expectation hurried = air.expected;
+    if (hurried.read_budget) hurried.read_budget->robust[0].pass = 10'000'000;
+    CHECK(!first_decoded(hurried));
 }
 
 // A setup frame is read where the expectation lists its code, and only there: at the first of its

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <utility>
 #include <vector>
@@ -68,15 +69,16 @@ void RobustReceiver::startAllowance(const Candidate& candidate, std::size_t shap
     }
     const std::size_t later = members > member ? members - 1 - member : 0;
     // A member's decodes fit its own air, so none waits on the one before (as an OFDM member's).
-    assert(later == 0 || worstWork(shape) <= frameSamples(shapes_[shape]));
+    assert(later == 0 || worstWork(shape, costs_) <= frameSamples(shapes_[shape]));
     const auto after = static_cast<SampleTime>(std::floor(heard(
         static_cast<SampleTime>(later) * frameSamples(shapes_[shape]), candidate.clock_ratio)));
     // Its reads go on the candidate's ledger, which an OFDM anchor's share and limit, and its
     // further ones leave the control frames still to try their first.
     std::optional<LedgerEntry> entry;
     if (candidate.ledger) {
-        candidate.ledger->expectControls(candidate.ofdm ? controlReads(candidate, shape + 1)
-                                                        : Reservation{});
+        candidate.ledger->expectControls(
+            candidate.ofdm ? controlReads(candidate, std::max(shape + 1, candidate.next_shape))
+                           : Reservation{});
         entry = LedgerEntry{.ledger = candidate.ledger,
                             .ready = readyAt(candidate, shape, member),
                             .reserved = candidate.ofdm ? candidate.ofdm->pending() : Reservation{},
@@ -117,12 +119,40 @@ Reservation RobustReceiver::controlReads(const Candidate& candidate, std::size_t
     return reads;
 }
 
-// The most a frame of `shape` decodes at costs_ (its own modem's row), under any budget, with no
+// Whether the robust DATA frame `shape` waits: under an OFDM anchor its whole decode would put a
+// control frame's first read, still to come, past its time. It heads a burst, whose answer is due
+// frames later, so it is read whole behind that control and not at once with fewer passes.
+bool RobustReceiver::postpones(const Candidate& candidate, std::size_t shape) const {
+    const auto& [modulation, code] = shapes_[shape];
+    const std::optional<ReadBudget>& budget = candidate.expected.read_budget;
+    if (!candidate.ofdm || !candidate.ledger || !budget || !isDataShape(modulation, code))
+        return false;
+    Reservation controls = controlReads(candidate, candidate.next_shape);
+    if (controls.empty()) return false;
+    candidate.ledger->expectControls(std::move(controls));
+    const auto costs = robustCosts(budget->robust, modulation).value_or(RobustReadCosts{});
+    return !candidate.ledger->canRun(readyAt(candidate, shape, 0), worstWork(shape, costs),
+                                     std::numeric_limits<SampleTime>::max(),
+                                     candidate.ofdm->pending());
+}
+
+// The postponed shapes no control frame still to come holds back; true once one decodes.
+bool RobustReceiver::tryPostponed(Candidate& candidate, std::vector<RxEvent>& events) {
+    while (!candidate.postponed.empty() && !postpones(candidate, candidate.postponed.front())) {
+        const std::size_t shape = candidate.postponed.front();
+        candidate.postponed.erase(candidate.postponed.begin());
+        tryFirstShape(candidate, shape, events);
+        if (candidate.first_decided) return true;
+    }
+    return false;
+}
+
+// The most a frame of `shape` decodes at `costs` (its own modem's row), under any budget, with no
 // known bits (no DATA frame has any): the chirp's reading and the other one, each a first decode
 // and its later passes, and a join's decode and its later passes.
-SampleTime RobustReceiver::worstWork(std::size_t shape) const {
+SampleTime RobustReceiver::worstWork(std::size_t shape, const RobustReadCosts& costs) const {
     const auto passes = static_cast<SampleTime>(passesOf(shape));
-    return 2 * costs_.read + (3 * passes - 2) * costs_.pass;
+    return 2 * costs.read + (3 * passes - 2) * costs.pass;
 }
 
 // The workspace at its largest before the first frame: every buffer as many soft bits as the

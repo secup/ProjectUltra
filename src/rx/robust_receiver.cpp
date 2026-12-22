@@ -236,9 +236,16 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
         const double length = heard(frameSamples(shape), candidate.clock_ratio);
         const double end = first + length + readTail(candidate, candidate.next_shape, 0);
         if (!ended && end + 1.0 > static_cast<double>(history_.size())) return false;
-        tryFirstShape(candidate, length, events);
-        if (candidate.first_decided) return true;
+        const std::size_t arrived = candidate.next_shape;
+        if (postpones(candidate, arrived)) {
+            ++candidate.next_shape;
+            candidate.postponed.push_back(arrived);
+            continue;
+        }
+        tryFirstShape(candidate, arrived, events);
+        if (candidate.first_decided || tryPostponed(candidate, events)) return true;
     }
+    if (tryPostponed(candidate, events)) return true;
     candidate.first_decided = true;
     // A shared chirp alone cannot rule out a weak control. Its copies stay provisional
     // while the OFDM members are being read, and the robust burst the chirp's order names may
@@ -259,17 +266,18 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
 
 // One complete robust hypothesis. A successful control check supersedes all
 // provisional OFDM reads. A refused control is never a DATA measurement.
-void RobustReceiver::tryFirstShape(Candidate& candidate, double length,
+void RobustReceiver::tryFirstShape(Candidate& candidate, std::size_t tried,
                                    std::vector<RxEvent>& events) {
     ++work_.candidates;
-    selectKnown(candidate, candidate.next_shape);
-    RxEvent event = attempt(candidate, candidate.next_shape, 0);
-    const std::size_t tried = candidate.next_shape++;
+    selectKnown(candidate, tried);
+    RxEvent event = attempt(candidate, tried, 0);
+    candidate.next_shape = std::max(candidate.next_shape, tried + 1);
     if (event.kind == RxEventKind::FrameDecoded) {
         occupied_.push_back({.start = candidate.chirp.start,
                              .end = candidate.chirp.start +
                                     2 * sync::sweepSpacingSamples(geometryOf(candidate.length)) +
-                                    static_cast<SampleTime>(std::ceil(length))});
+                                    static_cast<SampleTime>(std::ceil(heard(
+                                        frameSamples(shapes_[tried]), candidate.clock_ratio)))});
         combiner_.forget(candidate.held);
         candidate.first_decided = true;
         if (candidate.ofdm) {
