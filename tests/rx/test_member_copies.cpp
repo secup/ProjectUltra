@@ -201,13 +201,23 @@ ULTRA_TEST(aCopyOfNoEpochEndsAtTheFirstNamedOne) {
     CHECK(copies.size() == 0);
 }
 
-// A reading open when the call's copies were cleared brings none back.
-ULTRA_TEST(aClearedCallTakesNoOlderReadingsFailures) {
+// A reading open when the call's copies were cleared brings none back, joins none held since and
+// ends none of them.
+ULTRA_TEST(aReadingFromBeforeAClearLeavesTheCopiesAlone) {
     MemberCopies copies;
-    BurstCopies open = failing(copies, softWord(1, 0.5F, 3));
+    const auto word = softWord(1, 0.5F, 3);
+    BurstCopies open(copies, {kRung, 1});
+    open.failed(softWord(2, 0.5F, 4));
     copies.clear();
     copies.close(true, std::move(open));
     CHECK(copies.size() == 0);
+    BurstCopies late(copies, {kRung, 2});
+    copies.clear();
+    copies.close(true, failing(copies, word));
+    CHECK(copies.size() == 1);
+    CHECK(!late.join(word));
+    copies.close(true, std::move(late));
+    CHECK(copies.size() == 1);
 }
 
 // A repeated tail sends its frames again within the burst: two failures and the join that decodes
