@@ -98,12 +98,13 @@ rx::ReplyWindow chirplessWindow(Band band, SampleTime ack_end, SampleTime deaf_a
 // fits one member, so the window is at least 1.
 std::size_t dataWindow(Band band, RungCode rung);
 
-// The fewest slots of a tail of `due` frames, bounded by dataWindow (link.md, The tail). On
-// wideband OFDM one last frame goes at least twice: alone it would end before the chirp's report
-// can reach a full-call-only station, whose reads then miss the answer's deadline at the slowest
-// supported costs. Other bursts fill the window: robust bursts have no descriptor to
+// The fewest slots of a tail of `due` frames behind `chirp`, bounded by dataWindow (link.md, The
+// tail). On wideband OFDM one last frame goes at least twice behind the Full chirp: alone it would
+// end before the chirp's report can reach a full-call-only station, whose reads then miss the
+// answer's deadline at the slowest supported costs. The Short chirp's report comes well inside the
+// frame, which goes alone. Other bursts fill the window: robust bursts have no descriptor to
 // announce the count and the 500 Hz floor is unmeasured.
-std::size_t tailFloor(Band band, RungCode rung, std::size_t due);
+std::size_t tailFloor(Band band, RungCode rung, std::size_t due, sync::ChirpLength chirp);
 inline constexpr std::size_t kWideOfdmTailFloor = 5;
 inline constexpr std::size_t kWideOfdmLastFrameFloor = 2;
 

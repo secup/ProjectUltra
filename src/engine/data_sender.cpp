@@ -152,23 +152,32 @@ sync::ChirpLength DataSender::chirpOf(const link::BurstPlan& plan,
     return Short;
 }
 
+// Whether one member may go alone behind a Short chirp (tailFloor): this station renders it in
+// time, and the burst surely keeps its anchor, whose report is what the floor rests on.
+bool DataSender::aloneShort(const Rung& rung, const std::optional<phy::OfdmShape>& shape,
+                            const std::optional<RenderRoom>& room) const {
+    if (!shape || !sync::hasShortChirp(band_)) return false;
+    if (operatingSnrDb(rung.code) >= chirpless_floor_db_) return false;
+    return !room || rendersInTime(*shape, 1, sync::ChirpLength::Short, *room);
+}
+
 std::optional<tx::TxJob> DataSender::nextJob(SampleTime now, SampleTime lateness,
                                              const std::optional<RenderRoom>& room) {
     if (done()) return std::nullopt;
-    const std::optional<link::BurstPlan> plan = turns_->next(now);
-    if (!plan) return std::nullopt;
-    newly_received_ = {};
-    const Rung& rung = *rungOfCode(plan->rung);
+    const Rung& rung = *rungOfCode(turns_->rung());
     const bool ofdm = isOfdm(rung);
     const fec::CodeSpec code = rx::dataShapeOf(rung).code;
+    const std::optional<phy::OfdmShape> shape =
+        ofdm ? phy::ofdmShape(phy::ofdmOf(band_), rung.code, code.air_bits) : std::nullopt;
+    const std::optional<link::BurstPlan> plan = turns_->next(now, aloneShort(rung, shape, room));
+    if (!plan) return std::nullopt;
+    newly_received_ = {};
     const fec::Codec codec(code);
     tx::TxJob job;
     job.not_before = plan->not_before;
     job.shape = ofdm ? tx::TxShape::OfdmBurst : tx::TxShape::RobustBurst;
     job.rung = rung.code;
     job.band = band_;
-    const std::optional<phy::OfdmShape> shape =
-        ofdm ? phy::ofdmShape(phy::ofdmOf(band_), rung.code, code.air_bits) : std::nullopt;
     job.chirp = chirpOf(*plan, shape, room);
     const TraceAnchor anchor =
         ofdm ? anchorOf(*plan, std::max(plan->not_before, now + lateness)) : TraceAnchor::None;
@@ -193,6 +202,8 @@ void DataSender::noteBurst(const link::BurstPlan& plan, const std::optional<phy:
     last_burst_.descriptor = shape.has_value();
     last_burst_.anchor = anchor;
     last_burst_.chirp = chirp;
+    last_burst_.peer_in_call = !opening_ || opened_;
+    opened_ = true;
     last_burst_.chirp_lead =
         shape ? static_cast<SampleTime>(tx::ofdmBurstLayout(*shape, plan.seqs.size(), true).lead)
               : 0;
@@ -260,7 +271,7 @@ tx::TxFrame DataSender::frameOf(std::uint16_t seq, const Rung& rung,
 SampleTime DataSender::lateBy() const {
     const std::size_t slots = last_burst_.slots.size();
     const std::size_t window = dataWindow(band_, last_burst_.rung);
-    if (!last_burst_.descriptor || slots >= window) return 0;
+    if (!last_burst_.descriptor || !last_burst_.peer_in_call || slots >= window) return 0;
     const bool anchored = last_burst_.anchor != TraceAnchor::Omitted;
     const sync::ChirpLength chirp = last_burst_.chirp;
     return dataBurstSamples(band_, last_burst_.rung, window, anchored, chirp) -

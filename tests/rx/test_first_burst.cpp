@@ -10,9 +10,15 @@
 
 #include "air.hpp"
 #include "check.hpp"
+#include "dsp/analytic.hpp"
 #include "ofdm_burst_air.hpp"
 #include "phy/ofdm.hpp"
+#include "rx/analytic_design.hpp"
+#include "rx/ofdm_burst_decoder.hpp"
+#include "rx/ofdm_burst_reader.hpp"
+#include "rx/read_budget.hpp"
 #include "rx/robust_receiver.hpp"
+#include "wire/known_block.hpp"
 
 namespace ultra::rx::burst_test {
 
@@ -50,6 +56,29 @@ Expectation expectAnyone(std::uint32_t twist, int* opened) {
         expected.ofdm_burst->first_contact = contact(twist, opened);
     }
     return expected;
+}
+
+// The head of the header the fixture sends for one member at rung 4.
+wire::KnownBits knownHead() {
+    std::vector<std::uint8_t> content(wire::kShortContentBytes);
+    wire::packControl(announce(1, RungCode{4}), content);
+    std::vector<std::uint8_t> mask(content.size(), 0);
+    std::fill_n(mask.begin(), wire::kHeadBytes, std::uint8_t{0xFF});
+    return wire::knownBlock(content, mask, wire::pairKey({1}, {2}));
+}
+
+// A call's burst reader that may hear its caller's first burst again: its own header would come to
+// another station, so it refuses this one, as it does a CallBurst.
+std::shared_ptr<OfdmBurstDecoder> expectRepeat(int* opened) {
+    auto expected = expect(phy::kWideOfdm, kOrder, 1).ofdm_burst;
+    if (!expected) return nullptr;
+    expected->settled_rung = RungCode{4};
+    expected->to = {9};
+    expected->repeated = RepeatedHead{.known = knownHead(), .opens = contact(0, opened)};
+    constexpr SampleTime kRead = 20'000;
+    return prepareOfdmBurst(
+        expected, sync::ofdmChirp(phy::kWideOfdm), nullptr,
+        ReadBudget{.decode_bound = kRead, .ofdm = {.read = kRead, .reread = kRead}});
 }
 
 test::Heard hear(const Burst& sent) {
@@ -224,6 +253,41 @@ ULTRA_TEST(aFirstContactStandsAlone) {
     CHECK(!prepareOfdmBurst(
         expected, chirp,
         std::make_shared<PriorPool>(PriorPath{.from = {1}, .to = {2}, .carriers = 59})));
+}
+
+// The call's own header refused, a first burst's repeat takes one decode more (rx.md, A burst from
+// a new caller). The chirp's CFO is 2 Hz off, so both hypotheses are read before it: three reads of
+// 20,000 samples fit the member's 61,056 when they start as the header ends. Started 10,000 late,
+// as behind a chirp reported late, the last does not run, and the member reads all the same.
+ULTRA_TEST(aRepeatedHeaderPastTheBudgetLeavesTheMembersTheirReads) {
+    const auto sent = render(phy::kWideOfdm, kOrder, 1, {.rung = RungCode{4}});
+    const auto heard = hear(sent);
+    std::vector<dsp::Complex> analytic(heard.audio.size());
+    dsp::AnalyticFilter filter(kReceiverAnalytic, kSampleRateHz);
+    filter.process(heard.audio, analytic);
+    const std::size_t header_end = sent.boundaries.front() + heard.delay + filter.delaySamples();
+    for (const std::size_t late : {500U, 10'000U}) {
+        int opened = 0;
+        const auto decoder = expectRepeat(&opened);
+        CHECK(decoder != nullptr);
+        if (!decoder) return;
+        OfdmBurstReader reader(
+            decoder,
+            OfdmAnchor{.chirp = {.start = static_cast<SampleTime>(sent.anchor + heard.delay),
+                                 .start_fraction = 0.0,
+                                 .cfo_hz = 5.3,
+                                 .strength = 1.0,
+                                 .order = kOrder}},
+            {}, filter.delaySamples(), std::make_shared<ReadLedger>());
+        const bool affords = late == 500;
+        const auto head = reader.next(std::span(analytic).first(header_end + late), 0, false);
+        CHECK(head && head->kind ==
+                          (affords ? RxEventKind::DescriptorDecoded : RxEventKind::DescriptorLost));
+        CHECK(reader.lastAttempts() == (affords ? 3 : 2) && (opened > 0) == affords);
+        const auto member = reader.next(analytic, 0, true);
+        CHECK(member && member->kind == RxEventKind::FrameDecoded &&
+              member->info == sent.blocks[0]);
+    }
 }
 
 // A caller that declines sends its frame 3 behind the other chirp order: read alone, at once, with

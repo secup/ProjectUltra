@@ -75,6 +75,7 @@ ULTRA_TEST(aFirstBurstOpensTheCallAndDeliversInIt) {
     CHECK(sent != rows.end());
     if (sent == rows.end() || b.connected.empty()) return;
     CHECK(sent->seq == b.connected.front().seq && sent->seq == a.connected.front().seq);
+    CHECK(sent->count == 1);  // its one frame alone, behind the Short chirp
     CHECK(sent->chirp_at < sent->at && sent->at < a.timeOf(StationEventKind::Connected));
 }
 

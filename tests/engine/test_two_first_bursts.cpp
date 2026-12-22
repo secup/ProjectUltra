@@ -85,7 +85,7 @@ ULTRA_TEST(aSecondCallersFirstBurstStaysOutOfTheCall) {
     // A's burst is the next it keys.
     const auto quiet_from = static_cast<std::ptrdiff_t>(a.air.size());
     SampleTime start = -1;
-    const SampleTime until = air.at + samplesFromMs(8'000);
+    const SampleTime until = air.at + samplesFromMs(3'500);
     while (air.at < until) {
         a.capture(b, air.at, air.noise_a, air.level);
         b.capture(a, air.at, air.noise_b, air.level);

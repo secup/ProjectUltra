@@ -103,7 +103,8 @@ class DataSender {
     void partlyAired() { turns_->partlyAired(); }
     // How much later than its own end the last burst's answer may key: a tail burst shorter than
     // W with a descriptor is answered from where W would have ended by a receiver that lost the
-    // descriptor (link.md, The tail); zero for any other burst. Its window (sent) and a held
+    // descriptor (link.md, The tail); zero for any other burst, and for the send that opens the
+    // call: a peer that lost that header has no call to answer in. Its window (sent) and a held
     // teardown's Disconnect (the station's) both reach that far.
     SampleTime lateBy() const;
 
@@ -134,6 +135,9 @@ class DataSender {
         sync::ChirpLength chirp = sync::ChirpLength::Full;
         SampleTime chirp_lead = 0;  // the key-down's frames' first sample to its first frame
         std::vector<SentSlot> slots;
+        // A first burst's first send: a peer that lost its header is in no call and answers
+        // nothing, where one in the call answers a lost header late (lateBy).
+        bool peer_in_call = true;
     };
     const SentBurst& lastBurst() const { return last_burst_; }
     Band band() const { return band_; }  // the call's
@@ -158,6 +162,8 @@ class DataSender {
    private:
     void noteBurst(const link::BurstPlan& plan, const std::optional<phy::OfdmShape>& shape,
                    TraceAnchor anchor, sync::ChirpLength chirp);
+    bool aloneShort(const Rung& rung, const std::optional<phy::OfdmShape>& shape,
+                    const std::optional<RenderRoom>& room) const;
     sync::ChirpLength chirpOf(const link::BurstPlan& plan,
                               const std::optional<phy::OfdmShape>& shape,
                               const std::optional<RenderRoom>& room) const;
@@ -183,6 +189,7 @@ class DataSender {
     // Until a burst is answered, where the first opens the call (DataSetup::by_burst): its head
     // but for the members and the rung, at the call's seq.
     std::optional<wire::ControlFrame> opening_;
+    bool opened_ = false;  // that burst has gone once
     std::uint32_t callee_key_;
     SentBurst last_burst_;
     TraceDisposition disposition_ = TraceDisposition::None;

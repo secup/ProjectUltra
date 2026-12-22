@@ -217,28 +217,32 @@ ULTRA_TEST(theSlowestSupportedStationAnswersWithinTheEnvelope) {
 // of `members` at zero deaf-after; negative past the envelope. One CPU does `head_reads` reads of
 // the descriptor, then each member's first read, from the chirp's report at the latest: a read can
 // start at its frame's last symbol, the answer is due from the rendered end.
-SampleTime answerMargin(const StationSettings& station, std::size_t members, int head_reads) {
+SampleTime answerMargin(const StationSettings& station, std::size_t members, int head_reads,
+                        sync::ChirpLength chirp) {
     const SampleTime read = station.decode_costs.ofdm.read;
     const SampleTime path = answerLateness(station, kCardPeriod) - station.decode_bound;
     const RungCode rung = kOfdmRungCodes.front();
     const auto shape = rx::ofdmDataShape(phy::kWideOfdm, rung);
     CHECK(shape.has_value());
     if (!shape) return 0;
-    const auto places = tx::ofdmBurstLayout(shape->shape, members, true).places;
+    const auto places = tx::ofdmBurstLayout(shape->shape, members, true, true, chirp).places;
     const auto symbols = [&places](std::size_t n) {
         return static_cast<SampleTime>(places.memberStart(n));
     };
-    SampleTime busy = std::max(sync::ChirpDetector(sync::kWideChirp, 1.0).reportLag(), symbols(0));
+    SampleTime busy = std::max(
+        sync::ChirpDetector(sync::chirpOf(Band::Wide, chirp), 1.0).reportLag(), symbols(0));
     busy += head_reads * read;
     for (std::size_t n = 1; n <= members; ++n)
         busy = std::max(busy, symbols(n)) + read;
-    const SampleTime end = heardChirpToEnd(Band::Wide, rung, members, 1.0, sync::ChirpLength::Full);
+    const SampleTime end = heardChirpToEnd(Band::Wide, rung, members, 1.0, chirp);
     return end + wire::kReplyGuard + session::kMaxAnswerLateness - (busy + path);
 }
 
-// That report can come after a one-member tail has ended, and the reads queue behind it. With two
-// members even a second read of the descriptor leaves the last read its own time.
-ULTRA_TEST(theSlowestFullCallOnlyStationAnswersATwoMemberTailInTime) {
+// A Full chirp's report can come after a one-member tail has ended, and the reads queue behind it.
+// With two members, or one behind a Short chirp, even a second read of the descriptor leaves the
+// last read its own time.
+ULTRA_TEST(theSlowestFullCallOnlyStationAnswersAShortTailInTime) {
+    using enum sync::ChirpLength;
     StationSettings station = station_pair::settingsFor("W1AW", 1);
     station.keying.input_latency = 9600;
     station.keying.output_latency = 9600;
@@ -247,12 +251,13 @@ ULTRA_TEST(theSlowestFullCallOnlyStationAnswersATwoMemberTailInTime) {
     station.decode_costs = kSlowestStationDecodeCosts;
     station.decode_bound = kSlowestStationDecodeCosts.ofdm.read;
     for (const int head_reads : {1, 2}) {
-        const SampleTime one = answerMargin(station, 1, head_reads);
+        const SampleTime one = answerMargin(station, 1, head_reads, Full);
         std::printf("one member, %d head reads: %lld samples\n", head_reads,
                     static_cast<long long>(one));
         CHECK(one < 0);
+        CHECK(answerMargin(station, 1, head_reads, Short) == 3414);
         for (std::size_t n = kWideOfdmLastFrameFloor; n <= kWideOfdmTailFloor; ++n) {
-            const SampleTime margin = answerMargin(station, n, head_reads);
+            const SampleTime margin = answerMargin(station, n, head_reads, Full);
             std::printf("%zu members: %lld samples\n", n, static_cast<long long>(margin));
             CHECK(margin == 3414);
         }

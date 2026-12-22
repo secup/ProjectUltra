@@ -76,12 +76,12 @@ using CapacityRule = std::function<std::size_t(RungCode)>;
 // bytes at a change between rungs of different capacities (ArqSender::recut); unset, every rung
 // carries the same frames.
 // What the tail rule weighs (link::tailSlots), the engine's per rung: a burst's air at n slots,
-// its ACK's, and the fewest slots a tail of so many frames may carry (W where a burst never
-// shortens). Unset, every burst fills its W slots.
+// its ACK's, and the fewest slots a tail of so many frames may carry behind a Short chirp or a
+// Full one (W where a burst never shortens). Unset, every burst fills its W slots.
 struct TailCosts {
     std::function<SampleTime(RungCode, std::size_t)> burst{};
     std::function<SampleTime(RungCode)> ack{};
-    std::function<std::size_t(RungCode, std::size_t)> floor{};
+    std::function<std::size_t(RungCode, std::size_t, bool short_chirp)> floor{};
 };
 
 struct SenderRungs {
@@ -103,8 +103,9 @@ struct DeliveryCost {
     double samples;          // expected time through the final burst, including priced resends
 };
 
-// Price a known nonempty stream at rungs.first. Supply the sender's capacity and tail costs,
-// its window (1..kMaxWindow) and its timing, with the caller as sender.
+// Price a known nonempty stream at rungs.first, its last burst behind a Full chirp: the rung is
+// chosen before the chirp is named, and every retry goes Full. Supply the sender's capacity and
+// tail costs, its window (1..kMaxWindow) and its timing, with the caller as sender.
 DeliveryCost deliveryCost(std::size_t stream_bytes, const SenderRungs& rungs, std::size_t window,
                           PeerTiming timing, DeliveryInputs inputs);
 
@@ -146,7 +147,9 @@ class SenderTurns {
 
     // The next burst to key, or nullopt while one awaits its answer, when nothing waits, or once
     // the transfer failed. It keys at `now`, or once the peer hears again if that is later.
-    std::optional<BurstPlan> next(SampleTime now);
+    // `alone_short`: whether one member could go behind the Short chirp the plan may name; if not,
+    // the tail keeps the Full chirp's floor.
+    std::optional<BurstPlan> next(SampleTime now, bool alone_short = true);
     // The call's setup named the first burst's anchor Short (session's DataSetup::first_chirp).
     void nameFirstChirp(bool short_chirp) { short_chirp_ = short_chirp; }
     // When the next burst may key, if one is due (none awaits its answer, frames wait, the
@@ -212,7 +215,7 @@ class SenderTurns {
     // One rung down on the sender's own; at the slowest, nothing.
     void stepDown(MoveCause cause);
     // The next burst's slots: W, or the tail's (tailSlots).
-    std::size_t slotsOfNext() const;
+    std::size_t slotsOfNext(bool short_chirp) const;
     // The answered burst's members whose air outcome `word` settles, and of them those the
     // transfer still owes (link.md, The tail: the loss counts).
     void countLoss(const wire::AckWord& word);

@@ -538,15 +538,19 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
 
 - **When.** Once one burst carries every frame the transfer still owes
   (`ArqSender::tailDue`: at most `W` frames, within the reach), the burst carries those m frames and their copies, n slots in all, n
-  in [max(m, f), W]. The floor f is `engine::tailFloor`. On the wideband OFDM rungs it is 2 for one
-  last frame and 5 for more; elsewhere it is `W` (a robust burst has no descriptor to announce n;
-  the 500 Hz floor is not measured, and its `W` is 2). The five were the control wait's (rx.md,
-  Short-window diagnostic), which a decoded frame now ends. One last frame needs two slots for the
-  slowest station's CPU: the chirp's report can come after a single member has ended (up to
+  in [max(m, f), W]. The floor f is `engine::tailFloor`. On the wideband OFDM rungs it is, for
+  one last frame, 1 behind a Short chirp and 2 behind a Full one, and 5 for more; elsewhere it is
+  `W` (a robust burst has no descriptor to announce n; the 500 Hz floor is not measured, and its `W` is 2). The five were the control wait's (rx.md,
+  Short-window diagnostic), which a decoded frame now ends. One last frame behind a Full chirp
+  needs two slots for the slowest station's CPU: the chirp's report can come after a single member has ended (up to
   131,353 samples from the anchor on a station that takes full calls only), and the descriptor's
   and the member's reads queued behind it would start the answer past the envelope. Two members
-  leave 71 ms at the slowest declared costs, a second read of the descriptor included (test
-  `theSlowestFullCallOnlyStationAnswersATwoMemberTailInTime`).
+  leave 71 ms at the slowest declared costs, a second read of the descriptor included. The Short
+  chirp is reported within 39,725 samples of its start, before the descriptor and the member have
+  passed, so one member alone leaves the same 71 ms (test
+  `theSlowestFullCallOnlyStationAnswersAShortTailInTime`). The sender drops to one only where it
+  can render that burst in time and keeps the anchor (`DataSender::aloneShort`); every resend goes
+  behind a Full chirp, so it takes two. The answerer prices the rungs with the Full chirp's floor.
   Lowering f for two to four frames measured level on 1,500 bytes, so it stays. The copies go round-robin, oldest
   first (A B C A B C ...), so a piece's copies sit as far apart as the burst allows.
 - **n.** The one minimising B(n) + P(n) x R (`link::tailSlots`; ties go to fewer slots): B the

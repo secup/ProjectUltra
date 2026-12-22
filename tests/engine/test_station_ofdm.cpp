@@ -115,8 +115,8 @@ ULTRA_TEST(aFullOfdmWindowAndItsShortTailAnnounceTheirActualLengths) {
     std::vector<std::uint32_t> bursts;
     for (const std::uint32_t frames : a.data_frames_sent)
         if (frames > 0) bursts.push_back(frames);
-    CHECK(bursts.size() == 2 && bursts.front() == window &&
-          bursts.back() == kWideOfdmLastFrameFloor);
+    // The last frame alone, behind the Short chirp the first answer named.
+    CHECK(bursts.size() == 2 && bursts.front() == window && bursts.back() == 1);
     std::vector<std::uint32_t> announced;
     for (const StationEvent& event : b.frames_heard)
         if (event.frame_kind == rx::RxEventKind::DescriptorDecoded) {

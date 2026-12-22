@@ -73,9 +73,11 @@ ULTRA_TEST(theSameByteCountCanNeedOneOrSeveralBurstsOnAnAutomaticCall) {
     constexpr auto kTop = kOfdmRungCodes.back();
     const auto bytes = dataWindow(Band::Wide, kTop) * senderRungs(Band::Wide, kTop).capacity(kTop);
     for (const int attempts : {0, 1}) {
+        // One frame: a short call's goes behind the Short chirp, the long call's behind the Full.
+        const std::size_t alone = attempts > 0 ? 1 : kWideOfdmLastFrameFloor;
         const auto small = sendAutomatically(Bytes(bytes, 'A'), attempts);
         const auto large = sendAutomatically(fileOf(bytes, 5), attempts);
-        CHECK(small.bursts.size() == 1 && small.bursts.front() == kWideOfdmLastFrameFloor);
+        CHECK(small.bursts.size() == 1 && small.bursts.front() == alone);
         CHECK(large.bursts.size() >= 2 && isOfdm(large.first) &&
               large.bursts.front() == dataWindow(Band::Wide, large.first));
         CHECK(small.first != large.first);

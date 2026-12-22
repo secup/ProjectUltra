@@ -126,9 +126,13 @@ ULTRA_TEST(everyRungABandCarriesFitsOneMember) {
             // Only wideband OFDM may send fewer slots than the window.
             const auto floor = engine::senderRungs(band, rung.code).tail.floor;
             const bool shortens = band == Band::Wide && isOfdm(rung);
-            CHECK(floor(rung.code, 1) == (shortens ? engine::kWideOfdmLastFrameFloor : window));
-            for (std::size_t due = 2; due <= window; ++due)
-                CHECK(floor(rung.code, due) == (shortens ? engine::kWideOfdmTailFloor : window));
+            for (const bool brief : {false, true}) {
+                const std::size_t one = brief ? 1 : engine::kWideOfdmLastFrameFloor;
+                CHECK(floor(rung.code, 1, brief) == (shortens ? one : window));
+                for (std::size_t due = 2; due <= window; ++due)
+                    CHECK(floor(rung.code, due, brief) ==
+                          (shortens ? engine::kWideOfdmTailFloor : window));
+            }
             CHECK(!shortens || engine::kWideOfdmTailFloor < window);
         }
 }

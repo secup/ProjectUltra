@@ -330,7 +330,7 @@ void checkShortBurst(FirstBurst loss, Seeds seeds = kSeeds, std::size_t frames =
     Station b(answerer);
     Air air{0, seeds.noise_a, seeds.noise_b, 0.014};  // about 20 dB in 3 kHz (test_station_ofdm)
     const auto file = fileOfFrames(frames, seeds.file);
-    const std::size_t slots = tailFloor(Band::Wide, kSettled, frames);
+    const std::size_t slots = tailFloor(Band::Wide, kSettled, frames, sync::ChirpLength::Full);
     const auto shape = rx::ofdmDataShape(phy::kWideOfdm, kSettled);
     CHECK(shape.has_value());
     if (!shape) return;

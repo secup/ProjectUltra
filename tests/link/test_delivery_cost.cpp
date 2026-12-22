@@ -27,7 +27,7 @@ ULTRA_TEST(anEarlierFullTurnCostsTheSameWhateverTheTailOwes) {
         .capacity = [](RungCode) { return kBytes; },
         .tail = {.burst = [&burst](RungCode, std::size_t slots) { return burst(slots); },
                  .ack = [](RungCode) { return kAck; },
-                 .floor = [](RungCode, std::size_t due) { return due == 1 ? 2U : 5U; }}};
+                 .floor = [](RungCode, std::size_t due, bool) { return due == 1 ? 2U : 5U; }}};
     const auto samples = [&](std::size_t frames) {
         return link::deliveryCost(kBytes * frames, rungs, kWindow, kTiming, kInputs).samples;
     };

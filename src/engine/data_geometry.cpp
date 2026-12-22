@@ -120,10 +120,11 @@ std::size_t dataWindow(Band band, RungCode rung) {
     return window;
 }
 
-std::size_t tailFloor(Band band, RungCode rung, std::size_t due) {
+std::size_t tailFloor(Band band, RungCode rung, std::size_t due, sync::ChirpLength chirp) {
     const std::size_t window = dataWindow(band, rung);
     if (band != Band::Wide || !isOfdm(*rungOfCode(rung))) return window;
-    return std::min(due == 1 ? kWideOfdmLastFrameFloor : kWideOfdmTailFloor, window);
+    if (due > 1) return std::min(kWideOfdmTailFloor, window);
+    return chirp == sync::ChirpLength::Short ? 1 : std::min(kWideOfdmLastFrameFloor, window);
 }
 
 link::SenderRungs senderRungs(Band band, RungCode first) {
@@ -133,8 +134,12 @@ link::SenderRungs senderRungs(Band band, RungCode first) {
         .tail = {.burst = [band](RungCode rung,
                                  std::size_t slots) { return dataBurstSamples(band, rung, slots); },
                  .ack = [](RungCode rung) { return tx::ackShapeFor(rung).rendered_samples; },
-                 .floor = [band](RungCode rung,
-                                 std::size_t due) { return tailFloor(band, rung, due); }}};
+                 .floor =
+                     [band](RungCode rung, std::size_t due, bool short_chirp) {
+                         return tailFloor(
+                             band, rung, due,
+                             short_chirp ? sync::ChirpLength::Short : sync::ChirpLength::Full);
+                     }}};
 }
 
 SampleTime fullBurstSamples(Band band, RungCode rung) {

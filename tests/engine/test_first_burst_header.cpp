@@ -1,5 +1,6 @@
 // How long a call its caller's first burst made expects that burst again (rx.md, A burst from a new
-// caller): until a descriptor of the call shows the caller answered.
+// caller): until a descriptor of the call shows the caller answered. And how many times its one
+// frame goes (link.md, The tail).
 
 #include <cstddef>
 #include <cstdint>
@@ -9,10 +10,13 @@
 
 #include "base/rung.hpp"
 #include "check.hpp"
+#include "engine/burst_pump.hpp"
 #include "engine/call_fixture.hpp"
 #include "engine/data_receiver.hpp"
+#include "engine/data_sender.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
+#include "sync/chirp.hpp"
 #include "tx/ofdm_burst.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/field_widths.hpp"
@@ -63,4 +67,33 @@ ULTRA_TEST(aFirstBurstIsExpectedAgainUntilTheCallsOwnDescriptor) {
                                            wire::pairKey(kA, kB), 1'000'000),
                                     0);
     CHECK(own.expectation_changed && !expectsRepeat(receiver));
+}
+
+// Once behind the Short chirp the call named, twice behind a Full one: a resend's, or the first's
+// where this station cannot render the Short one in time. The send that opens a call waits for no
+// answer from a full burst's end; its resend does.
+ULTRA_TEST(oneFrameGoesAloneOnlyBehindAShortChirp) {
+    using enum sync::ChirpLength;
+    session::DataSetup setup = setupAt(session::CallRole::Caller, kFirst);
+    setup.first_chirp = Short;
+    engine::DataSender sender(setup, kA, streamOf(20));
+    const auto first = sender.nextJob(0);
+    CHECK(first && first->chirp == Short && first->frames.size() == 1);
+    (void)sender.sent(1'200'000, 0, 0.0);
+    CHECK(!sender.answered(rx::AckEvent{}, 0));
+    const auto again = sender.nextJob(0);
+    CHECK(again && again->chirp == Full && again->frames.size() == 2);
+
+    setup.by_burst = true;
+    engine::DataSender opener(setup, kA, streamOf(20));
+    CHECK(opener.nextJob(0).has_value());
+    CHECK(!opener.sent(1'200'000, 0, 0.0).late.has_value());
+    CHECK(!opener.answered(rx::AckEvent{}, 0));
+    CHECK(opener.nextJob(0).has_value());
+    CHECK(opener.sent(2'400'000, 0, 0.0).late.has_value());
+
+    setup.by_burst = false;
+    engine::DataSender slow(setup, kA, streamOf(20));
+    const auto full = slow.nextJob(0, 0, engine::RenderRoom{.frame_bound = 60'000});
+    CHECK(full && full->chirp == Full && full->frames.size() == 2);
 }

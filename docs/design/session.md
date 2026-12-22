@@ -413,6 +413,10 @@ signature. Wideband only.
   stream begins with the caller's callsign item.
 - **The callee** makes the call when it reads the header, before the members come, and answers with
   the ordinary tone ACK. A header it cannot read gets no answer.
+- **The wait for the answer.** After the first send the caller waits only for an answer timed from
+  that burst's own length. A callee that read the header knows the length; one that lost it has no
+  call and answers nothing. The resend waits as any tail does (link.md, The tail): the callee may
+  by then be in the call, lose this header, and answer from where a full burst would have ended.
 - **Unanswered,** the burst goes once more under the same seq (`kFirstBurstSends` = 2), then the
   full Connect, still under that seq. A callee that had read the burst takes this Connect as a
   repeat of its own call and keeps what it received; one that never heard it starts the call from

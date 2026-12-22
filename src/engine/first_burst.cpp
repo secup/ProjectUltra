@@ -41,8 +41,8 @@ rate::FirstBurstTimes firstBurstTimes(Band band, SampleTime caller_deaf_after,
     SampleTime setup = turns;
     for (const tx::ShortCallCode& code : tx::kShortCallCodes)
         setup += tx::robustFrameSamples(band, tx::kControlModulation, code.spec.air_bits, chirp);
-    // An unanswered burst of any length waits out a full one's answer too (link.md, The tail),
-    // then goes again.
+    // The callee does not know the burst's length, so a full one's wait and resend: the most a
+    // lost one costs. A shorter burst's first send waits for its own length only.
     return {.setup = setup,
             .member = dataBurstSamples(band, rung, 2) - dataBurstSamples(band, rung, 1),
             .failed = missedTurnSamples(band, rung, caller_deaf_after, callee_deaf_after)};
