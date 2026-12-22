@@ -231,7 +231,6 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     if (!end) return std::nullopt;
     if (proven) settle(*proven, outcome.settled->decoded > 0);
     const bool nameless = namesCaller() && !caller();
-    if (proven && nameless) ++nameless_bursts_;
     const tx::AckShape* shape = ackShapeOf(band_, proven, highest);
     wish(events, refused, *read_at, proven, outcome);
     side_.commanded(commander_.ackRung());

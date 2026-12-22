@@ -15,14 +15,18 @@ struct TailPlan {
     SampleTime retry;
 };
 
-// The sender and the receiver pricing its first turn share the same choice. A retry costs a
-// burst at the floor, its ACK, both turnarounds and the receiver's answer envelope.
+// Another round after a burst: a burst at its `floor`, its ACK, both turnarounds and the receiver's
+// answer envelope.
+SampleTime retryCost(RungCode rung, const TailCosts& costs, PeerTiming timing, std::size_t floor) {
+    return costs.burst(rung, floor) + costs.ack(rung) + timing.my_deaf_after +
+           timing.peer_deaf_after + 2 * wire::kReplyGuard + wire::kMaxAnswerLateness;
+}
+
+// The sender and the receiver pricing its first turn share the same choice.
 TailPlan planTail(RungCode rung, const TailCosts& costs, PeerTiming timing, TailBounds bounds,
                   LossChain loss) {
     const auto burst = [&costs, rung](std::size_t n) { return costs.burst(rung, n); };
-    const SampleTime retry = burst(std::min(bounds.floor, bounds.window)) + costs.ack(rung) +
-                             timing.my_deaf_after + timing.peer_deaf_after + 2 * wire::kReplyGuard +
-                             wire::kMaxAnswerLateness;
+    const SampleTime retry = retryCost(rung, costs, timing, std::min(bounds.floor, bounds.window));
     return {.slots = tailSlots(bounds, loss, burst, retry), .retry = retry};
 }
 
@@ -49,9 +53,13 @@ DeliveryCost deliveryCost(std::size_t stream_bytes, const SenderRungs& rungs, st
     const double retry = static_cast<double>(tail.retry);
     double samples = static_cast<double>(costs.burst(rung, tail.slots)) +
                      tailLoss(due, tail.slots, loss) * retry;
+    // A full burst's retry is its own, whatever the last burst owes.
+    const SampleTime full_retry =
+        retryCost(rung, costs, timing, std::min(costs.floor(rung, window), window));
     if (full > 0)
         samples += static_cast<double>(full) *
-                   (static_cast<double>(inputs.full_turn) + tailLoss(window, window, loss) * retry);
+                   (static_cast<double>(inputs.full_turn) +
+                    tailLoss(window, window, loss) * static_cast<double>(full_retry));
     return {.rounds = full + 1, .last_slots = tail.slots, .samples = samples};
 }
 

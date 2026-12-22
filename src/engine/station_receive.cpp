@@ -208,8 +208,7 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     if (closing) return;
     if (data_rx->status() != link::FileAssembler::Status::Complete) file_received = false;
     if (data_rx->mustClose()) {
-        failTransfer(
-            at, data_rx->nameOverdue() ? TransferEnd::PeerUnidentified : TransferEnd::FileCorrupt);
+        failTransfer(at, TransferEnd::FileCorrupt);
     } else if (event.last) {
         auto group = data_rx->finishBurst();
         if (!group.empty()) file_unidentified = std::move(group);

@@ -97,8 +97,8 @@ std::size_t dataWindow(Band band, RungCode rung);
 
 // The fewest slots of a tail of `due` frames, bounded by dataWindow (link.md, The tail). On
 // wideband OFDM one last frame goes at least twice: alone it would end before the chirp's report
-// can reach a full-call-only station, whose reads then miss the answer's deadline by 159 ms at the
-// slowest supported costs. Other bursts fill the window: robust bursts have no descriptor to
+// can reach a full-call-only station, whose reads then miss the answer's deadline at the slowest
+// supported costs. Other bursts fill the window: robust bursts have no descriptor to
 // announce the count and the 500 Hz floor is unmeasured.
 std::size_t tailFloor(Band band, RungCode rung, std::size_t due);
 inline constexpr std::size_t kWideOfdmTailFloor = 5;

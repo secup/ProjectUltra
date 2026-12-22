@@ -172,17 +172,21 @@ ULTRA_TEST(aBurstInOrderWithoutTheNameIsNotAnswered) {
     }
 }
 
-// The two ends give up on the same count, and only a proven burst counts.
-ULTRA_TEST(aNameThatNeverArrivesClosesTheCall) {
+// A descriptor of the same pair can name another base for the epoch: the two cannot both be this
+// sender's, and an answer at the wrong one would credit the name. Silence until the next epoch.
+ULTRA_TEST(aDisputedOriginIsNotAnsweredUntilTheNextEpoch) {
     engine::DataReceiver receiver(owedSetup(), call_fixture::kB);
-    SampleTime at = kTurn;
-    for (int k = 1; k < link::kMaxBurstsWithoutProgress; ++k, at += kTurn)
-        checkOwns(answerTo(receiver, at, {.head = headAt(0, 0)}), 0, 0, 0);
-    CHECK(!answerTo(receiver, at, {}) && !receiver.nameOverdue());
-    for (int k = 0; k < 2; ++k) {
-        at += kTurn;
-        const auto last = answerTo(receiver, at, {.head = headAt(0, 0)});
-        CHECK(last && last->word.type == wire::AckType::Close);
-        CHECK(receiver.nameOverdue() && receiver.mustClose() && !receiver.caller());
-    }
+    checkOwns(answerTo(receiver, kTurn, {.head = headAt(1, 2)}), 1, 2, 0);
+    CHECK(!answerTo(receiver, 2 * kTurn, {.head = headAt(1, 1)}));
+    CHECK(!answerTo(receiver, 3 * kTurn, {.head = headAt(1, 2)}));
+    checkOwns(answerTo(receiver, 4 * kTurn, {.head = headAt(2, 3)}), 2, 3, 0);
+}
+
+// The sender's own limits end a call whose name never arrives: the receiver, which cannot see
+// which answers were heard, never hangs up on a sender that may still be making progress.
+ULTRA_TEST(aNameOwedForManyBurstsIsStillAskedFor) {
+    engine::DataReceiver receiver(owedSetup(), call_fixture::kB);
+    for (int k = 1; k <= 2 * link::kMaxBurstsWithoutProgress; ++k)
+        checkOwns(answerTo(receiver, k * kTurn, {.head = headAt(0, 0)}), 0, 0, 0);
+    CHECK(!receiver.mustClose());
 }

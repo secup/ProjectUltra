@@ -13,12 +13,16 @@
 #include "engine/station_core.hpp"
 #include "engine/station_impl.hpp"
 #include "engine/station_pair.hpp"
+#include "phy/ofdm.hpp"
 #include "phy/robust_family.hpp"
+#include "rx/data_shape.hpp"
 #include "rx/read_budget.hpp"
 #include "session/call_control.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_detector.hpp"
+#include "tx/ofdm_burst.hpp"
 #include "tx/tx_job.hpp"
+#include "wire/reply_timing.hpp"
 
 namespace ultra::engine {
 
@@ -191,8 +195,31 @@ ULTRA_TEST(theSlowestSupportedStationAnswersWithinTheEnvelope) {
     CHECK(!admitted(beyond));
 }
 
-// One CPU reads the descriptor, then each member, from the chirp's report at the latest: a
-// full-call-only station's comes after a one-member tail has ended, and its reads queue behind it.
+// The samples left when the slowest full-call-only station starts its answer to an anchored burst
+// of `members` at zero deaf-after; negative past the envelope. One CPU does `head_reads` reads of
+// the descriptor, then each member's first read, from the chirp's report at the latest: a read can
+// start at its frame's last symbol, the answer is due from the rendered end.
+SampleTime answerMargin(const StationSettings& station, std::size_t members, int head_reads) {
+    const SampleTime read = station.decode_costs.ofdm.read;
+    const SampleTime path = answerLateness(station, kCardPeriod) - station.decode_bound;
+    const RungCode rung = kOfdmRungCodes.front();
+    const auto shape = rx::ofdmDataShape(phy::kWideOfdm, rung);
+    CHECK(shape.has_value());
+    if (!shape) return 0;
+    const auto places = tx::ofdmBurstLayout(shape->shape, members, true).places;
+    const auto symbols = [&places](std::size_t n) {
+        return static_cast<SampleTime>(places.memberStart(n));
+    };
+    SampleTime busy = std::max(sync::ChirpDetector(sync::kWideChirp, 1.0).reportLag(), symbols(0));
+    busy += head_reads * read;
+    for (std::size_t n = 1; n <= members; ++n)
+        busy = std::max(busy, symbols(n)) + read;
+    const SampleTime end = heardChirpToEnd(Band::Wide, rung, members, 1.0, sync::ChirpLength::Full);
+    return end + wire::kReplyGuard + session::kMaxAnswerLateness - (busy + path);
+}
+
+// That report can come after a one-member tail has ended, and the reads queue behind it. With two
+// members even a second read of the descriptor leaves the last read its own time.
 ULTRA_TEST(theSlowestFullCallOnlyStationAnswersATwoMemberTailInTime) {
     StationSettings station = station_pair::settingsFor("W1AW", 1);
     station.keying.input_latency = 9600;
@@ -201,23 +228,17 @@ ULTRA_TEST(theSlowestFullCallOnlyStationAnswersATwoMemberTailInTime) {
     station.keying.tx_delay = 1440;
     station.decode_costs = kSlowestStationDecodeCosts;
     station.decode_bound = kSlowestStationDecodeCosts.ofdm.read;
-    const SampleTime read = station.decode_costs.ofdm.read;
-    const SampleTime path = answerLateness(station, kCardPeriod) - station.decode_bound;
-    const SampleTime report = sync::ChirpDetector(sync::kWideChirp, 1.0).reportLag();
-    const RungCode rung = kOfdmRungCodes.front();
-    const auto late = [&](std::size_t members) {
-        const auto end = [rung](std::size_t n) {
-            return heardChirpToEnd(Band::Wide, rung, n, 1.0, sync::ChirpLength::Full);
-        };
-        const SampleTime member = end(2) - end(1);
-        SampleTime busy = std::max(report, end(1) - member) + read;  // the descriptor
-        for (std::size_t n = 1; n <= members; ++n)
-            busy = std::max(busy, end(n)) + read;
-        return busy + path > end(members) + session::kMaxAnswerLateness;
-    };
-    CHECK(late(1));
-    for (std::size_t n = kWideOfdmLastFrameFloor; n <= kWideOfdmTailFloor; ++n)
-        CHECK(!late(n));
+    for (const int head_reads : {1, 2}) {
+        const SampleTime one = answerMargin(station, 1, head_reads);
+        std::printf("one member, %d head reads: %lld samples\n", head_reads,
+                    static_cast<long long>(one));
+        CHECK(one < 0);
+        for (std::size_t n = kWideOfdmLastFrameFloor; n <= kWideOfdmTailFloor; ++n) {
+            const SampleTime margin = answerMargin(station, n, head_reads);
+            std::printf("%zu members: %lld samples\n", n, static_cast<long long>(margin));
+            CHECK(margin == 3414);
+        }
+    }
 }
 
 // What the period-aware check refuses besides a late answer: a negative render bound, a period

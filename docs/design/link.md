@@ -523,8 +523,9 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   Short-window diagnostic), which a decoded frame now ends. One last frame needs two slots for the
   slowest station's CPU: the chirp's report can come after a single member has ended (up to
   131,353 samples from the anchor on a station that takes full calls only), and the descriptor's
-  and the member's reads queued behind it would start the answer about 159 ms past the envelope.
-  Two members leave 220 ms (test `theSlowestFullCallOnlyStationAnswersATwoMemberTailInTime`).
+  and the member's reads queued behind it would start the answer past the envelope. Two members
+  leave 71 ms at the slowest declared costs, a second read of the descriptor included (test
+  `theSlowestFullCallOnlyStationAnswersATwoMemberTailInTime`).
   Lowering f for two to four frames measured level on 1,500 bytes, so it stays. The copies go round-robin, oldest
   first (A B C A B C ...), so a piece's copies sit as far apart as the burst allows.
 - **n.** The one minimising B(n) + P(n) x R (`link::tailSlots`; ties go to fewer slots): B the
@@ -998,10 +999,14 @@ Rules:
     nothing arrived in order since the epoch's origin (`ArqReceiver::atOrigin`), so the word owns
     to the hole at offset zero and can claim only later frames. Any other burst gets silence. The
     descriptor carries the pair's key and not the call's: one of an earlier call draws an Ack
-    under this call's key, which claims nothing and which the earlier call's sender refuses.
-    After `kMaxBurstsWithoutProgress` proven bursts with the name still owed the callee closes
-    the call (`PeerUnidentified`), the count at which the sender gives up. A conflicting prefix fails the call; a late public Ident does not release an absent
-    or malformed one. The short call's initial Ident and its re-keyed retry are retired for this
+    under this call's key, which the earlier call's sender refuses. Such a descriptor could also
+    set the epoch's origin; a repeat of the epoch that names another base silences the callee
+    until the next epoch. One that is never contradicted is not detected: the design assumes that
+    no other exchange of the pair is on the air in this call's DATA turns. The callee sets no
+    bound of its own on a name that never arrives. It cannot see which answers were heard, so its
+    count could cut off a sender still making progress; the sender's limits (No progress, above)
+    and link lost end the call. A conflicting prefix fails the call; a late public Ident does not
+    release an absent or malformed one. The short call's initial Ident and its re-keyed retry are retired for this
     mode.
   - Stream offset 0 is the oldest due, so it leads every burst until acknowledged; a re-cut gives
     it another seq, so the rule is on the offset, never on seq 0. It is a first-DATA rule: once
@@ -1064,7 +1069,7 @@ Let `P(d, n) = tailLoss(d, n, {p, p})` for independent member losses. A retry co
 The tail, with its floor bounded by W. The full turn T includes the wait to start another
 burst. Delivery ends at the final burst, so the estimate charges that wait only between bursts.
 
-`f × (T + P(W, W) × R) + burst(n) + P(d, n) × R`
+`f × (T + P(W, W) × R(W)) + burst(n) + P(d, n) × R(d)`, R(d) at the floor for d frames due.
 
 With each frame sent once, every member must survive and `P(W, W) = 1 - (1 - p)^W`.
 The loss calculation follows that single path without allocating a table of received subsets.

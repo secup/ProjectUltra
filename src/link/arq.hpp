@@ -185,9 +185,9 @@ class ArqReceiver {
     // A new epoch from its first seq: `base_field` is that seq's low `bits` bits (the descriptor's
     // 13, a robust epoch_rebase frame's whole 16), expanded to the seq nearest next in
     // next .. next + kMaxSpan. Only an epoch other than the adopted one is adopted (a repeat is
-    // idempotent, its base not read); false if not adopted. On adoption the seqs below the base
-    // are abandoned: frames held among them give their bytes up (placed by offset), next moves to
-    // the base, and the staged frames of this epoch are received.
+    // idempotent, its base only compared: atOrigin); false if not adopted. On adoption the seqs
+    // below the base are abandoned: frames held among them give their bytes up (placed by offset),
+    // next moves to the base, and the staged frames of this epoch are received.
     bool adopt(std::uint8_t epoch, std::uint16_t base_field, unsigned bits);
 
     // The ACK of everything received so far, with rate's command and drive verdict.
@@ -209,8 +209,9 @@ class ArqReceiver {
 
     std::uint16_t next() const { return next_; }
     // Nothing of the adopted epoch arrived in order: ack() claims none of its bytes up to the
-    // first hole, and the sender's oldest due piece is the epoch's first.
-    bool atOrigin() const { return next_ == origin_; }
+    // first hole, and the sender's oldest due piece is the epoch's first. False once a repeat of
+    // the epoch named another base: one of the two is not this sender's.
+    bool atOrigin() const { return next_ == origin_ && !origin_disputed_; }
     // The sequence window's epoch: a data frame of another is not this window's.
     std::uint8_t epoch() const { return epoch_; }
 
@@ -221,6 +222,7 @@ class ArqReceiver {
     };
     std::uint16_t next_ = 0;
     std::uint16_t origin_ = 0;  // the adopted epoch's first seq
+    bool origin_disputed_ = false;
     std::uint8_t epoch_ = 0;
     std::uint8_t staged_epoch_ = 0;
     std::vector<Staged> staged_;  // frames of staged_epoch_, never the adopted epoch's
