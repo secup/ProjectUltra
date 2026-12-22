@@ -10,11 +10,11 @@ import evidence
 
 
 CASE = evidence.Case("file", 100, 21, "good", 5, 0, "slowest", evidence.HZ)
-HEADER = ("generation,kind,bytes,seed,fading,snr_db,dial_hz,limit,caller_up,peer_up,"
+HEADER = ("generation,kind,bytes,seed,fading,snr_db,dial_hz,costs,limit,caller_up,peer_up,"
           "caller_down,peer_down,confirmed,received,caller_failed,peer_failed,"
           "confirmations,receipts,matches,elapsed,timeout,delivered,filter_outside_a,"
           "filter_outside_b").split(",")
-ROW = dict(zip(HEADER, ("v1,file,100,21,good,5,0,48000,20,25,-1,-1,"
+ROW = dict(zip(HEADER, ("v1,file,100,21,good,5,0,none,48000,20,25,-1,-1,"
                         "80,100,-1,-1,1,1,1,100,0,1,0,0").split(",")))
 
 
@@ -71,6 +71,17 @@ class EvidenceTest(unittest.TestCase):
                 evidence.setup(dict(example(), costs=costs), case, call)
         with self.assertRaises(ValueError):
             replace(CASE, costs="fast")
+
+    def test_a_call_record_from_another_profile_is_refused(self):
+        row = dict(ROW, generation="v2", confirmed="100", received="80", costs="slowest")
+        free = replace(CASE, costs="free")
+        evidence.check(row, "v2", CASE)
+        evidence.check(dict(row, costs="free"), "v2", free)
+        for generation, costs, case in (("v2", "slowest", free), ("v2", "free", CASE),
+                                        ("v2", "none", CASE), ("v1", "slowest", CASE)):
+            with self.subTest(generation=generation, costs=costs):
+                with self.assertRaisesRegex(ValueError, "costs in the call record"):
+                    evidence.check(dict(row, generation=generation, costs=costs), generation, case)
 
     def test_a_profile_cannot_stand_in_for_another(self):
         call = replace(result(), elapsed_s=20)
@@ -184,7 +195,8 @@ class EvidenceTest(unittest.TestCase):
                      setup="fallback", fallback="1", stream_bytes="128", picked_rung="1",
                      first_sent_rung="1", raw_bps_r1="46.875",
                      shannon_bps=str(evidence.shannon(-12)))
-        timeout = dict(ROW, generation="v2", fading="awgn", snr_db="-12", limit=str(case.limit),
+        timeout = dict(ROW, generation="v2", fading="awgn", snr_db="-12", costs="slowest",
+                       limit=str(case.limit),
                        caller_up=str(50 * hz), peer_up=str(49 * hz), received=str(119 * hz),
                        confirmed="-1", confirmations="0", timeout="1", delivered="0",
                        elapsed=str(case.limit))

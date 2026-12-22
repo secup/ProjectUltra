@@ -321,21 +321,28 @@ ULTRA_TEST(thePolicyLabelRequiresBothConfiguredStations) {
     CHECK(rejects([&] { (void)checkedPolicy(caller, peer); }));
 }
 
-// The label comes from the stations' settings, and both must have the same profile.
+// The label is the requested profile's, once both stations' settings are really it.
 ULTRA_TEST(theCostLabelRequiresBothConfiguredStations) {
     for (const auto& profile : kCostProfiles) {
-        engine::StationSettings caller{};
-        setCosts(caller, profile);
-        auto peer = caller;
-        CHECK(checkedCosts(caller, peer) == profile.name);
-        peer.render_costs.frame += 1;
-        CHECK(rejects([&] { (void)checkedCosts(caller, peer); }));
-        peer = caller;
-        peer.decode_costs.robust.back().pass += 1;
-        CHECK(rejects([&] { (void)checkedCosts(peer, caller); }));
-        setCosts(peer,
-                 &profile == &kCostProfiles.front() ? kCostProfiles.back() : kCostProfiles.front());
-        CHECK(rejects([&] { (void)checkedCosts(caller, peer); }));
+        engine::StationSettings good{};
+        setCosts(good, profile);
+        CHECK(checkedCosts(good, good, profile) == profile.name);
+        const auto refused = [&](auto change) {
+            auto other = good;
+            change(other);
+            return rejects([&] { (void)checkedCosts(good, other, profile); }) &&
+                   rejects([&] { (void)checkedCosts(other, good, profile); });
+        };
+        CHECK(refused([](auto& s) { s.render_costs.frame += 1; }));
+        CHECK(refused([](auto& s) { s.decode_costs.robust.back().pass += 1; }));
+        CHECK(refused([](auto& s) { s.decode_costs.ofdm.reread += 1; }));
+        CHECK(refused([](auto& s) { s.frame_render_bound += 1; }));
+        CHECK(refused([](auto& s) { s.render_bound += 1; }));
+        CHECK(refused([](auto& s) { s.threading = engine::Threading::Threads; }));
+        const auto& another =
+            &profile == &kCostProfiles.front() ? kCostProfiles.back() : kCostProfiles.front();
+        CHECK(refused([&](auto& s) { setCosts(s, another); }));
+        CHECK(rejects([&] { (void)checkedCosts(good, good, another); }));
     }
     CHECK(costProfile("free") == &kCostProfiles.back() && !costProfile("fast"));
 }

@@ -34,7 +34,8 @@ def emit(argv, **options):
     options["stderr"].write(b"diagnostic\n")
     limit = int(seconds) * HZ
     row = dict(ROW, generation=gen, kind=kind, bytes=size, seed=seed, fading=fading,
-               snr_db=snr, dial_hz=dial, limit=limit, caller_up=HZ, peer_up=HZ,
+               snr_db=snr, dial_hz=dial, limit=limit,
+               costs=costs if gen == "v2" else "none", caller_up=HZ, peer_up=HZ,
                confirmed=9 * HZ, received=10 * HZ, elapsed=10 * HZ)
     if seed == "22" and gen == "v2":
         row.update(confirmed=-1, received=-1, confirmations=0, receipts=0,

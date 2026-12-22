@@ -15,7 +15,7 @@ from typing import Optional
 from v1_evidence import Ledger, ledger
 
 HZ = 48_000
-HEADER = """generation kind bytes seed fading snr_db dial_hz limit caller_up
+HEADER = """generation kind bytes seed fading snr_db dial_hz costs limit caller_up
 peer_up caller_down peer_down confirmed received caller_failed peer_failed
 confirmations receipts matches elapsed timeout delivered filter_outside_a
 filter_outside_b""".split()
@@ -195,6 +195,9 @@ def check(row, generation, case):
     for field, value in (("snr_db", case.snr_db), ("dial_hz", case.dial_hz)):
         measured = float(row[field])
         require(math.isfinite(measured) and measured == value, field)
+    # Only v2 computes at a cost. Its two records must name the same one.
+    require(row["costs"] == (case.costs if generation == "v2" else "none"),
+            "wrong station costs in the call record")
 
     def number(key):
         text = row[key]

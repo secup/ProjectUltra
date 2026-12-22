@@ -111,18 +111,20 @@ void report(const Case& c, const Result& r, char** argv) {
     const auto pending = c.directory / "call.partial";
     std::ofstream out(pending);
     out.precision(17);
-    out << "generation,kind,bytes,seed,fading,snr_db,dial_hz,limit,caller_up,peer_up,caller_down,"
+    out << "generation,kind,bytes,seed,fading,snr_db,dial_hz,costs,limit,caller_up,peer_up,caller_"
+           "down,"
            "peer_down,"
            "confirmed,received,caller_failed,peer_failed,confirmations,receipts,matches,elapsed,"
            "timeout,delivered,filter_outside_a,filter_outside_b\n"
         << argv[1] << ',' << argv[2] << ',' << c.payload.size() << ',' << c.seed << ',' << argv[5]
         << ',' << c.cell.paths[0].snr_db << ',' << c.cell.radios.dial_hz << ','
-        << timeoutSamples(c.cell.timeout_s) << ',' << r.sender.connected << ','
-        << r.receiver.connected << ',' << r.sender.disconnected << ',' << r.receiver.disconnected
-        << ',' << r.sender.success << ',' << r.receiver.success << ',' << r.sender.failed << ','
-        << r.receiver.failed << ',' << r.sender.successes << ',' << r.receiver.successes << ','
-        << r.matches << ',' << r.verdict.elapsed << ',' << r.verdict.timeout << ','
-        << r.verdict.delivered << ',' << r.outside_a << ',' << r.outside_b << '\n';
+        << (r.v2 ? r.v2->costs : "none") << ',' << timeoutSamples(c.cell.timeout_s) << ','
+        << r.sender.connected << ',' << r.receiver.connected << ',' << r.sender.disconnected << ','
+        << r.receiver.disconnected << ',' << r.sender.success << ',' << r.receiver.success << ','
+        << r.sender.failed << ',' << r.receiver.failed << ',' << r.sender.successes << ','
+        << r.receiver.successes << ',' << r.matches << ',' << r.verdict.elapsed << ','
+        << r.verdict.timeout << ',' << r.verdict.delivered << ',' << r.outside_a << ','
+        << r.outside_b << '\n';
     out.close();
     if (!out) throw std::runtime_error("cannot write call record");
     std::filesystem::rename(pending, c.directory / "call.csv");

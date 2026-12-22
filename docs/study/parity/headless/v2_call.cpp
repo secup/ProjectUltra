@@ -66,7 +66,7 @@ QueueResult runQueue(const Case& scenario, std::span<const BatchItem> items) {
     const auto caller = settingsFor(scenario, configs[0], 0);
     const auto callee = settingsFor(scenario, configs[1], 1);
     const auto policy = checkedPolicy(caller, callee);
-    const auto costs = checkedCosts(caller, callee);
+    const auto costs = checkedCosts(caller, callee, *scenario.costs);
     sweep::Station a(caller);
     sweep::Station b(callee);
     ObservedCard first(a, configs[0].card);

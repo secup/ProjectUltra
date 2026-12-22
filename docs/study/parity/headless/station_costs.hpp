@@ -41,17 +41,21 @@ inline bool runsAt(const engine::StationSettings& station, const CostProfile& pr
     };
     const auto& actual = station.decode_costs;
     const auto& wanted = profile.decode;
-    return actual.ofdm.read == wanted.ofdm.read && actual.ofdm.reread == wanted.ofdm.reread &&
+    const engine::StationSettings shared{};  // what no profile changes
+    return station.threading == shared.threading &&
+           station.frame_render_bound == shared.frame_render_bound &&
+           station.render_bound == shared.render_bound && actual.ofdm.read == wanted.ofdm.read &&
+           actual.ofdm.reread == wanted.ofdm.reread &&
            std::ranges::equal(actual.robust, wanted.robust, same) &&
            station.decode_bound == wanted.ofdm.read &&
            station.render_costs.frame == profile.render.frame && !station.render_costs.stall;
 }
 
-// The profile both stations are really set to, for the record. Refuse any other costs.
+// The requested profile's name, for the record, once both stations are really set to it.
 inline std::string_view checkedCosts(const engine::StationSettings& caller,
-                                     const engine::StationSettings& peer) {
-    for (const auto& profile : kCostProfiles)
-        if (runsAt(caller, profile) && runsAt(peer, profile)) return profile.name;
+                                     const engine::StationSettings& peer,
+                                     const CostProfile& requested) {
+    if (runsAt(caller, requested) && runsAt(peer, requested)) return requested.name;
     throw std::runtime_error("unexpected v2 station costs");
 }
 

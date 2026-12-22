@@ -40,7 +40,8 @@ class CompareTest(unittest.TestCase):
         for gen, stamp in (("v1", before), ("v2", after)):
             d = self.root / str(index) / gen
             d.mkdir(parents=True)
-            r = dict(ROW, seed=seed, generation=gen, limit=TIMEOUT * HZ, kind=kind)
+            r = dict(ROW, seed=seed, generation=gen, limit=TIMEOUT * HZ, kind=kind,
+                     costs=self.cases[index][5] if gen == "v2" else "none")
             for field in ("caller_up", "peer_up", "confirmed"):
                 r[field] = int(r[field]) * (HZ // TICKS)
             if stamp is not None:

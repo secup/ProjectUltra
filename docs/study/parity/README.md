@@ -44,8 +44,9 @@ Seeds are positive unsigned 64-bit integers. The range 54201 through 55400 is
 reserved. Each profile is its own comparison cell. The two generations
 receive identical application bytes within a pair. `costs` is what v2's own
 computing takes: `slowest`, the slowest supported station's decode and render
-costs, or `free`, none, as for the synchronous v1 station. The v2 record names
-the profile its stations ran at and the readers check it against the plan. Message sizes range
+costs, or `free`, none, as for the synchronous v1 station. Both v2 records name
+the profile its stations ran at (`none` in a v1 record) and the readers check
+each against the plan. Message sizes range
 from 1 to 256 bytes. Both file profiles use the name `sample.bin` and
 allow 1 to 16,777,188 bytes.
 
