@@ -41,14 +41,16 @@ Case parse(char** argv) {
     const auto fading = sweep::fadingOf(argv[5]);
     const double snr = number<double>(argv[6]);
     const double dial = number<double>(argv[7]);
-    const auto timeout = number<unsigned>(argv[8]);
+    const auto* costs = costProfile(argv[8]);
+    const auto timeout = number<unsigned>(argv[9]);
     const bool mixed = generation == "v2-first" || generation == "v2-last";
     if ((mixed ? kind != "file" && kind != "log" : generation != "v1" && generation != "v2") ||
         !seed || (seed >= 54201 && seed <= 55400) || !fading || snr < -30.0 || snr > 40.0 ||
-        std::abs(dial) > 100.0 || !timeout || timeout > 86400)
+        std::abs(dial) > 100.0 || !costs || !timeout || timeout > 86400)
         throw std::invalid_argument("unsupported comparison cell");
     Case request{};
     request.seed = seed;
+    request.costs = costs;
     auto payload = payloadFor(kind, bytes, seed);
     request.file = payload.file;
     request.payload = std::move(payload.bytes);
@@ -61,7 +63,7 @@ Case parse(char** argv) {
     cell.first_rung = kNoRung;
     cell.short_attempts = {1, 1};
     cell.ofdm_rate = sweep::provisionalOfdmPolicy();
-    request.directory = std::filesystem::absolute(argv[9]);
+    request.directory = std::filesystem::absolute(argv[10]);
     if (!std::filesystem::create_directory(request.directory))
         throw std::runtime_error("require a new output directory");
     return request;
@@ -73,7 +75,7 @@ void writeSetup(const Case& c, const V2Evidence& v2, Verdict verdict, std::strin
     const auto bounds = boundsOf(c.cell, v2, verdict);
     const auto pending = c.directory / "v2.partial";
     std::ofstream out(pending);
-    out << "seed,kind,bytes,policy,setup,fallback,stream_bytes,picked_rung,first_sent_rung";
+    out << "seed,kind,bytes,policy,costs,setup,fallback,stream_bytes,picked_rung,first_sent_rung";
     for (const auto& rung : kRungs)
         out << ",bursts_r" << static_cast<unsigned>(rung.code.value);
     out << ",occupied_hz,shannon_bps,capacity_bytes";
@@ -83,8 +85,8 @@ void writeSetup(const Case& c, const V2Evidence& v2, Verdict verdict, std::strin
         out << ",raw_bps_r" << static_cast<unsigned>(rung.code.value);
     out.precision(17);
     out << '\n'
-        << c.seed << ',' << kind << ',' << c.payload.size() << ',' << v2.policy << ',' << v2.setup
-        << ',' << v2.fallback << ',' << v2.stream_bytes << ','
+        << c.seed << ',' << kind << ',' << c.payload.size() << ',' << v2.policy << ',' << v2.costs
+        << ',' << v2.setup << ',' << v2.fallback << ',' << v2.stream_bytes << ','
         << static_cast<unsigned>(v2.picked_rung.value) << ','
         << static_cast<unsigned>(v2.first_sent_rung.value);
     for (const auto& rung : kRungs)
@@ -146,12 +148,12 @@ int execute(char** argv) {
 }  // namespace ultra::parity
 
 int main(int argc, char** argv, char** environment) {
-    if (argc != 10) {
+    if (argc != 11) {
         std::fputs(
             "parity_call v1|v2 file|message|status|log BYTES SEED awgn|good|moderate|poor "
-            "SNR_DB DIAL_HZ TIMEOUT_S FRESH_DIR\n"
+            "SNR_DB DIAL_HZ slowest|free TIMEOUT_S FRESH_DIR\n"
             "parity_call v2-first|v2-last file|log BYTES SEED awgn|good|moderate|poor "
-            "SNR_DB DIAL_HZ TIMEOUT_S FRESH_DIR\n",
+            "SNR_DB DIAL_HZ slowest|free TIMEOUT_S FRESH_DIR\n",
             stderr);
         return 2;
     }

@@ -27,6 +27,7 @@ engine::StationSettings settingsFor(const Case& scenario, const sim::StationConf
     s.short_attempts = scenario.cell.short_attempts[index];
     s.ofdm_rate = scenario.cell.ofdm_rate;
     s.receiver_commands = scenario.cell.receiver_commands;
+    setCosts(s, *scenario.costs);
     s.trace_capacity = 4096;  // same room as transfer_sweep between 4,800-sample observations
     return s;
 }
@@ -65,6 +66,7 @@ QueueResult runQueue(const Case& scenario, std::span<const BatchItem> items) {
     const auto caller = settingsFor(scenario, configs[0], 0);
     const auto callee = settingsFor(scenario, configs[1], 1);
     const auto policy = checkedPolicy(caller, callee);
+    const auto costs = checkedCosts(caller, callee);
     sweep::Station a(caller);
     sweep::Station b(callee);
     ObservedCard first(a, configs[0].card);
@@ -94,6 +96,7 @@ QueueResult runQueue(const Case& scenario, std::span<const BatchItem> items) {
         throw std::runtime_error("DATA playout past confirmed delivery");
     result.v2 = left.evidence;
     result.v2->policy = policy;
+    result.v2->costs = costs;
     result.outside_a = first.check(air.spans(0), air.now());
     result.outside_b = second.check(air.spans(1), air.now());
     const auto times = batch.times();

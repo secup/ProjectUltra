@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "base/rung.hpp"
+#include "station_costs.hpp"
 #include "transfer_sweep/run.hpp"
 #include "verdict.hpp"
 
@@ -17,6 +18,7 @@ namespace ultra::parity {
 struct Case {
     sweep::TransferCell cell;
     std::uint64_t seed;
+    const CostProfile* costs = &kCostProfiles.front();
     bool file;
     std::vector<std::uint8_t> payload;
     std::filesystem::path directory;
@@ -24,6 +26,7 @@ struct Case {
 
 struct V2Evidence {
     std::string_view policy{};
+    std::string_view costs{};         // the profile both stations ran at
     std::string_view setup = "none";  // caller's connection by the cutoff: short, full or fallback
     bool fallback = false;  // sent a full Connect after a call signature, even if unanswered
     RungCode picked_rung = kNoRung;

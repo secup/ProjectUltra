@@ -26,13 +26,14 @@ inline void writeBatch(std::ostream& out, const Case& c, std::span<const BatchIt
     if (!result.call.v2) throw std::runtime_error("missing mixed-call station record");
     const auto& v2 = *result.call.v2;
     const auto verdict = result.call.verdict;
-    if (items.size() != 2 || result.times.size() != items.size() || v2.policy != "provisional")
+    if (items.size() != 2 || result.times.size() != items.size() || v2.policy != "provisional" ||
+        v2.costs != c.costs->name)
         throw std::runtime_error("incomplete mixed-call evidence");
     boundsOf(c.cell, v2, verdict);
     const auto bursts = std::accumulate(v2.bursts.begin(), v2.bursts.end(), std::uint64_t{0});
     const auto members = std::accumulate(v2.members.begin(), v2.members.end(), std::uint64_t{0});
     out.precision(17);
-    out << "seed,fading,snr_db,dial_hz,limit,setup,fallback,picked_rung,first_sent_rung,"
+    out << "seed,fading,snr_db,dial_hz,costs,limit,setup,fallback,picked_rung,first_sent_rung,"
            "bursts,members,elapsed,timeout,delivered,index,kind,bytes,encoded,received,confirmed\n";
     std::uint32_t previous = 0;
     for (std::size_t i = 0; i < items.size(); ++i) {
@@ -40,8 +41,9 @@ inline void writeBatch(std::ostream& out, const Case& c, std::span<const BatchIt
         const auto& times = result.times[i];
         const bool file = item.metadata.type == link::ContentType::File;
         out << c.seed << ',' << labels.fading << ',' << c.cell.paths[0].snr_db << ','
-            << c.cell.radios.dial_hz << ',' << timeoutSamples(c.cell.timeout_s) << ',' << v2.setup
-            << ',' << v2.fallback << ',' << static_cast<unsigned>(v2.picked_rung.value) << ','
+            << c.cell.radios.dial_hz << ',' << v2.costs << ',' << timeoutSamples(c.cell.timeout_s)
+            << ',' << v2.setup << ',' << v2.fallback << ','
+            << static_cast<unsigned>(v2.picked_rung.value) << ','
             << static_cast<unsigned>(v2.first_sent_rung.value) << ',' << bursts << ',' << members
             << ',' << verdict.elapsed << ',' << verdict.timeout << ',' << verdict.delivered << ','
             << i << ',' << (file ? labels.kind : "status") << ',' << item.payload.size() << ','
