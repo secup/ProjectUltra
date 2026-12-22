@@ -40,7 +40,7 @@ std::vector<rate::OfdmSlot> ofdmSlots(std::span<const rx::RxEvent> events,
 
 OfdmWishes::OfdmWishes(std::optional<rate::OfdmController> controller,
                        std::vector<ScriptedWish> scripted)
-    : controller_(controller), scripted_(std::move(scripted)) {}
+    : controller_(std::move(controller)), scripted_(std::move(scripted)) {}
 
 std::vector<ScriptedEvent> OfdmWishes::burst(link::RungCommander& commander,
                                              const rate::OfdmBurstView& burst,
