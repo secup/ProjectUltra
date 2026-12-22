@@ -125,6 +125,7 @@ ULTRA_TEST(aStreamWithItsHeadIsTheBatchBurstOnEveryWidebandRung) {
                 const Streamed s = streamed(b.frames, kPeak, g, taps);
                 CHECK(!s.stopped && s.samples == batch.samples);
                 CHECK(certifyBurst(s.samples, kPeak).certified);
+                CHECK(envelopePeak(s.samples) <= kPeak * (1.0 + kLimitTolerance));
                 CHECK(adjacentChannelDbc(s.samples, g) <= kMaskDbc);
             }
     }

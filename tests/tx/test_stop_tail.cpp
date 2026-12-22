@@ -17,6 +17,7 @@
 #include "joined_burst.hpp"
 #include "phy/ofdm.hpp"
 #include "tx/band_filter.hpp"
+#include "tx/ofdm_air.hpp"
 #include "tx/ofdm_burst.hpp"
 #include "tx/release_bound.hpp"
 #include "tx/stop_tail.hpp"
@@ -39,16 +40,30 @@ std::vector<float> stoppedAt(std::span<const float> audio, std::size_t boundary,
     return cut;
 }
 
+// Where a stream may stop (burst_stream.hpp): after every whole core, the last one shortened so its
+// stop still ends inside the burst.
+std::vector<std::size_t> stopBoundaries(std::size_t samples, std::size_t stop) {
+    std::vector<std::size_t> out;
+    std::size_t at = 0;
+    while (samples - at > kCertifiedCore) {
+        at = std::min(at + kCertifiedCore, samples - stop);
+        out.push_back(at);
+        if (at == samples - stop) break;
+    }
+    return out;
+}
+
 // The boundary whose fade carries the most level (the largest |x| the fade and the filter's reach
-// cover) and the one whose cut leaves the largest residue.
+// cover), the one whose cut leaves the largest residue, and the burst's last.
 struct Worst {
     Stopped loudest;
     Stopped residue;
+    Stopped last;
 };
 Worst worstBoundaries(std::span<const float> audio, std::span<const float> taps, double level) {
     Worst worst;
     double loudest = -1.0;
-    for (std::size_t s = kCertifiedCore; s < audio.size(); s += kCertifiedCore) {
+    for (const std::size_t s : stopBoundaries(audio.size(), stopTailSamples(taps.size()))) {
         const std::vector<float> tail = stopTail(audio, s, taps);
         const Stopped here{.boundary = s, .residue = std::abs(tail[2 * taps.size() - 1]) / level};
         double local = 0.0;
@@ -59,38 +74,69 @@ Worst worstBoundaries(std::span<const float> audio, std::span<const float> taps,
             worst.loudest = here;
         }
         if (here.residue > worst.residue.residue) worst.residue = here;
+        worst.last = here;
     }
     return worst;
 }
 
-// What a neighbour hears of `audio` over its first `samples`, in Hann windows of 50 ms every 25 ms
-// (a window's edges add no splatter of their own): the energy summed, and the loudest window's.
-struct Heard {
-    double energy = 0.0;
-    double loudest = 0.0;
-};
-Heard neighbours(std::span<const float> audio, std::size_t samples, const phy::OfdmGeometry& g) {
-    constexpr std::size_t kWindow = 2400;
-    Heard heard;
+// What the neighbours hear of `audio` from window `first` on, in Hann windows of 50 ms every 25 ms
+// (a window's edges add no splatter of their own), silence past its end.
+constexpr std::size_t kWindow = 2400;
+constexpr std::size_t kHop = kWindow / 2;
+std::vector<AdjacentPowers> neighbours(std::span<const float> audio, std::size_t first,
+                                       const phy::OfdmGeometry& g) {
+    std::vector<AdjacentPowers> heard;
     std::vector<float> window(kWindow);
-    for (std::size_t at = 0; at < samples; at += kWindow / 2) {
+    for (std::size_t at = first * kHop; at < audio.size(); at += kHop) {
         for (std::size_t n = 0; n < kWindow; ++n) {
             const double phase = 2.0 * std::numbers::pi * static_cast<double>(n) / kWindow;
             const float x = at + n < audio.size() ? audio[at + n] : 0.0F;
             window[n] = x * static_cast<float>(0.5 - 0.5 * std::cos(phase));
         }
-        const AdjacentPowers powers = adjacentChannelPowers(window, g);
-        const double here = std::max(powers.below, powers.above);
-        heard.energy += here;
-        heard.loudest = std::max(heard.loudest, here);
+        heard.push_back(adjacentChannelPowers(window, g));
     }
     return heard;
 }
 
+// A stop against the burst it cut, the worse neighbour's of each: the energy over the windows that
+// lie whole inside both, and the loudest window the stop changed over the burst's loudest. Both are
+// read at the same places, so neither gains from a finer look.
+struct StopHeard {
+    double energy = 0.0;
+    double loudest = 0.0;
+};
+StopHeard stopHeard(std::span<const float> cut, std::size_t boundary,
+                    const std::vector<AdjacentPowers>& whole, const phy::OfdmGeometry& g) {
+    // The windows before `first` end by the boundary: the cut's are the whole burst's.
+    const std::size_t first = boundary < kWindow ? 0 : (boundary - kWindow) / kHop + 1;
+    const std::vector<AdjacentPowers> changed = neighbours(cut, first, g);
+    StopHeard worse;
+    for (const auto side : {&AdjacentPowers::below, &AdjacentPowers::above}) {
+        double stopped = 0.0;
+        double unstopped = 0.0;
+        for (std::size_t k = 0; k * kHop + kWindow <= cut.size(); ++k) {
+            stopped += (k < first ? whole[k] : changed[k - first]).*side;
+            unstopped += whole[k].*side;
+        }
+        const auto quieter = [side](const AdjacentPowers& a, const AdjacentPowers& b) {
+            return a.*side < b.*side;
+        };
+        worse.energy = std::max(worse.energy, stopped / unstopped);
+        worse.loudest =
+            std::max(worse.loudest, (*std::ranges::max_element(changed, quieter)).*side /
+                                        (*std::ranges::max_element(whole, quieter)).*side);
+    }
+    return worse;
+}
+
+// The PEP every sent sample keeps, with the limit's tolerance.
+constexpr double kPepLimit = kBurstPeak * (1.0 + kLimitTolerance);
+
 // What a stop may add to its neighbours' energy over the same span.
 constexpr double kStopAdds = 0.01;
 
-// One rung's burst stopped at its two worst boundaries: the worst residue and mask margin.
+// One rung's burst stopped at its two worst boundaries and its last: the worst residue and mask
+// margin.
 struct RungStop {
     double residue = 0.0;
     double margin = 1e9;
@@ -112,9 +158,10 @@ RungStop stopRung(const phy::OfdmGeometry& g, std::uint8_t r, std::uint64_t seed
                 static_cast<unsigned>(r), static_cast<unsigned long long>(seed),
                 kMaskDbc - adjacentChannelDbc(joined.samples, g),
                 kMaskDbc - adjacentChannelDbc(one.samples, g));
-    const Heard whole = neighbours(joined.samples, joined.samples.size(), g);
+    CHECK(envelopePeak(joined.samples) <= kPepLimit);
+    const std::vector<AdjacentPowers> whole = neighbours(joined.samples, 0, g);
     const Worst worst = worstBoundaries(joined.samples, made->taps, level);
-    for (const Stopped& s : {worst.loudest, worst.residue}) {
+    for (const Stopped& s : {worst.loudest, worst.residue, worst.last}) {
         const std::vector<float> cut = stoppedAt(joined.samples, s.boundary, made->taps);
         CHECK(std::equal(cut.begin(), cut.begin() + static_cast<std::ptrdiff_t>(s.boundary),
                          joined.samples.begin()));
@@ -126,23 +173,24 @@ RungStop stopRung(const phy::OfdmGeometry& g, std::uint8_t r, std::uint64_t seed
                     static_cast<unsigned>(r), s.boundary, s.residue, certificate.worst_core_peak,
                     margin);
         CHECK(certificate.certified);
+        // The certificate reads peaks as the limiter does; this read shares no peak search with it.
+        CHECK(envelopePeak(cut) <= kPepLimit);
         // A few symbols' own spread moves a short span's average either way, so the design margin,
         // a transmission's average, is not asked of it: SPEC's mask is, and that the stop adds the
         // neighbours nothing over the same span and clicks no louder than the burst itself.
-        const Heard stopped = neighbours(cut, cut.size(), g);
-        const Heard unstopped = neighbours(joined.samples, cut.size(), g);
+        const StopHeard heard = stopHeard(cut, s.boundary, whole, g);
         std::printf("    neighbours' energy %.3f of the unstopped span's, loudest 50 ms %.3f\n",
-                    stopped.energy / unstopped.energy, stopped.loudest / whole.loudest);
+                    heard.energy, heard.loudest);
         CHECK(margin >= 0.0);
-        CHECK(stopped.energy <= unstopped.energy * (1.0 + kStopAdds));
-        CHECK(stopped.loudest <= whole.loudest);
+        CHECK(heard.energy <= 1.0 + kStopAdds);
+        CHECK(heard.loudest <= 1.0);
     }
     return out;
 }
 
 // Every OFDM rung on both geometries, thirteen members at `seed` at the reserve's level: stopped
-// at the loudest boundary and at the one leaving the largest residue, the prefix is exact, the cut
-// burst certifies, keeps SPEC's mask and adds the neighbours nothing.
+// at the loudest boundary, at the one leaving the largest residue and at the last, the prefix is
+// exact, the cut burst certifies, keeps SPEC's mask and adds the neighbours nothing.
 void stopsKeepTheMask(std::uint64_t seed) {
     for (const phy::OfdmGeometry* g : {&phy::kWideOfdm, &phy::kNarrowOfdm}) {
         RungStop worst;
