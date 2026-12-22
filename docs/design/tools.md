@@ -1008,7 +1008,9 @@ effect must come from the call trace.
   ACK naming that rung gives `command`, including a scripted request that
   took effect. A miss, an unusable reply or a command naming the sender's
   own rung can cause a `local` drop. On probation this can undo the entire
-  climb. A frame whose sends ran out at the rung also causes a `local` drop of
+  climb. A walk down crosses from any OFDM rung to 3 after two turns there, following another
+  `local` step or as the last change the epoch bound allows (link.md, Timeouts and failure). A
+  frame whose sends ran out at the rung also causes a `local` drop of
   one rung, after any answer: the Recut's cause says so. An ignored request or a final ACK with no following transmission
   adds no change. Receiver settlements remain in `settled_rungs`.
 

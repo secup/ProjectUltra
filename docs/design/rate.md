@@ -1165,16 +1165,16 @@ call start at a measured rung.
     information to give.
 - **A call has no type.** The side (robust or OFDM) is the current rung's, wherever it is
   needed: the sender's floor is rung 1 on every call, any catalog rung is obeyable, and the
-  sender's own step-down after two unheard windows continues one rung at a time across the
-  boundary (4 to 3) and on down. With every ACK lost that walk cannot reach the boundary from a
-  high rung (Codex at b971422a; "20 windows from 13" ignored the cap): each step-down is a re-cut
-  (another capacity), and link opens at most four unconfirmed generations, the start and three
-  re-cuts (link.md, The span stays under 64). A sender starting at 7 or above stops at its start
-  less three (13 -> 12 -> 11 -> 10, 9 refused at window 8) and keeps that rung until an ACK
-  confirms or the sends limit ends the call; starts 4 to 6 cross, keying 3 on turns 3, 5 and 7.
-  The lost-ACK study reports the calls that never crossed, and why, apart from the turns to a
-  successful crossing (v1 crossed in one round). Whether a robust escape is needed (the last legal
-  re-cut kept for a robust rung, say) is decided on that study, by both owners.
+  sender's own walk down after unheard windows crosses the boundary and goes on down: one OFDM
+  rung after two, rung 3 after two more (link.md, Timeouts and failure). One rung at a time, with
+  every ACK lost, could not reach the boundary from a high rung (Codex at b971422a; "20 windows
+  from 13" ignored the cap): each step-down is a re-cut (another capacity), and link opens at most
+  four unconfirmed generations, the start and three re-cuts (link.md, The span stays under 64). A
+  sender starting at 7 or above stops at its start less three (13 -> 12 -> 11 -> 10, 9 refused at
+  window 8) and keeps that rung until an ACK confirms or the sends limit ends the call. Now a start
+  at 4 keys 3 on turn 3 and any higher start on turn 5. The lost-ACK study reports the calls that
+  never crossed, and why, apart from the turns to a successful crossing (v1 crossed in one round).
+  The last legal re-cut goes to rung 3 as well.
 - **Both controllers live for the whole call.** The receiver's active controller is the settled
   rung's side; a descriptor or robust frame settling a rung of the other side switches the active
   one. Only the newly active side's window resets (the other side's readings are of another

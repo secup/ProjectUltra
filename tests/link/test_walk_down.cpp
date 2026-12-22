@@ -1,0 +1,126 @@
+// An OFDM sender with nothing heard walks down on its own (docs/design/link.md, Timeouts and
+// failure): one rung, then across to rung 3, inside the three changes the epoch bound allows
+// without a confirmation.
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+
+#include "base/rung.hpp"
+#include "base/sample_time.hpp"
+#include "check.hpp"
+#include "link/link_fixture.hpp"
+#include "link/turns.hpp"
+
+using namespace ultra;
+using namespace link_fixture;
+using link::ArqReceiver;
+using link::ArqSender;
+
+namespace {
+
+// Two unheard windows at `rung`: the first resends there, the second moves the sender.
+void twoMissesAt(link::SenderTurns& turns, RungCode rung) {
+    for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n) {
+        const std::optional<link::BurstPlan> plan = unheardTurn(turns);
+        CHECK(plan && plan->rung == rung);
+    }
+}
+
+// A heard word that commands `rung`, naming `epoch`.
+void commanded(link::SenderTurns& turns, RungCode rung, std::uint8_t epoch) {
+    CHECK(turns.next(0).has_value());
+    turns.sent(lengthOf(turns.rung()));
+    wire::AckWord word = ArqReceiver{}.ack(rung, wire::DriveAdvice::Hold);
+    word.move_epoch = epoch;
+    CHECK(turns.acked(word, 0) && turns.rung() == rung);
+}
+
+}  // namespace
+
+// An OFDM sender steps down on its own too: two unheard windows move it one rung down, its
+// unacknowledged bytes re-cut at the new rung's capacity in a new epoch; its mark stays between
+// OFDM rungs (the descriptor names the rung). Two more take it across to rung 3 whatever lies
+// between, flipping the mark, and on down to rung 1, the floor.
+ULTRA_TEST(anOfdmSenderStepsDownByRecutting) {
+    ArqSender arq(13);
+    queueFile(arq, kOfdmRungCodes.back());
+    link::SenderTurns turns(arq, kA, {kOfdmRungCodes.back(), &capacityOf}, fixedWindow(13), 0);
+    twoMissesAt(turns, kOfdmRungCodes.back());
+    const RungCode below = kOfdmRungCodes[kOfdmRungCodes.size() - 2];
+    CHECK(arq.epoch() == 1 && arq.origin() == 13);
+    std::optional<link::BurstPlan> plan = unheardTurn(turns);
+    CHECK(plan && plan->rung == below && !plan->mark && plan->seqs.size() == 13);
+    if (plan)
+        for (const std::uint16_t seq : plan->seqs)
+            CHECK(arq.piece(seq).bytes.size() == capacityOf(below));
+    (void)unheardTurn(turns);
+    plan = unheardTurn(turns);  // the crossing down: a robust rung's block, the mark flipped
+    CHECK(plan && plan->rung == kRung3 && plan->mark);
+    CHECK(arq.epoch() == 2);
+    if (plan)
+        for (const std::uint16_t seq : plan->seqs)
+            CHECK(arq.piece(seq).bytes.size() == capacityOf(kRung3));
+    (void)unheardTurn(turns);
+    twoMissesAt(turns, kRung2);
+    for (int n = 0; n < 4; ++n) {  // the floor
+        plan = unheardTurn(turns);
+        CHECK(plan && plan->rung == kRung1);
+    }
+}
+
+// A usable word between the two steps starts the walk again: one rung at a time.
+ULTRA_TEST(aHeardWordRestartsTheWalkDown) {
+    ArqSender arq(13);
+    queueFile(arq, RungCode{8});
+    link::SenderTurns turns(arq, kA, {RungCode{8}, &capacityOf}, fixedWindow(13), 0);
+    twoMissesAt(turns, RungCode{8});
+    CHECK(turns.next(0).has_value());
+    turns.sent(lengthOf(turns.rung()));
+    CHECK(turns.acked(ArqReceiver{}.ack(kNoRung, wire::DriveAdvice::Hold), 0));
+    twoMissesAt(turns, RungCode{7});
+    CHECK(turns.rung() == RungCode{6});
+}
+
+// Commanded changes no word has confirmed leave fewer of the three the epoch bound allows. The walk
+// still arrives at rung 3: with one spent by its second step, with two by its first.
+ULTRA_TEST(aWalkDownArrivesWithUnconfirmedCommandsBehindIt) {
+    for (const int commands : {1, 2}) {
+        ArqSender arq(13);
+        queueFile(arq, RungCode{8});
+        link::SenderTurns turns(arq, kA, {RungCode{8}, &capacityOf}, fixedWindow(13), 0);
+        for (int n = 0; n < commands; ++n)
+            commanded(turns, n == 0 ? RungCode{10} : RungCode{9}, 0);
+        twoMissesAt(turns, turns.rung());
+        if (commands == 1) {
+            CHECK(turns.rung() == RungCode{9});
+            twoMissesAt(turns, RungCode{9});
+        }
+        CHECK(turns.rung() == kRung3 && arq.openEpochs() == link::kMaxOpenEpochs);
+    }
+}
+
+// With four epochs open no re-cut is accepted, here after three commands no word confirmed. Each
+// word's command is refused; the one that spends the sends is followed by the sender's own step,
+// refused too, and that is the move on record.
+ULTRA_TEST(aRefusedCommandGivesWayToTheSpentSendsStep) {
+    ArqSender arq(13);
+    ArqReceiver rx;
+    queueFile(arq, RungCode{8});
+    link::SenderTurns turns(arq, kA, {RungCode{8}, &capacityOf}, fixedWindow(13), 0);
+    for (const RungCode rung : {RungCode{7}, RungCode{6}, RungCode{5}})
+        commanded(turns, rung, 0);
+    CHECK(arq.openEpochs() == link::kMaxOpenEpochs);
+    for (int n = 1; n <= kMaxSends; ++n) {
+        CHECK(turns.next(0).has_value());
+        turns.sent(lengthOf(turns.rung()));
+        CHECK(turns.acked(rx.ack(RungCode{8}, wire::DriveAdvice::Hold), 0));
+        const std::optional<link::RungMove> move = turns.takeMove();
+        const bool spent = n == kMaxSends;
+        CHECK(move && !move->accepted && move->rung == RungCode{5});
+        CHECK(move && move->requested == RungCode{static_cast<std::uint8_t>(spent ? 4 : 8)});
+        CHECK(move &&
+              move->cause == (spent ? link::MoveCause::SendsSpent : link::MoveCause::Command));
+    }
+    CHECK(!turns.next(0) && arq.failed());
+}

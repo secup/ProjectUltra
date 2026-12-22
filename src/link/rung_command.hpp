@@ -74,7 +74,7 @@ class RungCommander {
     // command or the rung last left (rx's expectation per mark comes from it).
     std::optional<RungCode> rungFor(bool mark) const;
     // The highest rung either mark names (kNoRung: none). A sender climbs only on a command and
-    // every change of its own goes down, so without proof it is on this rung or one below it,
+    // every change of its own goes down, so without proof it is on this rung or any below it,
     // under either mark: two unheard changes restore a mark (link.md, The reply must fit).
     RungCode highestNamed() const;
 

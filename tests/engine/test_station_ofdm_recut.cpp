@@ -1,8 +1,10 @@
 // M5 S3 end to end: an OFDM sender that hears no ACK for two windows steps down one OFDM rung on
 // its own, re-cuts its unacknowledged bytes at the new rung's capacity in a new epoch, and its
 // descriptor announces the epoch; the receiver adopts it from the descriptor, and the file is
-// delivered exactly once although B already holds the first burst's bytes under the old seqs.
+// delivered exactly once although B already holds the first burst's bytes under the old seqs. Two
+// windows more unheard take the sender across to rung 3, where a DATA frame announces the epoch.
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -89,6 +91,37 @@ ULTRA_TEST(anOfdmSenderUnheardTwiceStepsDownAndTheReceiverAdopts) {
     std::vector<std::uint8_t> received;
     CHECK(b.core.takeFile(received) && received == file);
     checkFirstSteppedWindow(b);
+}
+
+// Four ACKs lost: 8PSK twice, QPSK twice, then rung 3, not the OFDM rung below. B, which has held
+// the file since the first burst, adopts the robust re-cut and answers it, and delivers once.
+ULTRA_TEST(anOfdmSenderUnheardFourTimesCrossesAndTheReceiverAdopts) {
+    Station a(ofdmSettingsFor("VE2ABC", 1, kFirst));
+    Station b(ofdmSettingsFor("W1AW", 2, kFirst));
+    const std::vector<std::uint8_t> file = fileOf(capacityOf(kFirst) * 2, 7);
+    CHECK(a.core.sendFile(file));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    Air air{0, 11, 22, kQuiet};
+    CHECK(firstBurstStart(a, b, air) > 0);
+    a.deaf_to_peer = true;
+    CHECK(runUntil(a, b, air, 240.0, [&] { return a.sent >= 6; }) > 0.0);
+    a.deaf_to_peer = false;
+    CHECK(b.saw(StationEventKind::FileReceived) && !a.saw(StationEventKind::FileSent));
+    const double took = runUntil(a, b, air, 400.0, [&] {
+        const bool a_done =
+            a.saw(StationEventKind::FileSent) || a.saw(StationEventKind::TransferFailed);
+        return a_done && b.saw(StationEventKind::Disconnected);
+    });
+    CHECK(took > 0.0);
+    std::vector<RungCode> rungs;
+    for (const RungCode rung : a.rungs_sent)
+        if (rung != kNoRung) rungs.push_back(rung);
+    const std::vector<RungCode> walk{kFirst, kFirst, kStepped, kStepped, RungCode{3}};
+    CHECK(rungs.size() >= walk.size() && std::equal(walk.begin(), walk.end(), rungs.begin()));
+    CHECK(a.saw(StationEventKind::FileSent) && !a.saw(StationEventKind::TransferFailed));
+    CHECK(b.count(StationEventKind::FileReceived) == 1);
+    std::vector<std::uint8_t> received;
+    CHECK(b.core.takeFile(received) && received == file && !b.core.takeFile(received));
 }
 
 }  // namespace ultra::engine

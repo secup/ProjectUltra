@@ -390,7 +390,9 @@ progress never decides it. Both receivers' events are published before the progr
 silent call. It counts, on the sample clock from the qualifying frame's air time, only this call's
 evidence in its own direction: at the caller an ACK that answered its burst (`acked` true), at the
 answerer a DATA member of the call (any epoch: a member of an epoch not yet adopted is staged, and
-still the peer's, sealed under the call's key) or a control frame session accepted (its Ident
+still the peer's, sealed under the call's key), a decoded descriptor from the peer (its members may
+all be lost while the sender walks down to a rung that carries: ending the call then stops that
+walk) or a control frame session accepted (its Ident
 included: `CallControl::lastPeerStart`). Churn is not
 silence: a loss pattern that keeps changing rungs can keep both ends hearing each other with
 nothing new delivered, and then expire one end's timer and not the other's. That bound is link's,

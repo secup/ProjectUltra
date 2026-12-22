@@ -41,65 +41,6 @@ ULTRA_TEST(twoUnheardWindowsStepTheSenderDown) {
     }
 }
 
-// An OFDM sender steps down on its own too: two unheard windows move it one rung down, its
-// unacknowledged bytes re-cut at the new rung's capacity in a new epoch; its mark stays between
-// OFDM rungs (the descriptor names the rung). A call has no type: from the lowest OFDM rung the
-// step crosses to rung 3, flipping the mark, and goes on down to rung 1, the floor.
-ULTRA_TEST(anOfdmSenderStepsDownByRecutting) {
-    ArqSender arq(13);
-    queueFile(arq, RungCode{6});
-    link::SenderTurns turns(arq, kA, {RungCode{6}, &capacityOf}, fixedWindow(13), 0);
-    std::optional<link::BurstPlan> plan = unheardTurn(turns);
-    CHECK(plan && plan->rung == RungCode{6} && !plan->mark);
-    CHECK(arq.epoch() == 0);
-    (void)unheardTurn(turns);  // the second miss steps down and re-cuts
-    CHECK(arq.epoch() == 1);
-    plan = unheardTurn(turns);
-    CHECK(plan && plan->rung == RungCode{5} && !plan->mark && plan->seqs.size() == 13);
-    CHECK(arq.epoch() == 1 && arq.origin() == 13);
-    if (plan)
-        for (const std::uint16_t seq : plan->seqs)
-            CHECK(arq.piece(seq).bytes.size() == capacityOf(RungCode{5}));
-    (void)unheardTurn(turns);
-    plan = unheardTurn(turns);
-    CHECK(plan && plan->rung == RungCode{4} && !plan->mark);
-    CHECK(arq.epoch() == 2);
-    (void)unheardTurn(turns);
-    plan = unheardTurn(turns);  // the crossing down: a robust rung's block, the mark flipped
-    CHECK(plan && plan->rung == kRung3 && plan->mark);
-    CHECK(arq.epoch() == 3);
-    if (plan)
-        for (const std::uint16_t seq : plan->seqs)
-            CHECK(arq.piece(seq).bytes.size() == capacityOf(kRung3));
-    (void)unheardTurn(turns);
-    plan = unheardTurn(turns);
-    CHECK(plan && plan->rung == kRung2 && !plan->mark);
-    (void)unheardTurn(turns);
-    plan = unheardTurn(turns);
-    CHECK(plan && plan->rung == kRung1 && plan->mark);
-    for (int n = 0; n < 4; ++n) {  // the floor
-        plan = unheardTurn(turns);
-        CHECK(plan && plan->rung == kRung1);
-    }
-}
-
-// A step-down whose re-cut is refused (four epochs open, none confirmed) keeps the rung: the
-// sender resends at it until an ACK confirms.
-ULTRA_TEST(aRefusedRecutKeepsTheRung) {
-    ArqSender arq(13);
-    queueFile(arq, RungCode{8});
-    link::SenderTurns turns(arq, kA, {RungCode{8}, &capacityOf}, fixedWindow(13), 0);
-    std::optional<link::BurstPlan> plan;
-    for (int n = 0; n < 8; ++n)
-        plan = unheardTurn(turns);
-    CHECK(plan && plan->rung == RungCode{5} && arq.openEpochs() == link::kMaxOpenEpochs);
-    for (int n = 0; n < 4; ++n) {
-        plan = unheardTurn(turns);
-        CHECK(plan && plan->rung == RungCode{5});
-    }
-    CHECK(arq.epoch() == 3);
-}
-
 ULTRA_TEST(aHeardWordBetweenMissesKeepsTheRung) {
     // One lost ACK is ARQ's: a usable word (even one that carries nothing) restarts the count. An
     // unusable word counts as unheard.
@@ -159,30 +100,6 @@ ULTRA_TEST(spentSendsStepTheSenderDownThoughEveryBurstIsAnswered) {
     // The answer spoke for the rung it left.
     const std::optional<link::BurstPlan> crossed = turns.next(0);
     CHECK(crossed && !crossed->anchor_optional && !crossed->short_chirp);
-}
-
-// With four epochs open no re-cut is accepted. Each word's command is refused; the one that spends
-// the sends is followed by the sender's own step, refused too, and that is the move on record.
-ULTRA_TEST(aRefusedCommandGivesWayToTheSpentSendsStep) {
-    ArqSender arq(13);
-    ArqReceiver rx;
-    queueFile(arq, RungCode{8});
-    link::SenderTurns turns(arq, kA, {RungCode{8}, &capacityOf}, fixedWindow(13), 0);
-    for (int n = 0; n < 6; ++n)
-        (void)unheardTurn(turns);
-    CHECK(turns.rung() == RungCode{5} && arq.openEpochs() == link::kMaxOpenEpochs);
-    for (int n = 1; n <= kMaxSends; ++n) {
-        CHECK(turns.next(0).has_value());
-        turns.sent(lengthOf(turns.rung()));
-        CHECK(turns.acked(rx.ack(RungCode{8}, wire::DriveAdvice::Hold), 0));
-        const std::optional<link::RungMove> move = turns.takeMove();
-        const bool spent = n == kMaxSends;
-        CHECK(move && !move->accepted && move->rung == RungCode{5});
-        CHECK(move && move->requested == RungCode{static_cast<std::uint8_t>(spent ? 4 : 8)});
-        CHECK(move &&
-              move->cause == (spent ? link::MoveCause::SendsSpent : link::MoveCause::Command));
-    }
-    CHECK(!turns.next(0) && arq.failed());
 }
 
 ULTRA_TEST(spentSendsFailTheTransferOnlyAtTheSlowestRung) {

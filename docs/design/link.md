@@ -203,7 +203,11 @@ Poor 5 +13.3 (2.6), AWGN 0 and 5 identical; every call delivered in both arms.
   keeps one copy per seq).
 - **Two windows in a row with no usable answer** step the sender down one rung on its own, to the
   slowest at the lowest (`kUnheardTurnsToStepDown`, v1's two missing ACKs): its mark flips and
-  its sends restart, as for a command. This was refused before the mark (#130), because the
+  its sends restart, as for a command. Two more at an OFDM rung, no usable word between, take it
+  straight to rung 3: each OFDM rung tried costs two whole turns of about 21 s, the last burst's
+  late window included, and link lost is 180 s. The epoch bound allows three unconfirmed changes,
+  so the last one it allows goes to rung 3 too, whatever used the others; a walk of single steps
+  from rung 7 or above never arrived. This was refused before the mark (#130), because the
   receiver could not predict the new geometry; now the flip tells it, and rx tries every robust
   data shape. It is needed (Codex on #137): two marks tell only two rungs apart, so a receiver
   whose rung is two changes from the sender's (a lost command, then misreads) keys every ACK from
@@ -391,7 +395,7 @@ Pure, on seqs, words and sample times: no audio, no waveform.
   rate commanding up only on decoded frames. The timer across real bursts is pinned
   (tests/engine/test_burst_link_lost.cpp, Codex): each end expires at the first receiver decision
   past 180 s from the start of the peer's last qualifying frame (the caller's an answered ACK, the
-  answerer's a call-keyed DATA member, staged epochs included; both a Connect, ConnectAck or Ident
+  answerer's a call-keyed DATA member, staged epochs included, or a descriptor; both a Connect, ConnectAck or Ident
   session accepted), and chirps alone, the ACKs they prompt and a station's own key-downs refresh
   nothing.
 - The engine test Codex asked for: rate, `RungCommander`, `SenderTurns` and `ArqSender` driven
@@ -658,8 +662,8 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
     unconfirmed epoch (the 2-bit field names four), is not made: the sender keeps its rung and
     resends until an ACK confirms. With `W` = 13 the three re-cuts always fit: at most 26 seqs (the
     reach) were sent before the first and 52 before the third, whose burst carries the 11 left and
-    repeats of them; reaching the cap by step-downs takes six unheard windows, about two
-    minutes of wideband bursts, inside the link-lost timer's 180 s.
+    repeats of them; step-downs alone open two at most, the second across to rung 3, and
+    where commands left one to open the first step goes there.
   - **An ACK is read in its own epoch.** The sender keeps, for each open epoch, the seqs that
     epoch's frames carry; an ACK's lead and mask are applied to the epoch it names, and an ACK
     naming no open epoch is unusable (counted unheard). Only an ACK whose epoch field names a later
@@ -722,8 +726,8 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   receiver commands it in the same field (v1's rung words 13-15 and 1-12, one catalog here), the
   sender's next burst is of the other waveform (an OFDM burst after a crossing up carries the
   anchor), and the re-cut rule above makes it lossless. The receiver listens for both waveforms
-  (rx, dual listen). The sender's own step-down after two unheard windows goes from the lowest
-  OFDM rung to rung 3. Up-crossings are on probation as in v1: the first missing ACK at the new
+  (rx, dual listen). The sender's own walk down after unheard windows crosses to rung 3
+  (Timeouts and failure). Up-crossings are on probation as in v1: the first missing ACK at the new
   waveform steps the sender back, which the step-down rule already does after two; whether one
   is better is measured on the gate, not assumed.
 - **Built (M5 S3).** `ArqSender::recut` (the span and epoch bounds; abandoned seqs; an ACK read
@@ -731,14 +735,14 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   once per epoch, one staged epoch of at most 32 frames), and `SenderTurns`' capacity rule: a
   command or a step-down between rungs of different capacities re-cuts, a refused re-cut keeps
   the rung, and the mark flips only at a change touching a robust rung. A call has no type
-  (M5 S6): any catalog rung may be commanded, and the sender's own step-down goes from the
-  lowest OFDM rung across to rung 3 and on to rung 1, the floor of every call. An up-crossing
+  (M5 S6): any catalog rung may be commanded, and the sender's own walk down goes one OFDM
+  rung, then across to rung 3, and on to rung 1, the floor of every call. An up-crossing
   is on probation: until a usable word answers at the new waveform, one unanswered window steps
   the sender back to the rung it left (`SenderTurns`, `crossesUp`). The engine's sender cuts each burst at its own rung's block and its descriptor
   carries the newest epoch and its first seq; the receiver adopts from each decoded descriptor,
   takes a member's block from its shape, and a decoded descriptor proves the burst's rung. The
   tests: `tests/link/test_arq_epochs.cpp` (Codex's ARQ-boundary table, across the wrap),
-  `tests/link/test_step_down.cpp` (the OFDM step-down and a refused re-cut) and
+  `tests/link/test_walk_down.cpp` (the OFDM walk down and the epoch bound) and
   `tests/engine/test_station_ofdm_recut.cpp` (two ACKs lost end to end: the sender steps from
   8PSK to QPSK, B adopts the epoch and the file arrives exactly once).
 
@@ -810,10 +814,10 @@ Measured on 200 ACKs a point, seeds 56801-57000:
   step flips it once where the step-down through rung 3 flips it twice, so the mark cannot say
   which lower rung the sender reached. What holds: a sender climbs only on a command and every
   change of its own goes down, so without proof it is on the highest rung either mark names or
-  one below. A burst with no proven rung is answered only when all of those rungs share one
-  chirp-to-end and one ACK shape (`engine::unprovenAckShape`): at the floor with nothing above it
-  named, never above it today. Otherwise it settles, its readings go to rate, and the sender's
-  unheard windows step it down.
+  any below: its second step from an OFDM rung goes to rung 3 at once. A burst with no proven rung
+  is answered only when all of those rungs share one chirp-to-end and one ACK shape
+  (`engine::unprovenAckShape`): at the floor with nothing above it named, never above it today.
+  Otherwise it settles, its readings go to rate, and the sender's unheard windows step it down.
 - A burst with a valid descriptor and every member failed is still answered, at its proven rung:
   those answers carry the step-down commands.
 - Every path that uses the ACK's length takes the burst's shape: the window, `missed`,
@@ -829,7 +833,8 @@ Measured on 200 ACKs a point, seeds 56801-57000:
   - `changeRung` fails when `ArqSender::recut` refuses (open epochs at their cap, or the sequence
     span full; `arq.cpp:65`);
   - a usable answer resets the streak;
-  - a multi-rung drop the receiver commanded arrives one rung per streak.
+  - a multi-rung drop the receiver commanded arrives one rung per streak, or overshoots to rung 3
+    at the second.
 - So the cost is the elapsed time and extra transmissions actually measured, never a fixed RTO
   and never a one-round bound.
 

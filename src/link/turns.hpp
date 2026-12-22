@@ -199,13 +199,14 @@ class SenderTurns {
     // epoch bound) keeps the rung. Two windows in a row with no usable word, or with one commanding
     // the sender's own rung (the receiver never saw its last flip), step the sender down one rung
     // on its own, to the slowest rung at the lowest (kUnheardTurnsToStepDown): only a fault no
-    // command can reach. An up-crossing is on probation (link.md, The crossing): until a usable
-    // word answers a burst at the new waveform, one window with none steps the sender back to the
-    // rung it left. A frame's sends spent at the rung, whatever the answers, step it down too, and
-    // fail the transfer only at the slowest. `missed`: none decoded (`ack_samples`: an ACK's
-    // length, which one sent at the window's latest start would have). `acked` returns whether the
-    // word answered the burst (ArqSender took it): the only ACK that shows the peer is in this call
-    // and heard it (the link-lost timer's evidence).
+    // command can reach. Two more at an OFDM rung step it to rung 3, and so do the first two when
+    // the epoch bound allows one change only. An up-crossing is on probation (link.md, The
+    // crossing): until a usable word answers a burst at the new waveform, one window with none
+    // steps the sender back to the rung it left. A frame's sends spent at the rung, whatever the
+    // answers, step it down too, and fail the transfer only at the slowest. `missed`: none decoded
+    // (`ack_samples`: an ACK's length, which one sent at the window's latest start would have).
+    // `acked` returns whether the word answered the burst (ArqSender took it): the only ACK that
+    // shows the peer is in this call and heard it (the link-lost timer's evidence).
     bool acked(const wire::AckWord& word, SampleTime ack_end);
     void missed(SampleTime ack_samples);
     // The last acked word's fate (a missed window has no word: its verdict is the caller's), and
@@ -218,6 +219,7 @@ class SenderTurns {
     // False (nothing changes) if the re-cut it needs is refused.
     bool changeRung(RungCode rung, MoveCause cause);
     void unheard();
+    void stepDownUnheard();
     // One rung down on the sender's own; at the slowest, nothing.
     void stepDown(MoveCause cause);
     // The next burst's slots: W, or the tail's (tailSlots).
@@ -247,6 +249,7 @@ class SenderTurns {
     std::vector<std::uint16_t> unsettled_;
     bool mark_ = false;
     int unheard_ = 0;                 // windows in a row with no usable answer
+    bool stepped_unheard_ = false;    // a step down on those, no usable answer since
     bool anchor_optional_ = false;    // the last window's applied answer said so
     SampleTime anchor_deadline_ = 0;  // BurstPlan::anchor_deadline of the next burst
     bool short_chirp_ = false;        // BurstPlan::short_chirp of the next burst
