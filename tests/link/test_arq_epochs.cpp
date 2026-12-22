@@ -176,7 +176,7 @@ ULTRA_TEST(aRecutAcrossTheSeqWrapDeliversEachByteOnce) {
 }
 
 // A re-cut is refused while a burst awaits its answer, when it would open a fifth epoch, and when
-// the next burst would take the span past 63; with nothing unacknowledged only the window changes.
+// the span holds 63 seqs; with nothing unacknowledged only the window changes.
 ULTRA_TEST(aRecutIsRefusedPastItsBounds) {
     Link link(bytesFor(200));
     (void)link.sender.nextBurst();
@@ -193,7 +193,7 @@ ULTRA_TEST(aRecutIsRefusedPastItsBounds) {
     CHECK(span.sender.openEpochs() == kMaxOpenEpochs);
     CHECK(!span.sender.recut(5, kNarrow));  // a fifth epoch
     CHECK(span.sender.epoch() == 3);
-    // The span: a window that would reach past 63 is refused with an epoch still free.
+    // The span: with an epoch still free, a burst that would pass 63 carries what is left.
     Link wide(bytesFor(200), 16);
     for (int i = 0; i < 2; ++i) {
         CHECK(wide.turn(lost()));
@@ -201,9 +201,9 @@ ULTRA_TEST(aRecutIsRefusedPastItsBounds) {
     }
     CHECK(wide.turn(lost()));  // 16 + 16 + 16 = 48 sent, three epochs open
     CHECK(wide.sender.openEpochs() == 3);
-    CHECK(!wide.sender.recut(5, 16));  // 48 + 16 = 64
-    CHECK(wide.sender.openEpochs() == 3);
-    CHECK(wide.sender.recut(5, 15));  // 48 + 15 = 63
+    CHECK(wide.sender.recut(5, 16));
+    const std::vector<std::uint16_t> last = wide.sender.nextBurst();
+    CHECK(last.size() == 16 && last[14] == 62 && last[15] == 48);  // 48..62, then a repeat
     Link done(kCapacity * 4 - kFileHeaderBytes);
     done.finish();
     CHECK(done.sender.recut(5, kNarrow));  // nothing unacknowledged

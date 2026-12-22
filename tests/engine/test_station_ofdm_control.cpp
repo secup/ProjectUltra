@@ -225,13 +225,13 @@ ULTRA_TEST(anOfdmBurstWithItsFirstMemberErasedIsAnsweredOnTime) {
     std::vector<std::uint8_t> received;
     CHECK(b.core.takeFile(received) && received == file);
     // The file fills more than one window and less than two (20 frames of 314 bytes at rung 5):
-    // the hole at seq 0 pins the window, so seq 0 goes alone in a second burst and the rest in a
-    // third; a clean run takes two.
+    // the hole at seq 0 goes first in the second burst and the rest with it, so the loss costs a
+    // slot, not a turn: two bursts, as a clean run.
     const std::size_t payload =
         wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, rung)));
     const std::size_t frames = (file.size() + link::kFileHeaderBytes + payload - 1) / payload;
     CHECK(frames > dataWindow(Band::Wide, rung) && frames < 2 * dataWindow(Band::Wide, rung));
-    CHECK(a.answered == 3);
+    CHECK(a.answered == 2);
 }
 
 }  // namespace ultra::engine

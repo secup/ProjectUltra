@@ -193,11 +193,12 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
         noteEvidence(air);
         data_heard = true;
     }
-    // A short caller's first ACK confirms its callsign item reached this exchange.
+    // A stream that names its caller owes its offset zero until that arrived, so its ACK claims no
+    // identification and asks for the name again. A separate Ident has only the ACK to confirm it.
     // A Close proves nothing and ends the peer's transfer: it always goes (a hang-up has already
     // ended the exchange whose identification it would wait for; Codex on cec34421).
     const bool close = outcome.ack && outcome.ack->word.type == wire::AckType::Close;
-    if (outcome.ack && (close || calls->peerIdentified())) {
+    if (outcome.ack && (close || calls->peerIdentified() || data_rx->namesCaller())) {
         acks_due.push_back(*outcome.ack);
         peer_ready = std::max(peer_ready, outcome.ack->not_before);
     }

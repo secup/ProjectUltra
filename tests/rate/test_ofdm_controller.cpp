@@ -4,16 +4,13 @@
 
 #include <cmath>
 #include <cstddef>
-#include <cstdlib>
 #include <limits>
 #include <optional>
-#include <vector>
 
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "ofdm_awgn_thresholds.hpp"
-#include "phy/constellation.hpp"
-#include "phy/information_curve.hpp"
+#include "ofdm_controller_fixture.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_evidence.hpp"
 #include "rate/ofdm_anchors.hpp"
@@ -22,87 +19,6 @@
 #include "rate/ofdm_rung_model.hpp"
 
 namespace ultra::rate {
-
-namespace {
-
-// The controller works in log odds. Its AWGN anchors specify ordinary probabilities.
-double decodeProbability(const OfdmAnchor& anchor, double x_db) {
-    return 1.0 / (1.0 + std::exp(-decodeLogit(anchor, x_db)));
-}
-
-constexpr double kInf = std::numeric_limits<double>::infinity();
-
-// Flat power tables: equivalent() inverts each target's own curve, which the powers do not touch.
-std::optional<OfdmReducer> makeReducer(const phy::OfdmGeometry& g) {
-    static const std::vector<double> ones(g.carriers, 1.0);
-    static const std::vector<double> small(g.carriers, 1e-3);
-    std::array<phy::OfdmPowers, kOfdmRungs> powers{};
-    powers.fill({ones, small, ones, small});
-    return OfdmReducer::make(g, powers);
-}
-
-const OfdmReducer& wideReducer() {
-    static const OfdmReducer reducer = [] {
-        const std::optional<OfdmReducer> made = makeReducer(phy::kWideOfdm);
-        if (!made) std::abort();  // the tables are the test's own
-        return *made;
-    }();
-    return reducer;
-}
-
-OfdmController controllerFor(const OfdmControllerConfig& c) {
-    const std::optional<OfdmController> made = OfdmController::make(wideReducer(), c);
-    CHECK(made.has_value());
-    if (!made) std::abort();
-    return *made;
-}
-
-// A member on a flat channel at x dB per-carrier Es/N0: every rung's information per coded bit.
-phy::MemberInformation flat(double x_db) {
-    phy::MemberInformation member;
-    for (std::size_t i = 0; i < kOfdmRungs; ++i) {
-        const Rung* rung = rungOfCode(kOfdmRungCodes[i]);
-        member.per_bit[i] = phy::InformationCurve(rung->modulation).at(std::pow(10.0, x_db / 10.0));
-    }
-    return member;
-}
-
-std::size_t indexOf(RungCode code) {
-    for (std::size_t i = 0; i < kOfdmRungs; ++i)
-        if (kOfdmRungCodes[i] == code) return i;
-    return kOfdmRungs;
-}
-
-OfdmControllerConfig config(RungCode first, SurplusBound bound = {0.0, 0.0, 0.0, 0.0}) {
-    OfdmControllerConfig c{.geometry = phy::kWideOfdm,
-                           .first = first,
-                           .full_rate = {},
-                           .policy = {.horizon_s = 60.0,
-                                      .cost = {.up_s = 5.0, .down_s = 2.0, .retry_up_s = 5.0},
-                                      .bound = bound}};
-    // The robust rungs slower than any OFDM one: a drop across needs their odds, which a slot
-    // without a carrier SNR never gives.
-    for (const Rung& rung : kRungs)
-        c.full_rate[ladderIndex(rung.code)] =
-            rung.waveform == Waveform::Ofdm
-                ? 100.0 * static_cast<double>(phy::constellationOf(rung.modulation).bits) *
-                      rung.rate.value()
-                : 10.0 * static_cast<double>(rung.code.value);
-    return c;
-}
-
-// A burst of `members` slots at x dB, all accepted or none, settled at `rung`.
-struct Burst {
-    std::vector<OfdmSlot> slots;
-    OfdmBurstView view;
-    Burst(RungCode rung, double x_db, bool accepted, std::size_t members = 13)
-        : slots(members, OfdmSlot{.information = flat(x_db), .accepted = accepted}),
-          view{.descriptor = rung, .read_rung = rung, .slots = slots, .announced = members} {}
-};
-
-constexpr RungCode kSix{6};
-
-}  // namespace
 
 ULTRA_TEST(theAnchorsAreTheThresholdTables) {
     for (std::size_t i = 0; i < kOfdmRungs; ++i) {
@@ -129,8 +45,9 @@ ULTRA_TEST(aFlatChannelRoundTripsToItsOwnOdds) {
     for (std::size_t i = 0; i < kOfdmRungs; ++i) {
         const double x = reducer.equivalent(flat(6.0), kOfdmRungCodes[i]).db;
         CHECK(std::abs(x - 6.0) < 1e-6);
-        const double expected = config(kSix).full_rate[ladderIndex(kOfdmRungCodes[i])] *
-                                decodeProbability(kWideOfdmAnchors[i], 6.0);
+        const double expected =
+            rateOf(kOfdmRungCodes[i], decodeProbability(kWideOfdmAnchors[i], 6.0),
+                   decodeProbability(kWideOfdmAnchors[i], 6.0 + kTwoCopiesDb));
         CHECK(std::abs(controller.expected(kOfdmRungCodes[i]) - expected) < 1e-9 * (1 + expected));
     }
 }
@@ -154,10 +71,12 @@ ULTRA_TEST(memberOddsIsTheAnchorsCurveOrNothing) {
     CHECK(decodeProbability(kWideOfdmAnchors.front(), 30.0) == 1.0);
 }
 
-ULTRA_TEST(aStrongEligibleBurstClimbsOneRungNeverTwo) {
+// The burst reads every rung alike: it climbs to the best at once, however far.
+ULTRA_TEST(aStrongEligibleBurstClimbsToTheBestRungAtOnce) {
     auto controller = controllerFor(config(kSix));
-    const Burst strong(kSix, 25.0, true);
-    CHECK(controller.burst(strong.view) == RungCode{7});
+    CHECK(controller.burst(Burst(kSix, 25.0, true).view) == RungCode{13});
+    auto lower = controllerFor(config(kSix));
+    CHECK(lower.burst(Burst(kSix, 8.0, true).view) == RungCode{8});  // 9 decodes from 9.1 dB
 }
 
 // A change's cost is time the link would have spent at the new rung: priced at U_r, not U_s. With
@@ -169,7 +88,7 @@ ULTRA_TEST(aClimbsCostIsPricedAtTheNewRungsRate) {
     CHECK(r7 > r6);
     c.policy.cost.up_s = c.policy.horizon_s * (r7 - r6) / ((r6 + r7) / 2.0);
     auto controller = controllerFor(c);
-    const Burst strong(kSix, 25.0, true);  // p ~ 1 at 6 and 7
+    const Burst strong(kSix, kSevenDb, true);  // p ~ 1 at 6 and 7
     CHECK(controller.burst(strong.view) == kNoRung);
     c.policy.cost.up_s *= 0.9 * r6 / ((r6 + r7) / 2.0);  // below the U_r break-even: it climbs
     auto cheaper = controllerFor(c);
@@ -180,7 +99,7 @@ ULTRA_TEST(withNothingToRepayAChangeTheControllerHolds) {
     auto c = config(kSix);
     c.policy.horizon_s = 0.0;  // every surplus is then minus its cost
     auto controller = controllerFor(c);
-    const Burst strong(kSix, 25.0, true);
+    const Burst strong(kSix, kSevenDb, true);
     CHECK(controller.burst(strong.view) == kNoRung);  // hold: no wish
     const Burst faded(kSix, 2.0, false);
     CHECK(controller.burst(faded.view) == kNoRung);
@@ -190,7 +109,7 @@ ULTRA_TEST(withNothingToRepayAChangeTheControllerHolds) {
 
 ULTRA_TEST(aLostDescriptorNeverClimbsAndAddsNothing) {
     auto controller = controllerFor(config(kSix));
-    Burst strong(kSix, 25.0, true);
+    Burst strong(kSix, kSevenDb, true);
     strong.view.descriptor = std::nullopt;
     CHECK(controller.burst(strong.view) == kNoRung);
     CHECK(std::isnan(controller.expected(kSix)));
@@ -200,22 +119,22 @@ ULTRA_TEST(aLostDescriptorNeverClimbsAndAddsNothing) {
     CHECK(controller.settled() == kSix);
 }
 
-// The reviewer's case (2026-12-15): a drop 7 -> 5 commanded and applied, then 5's descriptor lost
-// with a member accepted at 5. Holding 7 would put 7 on the air from 5, two rungs with no evidence.
+// The reviewer's case (2026-12-15): a drop 8 -> 5 commanded and applied, then 5's descriptor lost
+// with a member accepted at 5. Holding 8 would measure the next wish from a rung the sender left.
 ULTRA_TEST(aLostDescriptorWithAnAcceptedMemberSettlesWhereItWasRead) {
-    auto controller = controllerFor(config(RungCode{7}));
-    const Burst faded(RungCode{7}, 2.0, false);
+    auto controller = controllerFor(config(RungCode{8}));
+    const Burst faded(RungCode{8}, 2.0, false);
     CHECK(controller.burst(faded.view) == RungCode{5});
     Burst proven(RungCode{5}, 25.0, true);
     proven.view.descriptor = std::nullopt;
     CHECK(controller.burst(proven.view) == kNoRung);
     CHECK(controller.settled() == RungCode{5});
-    // A sender's own step-down seen only through its members: the next climb is from 4, one rung.
+    // A sender's own step-down seen only through its members: the next climb is from 4.
     Burst lower(RungCode{4}, 25.0, true);
     lower.view.descriptor = std::nullopt;
     CHECK(controller.burst(lower.view) == kNoRung);
     CHECK(controller.settled() == RungCode{4});
-    const Burst strong(RungCode{4}, 25.0, true);
+    const Burst strong(RungCode{4}, 2.0, true);
     CHECK(controller.burst(strong.view) == RungCode{5});
 }
 
@@ -228,14 +147,14 @@ ULTRA_TEST(aBurstWithoutAnAcceptedMemberNeverClimbs) {
 
 ULTRA_TEST(anAllInvalidBurstNeverClimbsOnAnOlderWindow) {
     auto controller = controllerFor(config(kSix));
-    const Burst unaccepted(kSix, 25.0, false);
+    const Burst unaccepted(kSix, kSevenDb, false);
     CHECK(controller.burst(unaccepted.view) == kNoRung);
-    Burst invalid(kSix, 25.0, true);
+    Burst invalid(kSix, kSevenDb, true);
     for (OfdmSlot& slot : invalid.slots)
         slot.information = phy::MemberInformation{};  // NaN everywhere: no reading
     invalid.view.announced = 0;
     CHECK(controller.burst(invalid.view) == kNoRung);
-    const Burst strong(kSix, 25.0, true);
+    const Burst strong(kSix, kSevenDb, true);
     CHECK(controller.burst(strong.view) == RungCode{7});
 }
 
@@ -252,10 +171,8 @@ ULTRA_TEST(anAnnouncedMemberRxNeverReportedIsAFailureAtEveryRung) {
     Burst one(kSix, 25.0, true, 1);
     one.view.announced = 4;
     (void)controller.burst(one.view);
-    const std::size_t i = indexOf(kSix);
-    const double p = decodeProbability(kWideOfdmAnchors[i], 25.0);
-    CHECK(std::abs(controller.expected(kSix) -
-                   config(kSix).full_rate[ladderIndex(kSix)] * p / 4.0) < 1e-9);
+    // One copy in four decodes; of the ten pairs, the four that hold the one read.
+    CHECK_NEAR(controller.expected(kSix), rateOf(kSix, 0.25, 0.4), 1e-9);
 }
 
 // Climb 6 -> 7, a lost descriptor with nothing accepted, 7 confirmed with nothing accepted, then a
@@ -264,16 +181,16 @@ RungCode afterAFailedClimb(double retry_up_s) {
     auto c = config(kSix);
     c.policy.cost.retry_up_s = retry_up_s;
     auto controller = controllerFor(c);
-    const Burst strong(kSix, 25.0, true);
+    const Burst strong(kSix, kSevenDb, true);
     CHECK(controller.burst(strong.view) == RungCode{7});
     Burst lost(RungCode{7}, 0.0, false);
     lost.view.descriptor = std::nullopt;
     CHECK(controller.burst(lost.view) == kNoRung);
-    CHECK(controller.settled() == kSix);        // nothing proven yet
-    const Burst dead(RungCode{7}, 0.0, false);  // confirmed at 7, nothing accepted
+    CHECK(controller.settled() == kSix);          // nothing proven yet
+    const Burst dead(RungCode{7}, -10.0, false);  // confirmed at 7, nothing accepted
     CHECK(controller.burst(dead.view) != RungCode{8});
     CHECK(controller.settled() == RungCode{7});
-    const Burst back(kSix, 25.0, true);
+    const Burst back(kSix, kSevenDb, true);
     return controller.burst(back.view);
 }
 
@@ -282,11 +199,36 @@ ULTRA_TEST(aFailedClimbRestartsTheWindowAndPaysTheRetryCost) {
     CHECK(afterAFailedClimb(5.0) == RungCode{7});  // at the ordinary cost it would climb
 }
 
+// What failed at 7 is no cheaper at 8: the retry's cost holds for every rung from the failed one
+// up, until one of them carries.
+ULTRA_TEST(aRungAboveAFailedClimbPaysTheRetryCostToo) {
+    auto c = config(kSix);
+    c.policy.cost.retry_up_s = 1e6;
+    auto controller = controllerFor(c);
+    (void)controller.burst(Burst(kSix, kSevenDb, true).view);
+    (void)controller.burst(Burst(RungCode{7}, -10.0, false).view);  // the climb fails
+    CHECK(controller.burst(Burst(kSix, 25.0, true).view) == kNoRung);
+    (void)controller.burst(Burst(RungCode{8}, 25.0, true).view);  // 8 carries
+    CHECK(controller.burst(Burst(kSix, 25.0, true).view).value > 7);
+}
+
+// A second failure higher up does not make the first rung ordinary again.
+ULTRA_TEST(theLowestFailedRungStands) {
+    auto c = config(kSix);
+    c.policy.cost.retry_up_s = 1e6;
+    auto controller = controllerFor(c);
+    for (const std::uint8_t failed : {std::uint8_t{7}, std::uint8_t{8}}) {
+        (void)controller.burst(Burst(kSix, kSevenDb, true).view);
+        (void)controller.burst(Burst(RungCode{failed}, -10.0, false).view);
+    }
+    CHECK(controller.burst(Burst(kSix, kSevenDb, true).view) == kNoRung);
+}
+
 // Active again after the robust side (rate.md, The crossing and the connect pick): the entered rung
 // is settled and nothing is weighed until the side's own bursts come.
 ULTRA_TEST(enteringAgainSettlesTheRungWithAnEmptyWindow) {
     auto controller = controllerFor(config(kSix));
-    const Burst strong(kSix, 25.0, true);
+    const Burst strong(kSix, kSevenDb, true);
     CHECK(controller.burst(strong.view) == RungCode{7});
     controller.enter(RungCode{4});
     CHECK(controller.settled() == RungCode{4});
@@ -310,88 +252,8 @@ ULTRA_TEST(aControllerNeedsAnchorsAnOfdmRungAndSaneNumbers) {
     CHECK(!OfdmController::make(wideReducer(), c).has_value());
     c = config(kSix, {kInf, kInf, kInf, kInf});
     auto never = controllerFor(c);
-    const Burst strong(kSix, 25.0, true);
+    const Burst strong(kSix, kSevenDb, true);
     CHECK(never.burst(strong.view) == kNoRung);  // an infinite bound forbids every climb
-}
-
-}  // namespace ultra::rate
-
-namespace ultra::rate {
-
-// Below rung 4 the OFDM side weighs the robust rungs from each member's carrier SNR (rate.md, The
-// crossing and the connect pick): a burst nothing OFDM would carry, whose members' LTS reads spread
-// R3/7 six widths over its x50 through the rung's shift, drops across to spread; DQPSK, which no
-// OFDM reading reaches (the held-out check refused the pair), reads nothing. A member whose LTS the
-// meter reads none (below its resolution) casts no vote across, so half the members without one
-// leave spread's odds as they were; the burst with none at all, alone, never drops: no evidence is
-// never a drop.
-ULTRA_TEST(aDeadOfdmBurstDropsAcrossOnItsCarrierSnr) {
-    const RungCode four = kOfdmRungCodes.front();
-    const std::optional<CarrierScale> scale = carrierScale(four);
-    const std::optional<RobustCurves> spread = robustCurves(RungCode{2});
-    CHECK(scale && spread);
-    if (!scale || !spread) return;
-    const std::optional<double> shift = carrierShiftDb(*scale, kSpreadScale);
-    CHECK(shift.has_value());
-    if (!shift) return;
-    const double carrier = spread->carrier_snr_db.x50 + 6.0 * spread->carrier_snr_db.width - *shift;
-    auto controller = controllerFor(config(four));
-    Burst dead(four, -20.0, false);
-    for (OfdmSlot& slot : dead.slots)
-        slot.carrier_snr_db = carrier;
-    const RungCode wish = controller.burst(dead.view);
-    CHECK(wish.value >= 1 && wish.value <= 2);
-    CHECK_NEAR(controller.expected(RungCode{2}),
-               config(four).full_rate[ladderIndex(RungCode{2})] *
-                   spread->carrier_snr_db.at(carrier + *shift),
-               1e-9);
-    CHECK(controller.expected(RungCode{3}) == 0.0);
-    auto halved = controllerFor(config(four));
-    Burst half(four, -20.0, false);
-    for (std::size_t i = 0; i < half.slots.size(); i += 2)
-        half.slots[i].carrier_snr_db = carrier;
-    CHECK(halved.burst(half.view) == wish);
-    CHECK_NEAR(halved.expected(RungCode{2}), controller.expected(RungCode{2}), 1e-9);
-    auto blind = controllerFor(config(four));
-    const Burst unheard(four, -20.0, false);
-    CHECK(blind.burst(unheard.view) == kNoRung);
-    CHECK(blind.expected(RungCode{3}) == 0.0);
-}
-
-// A burst whose members' LTS all read none adds no robust evidence of its own (Codex on #347): it
-// counts 0 at the robust rungs in the window's mean, so alone it never drops, but after a burst
-// with one robust vote the window still holds that vote, halved, and the wish stands. One reading
-// among thirteen members carries the burst's robust odds; announced members rx never reported count
-// 0: one read member of three announced reads a third.
-ULTRA_TEST(aBurstWithoutAReadingAddsNoRobustEvidence) {
-    const RungCode four = kOfdmRungCodes.front();
-    const std::optional<CarrierScale> scale = carrierScale(four);
-    const std::optional<RobustCurves> spread = robustCurves(RungCode{2});
-    CHECK(scale && spread);
-    if (!scale || !spread) return;
-    const std::optional<double> shift = carrierShiftDb(*scale, kSpreadScale);
-    CHECK(shift.has_value());
-    if (!shift) return;
-    const double carrier = spread->carrier_snr_db.x50 + 6.0 * spread->carrier_snr_db.width - *shift;
-    const double one = config(four).full_rate[ladderIndex(RungCode{2})] *
-                       spread->carrier_snr_db.at(carrier + *shift);
-    auto controller = controllerFor(config(four));
-    Burst voted(four, -20.0, false);
-    voted.slots.front().carrier_snr_db = carrier;
-    const RungCode wish = controller.burst(voted.view);
-    CHECK(wish.value >= 1 && wish.value <= 2);
-    CHECK_NEAR(controller.expected(RungCode{2}), one, 1e-9);
-    const Burst blind(four, -20.0, false);
-    CHECK(controller.burst(blind.view) == wish);
-    CHECK_NEAR(controller.expected(RungCode{2}), one / 2.0, 1e-9);
-    auto alone = controllerFor(config(four));
-    CHECK(alone.burst(blind.view) == kNoRung);
-    auto erased = controllerFor(config(four));
-    Burst few(four, -20.0, false, 1);
-    few.slots.front().carrier_snr_db = carrier;
-    few.view.announced = 3;
-    erased.burst(few.view);
-    CHECK_NEAR(erased.expected(RungCode{2}), one / 3.0, 1e-9);
 }
 
 }  // namespace ultra::rate

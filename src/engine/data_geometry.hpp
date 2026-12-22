@@ -95,12 +95,14 @@ rx::ReplyWindow chirplessWindow(Band band, SampleTime ack_end, SampleTime deaf_a
 // fits one member, so the window is at least 1.
 std::size_t dataWindow(Band band, RungCode rung);
 
-// The minimum tail length is bounded by dataWindow (link.md, The tail). On wideband OFDM
-// four slots miss the receiver's answer deadline by 6,311 samples and five leave 54,745
-// (rx.md). Other bursts fill the window. Robust bursts have no descriptor to announce the
-// count and the 500 Hz floor is unmeasured.
-std::size_t tailFloor(Band band, RungCode rung);
+// The fewest slots of a tail of `due` frames, bounded by dataWindow (link.md, The tail). On
+// wideband OFDM one last frame goes at least twice: alone it would end before the chirp's report
+// can reach a full-call-only station, whose reads then miss the answer's deadline at the slowest
+// supported costs. Other bursts fill the window: robust bursts have no descriptor to
+// announce the count and the 500 Hz floor is unmeasured.
+std::size_t tailFloor(Band band, RungCode rung, std::size_t due);
 inline constexpr std::size_t kWideOfdmTailFloor = 5;
+inline constexpr std::size_t kWideOfdmLastFrameFloor = 2;
 
 // The answerer prices exactly the frame cuts, tail floor and air the caller will use.
 link::SenderRungs senderRungs(Band band, RungCode first);
@@ -136,6 +138,8 @@ SampleTime turnSamples(Band band, RungCode rung, SampleTime sender_deaf_after,
 // anchor. What a lost first burst costs the call (session::CallSettings::first_burst_retry).
 SampleTime missedTurnSamples(Band band, RungCode rung, SampleTime sender_deaf_after,
                              SampleTime acker_deaf_after);
+// The stream bytes in one member at `rung`.
+double frameBytes(Band band, RungCode rung);
 // The stream bytes in a full window divided by the turn duration in seconds. Both rate
 // controllers and the connect pick compare robust and OFDM rungs on this scale
 // (rate.md, The crossing and the connect pick).

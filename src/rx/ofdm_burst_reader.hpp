@@ -149,11 +149,13 @@ class OfdmBurstReader {
     // and burst_end: its last member's end, the decoded descriptor's count or else the window's.
     SampleTime burstStart() const;
     SampleTime burstEnd() const;
-    // Once done: what the burst teaches the path's CFO tracker (sync.md, the CFO tracker). An
-    // anchored burst any of whose frames decoded sets the chirp's prior first; the decoded frames'
-    // LTS readings then certify. A burst nothing decoded teaches nothing.
-    void teachCfo() const;
-    // The path's CFO tracker as it stands (after teachCfo: as the burst left it); none without a
+    // Once done, and only the reading of the burst that won: what it leaves the path. Its failed
+    // members wait for their resends (MemberCopies::close). Its CFO teaches the tracker (sync.md,
+    // the CFO tracker): an anchored burst with a frame decoded from its own samples sets the
+    // chirp's prior first, and the decoded frames' LTS readings then certify. A burst that decoded
+    // nothing, or only by joining earlier copies, teaches it nothing.
+    void close();
+    // The path's CFO tracker as it stands (after close: as the burst left it); none without a
     // path pool.
     std::optional<sync::CfoTracker> pathCfo() const;
 
@@ -179,6 +181,8 @@ class OfdmBurstReader {
     Reservation primariesFrom(std::size_t frame) const;
     RxEvent takeDecision(OfdmDecision decision);
     void commitPrior(const OfdmDecision& decision, bool accepted) const;
+    void keepCopy(OfdmDecision& decision, std::span<const std::uint8_t> info);
+    void teachCfo() const;
     void noteCfo(const OfdmDecision& decision);
     const sync::ChirpGeometry& anchorChirp() const;  // the anchor's chirp at its length
 
@@ -192,7 +196,8 @@ class OfdmBurstReader {
     double ratio_;
     std::size_t advance_;
     std::size_t delay_;
-    std::optional<RungCode> rung_;  // unset while reading the descriptor
+    std::optional<RungCode> rung_;       // unset while reading the descriptor
+    std::optional<std::uint8_t> epoch_;  // the descriptor's move epoch, once it decoded
     std::size_t member_ = 0;
     std::size_t sent_ = 0;  // the members the decoded descriptor announced; 0 without one
     // The members the burst holds: its decoded descriptor's count (a short transfer's tail sends
@@ -210,7 +215,11 @@ class OfdmBurstReader {
     std::shared_ptr<ReadLedger> ledger_;
     bool first_access_ = false;                // advance the ledger once when reading this frame
     std::vector<sync::CfoReading> cfo_reads_;  // the decoded frames' own LTS readings
-    bool decided_any_ = false;                 // a frame of the burst decoded
+    bool decided_any_ = false;                 // a frame decoded from its own samples alone
+    // This reading's own copies, none without a path pool. On the heap: the frame reader borrows
+    // it, and the burst reader moves.
+    std::unique_ptr<BurstCopies> copies_;
+    bool proven_ = false;  // the descriptor or a member decoded
     std::size_t last_attempts_ = 0;
 };
 

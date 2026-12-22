@@ -270,9 +270,26 @@ ULTRA_TEST(aShortFileAllowsTheClosingIdentButRefusesAnInitialPublicIdent) {
     CHECK(refused);
 }
 
-ULTRA_TEST(aProofAfterTheFirstAckFailsTheCall) {
-    const StudyCall scored = CleanCall(6.0).score();
-    CHECK(!scored.caller_identified && !scored.delivered && !scored.time_s);
+// The file is taken at 19 s and the first ACK keyed at 5 s: the stream's own proof may follow the
+// ACK, never the file; a separate Ident's may not follow the ACK.
+ULTRA_TEST(aProofIsDueByTheFileOrWithASeparateIdentByTheFirstAck) {
+    for (const double in_time : {6.0, 19.0}) {
+        const StudyCall scored = CleanCall(in_time).score();
+        CHECK(scored.caller_identified && scored.delivered);
+    }
+    const StudyCall late = CleanCall(19.0 + 1.0 / kSampleRateHz).score();
+    CHECK(!late.caller_identified && !late.delivered && !late.time_s);
+    for (const double proof : {4.5, 6.0}) {
+        CleanCall call(proof);
+        auto& caller = call.stations[0].events;
+        const auto burst = std::ranges::find(caller, 1U, &StationEvent::data_frames);
+        CHECK(burst != caller.end());
+        if (burst == caller.end()) return;
+        StationEvent ident = event(Kind::ControlSent, 4 * kSecond + 1);
+        ident.control = ControlJob::Ident;
+        caller.insert(burst, ident);
+        CHECK(call.score().caller_identified == (proof < 5.0));
+    }
 }
 
 ULTRA_TEST(anotherStationsCopyIsUnintendedAndItsConnectMisroutes) {

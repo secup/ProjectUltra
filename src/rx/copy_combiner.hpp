@@ -5,16 +5,29 @@
 // metrics gives what one reception at their combined SNR would.
 
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <span>
 #include <utility>
 #include <vector>
 
+#include "fec/codec.hpp"
 #include "phy/soft_bits.hpp"
 #include "wire/data_frame.hpp"
 
 namespace ultra::rx {
+
+// A reception's t = tanh(LLR / 2) a bit, what the codeword tests multiply: kept where one reception
+// is compared with many, so a comparison is products alone.
+class SoftSigns {
+   public:
+    explicit SoftSigns(std::span<const float> llrs);
+    std::span<const float> bits() const { return bits_; }
+
+   private:
+    std::vector<float> bits_;
+};
 
 // Whether two receptions read as one codeword, a test of identity rather than of any relation.
 // With S = sum(t_a t_b) and M = sum((t_a t_b)^2): S / sqrt(M) must stand out of what
@@ -30,6 +43,15 @@ namespace ultra::rx {
 // alone and cannot tell a related frame from a copy (Codex on #133): two seq-differing Connects at
 // mean |LLR| 0.77 join about 3 % of the time.
 bool sameCodeword(std::span<const float> a, std::span<const float> b, double related);
+bool sameCodeword(const SoftSigns& a, const SoftSigns& b, double related);
+
+// The same for two OFDM DATA members, whose M must also reach kMemberFloor. Members misread at a
+// wrong CFO share a faint pattern the data does not set: at a tiny M, S / sqrt(M) passes on it. A
+// copy's calibrated soft bits give S a mean of M and a spread of sqrt(M), so under the floor at
+// most 1 % of true copies passed the z test: the floor costs that, however their fades overlap. It
+// is no bound on false matches: a strong shared pattern passes, and the CRC judges the join.
+inline constexpr double kMemberFloor = 1.93;  // (kMatchZ - 2.33)^2, 2.33 the 1 % tail
+bool sameMember(const SoftSigns& a, const SoftSigns& b);
 
 // Whether `b` is proven a reception of `a`'s codeword: S stands kMatchZ spreads (S's spread is at
 // most sqrt(M) under any codeword) above f M, the mean S of a codeword sharing (1 + f) / 2 of its
@@ -42,6 +64,7 @@ bool sameCodeword(std::span<const float> a, std::span<const float> b, double rel
 // |t| 0.05 did). A reception too weak to prove itself stays held until its epoch's capacity or its
 // age pushes it out.
 bool provenSameCodeword(std::span<const float> a, std::span<const float> b, double related);
+bool provenSameCodeword(const SoftSigns& a, const SoftSigns& b, double related);
 // The M a proof needs at least, (kMatchZ / (1 - related))^2: a reception whose M is under it is
 // never proven, whatever the codeword.
 double proofFloor(double related);
@@ -51,6 +74,10 @@ double proofFloor(double related);
 // Under v2's fixed whitening real frames of one call shared 0.70-0.74, and up to 0.85 (Codex on
 // #133); wire's head whitening (#135) brings them to about 0.5.
 double relatedAgreement(std::size_t systematic_air_bits, std::size_t air_bits);
+
+// The codeword of an accepted block as certain soft bits, |t| = 1: what a release proves the held
+// receptions against.
+std::vector<float> codewordLlrs(const fec::Codec& codec, std::span<const std::uint8_t> info);
 
 struct JoinedCopies {
     phy::SoftSymbols symbols;           // the new reception plus every matching held one
@@ -97,11 +124,11 @@ class CopyCombiner {
     void forgetEpochsBefore(std::size_t epoch);
     // A burst proven to be `shape` (a frame of it decoded at that shape) has had its every
     // member's event. A reception of that shape is forgotten at the kMaxSends-th such closure
-    // counted from its own burst's, inclusive: a hold is taken before its burst closes. Every
-    // burst carries every frame of the call still unacknowledged, holes first
-    // (docs/design/link.md), so a frame sent kMaxSends times has had them all by then, its last
-    // copy's join done at that closure's events. A hold from a burst not proven ages from the
-    // next proven one: one burst longer.
+    // counted from its own burst's, inclusive: a hold is taken before its burst closes. A frame
+    // known missing goes in every burst, holes first, so one sent kMaxSends times has had them all
+    // by then, its last copy's join done at that closure's events; a frame past the ACK's mask
+    // waits (docs/design/link.md, The reach) and may lose a join. A hold from a burst not proven
+    // ages from the next proven one: one burst longer.
     void noteBurst(std::size_t shape);
     // A frame has decoded: a reception held kHoldDecodes decodes ago is forgotten, so none
     // outlives the data seq's wrap (a later frame of the same seq is another frame).

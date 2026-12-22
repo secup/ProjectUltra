@@ -724,7 +724,7 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
 - **A held reception ages out** (Codex on #135, link's horizon from win dev).
   - **After kMaxSends bursts.** It goes at the `kMaxSends`-th (10, base/arq_limits.hpp) closure
     of a burst of its shape counted from its own burst's, inclusive (a hold is taken before its
-    burst closes; `noteBurst`). While a frame is unacknowledged every burst carries it, holes
+    burst closes; `noteBurst`). While a frame is known missing every burst carries it, holes
     first, so a frame sent kMaxSends times has had them all by then.
   - **Only a burst proven its shape counts** (Codex on #140): one a frame of which decoded at that
     shape. A chirp whose frame decoded as a control frame carried no copy of anything, and one
@@ -1739,10 +1739,9 @@ wideband last verdict missed the zero-deaf-after answer deadline by 189,479, 128
 Six through thirteen gave 1,597–2,493 samples of lag. The one-slot 500 Hz case
 gave 2,507. These lags were measured before a decoded frame ended the control check
 (Control arbitration, above): with the descriptor decoded, one through four slots now
-release within the decision lag and one push (the same test). The short tail's floor (link.md)
-was set from them: a transfer's last burst carries n = max(m, 5) wideband members, not W, so it
-never meets the control wait with fewer than the five slots that cleared it. Lowering it is
-link's, on a re-probe of the station's answer at the envelope's edge. Its descriptor announces n; the
+release within the decision lag and one push (the same test). The short tail's floor (link.md, The
+tail) was first set from them, at five wideband members. Without the control wait the slowest
+station's CPU sets it: two for one last frame. A short tail's descriptor announces n; the
 receiver ends the burst after member n and answers there. Without the descriptor
 it cannot see n: it reads every place of the window (the places past n fail) and
 answers at the window's end, so the sender listens at both (the tone ACK's late
@@ -1836,6 +1835,54 @@ five passes, wall time was 0.73 ms median in both geometries, 1.78 and
 1.80 ms maximum observed respectively. Instrumented C++ new recorded no
 allocations. A successful retry can incur two calls. These measurements
 exclude decoding and cannot guarantee a scheduling deadline.
+
+### An OFDM member's copies (`rx::MemberCopies`)
+
+While the rung stays, a DATA frame sent again is the same codeword: seq, bytes, header and seal
+stay, and nothing in it depends on its slot. A member that failed keeps its primary's soft bits
+with the call's path state (`PriorPool`), and a later refused member is decoded once more with
+every held copy added.
+
+- **Which copy.** No wire field says it. A copy is one whose soft bits agree with the member's as
+  two receptions of one codeword do (`sameMember`: the robust combiner's test, over an energy
+  floor), of the same rung and move epoch (`rx::FrameCut`; a burst whose descriptor was lost may be of any epoch). The CRC
+  judges the join. Every re-cut takes a new epoch, so its frames meet no copy of an older one. The
+  exception is a copy whose own epoch was never heard: the first burst that names an epoch may try
+  it, and ends it once proven. The floor (`kMemberFloor`, on M = the sum of
+  (t_a t_b)^2) is for members misread at a wrong CFO: they share a faint pattern the data does not
+  set, and without the floor unrelated ones matched in 49 of 720 tests (0.07 expected of independent
+  bits; five members three eighths of a turn a symbol off, 120 noise and data seeds; the matches' M
+  at most 0.22). Each such join cost the member an attempt, here its soft re-read. A true copy's S
+  has mean M and spread sqrt(M), so at M 1.93 it passes the z test 1 % of the time and below it less:
+  that share of the faintest joins is the floor's price. A higher floor would refuse joins worth
+  having: ten sends just under 13.8 can decode rung 4, and two reads faded in different places share
+  little and still complete each other (Codex).
+- **When.** After the primary, before the alternate CFO. A join decodes soft bits at hand, a part of
+  a read's work and of a re-read's, so it is charged the cheaper of the two. A member takes at most
+  three attempts: the primary, the alternate and the soft re-read, or a refused join in place of one
+  of the last two, so they fit its airtime wherever 2 read + reread does. A station with no
+  allowance left does not search for copies either.
+- **What it reports.** `OfdmDecode::Joined`, with the primary's measurements and `RxEvent::copies`,
+  the receptions added. The sum confirms the payload, not any copy's CFO: its CFO span is unknown,
+  it gives the tracker no reading, and a burst decoded by joins alone teaches it no chirp either.
+- **What is held.** Failed members of an announced burst, and of one whose descriptor was lost, at
+  most three windows, the oldest dropped first. A burst can be read under two hypotheses at once, so
+  each reading keeps its own (`rx::BurstCopies`) and only the one that won hands them to the call,
+  when it closes: the same samples never count as two receptions.
+- **What drops a copy.** A decoded frame, for the copies proven to be its codeword (re-encoded, the
+  robust release's test). A proven burst at another rung or epoch, or a DATA frame on a robust rung (the
+  path's CFO and channel history stay): the sender has re-cut every frame in flight.
+  The `kMaxSends`-th proven burst from its own, or half the seq space of decoded frames, so no copy
+  meets a later frame of its seq. Each member is compared as it is decided, on signs kept with every
+  copy, so closing a burst compares nothing. A burst nothing decoded from ages nothing.
+- **Rate counts them.** A change of rung is charged the copies it throws away (rate.md, What a
+  change costs).
+
+`tests/rx/test_member_copies.cpp`: at 4 dB AWGN no member of twelve bursts decodes alone, with the
+call's channel evidence or without, and the second send decodes with the first. `test_copy_limits.cpp`:
+a robust DATA frame between the sends leaves nothing to join, and the slowest station, whose answer is
+due one read after the burst, cannot join a tail's last slot in the same turn: the frame is held for
+the next.
 
 ### Soft re-read (M5, agreed 2026-12-15)
 
@@ -2040,7 +2087,7 @@ origin, the CFO and the candidates.
 - **As built** (`rx/chirpless_burst.hpp`, `RobustReceiver::armChirpless`). `setExpectation` arms one
   `ChirplessBurst` per expectation with a window, only once the path's tracker has a prior (`PriorPool::
   cfo()`): an anchored burst teaches it, its chirp first and then its accepted frames' readings
-  (`OfdmBurstReader::teachCfo`), so a call's first burst is never searched for. The window is in
+  (`OfdmBurstReader::close`), so a call's first burst is never searched for. The window is in
   input samples; the search runs block by block on the analytic history (`sync::LtsWindowScan`),
   complete once its peaks are decided through the window's end plus the design delay, and stops
   once the burst is placed.

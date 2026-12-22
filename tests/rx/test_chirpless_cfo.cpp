@@ -91,7 +91,7 @@ Taught readAtPrior(const Analytic& burst, const std::shared_ptr<PriorPool>& pool
         else if (std::abs(event->evidence.cfo_hz - kDialHz) >= 0.2)
             ++out.off_dial;
     }
-    reader.teachCfo();
+    reader.close();
     out.taught = pool->cfo().prior(burst.origin);
     return out;
 }

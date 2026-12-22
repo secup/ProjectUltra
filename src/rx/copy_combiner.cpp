@@ -3,13 +3,17 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <numbers>
 #include <utility>
 
 #include "base/arq_limits.hpp"
+#include "base/bits.hpp"
 
 namespace ultra::rx {
 
 namespace {
+
+constexpr float kCertainLlr = 32.0F;  // tanh(16) is 1 in float: a bit known for sure
 
 // S = sum(t_a t_b) and M = sum((t_a t_b)^2), t = tanh(LLR / 2).
 struct Agreement {
@@ -17,28 +21,63 @@ struct Agreement {
     double m = 0.0;
 };
 
+void add(Agreement& sums, double t_a, double t_b) {
+    const double product = t_a * t_b;
+    sums.s += product;
+    sums.m += product * product;
+}
+
 Agreement agreementOf(std::span<const float> a, std::span<const float> b) {
     Agreement sums;
-    for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) {
-        const double product = std::tanh(0.5 * a[i]) * std::tanh(0.5 * b[i]);
-        sums.s += product;
-        sums.m += product * product;
-    }
+    for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i)
+        add(sums, std::tanh(0.5 * a[i]), std::tanh(0.5 * b[i]));
     return sums;
 }
 
-}  // namespace
+Agreement agreementOf(const SoftSigns& a, const SoftSigns& b) {
+    const std::span<const float> t_a = a.bits();
+    const std::span<const float> t_b = b.bits();
+    Agreement sums;
+    for (std::size_t i = 0; i < std::min(t_a.size(), t_b.size()); ++i)
+        add(sums, t_a[i], t_b[i]);
+    return sums;
+}
 
-bool sameCodeword(std::span<const float> a, std::span<const float> b, double related) {
-    const Agreement sums = agreementOf(a, b);
+bool same(const Agreement& sums, double related) {
     return sums.m > 0.0 && sums.s >= CopyCombiner::kMatchZ * std::sqrt(sums.m) &&
            sums.s >= related * sums.m;
 }
 
-bool provenSameCodeword(std::span<const float> a, std::span<const float> b, double related) {
-    const Agreement sums = agreementOf(a, b);
+bool provenSame(const Agreement& sums, double related) {
     return sums.m >= proofFloor(related) &&
            sums.s >= related * sums.m + CopyCombiner::kMatchZ * std::sqrt(sums.m);
+}
+
+}  // namespace
+
+SoftSigns::SoftSigns(std::span<const float> llrs) : bits_(llrs.size()) {
+    std::ranges::transform(llrs, bits_.begin(), [](float llr) { return std::tanh(0.5F * llr); });
+}
+
+bool sameCodeword(std::span<const float> a, std::span<const float> b, double related) {
+    return same(agreementOf(a, b), related);
+}
+
+bool sameMember(const SoftSigns& a, const SoftSigns& b) {
+    const Agreement sums = agreementOf(a, b);
+    return sums.m >= kMemberFloor && same(sums, CopyCombiner::kUnrelated);
+}
+
+bool sameCodeword(const SoftSigns& a, const SoftSigns& b, double related) {
+    return same(agreementOf(a, b), related);
+}
+
+bool provenSameCodeword(std::span<const float> a, std::span<const float> b, double related) {
+    return provenSame(agreementOf(a, b), related);
+}
+
+bool provenSameCodeword(const SoftSigns& a, const SoftSigns& b, double related) {
+    return provenSame(agreementOf(a, b), related);
 }
 
 double proofFloor(double related) {
@@ -50,6 +89,15 @@ double relatedAgreement(std::size_t systematic_air_bits, std::size_t air_bits) {
     const double systematic =
         static_cast<double>(systematic_air_bits) / static_cast<double>(air_bits);
     return systematic + 0.5 * (1.0 - systematic);
+}
+
+std::vector<float> codewordLlrs(const fec::Codec& codec, std::span<const std::uint8_t> info) {
+    std::vector<std::uint8_t> air(fec::airBytes(codec.spec()));
+    codec.encode(info, air);
+    std::vector<float> certain(codec.spec().air_bits);
+    for (std::size_t i = 0; i < certain.size(); ++i)
+        certain[i] = bitOf(air, i) != 0 ? -kCertainLlr : kCertainLlr;
+    return certain;
 }
 
 CopyCombiner::CopyCombiner(std::vector<double> related) : related_(std::move(related)) {}

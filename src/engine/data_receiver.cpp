@@ -55,7 +55,11 @@ std::optional<rate::OfdmController> ofdmController(
     if (!reducer || !policy) return std::nullopt;
     std::optional<rate::OfdmController> controller = rate::OfdmController::make(
         *reducer,
-        {.geometry = phy::ofdmOf(band), .first = first, .full_rate = full_rate, .policy = *policy});
+        {.geometry = phy::ofdmOf(band),
+         .first = first,
+         .full_rate = full_rate,
+         .frame_bytes = rate::ladderOf([band](RungCode rung) { return frameBytes(band, rung); }),
+         .policy = *policy});
     assert(controller.has_value());
     return controller;
 }
@@ -230,10 +234,14 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     // later, unrelated ACK carries (Codex on v2-engine-data). Nothing is answered or learned.
     if (!end) return std::nullopt;
     if (proven) settle(*proven, outcome.settled->decoded > 0);
+    const bool nameless = namesCaller() && !caller();
     const tx::AckShape* shape = ackShapeOf(band_, proven, highest);
     wish(events, refused, *read_at, proven, outcome);
     side_.commanded(commander_.ackRung());
     if (shape == nullptr) return std::nullopt;
+    // While the caller's name is owed, only a proven burst is answered, and only by a word that
+    // owns to the hole at offset zero (link.md, The callsign item).
+    if (nameless && !mustClose() && !(proven && arq_.atOrigin())) return std::nullopt;
     return answer(*shape, *end, closed, proven.value_or(*read_at));
 }
 
@@ -301,11 +309,14 @@ void DataReceiver::wish(const std::vector<rx::RxEvent>& events, const std::vecto
     const std::vector<rate::OfdmSlot> slots =
         ofdmSlots(events, refused,
                   descriptor ? std::optional<std::size_t>(descriptor->frames) : std::nullopt);
+    const std::optional<std::size_t> owed = file_.missingBytes(arq_.claimed());
     const rate::OfdmBurstView view{
         .descriptor = descriptor ? std::optional<RungCode>(descriptor->rung) : std::nullopt,
         .read_rung = read_at,
         .slots = slots,
-        .announced = descriptor ? descriptor->frames : std::size_t{0}};
+        .announced = descriptor ? descriptor->frames : std::size_t{0},
+        .owed_bytes = owed ? std::optional(static_cast<double>(*owed)) : std::nullopt,
+        .unreported_bytes = static_cast<double>(arq_.unreportedBytes())};
     outcome.scripted = wishes_.burst(commander_, view, proven);
 }
 

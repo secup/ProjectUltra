@@ -165,14 +165,14 @@ last member skips (and is resent the next round).
   would be 18 151). The row bounds two readings, so worstWork's 2 x read counts them twice: never
   under (rx.md, Decode costs per modem).
 - **Checks.** A member's worst chain, 2 x ofdm.read + ofdm.reread (1.155 s at the slowest), fits
-  within one member's air (1.272 s), as rx checks when it prepares the burst. A late chirp report
-  can still leave a descriptor waiting in the buffer. The shared read ledger charges the wait
-  for placement at first access and reserves the remaining primary reads before allowing extra
-  attempts (rx.md, Read budget). A station's costs are nonnegative and its decode bound covers
-  one first read of every kind (`validStationSettings`, checked at construction). The receiver
-  always runs the primary. The slowest station, declaring decode_bound = ofdm.read, answers inside
-  the envelope (`test_answer_envelope`); its alternate and re-read do not fit there and are
-  skipped. A station with ordinary buffers and CAT has about 1 s.
+  within one member's air (1.272 s): `validStationSettings` refuses a station past it, and rx
+  asserts it when it prepares the burst. A late chirp report can still leave a descriptor waiting in
+  the buffer. The shared read ledger charges the wait for placement at first access and reserves the
+  remaining primary reads before allowing extra attempts (rx.md, Read budget). A station's costs are
+  nonnegative and its decode bound covers one first read of every kind (`validStationSettings`,
+  checked at construction). The receiver always runs the primary. The slowest station, declaring
+  decode_bound = ofdm.read, answers inside the envelope (`test_answer_envelope`); its alternate and
+  re-read do not fit there and are skipped. A station with ordinary buffers and CAT has about 1 s.
 
 ## What is built (M2)
 
@@ -280,7 +280,8 @@ without copying the entire file to add those bytes. A re-cut keeps their origina
 
 The answerer holds DATA until the prefix is complete. Link checks its layout, CRC, canonical
 callsign and hash. Session checks the generation and any previously heard full name. Only then
-does the engine emit `PeerIdentified` and allow an ordinary ACK. A conflicting name gives
+does the engine emit `PeerIdentified` and may an ACK claim the prefix; until then an ACK owns to
+the hole at offset zero (link.md, The callsign item). A conflicting name gives
 `FileCorrupt` and a timed Close, including on a retry after the Close is lost. A short call with
 no payload keeps its separate Ident. Both approaches retain closing identification.
 
@@ -891,8 +892,8 @@ The receiver (B) records:
   an audit counts it apart and any nonzero count is investigated.
 - **Accepted**: each frame ARQ newly held, in order or ahead of a gap, with the burst it was read
   in, its epoch, its seq as on the wire and its stream interval; a frame staged under an epoch not
-  yet adopted is accepted at the adoption. Every later ACK claims it, as the cumulative point or a
-  mask bit, so a tool checks an ACK's claim against the union of what was accepted before the ACK
+  yet adopted is accepted at the adoption. An ACK claims it once its cumulative point
+  or its mask reaches it (link.md, The reach), so a tool checks an ACK's claim against the union of what was accepted before the ACK
   keyed (the call harness's false-ACK test). Covered is the in-order part of the same bytes and
   can lag it across a gap. Seqs an adoption abandons are claimed by no ACK: the sender re-cut their
   bytes under the new epoch.

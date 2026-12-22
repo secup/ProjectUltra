@@ -59,7 +59,7 @@ void checkHeldDisconnect(RungCode rung) {
     CHECK(start >= end - fullBurstSamples(Band::Wide, rung) && start < hung && hung < end);
     const std::size_t slots = caller.data_frames_sent[1];
     const std::size_t w = dataWindow(Band::Wide, rung);
-    CHECK(slots >= kWideOfdmTailFloor && slots < w);
+    CHECK(slots >= kWideOfdmLastFrameFloor && slots < w);
     const SampleTime w_end =
         end + dataBurstSamples(Band::Wide, rung, w) - dataBurstSamples(Band::Wide, rung, slots);
     const auto window = link::replyWindow(w_end, announcedBy(caller));

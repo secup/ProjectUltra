@@ -9,15 +9,13 @@
 #include <utility>
 #include <vector>
 
-#include "base/bits.hpp"
 #include "phy/robust.hpp"
+#include "rx/data_shape.hpp"
 #include "rx/robust_receiver.hpp"
 
 namespace ultra::rx {
 
 namespace {
-
-constexpr float kCertainLlr = 32.0F;  // tanh(16) is 1 in float: a bit known for sure
 
 // The CFO a refused frame was not read at, for a modem whose read follows the residual rule
 // (DPSK): the chirp's own when it removed a residual, the residual's when the frame showed one too
@@ -38,6 +36,10 @@ RxEvent RobustReceiver::attempt(Candidate& candidate, std::size_t shape, std::si
     if (event.kind == RxEventKind::FrameDecoded) {
         combiner_.noteDecoded();
         releaseCopies(candidate.epoch, shape, event.info);
+        // DATA on a robust rung re-cut every frame in flight: no OFDM copy has a resend coming.
+        if (isDataShape(shapes_[shape].modulation, shapes_[shape].code))
+            for (const std::shared_ptr<PriorPool>& pool : prior_pools_)
+                if (pool) pool->copies().clear();
     }
     return event;
 }
@@ -48,13 +50,7 @@ RxEvent RobustReceiver::attempt(Candidate& candidate, std::size_t shape, std::si
 // stay held until the epoch's capacity pushes them out.
 void RobustReceiver::releaseCopies(std::size_t epoch, std::size_t shape,
                                    std::span<const std::uint8_t> info) {
-    const fec::CodeSpec& code = shapes_[shape].code;
-    std::vector<std::uint8_t> air(fec::airBytes(code));
-    codecs_[shape].encode(info, air);
-    std::vector<float> certain(code.air_bits);
-    for (std::size_t i = 0; i < certain.size(); ++i)
-        certain[i] = bitOf(air, i) != 0 ? -kCertainLlr : kCertainLlr;
-    combiner_.forgetCopiesOf(shape, epoch, certain);
+    combiner_.forgetCopiesOf(shape, epoch, codewordLlrs(codecs_[shape], info));
 }
 
 // The frame as one shape, then the recovery hypotheses in order (docs/design/rx.md, their

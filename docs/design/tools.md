@@ -778,8 +778,9 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
   - Question 4's predicate: `delivered` (all the checks below, and the caller's FileSent). The
     call is the caller's last Connected to the callee (a fallback's full Connect renews it) and the
     callee's Connected at its seq. `same_setup` (those two agree on first rung and short code);
-    `caller_identified` (the callee's PeerIdentified for the caller at or before its first ACK,
-    its first FrameSent after Connected that no ControlSent shares); `reached_intended` (the
+    `caller_identified` (the callee's PeerIdentified for the caller: at or before the first file it
+    takes where the short call's stream carries the name, else at or before its first ACK, its
+    first FrameSent after Connected that no ControlSent shares); `reached_intended` (the
     callee connected to the caller and no other station did); `delivered_once` (the callee took
     the file exactly once); `early_filesent` (the caller's FileSent before the callee's
     FileReceived, on the air); `idle_60s` (both ends' next Disconnected within 60 s of the caller's
@@ -802,7 +803,8 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
     heard behind (`F` or `S`; empty when not decoded). `f3_keyed_at` and `f4_keyed_at` are the
     frame's first sample on the air, on its sender's clock: the engine's trace of that key-down
     (`KeyedSpan`), the span whose frames end at the frame's `ControlSent`.
-  - The rows rate's `kShortChirpLosses` takes for the short call's frames come from three arms
+  - The earlier comparison behind the short call's rows (the live ones are robust_fer's frame 3
+    probe, `rate/chirp_choice.hpp`) took three arms
     over one registered set of calls (`ff`, `ss`, `fs`: frame 3's chirp, then frame 4's),
     reduced by `sweep_common/chirp_rows.py`. It is a paired station comparison: whole stations on
     one path, so the reply gaps, deaf spans, decode holds and codes are the stations' own.
@@ -842,10 +844,11 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
     - The error is a nominal 5 % per code at a fixed edge, provided the component tests stay valid
       conditional on the support map (a frame-3 loss in `fs` can thin a frame-4 cell). Nothing
       holds over every retry at once, or above the measured readings.
-    - The rows are candidates. The live policy stays Full until the SPEC matrix A/B validates
-      each frozen row on independent seeds: whole calls, both frames Short together. The A/B logs
-      every activation's retry cost and signature reading, since the matrix's highest configured
-      SNR is not the largest reading it observes.
+    - The rows are live (`rate.md`, the short chirp's rows) since whole calls with both frames Short
+      together agreed with them on independent seeds. The A/B's records keep every activation's
+      signature reading and the chirp of the frames that decoded, not a lost frame's keyed chirp nor
+      the retry cost and the bound behind the choice. The reading is
+      kept since the matrix's highest configured SNR is not the largest reading it observes.
   - The ordinary study population refuses a forced row (sweep_common's `short_call.py`), and it
     reads the 40 columns before these as well.
   - Question 5, from the caller's record: its first key-down carrying DATA after its Connected
@@ -860,10 +863,10 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
     never found counts as a miss. Leave all three fields empty if the caller sent none.
 - **Tests.** `test_transfer_sweep` scores hand-made event logs: a clean short call passes every
   check with frames 3 and 4 read as above; a full Connect's proof before Connected counts; a
-  proof after the first ACK, another station's copy or Connected, a FileSent for a file never
-  taken, a fallback's retries and re-keyed Idents, a first burst the callee never found and a
-  hang-up past 60 s each fail what they should; a fallback's renewed setup pairs by seq. The scene
-  callsigns hash apart but the shared one.
+  proof after the file (after the first ACK, with a separate Ident), another station's copy or
+  Connected, a FileSent for a file never taken, a fallback's retries and re-keyed Idents, a first
+  burst the callee never found and a hang-up past 60 s each fail what they should; a fallback's
+  renewed setup pairs by seq. The scene callsigns hash apart but the shared one.
 
 Measured (2026-12-13, v2 at 9ac48ebf, macOS, Release; seeds 1-20 per row, 1024 bytes). The rows,
 in order, are these invocations:
@@ -1453,6 +1456,14 @@ own chirp. Its live input count must be at most the true frame end plus one rece
 step, the analytic allowance and one card period. This measures the receive side before
 the separate CPU hold and transmitter turn. A decision at recording end earns no credit.
 `robust_fer --control self-test` checks the two roles at each code and the deadline.
+
+`robust_fer --control short-chirp --code 224|336 --fading CHANNEL --snr-db S[,S...] --seed N
+--frames N [--jobs N] [--dial-hz D] [--clock-ppm P]` measures what the short chirp costs the short
+call's frames 3 and 4, whose shapes their codes give. Each seed's receiver hears the call signature
+on a draw of its own, then frame 3 behind each chirp on one draw, the short one at the prior the
+station keeps from that signature. A row: `channel,snr_db,code,seed,named,reading_db,full,short`;
+`named` 0 when the signature failed or its prior is too wide to read at, where a station names the
+full chirp and the short arm does not run.
 
 ### Foreign traffic listener
 

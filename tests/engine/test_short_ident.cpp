@@ -113,7 +113,8 @@ struct Transfer {
         CHECK(std::ranges::all_of(b.data_frames_sent, [](std::uint32_t n) { return n == 0; }));
     }
 
-    void delivered(int turns, int replies) {
+    // `gaps`: the replies that asked for the prefix before one could follow its acceptance.
+    void delivered(int turns, int replies, int gaps = 0) {
         finish();
         CHECK(a.failed_why.empty() && b.failed_why.empty());
         CHECK(b.count(Kind::FileReceived) == 1 && a.count(Kind::FileSent) == 1);
@@ -121,14 +122,15 @@ struct Transfer {
         std::vector<std::uint8_t> received;
         CHECK(b.core.takeFile(received) && received == file);
         CHECK(!b.core.takeFile(received));
-        CHECK(a.count(Kind::AckHeard) == turns && a.answered == 1);
+        CHECK(a.count(Kind::AckHeard) == turns && a.answered == 1 + gaps);
         CHECK(a.sent == 2 + turns + 1 && b.sent == 2 + replies + 1);
-        CHECK(b.identified.size() == 1 && b.sent_at.size() >= 3);
-        if (b.identified.size() != 1 || b.sent_at.size() < 3) return;
+        const auto first = static_cast<std::size_t>(gaps) + 2;
+        CHECK(b.identified.size() == 1 && b.sent_at.size() > first);
+        if (b.identified.size() != 1 || b.sent_at.size() <= first) return;
         const auto& proof = b.identified.front();
         CHECK(proof.seq == b.connected.front().seq && proof.peer == b.connected.front().peer);
         CHECK(proof.at <= b.timeOf(Kind::FileReceived));
-        CHECK(proof.at < b.sent_at[2] - tx::ackShapeFor(kRung).rendered_samples);
+        CHECK(proof.at < b.sent_at[first] - tx::ackShapeFor(kRung).rendered_samples);
     }
 
     void noFile() {
@@ -149,16 +151,31 @@ bool loseFirstMember(Transfer& pair) {
     return true;
 }
 
+// The one answer so far asks for the prefix: it credits the later members alone.
 void checkPrefixGap(Transfer& pair) {
     CHECK(pair.b.identified.empty());
     pair.noFile();
     std::vector<std::uint32_t> decoded;
+    int answers = 0;
     for (const auto& record : traces(pair.b)) {
-        CHECK(record.kind != TraceKind::AckSent && record.kind != TraceKind::Covered);
+        CHECK(record.kind != TraceKind::Covered);
+        if (record.kind == TraceKind::AckSent) {
+            ++answers;
+            CHECK(record.word_set && record.word.type == wire::AckType::Ack);
+            CHECK(record.word.group == 0 && record.word.frame_mask == 6);
+        }
         if (record.kind == TraceKind::MemberRead && record.read == TraceRead::Decoded)
             decoded.push_back(record.seq);
     }
     CHECK((decoded == std::vector<std::uint32_t>{1, 2}));
+    CHECK(answers == 1);
+}
+
+void hearPrefixGap(Transfer& pair) {
+    while (!pair.a.saw(Kind::AckHeard) && pair.air.at < kLinkLost)
+        step(pair.a, pair.b, pair.air, kQuiet);
+    CHECK(pair.a.count(Kind::AckHeard) == 1 && pair.a.answered == 1 && pair.b.sent == 3);
+    checkPrefixGap(pair);
 }
 
 // Both the true caller and its twin can send an otherwise valid public Ident.
@@ -267,16 +284,21 @@ ULTRA_TEST(aShortCallIdentifiesFromItsFirstMemberBeforeAnswering) {
     CHECK(members == 3);
 }
 
-ULTRA_TEST(aMissingShortCallPrefixHoldsTheAckUntilArqResendsIt) {
+ULTRA_TEST(aMissingShortCallPrefixIsAskedForAgainAtOnce) {
     Transfer pair;
     if (!loseFirstMember(pair)) return;
-    while (!pair.a.saw(Kind::AckHeard) && pair.air.at < kLinkLost)
-        step(pair.a, pair.b, pair.air, kQuiet);
-    CHECK(pair.a.count(Kind::AckHeard) == 1 && pair.a.answered == 0 && pair.b.sent == 2);
-    checkPrefixGap(pair);
-    pair.delivered(2, 1);
-    if (!pair.b.identified.empty())
-        CHECK(pair.b.identified.front().at > pair.a.timeOf(Kind::AckHeard));
+    hearPrefixGap(pair);
+    pair.delivered(2, 2, 1);
+}
+
+ULTRA_TEST(aCallerThatGoesSilentWithItsNameOwedIsLinkLost) {
+    Transfer pair;
+    if (!loseFirstMember(pair)) return;
+    hearPrefixGap(pair);
+    pair.b.deaf_to_peer = true;
+    const auto ended = [&] { return pair.b.saw(Kind::Disconnected); };
+    CHECK(runUntil(pair.a, pair.b, pair.air, 200, ended) >= 0);
+    CHECK(pair.b.failed_why == std::vector{TransferEnd::LinkLost});
 }
 
 ULTRA_TEST(aLostShortCallAckDoesNotRepeatIdentificationOrDelivery) {
@@ -297,10 +319,8 @@ ULTRA_TEST(aPublicIdentCannotReplaceTheShortCallsPrefix) {
         if (!pair.begin(16)) return;
         // A stale name cannot constrain the current caller. Even a matching current
         // name proves nothing until the actual prefix arrives in the retry.
-        if (stale)
-            publicIdentInstead(pair, 0, kTwin);
-        else
-            publicIdentInstead(pair, pair.a.connected.front().seq, kCaller);
+        const auto seq = stale ? std::uint16_t{0} : pair.a.connected.front().seq;
+        publicIdentInstead(pair, seq, stale ? kTwin : kCaller);
         pair.delivered(2, 1);
         if (!pair.b.identified.empty())
             CHECK(pair.b.identified.front().at > pair.a.timeOf(Kind::AckHeard));
@@ -354,7 +374,7 @@ ULTRA_TEST(aLaterFullCallDoesNotReleaseAnEarlierUnidentifiedFile) {
     // Cancel during the live burst. By the missed-ACK event a retry may already be committed.
     CHECK(a.core.hangUp());
     pair.finish();
-    CHECK(a.sent == 4 && b.sent == 3);
+    CHECK(a.sent == 4 && b.sent == 4);
     CHECK(b.failed_why == std::vector{TransferEnd::PeerClosed});
     checkPrefixGap(pair);
 

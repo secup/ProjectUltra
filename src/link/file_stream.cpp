@@ -137,6 +137,25 @@ bool FileAssembler::place(std::size_t offset, std::span<const std::uint8_t> byte
     return true;
 }
 
+std::size_t FileAssembler::unplaced(std::size_t start, std::size_t end) const {
+    std::size_t bytes = end - start;
+    for (const auto& [from, to] : held_)
+        bytes -= std::max(std::min(to, end), start) - std::min(std::max(from, start), end);
+    return bytes;
+}
+
+std::optional<std::size_t> FileAssembler::missingBytes(
+    std::span<const StreamInterval> claimed) const {
+    if (advertised_ == 0 || advertised_ == kSaturated) return std::nullopt;
+    const std::size_t limit = advertised_;
+    std::size_t missing = unplaced(0, limit);
+    for (const StreamInterval& piece : claimed) {
+        const std::size_t start = std::min<std::size_t>(piece.offset, limit);
+        missing -= unplaced(start, std::min(start + piece.length, limit));
+    }
+    return missing;
+}
+
 std::size_t FileAssembler::limit() const {
     if (advertised_ == 0 || advertised_ == kSaturated) return wire::kStreamLimit;
     return advertised_;

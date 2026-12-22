@@ -46,7 +46,7 @@ std::uint16_t ArqSender::push(StreamPiece piece) {
 }
 
 void ArqSender::freshSends() {
-    // Only the sent span holds sends (at most kMaxWindow frames, kept through a window shrink):
+    // Only the sent span holds sends (at most kMaxSpan frames, kept through a window shrink):
     // never the whole queued file (Codex on #123).
     for (std::size_t i = 0; i < sent_; ++i)
         frames_[i].sends = 0;
@@ -62,7 +62,7 @@ bool ArqSender::recut(std::size_t capacity, std::size_t window) {
         window_ = window;
         return true;
     }
-    if (open_.size() >= kMaxOpenEpochs || sent_ + window > kMaxSpan) return false;
+    if (open_.size() >= kMaxOpenEpochs || sent_ >= kMaxSpan) return false;
     const std::vector<StreamPiece> runs = intervalsOf(unacknowledged);
     // Unsent frames go (their seqs never reached the air); sent ones stay, abandoned unless
     // acknowledged, until an ACK passes them.
@@ -78,35 +78,39 @@ bool ArqSender::recut(std::size_t capacity, std::size_t window) {
     return true;
 }
 
+std::size_t ArqSender::firstOwed() const {
+    const auto first = std::ranges::find_if(frames_, &Frame::owed);
+    return static_cast<std::size_t>(first - frames_.begin());
+}
+
 std::optional<std::size_t> ArqSender::tailDue() const {
-    std::size_t first = 0;
-    while (first < frames_.size() && (frames_[first].acked || frames_[first].abandoned))
-        ++first;
-    if (first + window_ < frames_.size()) return std::nullopt;
-    // No frame past `first` is abandoned: a re-cut abandons only frames sent before every new
-    // one (recut), and `first` has passed them all. nextBurst relies on the same.
-    std::size_t due = 0;
-    for (std::size_t i = first; i < frames_.size(); ++i)
-        if (!frames_[i].acked) ++due;
-    return due > 0 ? std::optional<std::size_t>(due) : std::nullopt;
+    const std::size_t first = firstOwed();
+    if (first == frames_.size() ||
+        std::min(first + kReachBursts * window_, kMaxSpan) < frames_.size())
+        return std::nullopt;
+    const auto owed = static_cast<std::size_t>(std::ranges::count_if(frames_, &Frame::owed));
+    return owed <= window_ ? std::optional<std::size_t>(owed) : std::nullopt;
 }
 
 bool ArqSender::owes(std::uint16_t seq) const {
     const std::size_t at = offset(seq, base_);
     // An unsent piece one sequence wrap ahead can share a retired frame's number.
-    if (at >= sent_) return false;
-    return !frames_[at].acked && !frames_[at].abandoned;
+    return at < sent_ && frames_[at].owed();
+}
+
+bool ArqSender::unreported(std::uint16_t seq) const {
+    return owes(seq) && frame(seq).unreported;
 }
 
 std::vector<std::uint16_t> ArqSender::due() const {
-    // The window reaches from the oldest frame still due: abandoned ones are never sent again.
-    std::size_t first = 0;
-    while (first < frames_.size() && (frames_[first].acked || frames_[first].abandoned))
-        ++first;
-    const std::size_t reach = std::min(first + window_, frames_.size());
+    // The reach runs from the oldest frame still owed: abandoned ones are never sent again.
+    const std::size_t end =
+        std::min({firstOwed() + kReachBursts * window_, frames_.size(), kMaxSpan});
     std::vector<std::uint16_t> seqs;
-    for (std::size_t i = first; i < reach; ++i)
-        if (!frames_[i].acked) seqs.push_back(static_cast<std::uint16_t>(base_ + i));
+    for (const bool unreported : {false, true})
+        for (std::size_t i = 0; i < end && seqs.size() < window_; ++i)
+            if (frames_[i].owed() && frames_[i].unreported == unreported)
+                seqs.push_back(static_cast<std::uint16_t>(base_ + i));
     return seqs;
 }
 
@@ -174,6 +178,8 @@ bool ArqSender::onAck(const wire::AckWord& word) {
         acknowledge(frames_[i]);
     for (std::size_t bit = 1; bit < kMaxWindow; ++bit)
         if ((word.frame_mask >> bit) & 1U) acknowledge(frames_[lead + bit]);
+    for (std::size_t i = lead; i < hi; ++i)
+        frames_[i].unreported = i >= lead + kMaxWindow;
     // Only a later epoch named confirms it: the earlier ones close.
     open_.erase(open_.begin(), open_.begin() + static_cast<std::ptrdiff_t>(k));
     retireFront(lo);
@@ -232,28 +238,33 @@ bool ArqReceiver::receiveIn(std::uint8_t epoch, std::uint16_t seq, const StreamP
     }
     for (const Staged& kept : staged_)
         if (kept.seq == seq) return false;
-    if (staged_.size() >= kMaxWindow) return false;
+    if (staged_.size() >= kMaxReach) return false;
     staged_.push_back(Staged{.seq = seq, .piece = piece});
     return true;
 }
 
 bool ArqReceiver::adopt(std::uint8_t epoch, std::uint16_t base_field, unsigned bits) {
     assert(bits >= 1 && bits <= 16);
-    if (epoch == epoch_) return false;  // a repeat: its base is not read
     const std::uint32_t modulus = 1U << bits;
+    if (epoch == epoch_) {  // a repeat: its base moves nothing
+        origin_disputed_ = origin_disputed_ || ((base_field ^ origin_) & (modulus - 1U)) != 0;
+        return false;
+    }
     const std::uint32_t ahead = (base_field - next_) & (modulus - 1U);
     if (ahead > kMaxSpan) return false;
     const auto base = static_cast<std::uint16_t>(next_ + ahead);
     // Every seq below the base is abandoned: held frames among them give up their bytes (the
     // assembler places them by offset); none at or past the base can be held (the old epoch
     // never sent one there).
-    for (std::size_t slot = 0; slot < kMaxWindow; ++slot) {
+    for (std::size_t slot = 0; slot < kMaxReach; ++slot) {
         if (!present_[slot]) continue;
         delivered_.push_back(std::move(held_[slot]));
         held_[slot] = {};
         present_[slot] = false;
     }
     next_ = base;
+    origin_ = base;
+    origin_disputed_ = false;
     epoch_ = epoch;
     if (staged_epoch_ == epoch)
         for (const Staged& kept : staged_)
@@ -264,16 +275,16 @@ bool ArqReceiver::adopt(std::uint8_t epoch, std::uint16_t base_field, unsigned b
 
 bool ArqReceiver::receive(std::uint16_t seq, const StreamPiece& piece) {
     const std::uint16_t ahead = offset(seq, next_);
-    const std::size_t slot = seq % kMaxWindow;
-    if (ahead >= kMaxWindow || present_[slot]) return false;
+    const std::size_t slot = seq % kMaxReach;
+    if (ahead >= kMaxReach || present_[slot]) return false;
     held_[slot] = piece;
     present_[slot] = true;
     accepted_.push_back({.epoch = epoch_,
                          .seq = seq,
                          .offset = piece.offset,
                          .length = static_cast<std::uint32_t>(piece.bytes.size())});
-    while (present_[next_ % kMaxWindow]) {
-        const std::size_t head = next_ % kMaxWindow;
+    while (present_[next_ % kMaxReach]) {
+        const std::size_t head = next_ % kMaxReach;
         delivered_.push_back(std::move(held_[head]));
         held_[head] = {};
         present_[head] = false;
@@ -285,7 +296,7 @@ bool ArqReceiver::receive(std::uint16_t seq, const StreamPiece& piece) {
 wire::AckWord ArqReceiver::ack(RungCode rung, wire::DriveAdvice drive) const {
     std::uint16_t mask = 0;
     for (std::size_t bit = 1; bit < kMaxWindow; ++bit)
-        if (present_[(next_ + bit) % kMaxWindow])
+        if (present_[(next_ + bit) % kMaxReach])
             mask = static_cast<std::uint16_t>(mask | (1U << bit));
     return wire::AckWord{.type = wire::AckType::Ack,
                          .group = static_cast<std::uint8_t>(next_ & kGroupMask),
@@ -293,6 +304,24 @@ wire::AckWord ArqReceiver::ack(RungCode rung, wire::DriveAdvice drive) const {
                          .rung = rung,
                          .drive = drive,
                          .move_epoch = epoch_};
+}
+
+std::vector<StreamInterval> ArqReceiver::claimed() const {
+    std::vector<StreamInterval> pieces;
+    for (std::size_t i = 1; i < kMaxWindow; ++i) {
+        const std::size_t slot = (next_ + i) % kMaxReach;
+        if (present_[slot])
+            pieces.push_back({.offset = held_[slot].offset,
+                              .length = static_cast<std::uint32_t>(held_[slot].bytes.size())});
+    }
+    return pieces;
+}
+
+std::size_t ArqReceiver::unreportedBytes() const {
+    std::size_t bytes = 0;
+    for (std::size_t i = kMaxWindow; i < kMaxReach; ++i)
+        bytes += held_[(next_ + i) % kMaxReach].bytes.size();  // an empty slot holds none
+    return bytes;
 }
 
 std::vector<StreamPiece> ArqReceiver::takeDelivered() {

@@ -187,7 +187,7 @@ void ChirplessBurst::readBurst(OfdmBurstReader& burst, std::span<const dsp::Comp
         emit(std::move(*event), events);
     }
     events.back().last = true;  // the burst's last event, emitted in this call
-    burst.teachCfo();
+    burst.close();
     events.back().path_cfo = burst.pathCfo();
     done_ = true;
 }

@@ -75,7 +75,7 @@ ULTRA_TEST(theSameByteCountCanNeedOneOrSeveralBurstsOnAnAutomaticCall) {
     for (const int attempts : {0, 1}) {
         const auto small = sendAutomatically(Bytes(bytes, 'A'), attempts);
         const auto large = sendAutomatically(fileOf(bytes, 5), attempts);
-        CHECK(small.bursts.size() == 1 && small.bursts.front() == kWideOfdmTailFloor);
+        CHECK(small.bursts.size() == 1 && small.bursts.front() == kWideOfdmLastFrameFloor);
         CHECK(large.bursts.size() >= 2 && isOfdm(large.first) &&
               large.bursts.front() == dataWindow(Band::Wide, large.first));
         CHECK(small.first != large.first);

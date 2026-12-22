@@ -51,9 +51,9 @@ what the receiver and the sender know on the air (review on #120):
   OFDM Window below says what it bounds and what it does not).
   v1 capped it at 3; the larger windows are measured against 3. A rung change recomputes it at the
   next burst.
-- **Contents:** the unacknowledged frames among the `W` oldest (holes, then frames whose ACK was
-  missed), then new frames, so every seq in a burst lies within `W` of the oldest. Slots left over
-  repeat the oldest unacknowledged frames, oldest first: bit-identical copies, free diversity. A
+- **Contents:** the frames known missing or whose ACK was missed, oldest first; then new frames
+  within the reach (below); then the frames the last ACK's mask could not report. Slots left over
+  repeat the burst's frames from its first: bit-identical copies, free diversity. A
   burst with nothing due is not sent. One `TxJob{shape = RobustBurst}` (#128), every frame
   `wire::packData`, then `sealInfoBlock` under `dataKey(callPairKey(me, peer, the callee's callsign
   key), the call's seq)`, then
@@ -72,6 +72,27 @@ what the receiver and the sender know on the air (review on #120):
   change (the member shape and `W` live in it), never per burst, so rx's epoch holds across the
   transfer and its copies join. A rung change's new epoch costs nothing: copies join only within
   one shape.
+
+### The reach
+
+The sender runs up to `2 W` seqs past its oldest owed frame (`kReachBursts`, `kMaxReach`), and the
+receiver holds as many. A reach of one burst wasted air: with only the oldest frame lost, every
+other one is held, no new frame fits the reach and the next burst is one frame `W` times.
+
+The mask still reports 15 seqs past next. A frame beyond them is unreported: the sender counts it
+neither held nor lost (`ArqSender::unreported`; the tail's member loss skips it), sends it again
+only when nothing missing or new is left, and learns of it once the holes below it fill. A tail
+burst therefore may repeat an unreported frame that had arrived: its slots would otherwise carry
+copies. So the
+wire format is unchanged. A model of the loop with bursty losses puts reach `2 W` within 2 % of
+`3 W`, and a mask wide enough for `2 W` would lengthen every ACK.
+
+Measured on whole calls (`transfer_sweep`, 24 KB, 7.3 Hz, 100 ppm, 12 seeds a cell, reach `W`
+against `2 W` on the same channels; speed): Good 10 dB +13.1 % (se 2.4), Good 15 dB +8.1 (2.2),
+Moderate 10 dB +28.4 (2.7), Poor 10 dB +19.4 (1.4), AWGN 15 dB identical. At weak signals, where the
+oldest frame's fewer copies a burst could have cost sends (6,000 bytes, 12 other seeds): Good 0 dB
++19.0 (7.4), Good 5 +12.2 (3.7), Moderate 0 +19.9 (4.5), Moderate 5 +19.9 (2.6), Poor 0 +10.3 (1.1),
+Poor 5 +13.3 (2.6), AWGN 0 and 5 identical; every call delivered in both arms.
 
 ## The tone ACK
 
@@ -120,7 +141,7 @@ what the receiver and the sender know on the air (review on #120):
   engine tags each window with its call generation and turn, and drops an event of an older one
   before it reaches link (Codex on #142).
 - **The sender reads it:** base = the seq in its outstanding span whose low 6 bits are `group`
-  (the span is at most `W` <= 16 seqs); an ACK whose base falls outside the span, whose epoch
+  (the span is at most 63 seqs); an ACK whose base falls outside the span, whose epoch
   differs, or whose mask claims an unsent seq is ignored. Every seq below base and every mask bit
   retires its frame.
 - **Close: the receiver's hang-up** (Codex on v2-engine-data ce5382d8). A receiver is heard only in
@@ -203,7 +224,7 @@ what the receiver and the sender know on the air (review on #120):
   rung 4 with the robust rungs untried. At rung 1, or when the re-cut is refused, the transfer
   fails and the call ends with a Disconnect. rx drops a held
   data member once `kMaxSends` later bursts of its shape have passed: each carried a copy of every
-  frame it could have been while that frame was unacknowledged.
+  frame it could have been while that frame was known missing.
 - **No progress** (Codex on #141): 30 bursts in a row with no frame newly acknowledged
   (`kMaxBurstsWithoutProgress`: a frame's 10 sends at each of the 3 robust rungs) fail the
   transfer whatever the rung changes in between. A rung change restarts the sends, so a loss
@@ -223,7 +244,7 @@ what the receiver and the sender know on the air (review on #120):
 
 ## The receiver
 
-- Holds a window of 16 seqs from its next expected seq; delivers in order; a seq already held is
+- Holds 32 seqs from its next expected seq (The reach; the ACK reports the first 16); delivers in order; a seq already held is
   a duplicate and is not stored again; a seq below the base is acknowledged again, not delivered.
 - An epoch change from the sender: deliver what is held in order, then re-anchor on the frame
   marked `epoch_rebase`, acknowledging nothing until it arrives.
@@ -411,7 +432,7 @@ Pure, on seqs, words and sample times: no audio, no waveform.
 
 The robust burst's rules carry over: every burst has `W` slots (but a short transfer's last, The
 tail, below), holes go first, a frame's
-content never depends on its slot, leftover slots repeat the oldest unacknowledged frames, the
+content never depends on its slot, leftover slots repeat the burst's frames, the
 tone ACK is the same word. What differs follows from two facts of the OFDM frame (phy.md, OFDM):
 
 - **Every OFDM rung's frame lasts the same time on a geometry.** One frame is one turbo codeword
@@ -515,12 +536,18 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
 
 ### The tail
 
-- **When.** Once every frame the transfer still owes lies within `W` of the oldest
-  (`ArqSender::tailDue`), the burst carries those m frames and their copies, n slots in all, n
-  in [max(m, f), W]. The floor f is `engine::tailFloor`: 5 on the wideband OFDM rungs, where the
-  receiver's last verdict meets its answer's deadline from five members (rx.md: four missed it by
-  6,311 samples, five left 54,745); `W` elsewhere (a robust burst has no descriptor to announce
-  n; the 500 Hz floor is not measured, and its `W` is 2). The copies go round-robin, oldest
+- **When.** Once one burst carries every frame the transfer still owes
+  (`ArqSender::tailDue`: at most `W` frames, within the reach), the burst carries those m frames and their copies, n slots in all, n
+  in [max(m, f), W]. The floor f is `engine::tailFloor`. On the wideband OFDM rungs it is 2 for one
+  last frame and 5 for more; elsewhere it is `W` (a robust burst has no descriptor to announce n;
+  the 500 Hz floor is not measured, and its `W` is 2). The five were the control wait's (rx.md,
+  Short-window diagnostic), which a decoded frame now ends. One last frame needs two slots for the
+  slowest station's CPU: the chirp's report can come after a single member has ended (up to
+  131,353 samples from the anchor on a station that takes full calls only), and the descriptor's
+  and the member's reads queued behind it would start the answer past the envelope. Two members
+  leave 71 ms at the slowest declared costs, a second read of the descriptor included (test
+  `theSlowestFullCallOnlyStationAnswersATwoMemberTailInTime`).
+  Lowering f for two to four frames measured level on 1,500 bytes, so it stays. The copies go round-robin, oldest
   first (A B C A B C ...), so a piece's copies sit as far apart as the burst allows.
 - **n.** The one minimising B(n) + P(n) x R (`link::tailSlots`; ties go to fewer slots): B the
   burst's air at n slots, R another round (a burst at the floor, the ACK at the rung, both
@@ -543,7 +570,8 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
 - **p and q are the session's own** (`link::MemberLoss`, counted in `SenderTurns`). Each usable
   answer at the sender's rung counts the burst's slots whose frame went once in it: lost if the
   transfer still owes the frame once the answer is applied; q from neighbouring pairs of such
-  slots. Only the sent span can owe a frame. With more than 65,536 frames queued, a retired
+  slots. A send past the answer's mask is not counted, nor is a later send of that frame: which
+  of them arrived is not known. Only the sent span can owe a frame. With more than 65,536 frames queued, a retired
   sequence number can already name an unsent frame a full wrap ahead. That frame contributes
   no loss. A copied slot says nothing about its own loss. The prior is the operating point's: a
   rung runs where its decode odds are 9 (rate's x50 + width ln 9), so p0 = q0 = 1/10, each
@@ -556,6 +584,25 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   first's decision fails; the gap between them is never searched (rx.md). One miss is charged,
   at the late window's event, and the peer is free only past its latest start
   (`SenderTurns::sent(end, w_end)`).
+- **A short message, whole calls.** Three builds on the same channels: `0cbe74ee` (five slots for one
+  last frame, frames 3 and 4 behind the full chirp), `9e72e545` (the tail of two) and `79a75e1d`
+  (with the short frames 3 and 4 too). `transfer_sweep --arm commands --rung auto --file-bytes 20
+  --seeds 20 --timeout-s 900 --dial-hz 7.3 --clock-ppm 100 --short-attempts 1,1`, plus the row's
+  own arguments, for Good `--fading good --snr-db 10,20 --seed 81101 --out <a new directory>`; the
+  builds are compared seed by seed. Means in seconds; the gain is paired, its standard error in brackets.
+
+  | Channel (`--fading`, first seed) | SNR | Call: before | tail | both | Gain | Transfer: before | tail | both |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|
+  | awgn, 81001 | 5 dB | 21.48 | 17.66 | 16.04 | 5.44 (0.00) | 10.62 | 6.80 | 6.80 |
+  | awgn, 81001 | 20 dB | 20.91 | 17.11 | 15.49 | 5.42 (0.00) | 10.05 | 6.25 | 6.25 |
+  | good, 81101 | 10 dB | 21.76 | 19.65 | 16.78 | 4.98 (0.45) | 10.90 | 8.79 | 7.54 |
+  | good, 81101 | 20 dB | 20.91 | 17.11 | 15.49 | 5.42 (0.00) | 10.05 | 6.25 | 6.25 |
+  | poor, 81201 | 15 dB | 21.21 | 17.35 | 15.75 | 5.46 (0.12) | 10.28 | 6.42 | 6.38 |
+  | poor, 81201 | 20 dB | 21.11 | 17.33 | 15.72 | 5.39 (0.10) | 10.17 | 6.39 | 6.35 |
+
+  The tail shortens the transfer, the short frames the call's setup; at Good 10 dB resends move the
+  transfer between the last two builds as well. Every call was delivered with
+  no fallback, in all three builds.
 
 ### Rung changes and crossings
 
@@ -582,11 +629,12 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
     base stays the receiver's last acknowledged next expected seq; the abandoned seqs stay in
     its span until an ACK passes them. The receiver's next then lies in the sender's span
     (base .. newest sent), and the group names it uniquely while the span is under 64.
-  - **The span stays under 64, and at most four generations are open.** A re-cut that would take
-    the span (newest seq sent minus base, plus one) past 63, or open a fifth unconfirmed epoch
-    (the 2-bit field names four), is not made: the sender keeps its rung and resends until an
-    ACK confirms. With `W` = 13 that allows three unconfirmed re-cuts (13 + 3 x 13 = 52 seqs, a
-    fourth would make 65); reaching the cap by step-downs takes six unheard windows, about two
+  - **The span stays under 64, and at most four generations are open.** A re-cut with the
+    span (newest seq sent minus base, plus one) already at 63, or one that would open a fifth
+    unconfirmed epoch (the 2-bit field names four), is not made: the sender keeps its rung and
+    resends until an ACK confirms. With `W` = 13 the three re-cuts always fit: at most 26 seqs (the
+    reach) were sent before the first and 52 before the third, whose burst carries the 11 left and
+    repeats of them; reaching the cap by step-downs takes six unheard windows, about two
     minutes of wideband bursts, inside the link-lost timer's 180 s.
   - **An ACK is read in its own epoch.** The sender keeps, for each open epoch, the seqs that
     epoch's frames carry; an ACK's lead and mask are applied to the epoch it names, and an ACK
@@ -605,14 +653,15 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
     13 bits on the wire. Only a descriptor whose epoch differs from the receiver's adopted one is
     adopted: its base is expanded to the 16-bit seq nearest the receiver's next inside the live
     span (the receiver's next up to next + 63), and the receiver latches that epoch and its
-    origin. A descriptor repeating the adopted epoch is idempotent: its base is not read, even
-    when its 13 bits lie just ahead of next (Codex: after 8190 frames of one epoch its base field
-    0 expands to 8192, two ahead, and read again would abandon two live seqs that an empty ACK
-    then retires). A new epoch may start exactly at next (zero displacement, its preceding ACK
+    origin. A descriptor repeating the adopted epoch moves nothing: its bits are only compared with
+    the latched origin's (a mismatch stops the owed-name answers: The callsign item), never expanded
+    again, even when they lie just ahead of next (Codex: after 8190 frames of one epoch its base
+    field 0 expands to 8192, two ahead, and adopted again would abandon two live seqs that an empty
+    ACK then retires). A new epoch may start exactly at next (zero displacement, its preceding ACK
     lost). On adoption every seq below the base is abandoned, its held frames' bytes kept by
     offset: next moves there, nothing below is delivered, the bytes they stood for arrive under
     new seqs, placed by offset. Without the
-    descriptor the receiver holds only seqs within 16 of its next; a frame beyond is lost, never
+    descriptor the receiver holds only seqs within 32 of its next; a frame beyond is lost, never
     misplaced. On the robust rungs the frame marked `epoch_rebase` does the same.
   - **A member of an epoch not yet adopted is staged, never delivered** (Codex, on e8a0113b). Its
     header names its epoch; until that epoch is adopted (its descriptor, or `epoch_rebase`), the
@@ -623,7 +672,7 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
     the epoch 0 ACK says group 14 (past 13, its last legal next), and the retry's descriptor
     (base 13) has no expansion in [14, 77], so the new epoch could never be adopted. Staged, the
     ACK stays at 13 under epoch 0 and the descriptor is adopted at 13. One unadopted epoch is
-    staged at a time, at most `W` frames (a member of another unadopted epoch replaces them: the
+    staged at a time, at most 32 frames (a member of another unadopted epoch replaces them: the
     sender keeps only its newest). On adoption the staged frames whose seqs fall in the new
     window are placed as if just received, a byte already delivered (by offset) is not delivered
     again, and the rest are dropped. A staged member never adopts its epoch by itself: it does
@@ -655,7 +704,7 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   is better is measured on the gate, not assumed.
 - **Built (M5 S3).** `ArqSender::recut` (the span and epoch bounds; abandoned seqs; an ACK read
   in the epoch it names, `ArqSender::onAck`), `ArqReceiver::adopt` and `receiveIn` (adoption
-  once per epoch, one staged epoch of at most `W` frames), and `SenderTurns`' capacity rule: a
+  once per epoch, one staged epoch of at most 32 frames), and `SenderTurns`' capacity rule: a
   command or a step-down between rungs of different capacities re-cuts, a refused re-cut keeps
   the rung, and the mark flips only at a change touching a robust rung. A call has no type
   (M5 S6): any catalog rung may be commanded, and the sender's own step-down goes from the
@@ -987,9 +1036,20 @@ Rules:
   - Its rules are the Ident's (session.md, Identification), bound to the call (Codex): the current
     call's stream bytes `[0, 18)` must parse as a raw kind-1 item of length 10 with its CRC, a
     canonical packed callsign that hashes to `from` (and equals the full name, if already known).
-    Until they do, the callee keeps DATA provisional: no Ack, no receipt, no resume entry, no
-    delivery. A conflicting prefix fails the call; a late public Ident does not release an absent
-    or malformed one. The short call's initial Ident and its re-keyed retry are retired for this
+    Until they do, the callee keeps DATA provisional: no receipt, no resume entry, no delivery,
+    no `PeerIdentified`. It still answers, so the name comes again on the next burst and not
+    after a timeout: an Ack to a proven burst (its descriptor or a member decoded), and only while
+    nothing arrived in order since the epoch's origin (`ArqReceiver::atOrigin`), so the word owns
+    to the hole at offset zero and can claim only later frames. Any other burst gets silence. The
+    descriptor carries the pair's key and not the call's: one of an earlier call draws an Ack
+    under this call's key, which the earlier call's sender refuses. Such a descriptor could also
+    set the epoch's origin; a repeat of the epoch that names another base silences the callee
+    until the next epoch. One that is never contradicted is not detected: the design assumes that
+    no other exchange of the pair is on the air in this call's DATA turns. The callee sets no
+    bound of its own on a name that never arrives. It cannot see which answers were heard, so its
+    count could cut off a sender still making progress; the sender's limits (No progress, above)
+    and link lost end the call. A conflicting prefix fails the call; a late public Ident does not
+    release an absent or malformed one. The short call's initial Ident and its re-keyed retry are retired for this
     mode.
   - Stream offset 0 is the oldest due, so it leads every burst until acknowledged; a re-cut gives
     it another seq, so the rule is on the offset, never on seq 0. It is a first-DATA rule: once
@@ -1052,7 +1112,7 @@ Let `P(d, n) = tailLoss(d, n, {p, p})` for independent member losses. A retry co
 The tail, with its floor bounded by W. The full turn T includes the wait to start another
 burst. Delivery ends at the final burst, so the estimate charges that wait only between bursts.
 
-`f × (T + P(W, W) × R) + burst(n) + P(d, n) × R`
+`f × (T + P(W, W) × R(W)) + burst(n) + P(d, n) × R(d)`, R(d) at the floor for d frames due.
 
 With each frame sent once, every member must survive and `P(W, W) = 1 - (1 - p)^W`.
 The loss calculation follows that single path without allocating a table of received subsets.

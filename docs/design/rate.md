@@ -473,39 +473,27 @@ chirp's cost less in expected retries than the airtime it saves:
   detection, not the search's width. DQPSK reads at the prior's centre, the bound sizing nothing it
   reads, so its table, measured at the station's own priors, holds at any bound rx reads at. A
   joined decode reports no span: its prior is the full CFO range, and the next frame goes Full.
-- The short call's frames 3 and 4 have no row (Codex on cut23): 16 and 24 spread blocks (160 bits
-  at 224 and 336) against the DATA frames' 80 and 160, so their lock, drift and fine-CFO grids
-  are not the measured frames', and frame 4 has known bits. A lost frame there costs the fallback
-  to the full Connect (~30 s): 2.7 % extra loss spends the 0.82 s saved. They take the full chirp
-  until measured. The measurement is on whole stations: transfer_sweep's `--frame3-chirp` and
-  `--frame4-chirp` arms over the same seeds, reduced by `sweep_common/chirp_rows.py`
-  (tools.md). A first sweep that forced both frames together was set aside (Codex on cut25):
-  its frame 4 went 0.82 s earlier in the Short arm, and its zero-loss bound pooled channels.
-  The sweep yields candidate rows, one point per code from `chirp_rows.py`'s fixed-sequence test
-  at the 30 s retry. They stay out of the live policy until the SPEC matrix A/B (Proof rules)
-  validates each frozen row on independent seeds: whole calls, both frames Short together, up
-  to the matrix's highest SNR. A one-point row's share is a price floor, not a loss estimate: the
-  largest of its passed bounds and of the veto cells' lower limits. So at any one retry cost
-  (the session prices each call's) it says Short only where the walk and its veto at that cost's
-  edge would both pass: a nominal 5 % for each cost separately (given valid component tests
-  conditional on the support map, and the assumed fall of the loss with the reading; tools.md),
-  not over all costs at once.
-  The registered sweep (2026-12-20, #368) certified neither code, so frames 3 and 4 stay Full.
-  It ran 10,800 arm runs: ff/ss/fs x Good/Moderate/Poor x 1,200 calls, at configured SNR
-  (`--snr-db`) +3 dB on seeds 97001-97600 and +6 dB on 98001-98600, each block its own `--seed`.
-  - For 224 the walk starts at +9, the highest bin every series supports and the thinnest
-    (63-142 pairs). It fails there: 103 clean pairs bound at 1 - 0.05^(1/103) = 2.87 %.
-  - For 336 Good never supports a bin: frame 3's code (the callee's pick) reached at most 24 pairs
-    in any Good bin, and frame 4's (the caller's) at most 24.
-  - Descriptively, over every aligned pair in every bin (pooled pairs, frames 3 and 4 together):
-    net extra loss (sum Full-only - sum Short-only) / sum aligned is (38 - 17) / 6007 = 0.35 % for
-    224 and (6 - 1) / 1137 = 0.44 % for 336. The break-even is 2.73 %. This does not stand in for
-    the worst cell's bound.
-  - A row needs at least 109 clean pairs in every series at the common start bin (108 rounds to
-    2.74 %). A top-up must not open a thinner, higher common bin, which would move the start.
-  - Reproduction: transfer_sweep built at f134f2ec, reduced by `chirp_rows.py` at 726f4261. The
-    radio tuple was 64 B, dial 7.3 Hz, 0 ppm, PTT, short attempts 1,1, no contention. The commands
-    are on #368.
+- The short call's frames 3 and 4 (`kShortCall224ExtraMiss`, `kShortCall336ExtraMiss`) share one
+  shape per code: 160 bits in 224 or 336, 16 or 24 spread blocks. A lost one costs the fallback to
+  the full Connect (~30 s), so 2.7 % extra loss spends the 0.82 s saved.
+  - Measured with robust_fer `--control short-chirp` (tools.md, registered on #368): frame 3 at
+    first contact behind each chirp on one draw, the short one at the prior the station keeps from
+    the call signature, on the seeds whose signature decoded; 200 seeds a point from 81001, dial
+    7.3 Hz, clocks 100 ppm, Good, Moderate and Poor. The worst channel's frames the short chirp
+    loses that the full one delivers, at -3, 0 and +3 dB: 30 of 183, 13 of 197 and 2 of 200 at 224;
+    11 of 183, 3 of 197 and 0 of 200 at 336, the last taken as 1 of 200. At 10 dB none of 600 at
+    either code. Frame 4, whose caller knows some of its bits, is priced as frame 3.
+  - So a 30 s fallback names Short from about +2 dB at 224 and -1 dB at 336.
+  - Whole calls of 20 bytes, the rows against both frames forced Full, 100 pairs a cell from 81201:
+    -1.60 s on Good, -1.65 on Moderate and -1.61 on Poor at 10 dB, -1.62 on AWGN at 20 dB, and
+    -1.14 s (se 0.56) on Good at 3 dB, where half the frames went Short. Every call was delivered in
+    both arms; the fallbacks were 1 against 2 in 500.
+  - The same at 0 dB, 100 pairs a channel from 81401: -1.08 s (se 0.44) on Good, -0.42 (0.50) on
+    Moderate and +0.54 (0.60) on Poor. All 600 calls were delivered, with 20 fallbacks against 18.
+  - An earlier sweep on whole stations (10,800 arm runs at +3 and +6 dB, #368) asked for the worst
+    cell's 95 % bound under the break-even and had too few pairs to give it. Its pooled net extra
+    loss, 0.35 % at 224 and 0.44 % at 336, agrees with these rows. What decides is the calls' time
+    with the fallbacks in it, not a bound on each cell's loss.
 - A frame decoded alone was read at the CFO it reports (a CRC or a signature's code accepted it
   there). A joined decode (rx's `copies > 1`) confirms its payload but no copy's CFO, so rx
   reports its span unknown (NaN), and a short chirp named on it is read at its own reading and
@@ -908,13 +896,51 @@ sequence wrap before changing rate in a station.
   pick, R_r per rung (the engine's `fullRateBps` / 8 with the call's deaf-afters: file bytes per
   second of channel time when every member decodes), and the policy (`OfdmRatePolicy`: H and C_sr
   up and down in seconds, and the surplus bound table). The engine's switch is an optional policy
-  in its settings: absent, the call holds its first rung; there are no defaults in src. Pure: no allocation after construction, no clock.
-- **Per second.** U_r = R_r x mean p_r in bytes per second, H and C_sr in seconds, the bound in
+  in its settings: absent, the call holds its first rung; there are no defaults in src. Pure: no clock, no I/O.
+- **Per second.** U_r in bytes per second (Sends a frame takes, below), H and C_sr in seconds, the bound in
   seconds of the larger of the two rates compared (a near-zero incumbent does not shrink it).
   On wideband OFDM today every rung's member is 53 symbols and
   W = 13, so every rung's turn is the same (`anOfdmRungsBurstIsTxsLayout`) and this ranks exactly
   as bytes per turn; per second stays right if turns ever differ (another geometry, a mixed
   comparison).
+- **Sends a frame takes** (`rate/frame_sends.hpp`). rx joins a frame's failed copies, so a frame
+  lost once is half decoded, not lost. A rung's rate is U_r = R_r / E[N_r], N_r the sends until a
+  frame decodes:
+
+      E[N] = 1 + F1 + F2 + F3 + ... ~ 1 + F1 + F2 / (1 - F2 / F1),
+
+  Fk the chance that k joined copies still fail. The later terms are an estimate, taken to go on
+  falling by F2 / F1 each (0.4 % low on rung 1's curve at its x50). F1 is the mean over the window's members and F2 over its pairs: joined copies add
+  their power ratios (one codeword, sent again), read through the same anchors or, at a robust
+  rung, its carrier curve. An announced member never reported fails and leaves no copy (power 0).
+  The rule it replaces, R_r x mean p_r, is what U_r would be if copies were never joined, and it
+  held calls one or two rungs low. The window's pairs stand for a frame and its resend a turn
+  later; its fade may differ from that pair's either way.
+- **What a change costs.** Besides C_sr, a re-cut throws away what the receiver holds and the
+  sender cannot use: the frames past the ACK's mask (link.md, The reach), sent again whole, and
+  the failed members' copies. One held copy saves E[N] - (E[N] - 1) / F1 sends, each worth one
+  member's bytes over E[N]. Both are bytes, taken off the surplus of every change, up or down. A
+  failed member whose repeat decoded in the same burst is charged though rx dropped its copy: only
+  a burst with fewer frames due than slots repeats: a tail, or a window whose reach is spent behind
+  its oldest frame.
+- **The horizon ends with the file.** H is no longer than the bytes still owed over U_s. The bytes
+  owed are the announced stream's less those placed and those the ACK claims, a byte in both counted
+  once (after a re-cut a claimed piece may lie over bytes already placed); an announcement that
+  names no end leaves H alone. The sender may owe more: what it cut again without knowing that it
+  had arrived. A change the receiver commanded in an ACK the sender heard adds at most the frames
+  past the mask; a step down on its own (two ACKs lost) may add every frame since the last ACK it
+  heard. H is then too short until ACKs cover those bytes: a commanded change after the step does
+  not clear them (`test_owed_after_lost_acks.cpp`).
+- **Measured** (`transfer_sweep --arm commands --rung auto`, 7.3 Hz, 100 ppm, 2026-12-22): the
+  rules above, the climb to the best rung and the connect pick's same valuation against the rule
+  before them (R_r x mean p_r, one rung a climb, C_sr alone, a fixed H), paired on seeds 97001+
+  that chose nothing; speed, standard error in brackets. 24 KB, 16 seeds: Good 10 dB +4.4 % (1.8),
+  Good 15 +9.4 (1.6), Good 20 +2.9 (1.1), Moderate 10 +3.9 (1.1), Moderate 15 +6.3 (1.7), Moderate
+  20 +7.0 (2.3), Poor 10 +1.0 (0.8), Poor 15 +2.1 (1.3). 6,000 bytes, 16 seeds: Good 0 +22.8 (9.4),
+  Good 5 +16.9 (3.7), Moderate 5 +13.8 (4.4), Poor 5 +0.4 (3.7). AWGN, 5 seeds: 0 dB 421 s to
+  160 s (rung 3 held against rung 4), 5 dB +15.4 (3.5), 3, 10, 15 and 20 dB level. Every call
+  delivered. Before it the best rung held for the whole call beat the controller by 9 % at Good
+  10, 16 % at Good 15 and 7 % at Good 20 (20 seeds, 95001+, the set the rules were chosen on).
 - **Hold is no wish; the command is link's.** `burst` returns rate's wish, `kNoRung` to hold,
   and the engine passes it to `link::RungCommander::want`, which ignores `kNoRung` (so a hold never
   puts a command on the air, even where link's view of the sender's rung, a mark adopted without a
@@ -941,29 +967,29 @@ sequence wrap before changing rate in a station.
   3 dB: rung 4 carries as many bytes at 12 % of its members as rung 3 at 79 %.
 - **A failed climb.** The first decoded descriptor naming a climbed-to rung, on a burst with no
   accepted member (no usable evidence included), is a failed climb: the window restarts from that
-  burst, and the next climb to that rung needs a full fresh eligibility and pays `retry_up_s`, the
-  cost measured conditional on a failed attempt, instead of `up_s`. A success at the rung clears
+  burst, and the next climb to that rung or above needs a full fresh eligibility and pays `retry_up_s`, the
+  cost measured conditional on a failed attempt, instead of `up_s`. A success at the rung or above clears
   it.
 - **Per burst.** Each slot's x_r = `OfdmReducer::equivalent(information, r)`; p_r from the two
   anchors a_r, b_r with m_r = 0 (rung 4's third anchor stays out until tested on fresh calls).
   `CurveLimit::Invalid` drops the slot from the burst (missing evidence: a burst with none adds
   nothing, so no climb); `Low` and `High` use the bounded x. A member the decoded descriptor
   announced and rx never reported counts p = 0 at every rung: no reading, no delivery (dropping it
-  would bias p up exactly when deep fades take whole members). The burst's p_r is its slots'
-  mean.
+  would bias p up exactly when deep fades take whole members). The window's slots
+  count alike, whatever burst they came in.
   The anchors move from `tests/ofdm_awgn_thresholds.hpp` into `rate` (both geometries, 50 % and
   10 %), the tests reading the same copy.
-- **Window.** The last `kOfdmWindowBursts` = 4 contributing bursts, equal weights, kept across rung
-  changes (x_r already translates a burst read at s to every r). U_r = R_r x mean p_r. A climb whose
+- **Window.** The last `kOfdmWindowBursts` = 4 contributing bursts, kept across rung
+  changes (x_r already translates a burst read at s to every r). A climb whose
   first burst at the new rung carried no accepted member is a failed climb: the window restarts
   from that burst ("fresh settled evidence").
-- **Choice.** Candidates: hold s, every lower rung, and s + 1 when the burst is eligible (decoded
+- **Choice.** Candidates: hold s, every lower rung, and every higher one when the burst is eligible (decoded
   descriptor = read rung = s, at least one accepted slot, and the burst itself contributed a valid
-  reading: an all-invalid burst never climbs on an older window). Per window burst b, surplus
-  S_r,b = H (U_r,b - U_s,b) - C U_r,b with C = C_up or C_down. A drop needs mean S > 0; a climb needs
-  mean S - bound[n - 1] x max(U_s, U_r) > 0 over the window's n bursts; an infinite
-  entry forbids the climb. The largest qualifying mean surplus
-  wins, hold (no wish) on ties. No usable evidence in the window: hold (recovery is link's).
+  reading: an all-invalid burst never climbs on an older window). One burst reads every rung alike,
+  so a call picked low climbs in one step; climbing one rung a burst cost a re-cut each. Surplus
+  S_r = H (U_r - U_s) - C U_r less the bytes the re-cut throws away, C = C_up or C_down. A drop
+  needs S > 0; a climb needs S - bound[n - 1] x max(U_s, U_r) > 0 for a window of n bursts; an
+  infinite entry forbids the climb. The largest qualifying surplus wins, hold (no wish) on ties. No usable evidence in the window: hold (recovery is link's).
 - **Measured before the switch turns on** (none has a default; the engine's switch stays off
   until all are; Codex's review):
   1. p_r and the bound table from a burst calibration replay, not from station calls (a HOLD
@@ -997,7 +1023,7 @@ sequence wrap before changing rate in a station.
      window, recovery charged once.
   Training, selection and final seeds disjoint, as above.
 - **Tests.** A flat channel round-trips (x_r at the read rung equals its reading); equal evidence
-  holds (no wish); a strong eligible burst climbs one, never two; a lost descriptor never
+  holds (no wish); a strong eligible burst climbs to the best rung at once; a lost descriptor never
   climbs and adds nothing, and settles only where a member was accepted (a drop then a lost
   descriptor read at the new rung measures the next climb from there); a burst without an accepted slot never climbs; an all-invalid burst
   never climbs on an older window; a fade drops below more than one rung at once; an announced
@@ -1174,7 +1200,7 @@ call start at a measured rung.
   (`channel_snr_db`, the chirp's power over the floor measured before it). The request is
   Connect on a full call and ShortConnect (frame 3) on a short one. For each rung 1-13 the
   pick reads that SNR + `chirpShift(modem(r))` on r's carrier curve and takes the rung with the
-  most expected goodput (full rate times the odds). On the S6 AWGN fit set, the difference
+  most expected goodput (full rate over the sends a frame takes, two joined copies read 3 dB up). On the S6 AWGN fit set, the difference
   between spread's carrier SNR and channel SNR ran +17.4 dB at -10 dB, +9.7 at 16 and -4.1
   at 30. Distortion of the despread symbols kept that reading from distinguishing 12 dB from
   30. The chirp's per-point mean followed the channel within 0.3 dB from -10 to 30
