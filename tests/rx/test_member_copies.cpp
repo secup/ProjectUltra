@@ -14,6 +14,7 @@
 #include "ofdm_burst_air.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/analytic_design.hpp"
+#include "rx/copy_combiner.hpp"
 #include "rx/member_copies.hpp"
 #include "rx/ofdm_burst_reader.hpp"
 #include "rx/prior_pool.hpp"
@@ -199,6 +200,25 @@ ULTRA_TEST(aCopyOfNoEpochEndsAtTheFirstNamedOne) {
     CHECK(copies.size() == 1);
     copies.close(true, BurstCopies(copies, {kRung, std::uint8_t{2}}));
     CHECK(copies.size() == 0);
+}
+
+// Two members' soft bits sharing one faint pattern are no copies, whatever their z; the same
+// pattern at a copy's strength joins.
+ULTRA_TEST(aFaintSharedPatternIsNoCopy) {
+    const MemberCopies copies;
+    // z is sqrt(2592), about 51, at either level: only the energy differs.
+    const auto faint = softWord(1, 0.1F, 4);
+    const auto heard = softWord(1, 1.0F, 4);
+    const SoftSigns faint_signs(faint);
+    const SoftSigns heard_signs(heard);
+    CHECK(sameCodeword(faint_signs, faint_signs, CopyCombiner::kUnrelated));
+    CHECK(!sameMember(faint_signs, faint_signs));
+    CHECK(sameMember(heard_signs, heard_signs));
+    BurstCopies burst(copies, {kRung, std::uint8_t{1}});
+    burst.failed(faint);
+    CHECK(!burst.join(faint));
+    burst.failed(heard);
+    CHECK(burst.join(heard));
 }
 
 // A reading open when the call's copies were cleared brings none back, joins none held since and

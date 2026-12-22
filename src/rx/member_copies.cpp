@@ -33,9 +33,7 @@ std::optional<JoinedMember> BurstCopies::join(std::span<const float> llrs) const
     std::optional<JoinedMember> joined;
     const SoftSigns signs(llrs);
     const auto add = [&](const HeldMember& held) {
-        if (held.llrs.size() != llrs.size() ||
-            !sameCodeword(signs, held.signs, CopyCombiner::kUnrelated))
-            return;
+        if (held.llrs.size() != llrs.size() || !sameMember(signs, held.signs)) return;
         if (!joined) joined = JoinedMember{.llrs = {llrs.begin(), llrs.end()}};
         std::ranges::transform(joined->llrs, held.llrs, joined->llrs.begin(), std::plus<>{});
         ++joined->copies;
