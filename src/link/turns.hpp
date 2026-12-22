@@ -79,6 +79,11 @@ struct TailCosts {
     std::function<std::size_t(RungCode, std::size_t, bool short_chirp)> floor{};
 };
 
+// The slots of an OFDM burst before the peer's first usable word, when more is owed than one burst
+// carries (link.md, The opening). The first rung is chosen on the call's few readings and with
+// margin; the answer to these frames names the rung the rest goes at.
+inline constexpr std::size_t kOpeningSlots = 4;
+
 // A call's data rungs as the sender may run them: `first`, its first burst's. A call has no type:
 // any catalog rung may be commanded, and unheard turns step down to the slowest rung, crossing
 // from the lowest OFDM rung to rung 3 on the way. `capacity`, if set, re-cuts the unacknowledged
@@ -88,6 +93,7 @@ struct SenderRungs {
     RungCode first;
     CapacityRule capacity{};
     TailCosts tail{};
+    std::size_t opening = kMaxWindow;  // kOpeningSlots on the air; as it is, no opening is short
 };
 
 // The receiver's estimate at one rung (link.md, The first rung). A full turn runs from one
@@ -229,6 +235,7 @@ class SenderTurns {
     PeerTiming timing_;
     RungCode rung_;
     // The robust rung an up-crossing left, while no usable word has answered at the new waveform.
+    bool answered_ = false;  // a word was applied: the opening is over (kOpeningSlots)
     std::optional<RungCode> probation_;
     CapacityRule capacity_;
     TailCosts tail_;
@@ -244,6 +251,7 @@ class SenderTurns {
     SampleTime anchor_deadline_ = 0;  // BurstPlan::anchor_deadline of the next burst
     bool short_chirp_ = false;        // BurstPlan::short_chirp of the next burst
     WindowRule window_for_;
+    std::size_t opening_;                // SenderRungs::opening
     std::optional<ReplyWindow> window_;  // the burst on the air's, once its end is known
     std::optional<ReplyWindow> late_;    // and from its W end, a tail burst shorter than W
     AckFate fate_ = AckFate::NoWindow;

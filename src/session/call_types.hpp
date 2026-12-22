@@ -139,6 +139,9 @@ struct DataSetup {
     // answer replied to (a later retry does not move it).
     SampleTime peer_free_at;
     SampleTime peer_frame_start;
+    // That frame's chirp's channel SNR (Heard's): the caller's reading of the path. Not finite:
+    // none.
+    double peer_snr_db = -std::numeric_limits<double>::infinity();
     // The call's keys (CallControl::keys): its DATA and ACKs are sealed to the callee's callsign.
     CallKeys keys;
     // A short call with content starts the caller's stream with its callsign item on every rung.

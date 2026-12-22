@@ -103,6 +103,7 @@ void CallControl::onCallSignature(const HeardSignature& heard) {
     short_ = ShortStep::Answering;
     peer_ = wire::kNoStation;
     last_peer_start_ = heard.start;
+    last_peer_snr_db_ = heard.channel_snr_db;
     peer_deaf_after_ = classSamples(heard.signature.deaf_after_class);
     peer_free_at_ = peerFreeAfter(heard.start + heard.samples);
     short_code_ = heard.named;
@@ -130,6 +131,7 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
     answer_window_.reset();
     deadline_.reset();
     last_peer_start_ = heard.start;
+    last_peer_snr_db_ = heard.channel_snr_db;
     peer_deaf_after_ = classSamples(heard.signature.deaf_after_class);
     peer_free_at_ = peerFreeAfter(heard.start + heard.samples);
     if (!heard.signature.first_burst_cap || !startFirstBurst(heard)) requestShort(heard);

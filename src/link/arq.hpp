@@ -83,7 +83,8 @@ class ArqSender {
     // Empty while the last burst awaits its answer (nothing is charged), when nothing waits, or
     // when one of them has had kMaxSends sends (then failed()).
     std::vector<std::uint16_t> nextBurst() { return nextBurst(window_); }
-    // The same filled to `slots` (the frames due up to `window`; link::tailSlots).
+    // The same in `slots`, 1..window: filled up to it (link::tailSlots), or the first of the frames
+    // due where it holds fewer (link::kOpeningSlots).
     std::vector<std::uint16_t> nextBurst(std::size_t slots);
     // Whether one of the frames the next burst carries has had its kMaxSends sends: nextBurst()
     // would fail the transfer.
