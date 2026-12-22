@@ -51,6 +51,14 @@ struct CallSettings {
     // the ACK that never comes, then the burst again), given the caller's deaf-after: what the
     // answerer names that burst's anchor by (CallControl::nameDataChirp). Unset: the Full anchor.
     std::function<SampleTime(RungCode, SampleTime caller_deaf_after)> first_burst_retry = nullptr;
+    // Whether a caller may send DATA straight behind this station's answer signature, and up to
+    // which rung (rate's firstBurstCap at the engine's times), from the call's chirp SNR and the
+    // caller's deaf-after. Unset, or none: the call goes on with frames 3 and 4.
+    std::function<std::optional<RungCode>(double channel_snr_db, SampleTime caller_deaf_after)>
+        first_burst_cap = nullptr;
+    // The rung a caller's first burst takes for `bytes` of stream, at most `cap` (the engine's:
+    // the slowest that needs the fewest members). Unset: this station never sends one.
+    std::function<RungCode(RungCode cap, std::size_t bytes)> first_burst_rung = nullptr;
     // A measurement override, like a forced data rung: the chirp this station names for frames 3
     // and 4 (CallControl::nameChirp), whatever rate would pick, still Full on a band without the
     // short chirp. Unset, the default: rate names them. The first DATA anchor stays rate's.

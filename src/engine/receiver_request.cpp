@@ -11,14 +11,20 @@
 #include <vector>
 
 #include "base/band.hpp"
+#include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "engine/data_geometry.hpp"
 #include "fec/codec.hpp"
+#include "rx/data_shape.hpp"
 #include "session/call_control.hpp"
 #include "sync/cfo_tracker.hpp"
 #include "sync/chirp.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/signature_tx.hpp"
 #include "wire/control_frame.hpp"
+#include "wire/data_frame.hpp"
+#include "wire/field_widths.hpp"
+#include "wire/info_block.hpp"
 #include "wire/known_block.hpp"
 #include "wire/signature.hpp"
 
@@ -60,6 +66,38 @@ void expectShortReply(rx::Expectation& expected, const AcceptanceRequest& reques
                               .scope = rx::KnownBlock::Scope::Required});
 }
 
+// The burst of a caller this station cannot name before its header: a call request to it, sealed as
+// a Connect is, whose claimed sender and seq give its members' key.
+rx::OfdmBurstExpectation firstBurstExpectation(RungCode cap, const AcceptanceRequest& request,
+                                               const ReadingStation& station) {
+    rx::OfdmBurstExpectation burst = ofdmBurstExpectation(
+        station.band, cap, sync::ChirpOrder::UpDown, station.me, station.reducer);
+    const wire::CalledStation called{station.me, request.keys.own};
+    burst.first_contact = [called, band = station.band](
+                              std::span<const std::uint8_t> info) -> std::optional<rx::FirstBurst> {
+        const std::optional<wire::ControlFrame> frame = wire::openCallBurst(info, called);
+        if (!frame) return std::nullopt;
+        const auto& head = std::get<wire::CallBurst>(frame->body);
+        if (!bandCarries(band, head.rung)) return std::nullopt;
+        const fec::CodeSpec code = rx::dataShapeOf(*rungOfCode(head.rung)).code;
+        const std::uint32_t data =
+            wire::dataKey(wire::callPairKey(frame->from, called.me, called.key), frame->seq);
+        return rx::FirstBurst{
+            .from = frame->from,
+            .descriptor = {.frames = head.frames,
+                           .codewords =
+                               static_cast<std::uint8_t>(code.air_bits / wire::kCodewordAirBits),
+                           .rung = head.rung,
+                           .full_anchor = true,
+                           .window_base = 0,
+                           .move_epoch = 0},
+            .accepts = [data](std::span<const std::uint8_t> block, const fec::CodeSpec& spec) {
+                return rx::isDataCode(spec) && wire::infoBlockAccepts(block, &data);
+            }};
+    };
+    return burst;
+}
+
 }  // namespace
 
 std::vector<fec::CodeSpec> controlCodes(std::optional<wire::ControlCode> short_code) {
@@ -80,6 +118,8 @@ rx::Expectation callExpectation(const AcceptanceRequest& request, const ReadingS
     expectation.short_chirp = request.short_chirp;
     expectation.controls = controlCodes(request.short_code);
     expectShortReply(expectation, request, station.me);
+    if (request.first_burst)
+        expectation.ofdm_burst = firstBurstExpectation(*request.first_burst, request, station);
     if (!signatures.awaitsAny()) return expectation;
     expectation.accepts = [control, signatures](std::span<const std::uint8_t> info,
                                                 const fec::CodeSpec& code) {
@@ -107,6 +147,8 @@ bool applyRequest(rx::RobustReceiver& receiver, rx::AckReceiver& acks,
             applyAcceptance(receiver, request.acceptance, station);
             break;
         case ReceiverRequest::Kind::Expectation:
+            if (request.first_burst != rx::kNoFirstBurst)
+                receiver.newSession(request.from, request.first_burst);
             receiver.setExpectation(request.expectation, request.from);
             break;
         case ReceiverRequest::Kind::ShortChirp:

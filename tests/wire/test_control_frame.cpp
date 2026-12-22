@@ -223,8 +223,8 @@ ULTRA_TEST(outOfRangeFieldsAreRefused) {
     bool all_refused = true;
     for (std::size_t at = 15; at < kShortContentBytes; ++at)
         all_refused = all_refused && refused_with(desc, at, 1);
-    for (std::size_t at = 25; at < kLongContentBytes; ++at)
-        all_refused = all_refused && refused_with(call, at, 1);
+    for (std::size_t at = 25; at < kLongContentBytes; ++at)  // 25: the callsign item's one bit
+        all_refused = all_refused && refused_with(call, at, 2);
     CHECK(all_refused);
 }
 
@@ -316,7 +316,7 @@ ULTRA_TEST(aDescriptorHasTheKnownHeader) {
 
 ULTRA_TEST(firstContactRunsEveryParseCheck) {
     // Each change resealed with the right key: the CRC passes, the parse refuses.
-    CHECK(resealedRefused(25, 1));     // an unused byte
+    CHECK(resealedRefused(26, 1));     // an unused byte
     CHECK(resealedRefused(19, 0x10));  // waveform mask bit 4: no such waveform
     CHECK(resealedRefused(20, 32));    // rung 32
     CHECK(resealedRefused(18, 0x01));  // a callsign trailing bit

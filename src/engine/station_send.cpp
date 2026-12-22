@@ -17,11 +17,10 @@ namespace ultra::engine {
 void StationCore::Impl::installSender(const session::DataSetup& setup) {
     if (!dialled) return;
     const auto queue = std::ranges::find(queues, dialled->peer, &PeerQueue::peer);
-    const std::size_t count = dialled->items;
-    dialled.reset();
     if (queue == queues.end()) return;
-    const link::PreparedBatch batch = queue->items.take(count);
-    if (queue->items.empty()) queues.erase(queue);
+    const link::PreparedBatch batch = queue->items.batch(dialled->items);
+    // A first burst that opens the call may still give way to a Connect, which sends it all again.
+    if (!setup.by_burst) takeDialled();
     link::CallsignItem item{};
     std::span<const std::uint8_t> prefix;
     if (setup.callsign_item) {
@@ -31,6 +30,17 @@ void StationCore::Impl::installSender(const session::DataSetup& setup) {
     data_tx =
         std::make_unique<DataSender>(setup, me, batch.stream, settings.chirpless_floor_db, prefix);
     data_tx->trackItems(batch.ends);
+}
+
+// The dial's items leave the queue: the call it made carries them.
+void StationCore::Impl::takeDialled() {
+    if (!dialled) return;
+    const auto queue = std::ranges::find(queues, dialled->peer, &PeerQueue::peer);
+    if (queue != queues.end()) {
+        static_cast<void>(queue->items.take(dialled->items));
+        if (queue->items.empty()) queues.erase(queue);
+    }
+    dialled.reset();
 }
 
 // The window's one event: only the open window's turn closes it (an event of a dropped call, or of
@@ -68,10 +78,12 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
     heard.ack_answered = data_tx->answered(event, settings.keying.input_latency);
     // For a short call with content ARQ retries the unacknowledged prefix with its frame.
     // Only a separate Ident can be re-keyed by session.
-    if (heard.ack_answered)
+    if (heard.ack_answered) {
+        takeDialled();
         calls->dataAnswered();
-    else
-        calls->dataUnanswered();
+    } else {
+        calls->dataUnanswered(data_tx->peerFreeAt());
+    }
     traceAnswer(turn, at, data_tx->lastDisposition(), event);
     emit(heard);
     emitReceipts(at);

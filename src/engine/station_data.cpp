@@ -37,7 +37,11 @@ constexpr std::size_t kControlCfoKept = 8;
 // events after it; one set too late answers its turn with a miss.
 std::optional<RxItem> StationCore::Impl::receiverApply(const ReceiverRequest& request) {
     const bool set = applyRequest(receiver, acks, request,
-                                  {.me = me, .budget = readBudget(settings)}, rx_consumed);
+                                  {.me = me,
+                                   .budget = readBudget(settings),
+                                   .band = settings.band,
+                                   .reducer = reducers.reducerFor(phy::ofdmOf(settings.band))},
+                                  rx_consumed);
     if (request.kind != ReceiverRequest::Kind::AckWindow) return std::nullopt;
     if (set) {
         rx_ack_turn = request.turn;
@@ -75,7 +79,7 @@ void StationCore::Impl::noteControlCfo(const HeardChirp& frame) {
 // Every setup session published: the call's generation, peer and side of the transfer, the CFO rx
 // measured on the peer frame it rests on. The answerer's expectation holds from the next
 // unconsumed sample: its ConnectAck was just taken, so no DATA can have started yet.
-void StationCore::Impl::installSetups(SampleTime from) {
+void StationCore::Impl::installSetups(SampleTime from, rx::FirstBurstId first) {
     while (const std::optional<session::DataSetup> setup = calls->takeSetup()) {
         if (closing) endClosing();  // a new call: the closing one is over
         traceRetirement();
@@ -111,18 +115,19 @@ void StationCore::Impl::installSetups(SampleTime from) {
                       .scripted = settings.scripted_ofdm_wishes},
             readBudget(settings));
         data_rx_from = from;
-        requestDataExpectation(from);
+        requestDataExpectation(from, first);
     }
 }
 
 // A burst this station named Short is read at its prior too; a resend goes Full, which every
 // expectation reads.
-void StationCore::Impl::requestDataExpectation(SampleTime from) {
+void StationCore::Impl::requestDataExpectation(SampleTime from, rx::FirstBurstId first) {
     ReceiverRequest next{};
     next.kind = ReceiverRequest::Kind::Expectation;
     next.expectation = data_rx->expectation();
     next.expectation.short_chirp = named_data_short;
     next.from = from;
+    next.first_burst = first;
     request(std::move(next));
 }
 

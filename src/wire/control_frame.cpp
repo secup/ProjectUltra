@@ -78,6 +78,7 @@ void packFields(const Connect& f, Writer& w) {
     w.callsign(f.caller);
     packRequest(f, w);
     w.u16(f.payload_bytes);
+    w.byte(f.callsign_item ? 1 : 0);
 }
 
 void packFields(const ConnectAck& f, Writer& w) {
@@ -186,6 +187,9 @@ std::optional<FrameBody> parseConnect(Reader& r) {
     if (!caller || !readRequest(r, f)) return std::nullopt;
     f.caller = *caller;
     f.payload_bytes = r.u16();
+    const std::uint8_t flags = r.byte();
+    if (flags > 1) return std::nullopt;
+    f.callsign_item = flags == 1;
     return f;
 }
 

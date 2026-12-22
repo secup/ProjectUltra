@@ -49,10 +49,10 @@ sync::ChirpLength CallControl::nameChirp(wire::ControlCode code, PeerReading rea
 
 // A lost first burst costs the sender's ACK wait and the burst again (the engine's turn), and the
 // Short anchor saves it the two chirps' difference, as on any frame it heads (dataChirpFor).
-sync::ChirpLength CallControl::nameDataChirp(PeerReading reading) const {
+sync::ChirpLength CallControl::nameDataChirp(RungCode rung, PeerReading reading) const {
     if (!settings_.first_burst_retry) return sync::ChirpLength::Full;
-    return dataChirpFor(settings_.band, first_rung_, reading,
-                        settings_.first_burst_retry(first_rung_, peer_deaf_after_));
+    return dataChirpFor(settings_.band, rung, reading,
+                        settings_.first_burst_retry(rung, peer_deaf_after_));
 }
 
 // A peer's request for the Short chirp, honoured where the call's band has one: the wire carries
@@ -108,9 +108,10 @@ void CallControl::onCallSignature(const HeardSignature& heard) {
     short_code_ = heard.named;
     // Frame 3's chirp.
     awaited_chirp_ = nameChirp(heard.named, {heard.channel_snr_db, heard.prior_bound_hz});
+    offerBurst(heard);
     queueSignature(ControlJob::AnswerSignature,
-                   {wire::SignatureKind::Answer, me_, deafClass(), heard.named,
-                    awaited_chirp_ == sync::ChirpLength::Short},
+                   {wire::SignatureKind::Answer, me_, deafClass(), short_code_,
+                    awaited_chirp_ == sync::ChirpLength::Short, offered_burst_},
                    peer_free_at_);
 }
 
@@ -131,6 +132,13 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
     last_peer_start_ = heard.start;
     peer_deaf_after_ = classSamples(heard.signature.deaf_after_class);
     peer_free_at_ = peerFreeAfter(heard.start + heard.samples);
+    if (!heard.signature.first_burst_cap || !startFirstBurst(heard)) requestShort(heard);
+}
+
+// Frame 3, at the chirp the answer named: its code's and its chirp's request alike. An answer that
+// named a cap expects a burst behind that chirp, so frame 3 goes behind the Full one in the other
+// order, where the callee reads no OFDM burst.
+void CallControl::requestShort(const HeardSignature& heard) {
     short_ = ShortStep::Requesting;
     callee_ident_until_ = calleeIdentOver(heard.start + heard.samples, peer_deaf_after_);
     short_code_ = heard.named;  // frame 4's
@@ -144,9 +152,11 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
         .answer_code = heard.named,
         .payload_bytes = shortPayloadBytes(),
         .reply_short = awaited_chirp_ == sync::ChirpLength::Short};
-    // Frame 3 goes at the chirp the answer named: its code's and its chirp's request alike.
-    queue(ControlJob::ShortConnect, {request}, peer_free_at_, heard.signature.reply_code,
-          requested(heard.signature.reply_short));
+    const bool declines = heard.signature.first_burst_cap.has_value();
+    if (queue(ControlJob::ShortConnect, {request}, peer_free_at_, heard.signature.reply_code,
+              requested(!declines && heard.signature.reply_short)) &&
+        declines)
+        jobs_.back().job.order = sync::ChirpOrder::DownUp;
 }
 
 // Frame 3: the caller names itself; the answer's DATA rung is the long call's pick (connectRung)
@@ -167,10 +177,11 @@ void CallControl::onShortConnect(const Heard& heard) {
     accepted_bytes_ = request.payload_bytes;
     callsign_item_ = request.payload_bytes != 0;
     short_code_.reset();
+    offered_burst_.reset();
     awaited_chirp_ = sync::ChirpLength::Full;
     setup_code_ = request.answer_code;
     // The first DATA burst's anchor, on frame 3's reading, as the rung.
-    first_chirp_ = nameDataChirp({heard.channel_snr_db, heard.prior_bound_hz});
+    first_chirp_ = nameDataChirp(first_rung_, {heard.channel_snr_db, heard.prior_bound_hz});
     wire::ShortConnectAck ack{};
     ack.rung = first_rung_;
     ack.data_short = first_chirp_ == sync::ChirpLength::Short;
@@ -208,19 +219,14 @@ void CallControl::onShortConnectAck(const Heard& heard) {
     ident_unconfirmed_ = !callsign_item_;
 }
 
-void CallControl::dataUnanswered() {
-    if (!ident_unconfirmed_ || state_ != CallState::Connected) return;
-    const bool queued =
-        std::ranges::any_of(jobs_, [](const Queued& q) { return q.kind == ControlJob::Ident; });
-    if (!queued) queue(ControlJob::Ident, {ident()}, peer_free_at_);
-}
-
 void CallControl::endShort() {
     callee_ident_until_ = 0;
     short_ = ShortStep::None;
     short_code_.reset();
     awaited_chirp_ = sync::ChirpLength::Full;
     setup_code_.reset();
+    offered_burst_.reset();
+    burst_misses_ = 0;
     answer_window_.reset();
     first_rung_ = configuredRung();
     first_chirp_ = sync::ChirpLength::Full;
@@ -255,7 +261,8 @@ void CallControl::shortSent(const Taken& taken, const Sent& sent) {
         answer_window_ = AnswerWindow{sent.frame_end + announced, deadline, peer_};
         deadline_ = deadline;
     }
-    if (kind == ControlJob::AnswerSignature && short_ == ShortStep::Answering) deadline_ = deadline;
+    if (kind == ControlJob::AnswerSignature && short_ == ShortStep::Answering)
+        deadline_ = deadline + firstBurstPatience();
     if (kind == ControlJob::ShortConnect && short_ == ShortStep::Requesting) deadline_ = deadline;
     if (kind == ControlJob::ShortConnectAck && state_ == CallState::Answered) {
         state_ = CallState::Connected;

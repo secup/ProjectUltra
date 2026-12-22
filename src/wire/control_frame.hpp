@@ -51,6 +51,9 @@ struct Connect {
     // no earlier.
     std::uint16_t deaf_after_ms;
     std::uint16_t payload_bytes = 0;  // announcedPayloadBytes
+    // The stream begins with the caller's callsign item: a first burst (CallBurst) went before
+    // this Connect, at its seq, and the stream is that burst's.
+    bool callsign_item = false;
 };
 
 // The call accepted. Long frame.

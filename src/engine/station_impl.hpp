@@ -119,12 +119,14 @@ struct StationCore::Impl {
     std::optional<sync::CfoPrior> shortChirpPrior(SampleTime from) const;
     // The data receiver's expectation from `from`, to the receiver side (with the first burst's
     // Short prior while it holds).
-    void requestDataExpectation(SampleTime from);
+    void requestDataExpectation(SampleTime from, rx::FirstBurstId first = rx::kNoFirstBurst);
     void request(ReceiverRequest&& request);
 
     // The data path (station_data.cpp).
-    void installSetups(SampleTime from);
+    void installSetups(SampleTime from, rx::FirstBurstId first = rx::kNoFirstBurst);
     void installSender(const session::DataSetup& setup);
+    void takeDialled();
+    bool deliverFirstBurst(const rx::RxEvent& event);
     void dropStaleData();
     void peerEndedTransfer(SampleTime at);
     void failTransfer(SampleTime at, TransferEnd why);

@@ -55,7 +55,8 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
       me_(me),
       peer_(setup.peer),
       band_(setup.band),
-      chirpless_floor_db_(chirpless_floor_db) {
+      chirpless_floor_db_(chirpless_floor_db),
+      callee_key_(setup.keys.callee) {
     assert(setup.role == session::CallRole::Caller);
     assert(prefix.size() == (setup.callsign_item ? link::kCallsignItemBytes : 0));
     assert(file.bytes.size() <= wire::kStreamLimit - prefix.size());
@@ -69,6 +70,27 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
         arq_, timing, std::move(rungs),
         [band = band_](RungCode rung) { return dataWindow(band, rung); }, setup.peer_free_at);
     turns_->nameFirstChirp(setup.first_chirp == sync::ChirpLength::Short);
+    if (setup.by_burst)
+        opening_ = wire::ControlFrame{
+            .seq = setup.seq,
+            .from = me_,
+            .to = peer_,
+            .body = wire::CallBurst{
+                .frames = 1,
+                .rung = setup.first_rung,
+                .deaf_after_ms = static_cast<std::uint16_t>(setup.deaf_after / kSamplesPerMs),
+                .payload_bytes = setup.payload_bytes}};
+}
+
+// What goes in the descriptor's place: a CallBurst while the burst opens the call.
+std::vector<std::uint8_t> DataSender::headAir(RungCode rung, std::size_t slots,
+                                              const fec::CodeSpec& code, bool anchored) const {
+    if (!opening_) return tx::ofdmDescriptorAir(descriptorOf(rung, slots, code, anchored));
+    wire::ControlFrame head = *opening_;
+    auto& burst = std::get<wire::CallBurst>(head.body);
+    burst.frames = static_cast<std::uint8_t>(slots);
+    burst.rung = rung;
+    return tx::callBurstAir(head, callee_key_);
 }
 
 // The burst's descriptor (wire.md, The descriptor): frames is W, the burst's slot count (every
@@ -151,8 +173,7 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now, SampleTime lateness
         ofdm ? anchorOf(*plan, std::max(plan->not_before, now + lateness)) : TraceAnchor::None;
     if (ofdm) {
         job.anchored = anchor != TraceAnchor::Omitted;
-        job.descriptor_air =
-            tx::ofdmDescriptorAir(descriptorOf(rung.code, plan->seqs.size(), code, job.anchored));
+        job.descriptor_air = headAir(rung.code, plan->seqs.size(), code, job.anchored);
     }
     job.order = orderOf(plan->mark);
     for (const std::uint16_t seq : plan->seqs)
@@ -292,6 +313,7 @@ bool DataSender::answered(const rx::AckEvent& event, SampleTime input_latency) {
         turns_->acked(*word, event.start - input_latency + ackShape().sync_to_end);
     // Both Applied and OwnRung counted the mask. Only those turns have fresh claims:
     // a duplicate outside its window can still see the previous ArqSender intervals.
+    if (answered) opening_.reset();
     if (answered && receipts_) newly_received_ = receipts_->acknowledge(arq_.newlyReleased());
     switch (turns_->lastFate()) {
         case link::AckFate::Applied:

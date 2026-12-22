@@ -8,11 +8,14 @@
 #include <vector>
 
 #include "base/band.hpp"
+#include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "fec/codec.hpp"
+#include "rate/ofdm_reducer.hpp"
 #include "rx/ack_receiver.hpp"
 #include "rx/read_budget.hpp"
 #include "rx/robust_receiver.hpp"
+#include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
 #include "session/control_check.hpp"
 #include "sync/cfo_tracker.hpp"
@@ -51,6 +54,9 @@ struct AcceptanceRequest {
     // That frame's chirp named Short (session::CallControl::acceptanceChirp): read at this prior,
     // the CFO of the peer frame it was named from (StationCore::Impl::shortChirpPrior).
     std::optional<sync::CfoPrior> short_chirp = std::nullopt;
+    // This station's answer signature named a cap (session::CallControl::offeredBurst): a burst
+    // from a caller unknown until its header is read is expected too.
+    std::optional<RungCode> first_burst = std::nullopt;
 };
 
 // Anything else control asks of the receiver side, applied in order before its next push: a call's
@@ -64,6 +70,8 @@ struct ReceiverRequest {
     rx::Expectation expectation{};
     std::optional<sync::CfoPrior> short_chirp = std::nullopt;  // ShortChirp's (none: Full alone)
     SampleTime from = 0;
+    // An Expectation's: the first burst that made its call, whose session starts with it.
+    rx::FirstBurstId first_burst = rx::kNoFirstBurst;
     rx::AckWindow window{};
     std::uint32_t turn = 0;  // the window's: its one event answers this turn alone
 };
@@ -73,6 +81,8 @@ struct ReceiverRequest {
 struct ReadingStation {
     wire::StationHash me;
     rx::ReadBudget budget{};
+    Band band = Band::Wide;
+    const rate::OfdmReducer* reducer = nullptr;
 };
 // The control codes a session::ControlCheck at `short_code` can pass: the ordinary two, and the
 // short call's frame it awaits, at its code.

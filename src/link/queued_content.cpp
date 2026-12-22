@@ -79,23 +79,24 @@ std::size_t ContentQueue::plannedItems() const {
     return batch.ends.size();
 }
 
-PreparedBatch ContentQueue::take(std::size_t items) {
+PreparedBatch ContentQueue::batch(std::size_t items) const {
     PreparedBatch batch;
     const auto total = plan(items_, &batch, items);
-    if (batch.ends.empty()) return batch;
     if (batch.ends.size() == 1) {
-        batch.stream = std::move(items_.front());
-        items_.pop_front();
+        batch.stream = items_.front();
         return batch;
     }
     auto& bytes = batch.stream.bytes;
     bytes.reserve(total);
-    while (bytes.size() < total) {
-        const auto& next = items_.front().bytes;
-        bytes.insert(bytes.end(), next.begin(), next.end());
-        items_.pop_front();
-    }
+    for (std::size_t i = 0; i < batch.ends.size(); ++i)
+        bytes.insert(bytes.end(), items_[i].bytes.begin(), items_[i].bytes.end());
     return batch;
+}
+
+PreparedBatch ContentQueue::take(std::size_t items) {
+    PreparedBatch taken = batch(items);
+    items_.erase(items_.begin(), items_.begin() + static_cast<std::ptrdiff_t>(taken.ends.size()));
+    return taken;
 }
 
 }  // namespace ultra::link

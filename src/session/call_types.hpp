@@ -48,6 +48,14 @@ struct HeardSignature {
     double prior_bound_hz = std::numeric_limits<double>::infinity();
 };
 
+// A new caller's first burst, its header read (rx's DescriptorDecoded with a first_burst id): the
+// header's frame, its body a CallBurst, the chirp's start, and the end of its last member.
+struct HeardFirstBurst {
+    wire::ControlFrame frame;
+    SampleTime start;
+    SampleTime burst_end;
+};
+
 // Where a short caller expects the answer signature: its chirp starting in [from, to], from the
 // callee (the receiver pins its hash).
 struct AnswerWindow {
@@ -79,6 +87,7 @@ struct CallEvent {
     std::uint16_t seq = 0;
     RungCode first_rung{1};
     std::optional<wire::ControlCode> short_code;
+    bool by_burst = false;  // the caller's first burst opened it (session.md, A first burst)
 };
 
 // The control frames session keys, one job each.
@@ -141,6 +150,9 @@ struct DataSetup {
     // Chirp length requests): Short only on a short call that named it. A request: its resend goes
     // Full, and the answerer's Full detector still runs.
     sync::ChirpLength first_chirp = sync::ChirpLength::Full;
+    // The caller's: its first burst opens the call, so until one is answered its head is a
+    // CallBurst (wire.md) in the descriptor's place.
+    bool by_burst = false;
 };
 
 }  // namespace ultra::session

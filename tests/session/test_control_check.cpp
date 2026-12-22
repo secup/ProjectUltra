@@ -117,18 +117,20 @@ ULTRA_TEST(theFullExchangeRefusesBothStudyKindsEvenWithTheRightKey) {
 ULTRA_TEST(aBurstsHeadIsNoControlFrame) {
     const auto key = wire::callPairKey(kPeer, kMe, meKey());
     const auto ordinary = tx::controlCode(kControl, wire::kShortContentBytes);
-    for (const wire::FrameBody& body :
-         {wire::FrameBody{wire::CallBurst{1, RungCode{4}, 450, 20}},
-          wire::FrameBody{wire::Descriptor{1, 2, RungCode{4}, true, 0, 0}}}) {
-        const auto block = sealed({7, kPeer, kMe, body});
+    for (const wire::ControlFrame& head :
+         {wire::ControlFrame{7, kPeer, kMe, wire::CallBurst{1, RungCode{4}, 450, 20}},
+          wire::ControlFrame{0, kPeer, kMe, wire::Descriptor{1, 2, RungCode{4}, true, 0, 0}}}) {
+        const auto block = sealed(head);
         CHECK(wire::infoBlockAccepts(block, &key));
+        const auto opened = wire::openControl(block);  // whole: only its kind refuses it
+        CHECK(opened && opened->seq == head.seq && opened->body.index() == head.body.index());
         for (const auto short_code :
              {std::optional<wire::ControlCode>{}, std::optional(wire::ControlCode::Bits224),
               std::optional(wire::ControlCode::Bits336)}) {
             const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer, short_code, meKeys());
             for (const auto code : {kShorter, kOther, ordinary})
                 CHECK(!peer(block, code));
-            CHECK(!tx::controlTxFrame({7, kPeer, kMe, body}, kControl, short_code, meKey()));
+            CHECK(!tx::controlTxFrame(head, kControl, short_code, meKey()));
         }
     }
 }

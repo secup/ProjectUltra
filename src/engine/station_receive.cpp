@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "engine/closed_burst.hpp"
+#include "engine/data_geometry.hpp"
 #include "engine/station_impl.hpp"
 #include "rate/short_answer.hpp"
 #include "sync/chirp.hpp"
@@ -88,6 +89,7 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
         heard_event.data_frames = event.descriptor->frames;
     }
     emit(heard_event);
+    if (!data_rx && deliverFirstBurst(event)) return deliverData(event, at);
     if (data_rx && DataReceiver::isData(event)) {
         // Heard (above), but a read that began before this receiver's setup is no DATA of it.
         if (event.evidence.start >= data_rx_from) deliverData(event, at);
@@ -128,6 +130,25 @@ bool StationCore::Impl::deliverSignature(const rx::RxEvent& event,
         settings.band, event.modulation, event.code.air_bits, event.evidence.chirp_length);
     calls->heardSignature({*signature, chirp.start, samples, namedCode(event),
                            event.evidence.channel_snr_db, namedPriorBound(chirp, samples)});
+    return true;
+}
+
+// A new caller's first burst, its header read behind this station's answer signature: the call and
+// its data receiver stand before the members come.
+bool StationCore::Impl::deliverFirstBurst(const rx::RxEvent& event) {
+    if (event.first_burst == rx::kNoFirstBurst) return false;
+    const auto frame = wire::openCallBurst(event.info, {me, calls->keys().own});
+    if (!frame) return false;
+    const auto& head = std::get<wire::CallBurst>(frame->body);
+    const HeardChirp chirp = heardChirpOf(event);
+    noteControlCfo(chirp);
+    calls->heardFirstBurst(
+        {*frame, chirp.start,
+         chirp.start + heardChirpToEnd(settings.band, head.rung, head.frames,
+                                       event.evidence.clock_ratio, event.evidence.chirp_length)});
+    installSetups(step_from, event.first_burst);
+    if (!data_rx) return false;
+    data_rx_from = event.evidence.start;
     return true;
 }
 

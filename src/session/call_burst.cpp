@@ -1,0 +1,114 @@
+// A call's first burst (docs/design/session.md, A first burst): on a strong link the answer
+// signature names a rung cap, and the caller sends its DATA at once, headed by a CallBurst
+// (wire.md) in place of frames 3 and 4. Its answer connects the call; unanswered, the full Connect
+// series follows at the same seq, so a callee that read it keeps what it holds.
+
+#include <algorithm>
+#include <optional>
+#include <utility>
+#include <variant>
+
+#include "base/rung.hpp"
+#include "base/sample_time.hpp"
+#include "session/call_control.hpp"
+#include "sync/chirp.hpp"
+#include "wire/control_frame.hpp"
+#include "wire/signature.hpp"
+
+namespace ultra::session {
+
+namespace {
+
+// How often a first burst goes before the full Connect replaces it.
+constexpr int kFirstBurstSends = 2;
+
+}  // namespace
+
+// The answer names a cap where rate's pick on the call's chirp has one, unless the operator chose
+// the rung. Frame 3 is then the declining caller's, at its one code, and the chirp named is the
+// burst's: the call's most robust OFDM rung stands for the caller's choice under the cap.
+void CallControl::offerBurst(const HeardSignature& heard) {
+    offered_burst_.reset();
+    if (!settings_.first_burst_cap || settings_.data_rung != kNoRung) return;
+    const auto cap = settings_.first_burst_cap(heard.channel_snr_db, peer_deaf_after_);
+    if (cap) offered_burst_ = wire::namedFirstBurstCap(*cap);
+    if (!offered_burst_) return;
+    short_code_ = wire::kDecliningCode;
+    awaited_chirp_ =
+        nameDataChirp(wire::kFirstBurstCaps.front(), {heard.channel_snr_db, heard.prior_bound_hz});
+}
+
+// How much longer the callee waits for its caller when it named a cap: past the full Connect that
+// follows kFirstBurstSends lost bursts, each the wait for its answer and a full burst.
+SampleTime CallControl::firstBurstPatience() const {
+    if (!offered_burst_ || !settings_.first_burst_retry) return 0;
+    return kFirstBurstSends *
+           (settings_.first_burst_retry(*offered_burst_, peer_deaf_after_) + settings_.reply_slack);
+}
+
+// False where this station sends none: no content of a known size, or a rung the operator chose.
+bool CallControl::startFirstBurst(const HeardSignature& heard) {
+    const std::uint16_t bytes = shortPayloadBytes();
+    if (!settings_.first_burst_rung || settings_.data_rung != kNoRung || bytes == 0) return false;
+    short_ = ShortStep::Bursting;
+    burst_misses_ = 0;
+    by_burst_ = true;
+    callsign_item_ = true;
+    first_rung_ = settings_.first_burst_rung(
+        heard.signature.first_burst_cap.value_or(wire::kFirstBurstCaps.front()), bytes);
+    first_chirp_ = requested(heard.signature.reply_short);
+    publishSetup(CallRole::Caller, bytes);
+    return true;
+}
+
+void CallControl::heardFirstBurst(const HeardFirstBurst& heard) {
+    const auto* burst = std::get_if<wire::CallBurst>(&heard.frame.body);
+    if (!offered_burst_ || !burst) return;
+    peer_ = heard.frame.from;
+    seq_ = heard.frame.seq;
+    last_peer_start_ = heard.start;
+    peer_deaf_after_ = samplesFromMs(burst->deaf_after_ms);
+    peer_free_at_ = peerFreeAfter(heard.burst_end);
+    endShort();
+    deadline_.reset();
+    short_ = ShortStep::Accepting;
+    by_burst_ = true;
+    callsign_item_ = true;
+    accepted_bytes_ = burst->payload_bytes;
+    first_rung_ = burst->rung;
+    state_ = CallState::Connected;
+    publishSetup(CallRole::Answerer, accepted_bytes_);
+    emit(CallEventKind::Connected);
+}
+
+void CallControl::dataAnswered() {
+    ident_unconfirmed_ = false;
+    if (short_ != ShortStep::Bursting) return;
+    short_ = ShortStep::None;
+    state_ = CallState::Connected;
+    emit(CallEventKind::Connected);
+}
+
+void CallControl::dataUnanswered(SampleTime peer_free_at) {
+    if (short_ == ShortStep::Bursting) {
+        if (++burst_misses_ == kFirstBurstSends) replaceFirstBurst(peer_free_at);
+        return;
+    }
+    if (!ident_unconfirmed_ || state_ != CallState::Connected) return;
+    const bool queued =
+        std::ranges::any_of(jobs_, [](const Queued& q) { return q.kind == ControlJob::Ident; });
+    if (!queued) queue(ControlJob::Ident, {ident()}, peer_free_at_);
+}
+
+// The full Connect takes over, at the first burst's seq and with its stream: a callee that read
+// one answers it as a retry and keeps its session, one that read none starts a call. The setup
+// published for the bursts ends; the ConnectAck publishes the call's.
+void CallControl::replaceFirstBurst(SampleTime not_before) {
+    ++exchange_;
+    setup_published_ = false;
+    setup_.reset();
+    endShort();
+    sendConnect(not_before);
+}
+
+}  // namespace ultra::session

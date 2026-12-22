@@ -161,6 +161,8 @@ class DataSender {
                               const std::optional<phy::OfdmShape>& shape,
                               const std::optional<RenderRoom>& room) const;
     TraceAnchor anchorOf(const link::BurstPlan& plan, SampleTime latest_start) const;
+    std::vector<std::uint8_t> headAir(RungCode rung, std::size_t slots, const fec::CodeSpec& code,
+                                      bool anchored) const;
     tx::TxFrame frameOf(std::uint16_t seq, const Rung& rung, const fec::Codec& codec) const;
     wire::ControlFrame descriptorOf(RungCode rung, std::size_t slots, const fec::CodeSpec& code,
                                     bool anchored) const;
@@ -177,6 +179,10 @@ class DataSender {
     wire::StationHash peer_;
     Band band_;  // the call's (session::DataSetup::band)
     double chirpless_floor_db_;
+    // Until a burst is answered, where the first opens the call (DataSetup::by_burst): its head
+    // but for the members and the rung, at the call's seq.
+    std::optional<wire::ControlFrame> opening_;
+    std::uint32_t callee_key_;
     SentBurst last_burst_;
     TraceDisposition disposition_ = TraceDisposition::None;
 };

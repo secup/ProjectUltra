@@ -40,6 +40,8 @@ class ContentQueue {
     std::size_t plannedItems() const;
     PreparedBatch take() { return take(plannedItems()); }
     PreparedBatch take(std::size_t items);
+    // The same prefix, still queued.
+    PreparedBatch batch(std::size_t items) const;
 
    private:
     std::deque<FileStream> items_;

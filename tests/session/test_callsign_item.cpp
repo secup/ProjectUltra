@@ -47,7 +47,7 @@ ULTRA_TEST(aShortPayloadUsesTheItemOnEveryRungAndStillIdentifiesAtClose) {
         CHECK(caller && answerer && caller->payload_bytes == 126 && answerer->payload_bytes == 126);
         CHECK(caller && !a.control.identifyCaller(caller->generation, callsignOf("VE2ABC")));
         CHECK(!a.control.nextJob());
-        a.control.dataUnanswered();
+        a.control.dataUnanswered(0);
         CHECK(!a.control.nextJob());
         a.control.hangUp();
         const OnAir bye = a.transmit(ack.end, b.hash).value_or(OnAir{});

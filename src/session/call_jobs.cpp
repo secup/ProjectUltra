@@ -119,7 +119,8 @@ void CallControl::publishSetup(CallRole role, std::uint16_t payload_bytes) {
                        .keys = keys(),
                        .callsign_item = callsign_item_,
                        .payload_bytes = payload_bytes,
-                       .first_chirp = first_chirp_};
+                       .first_chirp = first_chirp_,
+                       .by_burst = by_burst_};
 }
 
 std::optional<DataSetup> CallControl::takeSetup() {
@@ -146,7 +147,7 @@ void CallControl::identify(const wire::Callsign& peer) {
 }
 
 void CallControl::emit(CallEventKind kind) {
-    events_.push_back(CallEvent{kind, peer_, seq_, first_rung_, setup_code_});
+    events_.push_back(CallEvent{kind, peer_, seq_, first_rung_, setup_code_, by_burst_});
 }
 
 std::optional<CallEvent> CallControl::takeEvent() {

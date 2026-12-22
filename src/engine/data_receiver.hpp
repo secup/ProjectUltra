@@ -180,7 +180,6 @@ class DataReceiver {
     // pick).
     void settle(RungCode rung, bool accepted);
     AckJob answer(const tx::AckShape& shape, SampleTime end, ClosedBurst closed, RungCode own_rung);
-    rx::OfdmBurstExpectation ofdmBurstExpectation(RungCode rung, bool mark) const;
 
     wire::StationHash me_;
     wire::StationHash peer_;

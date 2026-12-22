@@ -76,6 +76,8 @@ class CallControl {
     // A call addressed to this station (rx expects one while takesSignatureCalls()), or the
     // answer inside answerWindow().
     void heardSignature(const HeardSignature& heard);
+    // A new caller's first burst while offeredBurst(): the call is up at once (call_burst.cpp).
+    void heardFirstBurst(const HeardFirstBurst& heard);
     void sent(const Sent& sent);  // the report of the oldest job taken and not yet reported
     void advance(SampleTime decided_through);
 
@@ -103,11 +105,13 @@ class CallControl {
     // How many times a peer proved its callsign in this station's exchanges: it moves once per
     // exchange, when peerIdentified becomes true (an engine event; a re-keyed Ident adds none).
     std::uint32_t identifications() const { return identifications_; }
-    // The data path's ACK turns, for a short caller without a callsign item: the
-    // callee keys no DATA ACK before it identified this station, so a heard one confirms the
-    // Ident, and an unanswered turn before any keys the Ident again ahead of the next burst.
-    void dataAnswered() { ident_unconfirmed_ = false; }
-    void dataUnanswered();
+    // The data path's ACK turns. For a short caller without a callsign item the callee keys no
+    // DATA ACK before it identified this station, so a heard one confirms the Ident, and an
+    // unanswered turn before any keys the Ident again ahead of the next burst. A first burst's
+    // answer connects the call; kFirstBurstSends unanswered go to the full Connect, keyed once
+    // the peer hears again after an ACK this station missed (`peer_free_at`).
+    void dataAnswered();
+    void dataUnanswered(SampleTime peer_free_at);
     // The peer is deaf until `free_at` (learned outside session: a data turn's ACK, its sender's
     // announced deaf-after and the guard); a Disconnect waits for it (Codex on 90b2681a).
     void peerBusyUntil(SampleTime free_at) { peer_free_at_ = std::max(peer_free_at_, free_at); }
@@ -132,6 +136,9 @@ class CallControl {
     sync::ChirpLength acceptanceChirp() const {
         return short_code_ ? awaited_chirp_ : sync::ChirpLength::Full;
     }
+    // The cap this station's answer signature named: a new caller's first burst may come behind
+    // the chirp acceptanceChirp() names, frame 3 behind the other chirp order.
+    std::optional<RungCode> offeredBurst() const { return offered_burst_; }
     // Whether rx should expect a call signature to this station (it pins this station's hash).
     bool takesSignatureCalls() const;
     // A short caller waiting for the answer signature.
@@ -147,7 +154,14 @@ class CallControl {
 
    private:
     // Where a short call stands (none: the full exchange, or no call).
-    enum class ShortStep : std::uint8_t { None, Calling, Requesting, Answering, Accepting };
+    enum class ShortStep : std::uint8_t {
+        None,
+        Calling,
+        Requesting,
+        Bursting,
+        Answering,
+        Accepting
+    };
     struct Queued {
         ControlJob kind;
         std::uint32_t exchange;
@@ -195,7 +209,7 @@ class CallControl {
     sync::ChirpLength nameChirp(wire::ControlCode code, PeerReading reading) const;
     // The same verdict for the first DATA burst's anchor, at its rung's modulation and what a lost
     // first burst costs (CallSettings::first_burst_retry).
-    sync::ChirpLength nameDataChirp(PeerReading reading) const;
+    sync::ChirpLength nameDataChirp(RungCode rung, PeerReading reading) const;
     sync::ChirpLength requested(bool named_short) const;
     // The call ended: this station identifies, no earlier than `not_before`, if it keyed since
     // its callsign was last on the air and no Ident is already queued to do it.
@@ -206,6 +220,11 @@ class CallControl {
     void onCallSignature(const HeardSignature& heard);
     void onAnswerSignature(const HeardSignature& heard);
     void queueSignature(ControlJob kind, const wire::Signature& signature, SampleTime not_before);
+    void offerBurst(const HeardSignature& heard);
+    bool startFirstBurst(const HeardSignature& heard);
+    void replaceFirstBurst(SampleTime not_before);
+    void requestShort(const HeardSignature& heard);
+    SampleTime firstBurstPatience() const;
     void onShortConnect(const Heard& heard);
     void onShortConnectAck(const Heard& heard);
     void endShort();
@@ -270,7 +289,12 @@ class CallControl {
     std::optional<SampleTime> connect_end_;  // Calling: our latest Connect's end on the air
     ShortStep short_ = ShortStep::None;
     int short_attempt_ = 0;
-    bool callsign_item_ = false;      // the short caller identifies in the stream
+    bool callsign_item_ = false;             // the short caller identifies in the stream
+    std::optional<RungCode> offered_burst_;  // this answerer's cap, until frame 3 or a burst comes
+    // The call's first burst opened it, or went unanswered before this Connect series: its stream
+    // begins with the caller's callsign item, and its seq stays.
+    bool by_burst_ = false;
+    int burst_misses_ = 0;
     bool ident_unconfirmed_ = false;  // a short caller's Ident, until a DATA ACK is heard
     std::optional<wire::ControlCode> short_code_;  // the short frame awaited, at its code
     sync::ChirpLength awaited_chirp_ = sync::ChirpLength::Full;  // and its chirp, as named

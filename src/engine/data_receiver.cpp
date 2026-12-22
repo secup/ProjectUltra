@@ -349,7 +349,11 @@ rx::Expectation DataReceiver::expectation() const {
         if (isRobust(*rung)) {
             (mark ? expected.down_up_burst : expected.burst) = burstExpectation(band_, *rung);
         } else if (!expected.ofdm_burst || mark == commander_.mark()) {
-            expected.ofdm_burst = ofdmBurstExpectation(*rung, mark);
+            expected.ofdm_burst = ofdmBurstExpectation(
+                band_, *rung, mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown, me_,
+                reducer_);
+            expected.ofdm_burst->from = peer_;
+            expected.ofdm_burst->reply_window = reply_window_;
             expected.ofdm_burst->accepts = expected.accepts;
         }
     }
@@ -367,23 +371,6 @@ rx::Expectation DataReceiver::expectation() const {
     for (const RungCode rung : kRobustRungCodes)
         expected.other_bursts.push_back(burstExpectation(band_, rung));
     return expected;
-}
-
-rx::OfdmBurstExpectation DataReceiver::ofdmBurstExpectation(RungCode rung, bool mark) const {
-    // tx's one definition of the descriptor (M5 S3), on the call's geometry.
-    const tx::OfdmDescriptorShape descriptor = tx::ofdmDescriptorShape(phy::ofdmOf(band_));
-    return rx::OfdmBurstExpectation{
-        .geometry = &phy::ofdmOf(band_),
-        .descriptor_shape = descriptor.shape,
-        .descriptor_code = descriptor.code,
-        .settled_rung = rung,
-        .window = dataWindow(band_, rung),
-        .from = peer_,
-        .to = me_,
-        .order = mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown,
-        .accepts = {},
-        .reducer = reducer_,
-        .reply_window = reply_window_};
 }
 
 SampleTime DataReceiver::openBurstAnswerBound(SampleTime input_latency) const {

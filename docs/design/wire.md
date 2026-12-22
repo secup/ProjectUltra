@@ -99,7 +99,9 @@ Kind fields, in order, one byte each unless noted:
 Both requests carry `payload_bytes` as a big-endian unsigned 16-bit count of the caller's
 compressed stream bytes, including item headers. Zero means unknown. `announcedPayloadBytes`
 saturates at 65,535 before narrowing. The count informs the first rung choice (link.md, The
-first rung). A larger stream still travels in full. Connect reserves bytes 25–35 as zero.
+first rung). A larger stream still travels in full. Byte 25 of a Connect is 1 when the
+stream begins with the caller's callsign item, as it does after a first burst (CallBurst below)
+that was never answered; bytes 26–35 are zero.
 
 **Short call.** These two kinds use the nine-byte header, whitening and directional
 pair key above. They require distinct unicast stations. Neither is a first contact.

@@ -15,6 +15,7 @@
 #include "engine/station_impl.hpp"
 #include "link/file_stream.hpp"
 #include "link/turns.hpp"
+#include "rate/first_burst.hpp"
 #include "rx/data_shape.hpp"
 #include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
@@ -91,7 +92,8 @@ StationCore::Impl::Impl(const StationSettings& s)
 bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b) {
     if (a.kind != b.kind || a.peer != b.peer || a.short_code != b.short_code ||
         a.signature_calls != b.signature_calls || a.answer_from != b.answer_from ||
-        a.keys != b.keys || a.short_chirp.has_value() != b.short_chirp.has_value())
+        a.keys != b.keys || a.first_burst != b.first_burst ||
+        a.short_chirp.has_value() != b.short_chirp.has_value())
         return false;
     return a.kind != session::Acceptance::FromPeer || a.call_seq == b.call_seq;
 }
@@ -127,6 +129,16 @@ void StationCore::Impl::startSession(SampleTime period) {
                                                            SampleTime caller_deaf_after) {
         return missedTurnSamples(band, rung, caller_deaf_after, acker);
     };
+    // At 500 Hz the first burst is not measured.
+    if (settings.band == Band::Wide) {
+        call.first_burst_cap = [acker](double channel_snr_db, SampleTime caller_deaf_after) {
+            return rate::firstBurstCap(channel_snr_db,
+                                       firstBurstTimes(Band::Wide, caller_deaf_after, acker));
+        };
+        call.first_burst_rung = [](RungCode cap, std::size_t bytes) {
+            return firstBurstRung(Band::Wide, cap, bytes);
+        };
+    }
     calls = std::make_unique<session::CallControl>(call);
     calls->takeCalls(settings.take_calls);
     followAcceptance(0);
@@ -205,7 +217,7 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
         event.seq = call_event->seq;
         event.data_rung = call_event->first_rung;
         event.short_code = call_event->short_code;
-        event.short_call = call_event->short_code.has_value();
+        event.short_call = call_event->short_code.has_value() || call_event->by_burst;
         emit(event);
     }
 }
@@ -223,7 +235,8 @@ void StationCore::Impl::followAcceptance(SampleTime from) {
                                        .signature_calls = calls->takesSignatureCalls(),
                                        .answer_from = answerFrom(*calls),
                                        .keys = calls->keys(),
-                                       .short_chirp = shortChirpPrior(from)};
+                                       .short_chirp = shortChirpPrior(from),
+                                       .first_burst = calls->offeredBurst()};
     if (sameAcceptance(acceptance, applied) && !reapply_acceptance) return;
     ReceiverRequest next{};
     next.kind = ReceiverRequest::Kind::Acceptance;

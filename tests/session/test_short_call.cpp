@@ -220,7 +220,7 @@ ULTRA_TEST(aLostFrame4FallsBackToTheFullConnect) {
     // A late frame 4 of the short exchange opens nothing, and the full caller keys no Ident.
     a.control.heard(heardOf(lost));
     CHECK(!a.control.takeSetup());
-    a.control.dataUnanswered();
+    a.control.dataUnanswered(0);
     CHECK(!a.control.takeJob());
 }
 
@@ -279,15 +279,15 @@ ULTRA_TEST(aLostIdentIsKeyedAgainUntilADataAckConfirmsIt) {
     const ShortExchange x = runShortCall(a, b);
     const OnAir lost = a.transmit(x.accept.end, b.hash).value_or(OnAir{});
     CHECK(std::holds_alternative<wire::Ident>(lost.frame.body));
-    a.control.dataUnanswered();
-    a.control.dataUnanswered();  // one Ident queued, however many turns go unanswered
+    a.control.dataUnanswered(0);
+    a.control.dataUnanswered(0);  // one Ident queued, however many turns go unanswered
     const OnAir again = a.transmit(lost.end, b.hash).value_or(OnAir{});
     CHECK(again.decoded && std::holds_alternative<wire::Ident>(again.frame.body));
     CHECK(!a.control.takeJob());
     b.control.heard(heardOf(again));
     CHECK(b.control.peerIdentified());
     a.control.dataAnswered();
-    a.control.dataUnanswered();
+    a.control.dataUnanswered(0);
     CHECK(!a.control.takeJob());
 }
 
@@ -357,7 +357,7 @@ ULTRA_TEST(aFullConnectCallerKeysNoIdent) {
     const OnAir ack = b.transmit(connect.end, full.hash).value_or(OnAir{});
     full.control.heard(heardOf(ack));
     CHECK(full.control.state() == CallState::Connected);
-    full.control.dataUnanswered();
+    full.control.dataUnanswered(0);
     CHECK(!full.control.takeJob());
 }
 

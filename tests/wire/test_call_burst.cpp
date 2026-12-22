@@ -101,4 +101,19 @@ ULTRA_TEST(onlyTheStationCalledOpensACallBurst) {
     CHECK(!firstContactAccepts(block, &station));
 }
 
+// The Connect that follows an unanswered first burst says that its stream begins with the caller's
+// callsign item, as that burst's did.
+ULTRA_TEST(aConnectSaysWhetherItsStreamNamesTheCaller) {
+    for (const bool named : {false, true}) {
+        Connect connect{};
+        connect.caller = makeCallsign("VE2ABC").value_or(Callsign{});
+        connect.waveform_mask = catalogWaveformMask();
+        connect.callsign_item = named;
+        std::vector<std::uint8_t> content(kLongContentBytes);
+        packControl({7, hashCallsign(connect.caller), kCallee, connect}, content);
+        const auto parsed = parseControl(content);
+        CHECK(parsed && std::get<Connect>(parsed->body).callsign_item == named);
+    }
+}
+
 }  // namespace ultra::wire

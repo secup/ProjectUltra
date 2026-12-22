@@ -13,11 +13,15 @@
 #include "base/sample_time.hpp"
 #include "link/turns.hpp"
 #include "phy/ofdm.hpp"
+#include "rate/first_burst.hpp"
+#include "rate/ofdm_reducer.hpp"
+#include "rx/ofdm_burst_reader.hpp"
 #include "rx/robust_receiver.hpp"
 #include "rx/rx_event.hpp"
 #include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
 #include "wire/reply_timing.hpp"
+#include "wire/station.hpp"
 
 namespace ultra::engine {
 
@@ -112,6 +116,21 @@ SampleTime fullBurstSamples(Band band, RungCode rung);
 
 // The receiver's expectation of a burst at a robust `rung`: its data shape and window.
 rx::BurstExpectation burstExpectation(Band band, RungCode rung);
+// The same at an OFDM `rung`, headed by a descriptor to `to` in `order`; the sender, its key and a
+// reply window are the caller's to add.
+rx::OfdmBurstExpectation ofdmBurstExpectation(Band band, RungCode rung, sync::ChirpOrder order,
+                                              wire::StationHash to,
+                                              const rate::OfdmReducer* reducer);
+
+// The rung a first burst of `bytes` of stream takes, at most `cap` (session.md, A first burst):
+// the slowest of those that need the fewest members, so `cap` where one burst cannot hold them.
+RungCode firstBurstRung(Band band, RungCode cap, std::size_t bytes);
+// What a first burst is worth (rate::firstBurstCap), from the caller's and the callee's
+// deaf-afters: frames 3 and 4 with their turns saved, a member, and a burst unanswered. The callee
+// cannot know the burst's length, so a lost one is priced at the shortest
+// (kWideOfdmLastFrameFloor).
+rate::FirstBurstTimes firstBurstTimes(Band band, SampleTime caller_deaf_after,
+                                      SampleTime callee_deaf_after);
 
 // How many of `candidates` frames to render ahead in the remaining `air` samples of a burst,
 // at `frame_render_bound` per frame. Budget the head first. Return zero and skip the head
