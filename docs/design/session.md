@@ -407,9 +407,9 @@ signature. Wideband only.
   the cap does (`engine::firstBurstRung`). The cap is priced for a lone frame, two members when it
   goes again. A caller whose burst is longer runs the same rule at its own length and its own
   reading of the answer's chirp (`engine::chosenFirstBurst`): a lower rung than the cap wins, and
-  with none it declines. With no content, or a rung its operator chose, it
-  declines: frame 3 goes behind the full chirp in the other order (DownUp), so neither end can take
-  one for the other.
+  with none it declines. A lower rung can need more slots, so each is checked at its own length.
+  With no content, or a rung its operator chose, it declines: frame 3 goes behind the full chirp
+  in the other order (DownUp), so neither end can take one for the other.
 - **The burst.** Its descriptor's place carries a CallBurst (wire.md): both stations, the call's
   seq, the members, the rung, the caller's deaf-after and the bytes it announces, sealed to the
   callee's callsign as a Connect is. The members are ordinary DATA under the call's key, and the
