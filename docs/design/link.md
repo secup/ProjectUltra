@@ -554,7 +554,7 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   Lowering f for two to four frames measured level on 1,500 bytes, so it stays. The copies go round-robin, oldest
   first (A B C A B C ...), so a piece's copies sit as far apart as the burst allows.
 - **n.** The one minimising B(n) + P(n) x R (`link::tailSlots`; ties go to fewer slots): B the
-  burst's air at n slots, R another round (a burst at the floor, the ACK at the rung, both
+  burst's air at n slots, R another round (a burst at the Full chirp's floor, the ACK at the rung, both
   stations' deaf-afters, two reply guards and the 72,000-sample answer envelope), P the chance
   some piece is lost in every copy.
 - **P, assumption [C]: member losses along a burst are a first-order two-state chain.** p the

@@ -17,6 +17,15 @@ namespace ultra::session {
 // How often a first burst goes before the full Connect replaces it (session.md, A first burst).
 inline constexpr int kFirstBurstSends = 2;
 
+// What a caller weighs before its first burst: the cap the answer named, its own stream, that
+// answer's chirp as it read it, and when the callee hears again.
+struct FirstBurstOffer {
+    RungCode cap;
+    std::size_t bytes;
+    double channel_snr_db;
+    SampleTime callee_deaf_after;
+};
+
 struct CallSettings {
     wire::Callsign me;
     // The run's seed; each station's back-off and seq stream mixes in its own hash, so stations
@@ -59,9 +68,9 @@ struct CallSettings {
     // caller's deaf-after. Unset, or none: the call goes on with frames 3 and 4.
     std::function<std::optional<RungCode>(double channel_snr_db, SampleTime caller_deaf_after)>
         first_burst_cap = nullptr;
-    // The rung a caller's first burst takes for `bytes` of stream, at most `cap` (the engine's:
-    // the slowest that needs the fewest members). Unset: this station never sends one.
-    std::function<RungCode(RungCode cap, std::size_t bytes)> first_burst_rung = nullptr;
+    // The rung a caller's first burst takes under the answer's offer, or none: frame 3 goes (the
+    // engine's chosenFirstBurst). Unset: this station never sends one.
+    std::function<std::optional<RungCode>(const FirstBurstOffer&)> first_burst_rung = nullptr;
     // A measurement override, like a forced data rung: the chirp this station names for frames 3
     // and 4 (CallControl::nameChirp), whatever rate would pick, still Full on a band without the
     // short chirp. Unset, the default: rate names them. The first DATA anchor stays rate's.

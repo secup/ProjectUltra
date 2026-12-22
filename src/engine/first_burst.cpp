@@ -8,7 +8,7 @@
 
 #include "engine/data_geometry.hpp"
 #include "fec/codec.hpp"
-#include "link/turn_timing.hpp"
+#include "link/turns.hpp"
 #include "rx/data_shape.hpp"
 #include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
@@ -33,7 +33,7 @@ RungCode firstBurstRung(Band band, RungCode cap, std::size_t bytes) {
 }
 
 rate::FirstBurstTimes firstBurstTimes(Band band, SampleTime caller_deaf_after,
-                                      SampleTime callee_deaf_after) {
+                                      SampleTime callee_deaf_after, std::size_t members) {
     const RungCode rung = kOfdmRungCodes.front();
     const auto chirp =
         sync::hasShortChirp(band) ? sync::ChirpLength::Short : sync::ChirpLength::Full;
@@ -41,11 +41,27 @@ rate::FirstBurstTimes firstBurstTimes(Band band, SampleTime caller_deaf_after,
     SampleTime setup = turns;
     for (const tx::ShortCallCode& code : tx::kShortCallCodes)
         setup += tx::robustFrameSamples(band, tx::kControlModulation, code.spec.air_bits, chirp);
-    // The callee does not know the burst's length, so a full one's wait and resend: the most a
-    // lost one costs. A shorter burst's first send waits for its own length only.
+    const SampleTime wait = missedTurnSamples(band, rung, caller_deaf_after, callee_deaf_after) -
+                            fullBurstSamples(band, rung);
     return {.setup = setup,
             .member = dataBurstSamples(band, rung, 2) - dataBurstSamples(band, rung, 1),
-            .failed = missedTurnSamples(band, rung, caller_deaf_after, callee_deaf_after)};
+            .failed = wait + dataBurstSamples(band, rung, members)};
+}
+
+std::optional<RungCode> chosenFirstBurst(Band band, const session::FirstBurstOffer& offer,
+                                         SampleTime caller_deaf_after) {
+    const RungCode rung = firstBurstRung(band, offer.cap, offer.bytes);
+    const std::size_t window = dataWindow(band, rung);
+    const link::DeliveryCost burst = link::deliveryCost(
+        offer.bytes, senderRungs(band, rung), window, {caller_deaf_after, offer.callee_deaf_after},
+        {.full_turn = 0, .member_loss = 0.0});
+    const std::size_t members = burst.rounds > 1 ? window : burst.last_slots;
+    if (members <= kWideOfdmLastFrameFloor) return rung;
+    const std::optional<RungCode> own = rate::firstBurstCap(
+        offer.channel_snr_db,
+        firstBurstTimes(band, caller_deaf_after, offer.callee_deaf_after, members));
+    if (!own) return std::nullopt;
+    return firstBurstRung(band, own->value < offer.cap.value ? *own : offer.cap, offer.bytes);
 }
 
 rx::FirstContact firstBurstOpener(Band band, RungCode cap, const wire::CalledStation& called) {

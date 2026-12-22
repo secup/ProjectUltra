@@ -40,16 +40,22 @@ SampleTime CallControl::firstBurstPatience() const {
            (settings_.first_burst_retry(*offered_burst_, peer_deaf_after_) + settings_.reply_slack);
 }
 
-// False where this station sends none: no content of a known size, or a rung the operator chose.
+// False where this station sends none: no content of a known size, a rung the operator chose, or a
+// burst not worth its risk.
 bool CallControl::startFirstBurst(const HeardSignature& heard) {
     const std::uint16_t bytes = shortPayloadBytes();
     if (!settings_.first_burst_rung || settings_.data_rung != kNoRung || bytes == 0) return false;
+    const std::optional<RungCode> rung = settings_.first_burst_rung(
+        {.cap = heard.signature.first_burst_cap.value_or(wire::kFirstBurstCaps.front()),
+         .bytes = bytes,
+         .channel_snr_db = heard.channel_snr_db,
+         .callee_deaf_after = peer_deaf_after_});
+    if (!rung) return false;
     short_ = ShortStep::Bursting;
     burst_misses_ = 0;
     by_burst_ = true;
     callsign_item_ = true;
-    first_rung_ = settings_.first_burst_rung(
-        heard.signature.first_burst_cap.value_or(wire::kFirstBurstCaps.front()), bytes);
+    first_rung_ = *rung;
     first_chirp_ = requested(heard.signature.reply_short);
     publishSetup(CallRole::Caller, bytes);
     return true;

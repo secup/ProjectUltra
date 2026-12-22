@@ -136,8 +136,8 @@ void StationCore::Impl::startSession(SampleTime period) {
             return rate::firstBurstCap(channel_snr_db,
                                        firstBurstTimes(Band::Wide, caller_deaf_after, acker));
         };
-        call.first_burst_rung = [](RungCode cap, std::size_t bytes) {
-            return firstBurstRung(Band::Wide, cap, bytes);
+        call.first_burst_rung = [acker](const session::FirstBurstOffer& offer) {
+            return chosenFirstBurst(Band::Wide, offer, acker);
         };
     }
     calls = std::make_unique<session::CallControl>(call);

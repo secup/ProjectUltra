@@ -29,7 +29,9 @@ Station burstStation(const char* callsign, std::uint64_t seed) {
     settings.short_attempts = 1;
     settings.data_rung = kNoRung;
     settings.first_burst_cap = [](double, SampleTime) { return std::optional(kCap); };
-    settings.first_burst_rung = [](RungCode cap, std::size_t) { return cap; };
+    settings.first_burst_rung = [](const FirstBurstOffer& offer) {
+        return std::optional(offer.cap);
+    };
     return Station{CallControl(settings), wire::hashCallsign(settings.me)};
 }
 

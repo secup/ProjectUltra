@@ -26,7 +26,9 @@ SampleTime retryCost(RungCode rung, const TailCosts& costs, PeerTiming timing, s
 TailPlan planTail(RungCode rung, const TailCosts& costs, PeerTiming timing, TailBounds bounds,
                   LossChain loss) {
     const auto burst = [&costs, rung](std::size_t n) { return costs.burst(rung, n); };
-    const SampleTime retry = retryCost(rung, costs, timing, std::min(bounds.floor, bounds.window));
+    // A lost burst goes again behind the Full chirp, whatever heads this one.
+    const std::size_t again = std::min(costs.floor(rung, bounds.due, false), bounds.window);
+    const SampleTime retry = retryCost(rung, costs, timing, again);
     return {.slots = tailSlots(bounds, loss, burst, retry), .retry = retry};
 }
 

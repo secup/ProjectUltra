@@ -14,6 +14,7 @@
 #include "engine/call_fixture.hpp"
 #include "engine/data_receiver.hpp"
 #include "engine/data_sender.hpp"
+#include "engine/first_burst.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
 #include "sync/chirp.hpp"
@@ -96,4 +97,23 @@ ULTRA_TEST(oneFrameGoesAloneOnlyBehindAShortChirp) {
     engine::DataSender slow(setup, kA, streamOf(20));
     const auto full = slow.nextJob(0, 0, engine::RenderRoom{.frame_bound = 60'000});
     CHECK(full && full->chirp == Full && full->frames.size() == 2);
+}
+
+// The cap covers a lone frame. A longer burst is checked at its own price and the caller's reading:
+// taken on a strong one, at a lower rung or not at all on a weaker one, never above the cap.
+ULTRA_TEST(aLongFirstBurstIsWeighedByItsCaller) {
+    constexpr SampleTime kDeaf = 3'840;
+    constexpr RungCode kCap{8};
+    const auto lone = engine::firstBurstTimes(Band::Wide, kDeaf, kDeaf);
+    const auto full = engine::firstBurstTimes(Band::Wide, kDeaf, kDeaf, 13);
+    CHECK(full.failed - lone.failed == 11 * lone.member && full.setup == lone.setup);
+    const auto chosen = [&](std::size_t bytes, double reading_db) {
+        return engine::chosenFirstBurst(Band::Wide, {kCap, bytes, reading_db, kDeaf}, kDeaf);
+    };
+    CHECK(chosen(40, -20.0) == engine::firstBurstRung(Band::Wide, kCap, 40));
+    constexpr std::size_t kLong = 60'000;
+    CHECK(chosen(kLong, 40.0) == kCap);
+    CHECK(!chosen(kLong, 0.0));
+    const auto middle = chosen(kLong, 16.0);
+    CHECK(middle && middle->value < kCap.value);
 }
