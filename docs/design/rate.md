@@ -473,39 +473,27 @@ chirp's cost less in expected retries than the airtime it saves:
   detection, not the search's width. DQPSK reads at the prior's centre, the bound sizing nothing it
   reads, so its table, measured at the station's own priors, holds at any bound rx reads at. A
   joined decode reports no span: its prior is the full CFO range, and the next frame goes Full.
-- The short call's frames 3 and 4 have no row (Codex on cut23): 16 and 24 spread blocks (160 bits
-  at 224 and 336) against the DATA frames' 80 and 160, so their lock, drift and fine-CFO grids
-  are not the measured frames', and frame 4 has known bits. A lost frame there costs the fallback
-  to the full Connect (~30 s): 2.7 % extra loss spends the 0.82 s saved. They take the full chirp
-  until measured. The measurement is on whole stations: transfer_sweep's `--frame3-chirp` and
-  `--frame4-chirp` arms over the same seeds, reduced by `sweep_common/chirp_rows.py`
-  (tools.md). A first sweep that forced both frames together was set aside (Codex on cut25):
-  its frame 4 went 0.82 s earlier in the Short arm, and its zero-loss bound pooled channels.
-  The sweep yields candidate rows, one point per code from `chirp_rows.py`'s fixed-sequence test
-  at the 30 s retry. They stay out of the live policy until the SPEC matrix A/B (Proof rules)
-  validates each frozen row on independent seeds: whole calls, both frames Short together, up
-  to the matrix's highest SNR. A one-point row's share is a price floor, not a loss estimate: the
-  largest of its passed bounds and of the veto cells' lower limits. So at any one retry cost
-  (the session prices each call's) it says Short only where the walk and its veto at that cost's
-  edge would both pass: a nominal 5 % for each cost separately (given valid component tests
-  conditional on the support map, and the assumed fall of the loss with the reading; tools.md),
-  not over all costs at once.
-  The registered sweep (2026-12-20, #368) certified neither code, so frames 3 and 4 stay Full.
-  It ran 10,800 arm runs: ff/ss/fs x Good/Moderate/Poor x 1,200 calls, at configured SNR
-  (`--snr-db`) +3 dB on seeds 97001-97600 and +6 dB on 98001-98600, each block its own `--seed`.
-  - For 224 the walk starts at +9, the highest bin every series supports and the thinnest
-    (63-142 pairs). It fails there: 103 clean pairs bound at 1 - 0.05^(1/103) = 2.87 %.
-  - For 336 Good never supports a bin: frame 3's code (the callee's pick) reached at most 24 pairs
-    in any Good bin, and frame 4's (the caller's) at most 24.
-  - Descriptively, over every aligned pair in every bin (pooled pairs, frames 3 and 4 together):
-    net extra loss (sum Full-only - sum Short-only) / sum aligned is (38 - 17) / 6007 = 0.35 % for
-    224 and (6 - 1) / 1137 = 0.44 % for 336. The break-even is 2.73 %. This does not stand in for
-    the worst cell's bound.
-  - A row needs at least 109 clean pairs in every series at the common start bin (108 rounds to
-    2.74 %). A top-up must not open a thinner, higher common bin, which would move the start.
-  - Reproduction: transfer_sweep built at f134f2ec, reduced by `chirp_rows.py` at 726f4261. The
-    radio tuple was 64 B, dial 7.3 Hz, 0 ppm, PTT, short attempts 1,1, no contention. The commands
-    are on #368.
+- The short call's frames 3 and 4 (`kShortCall224ExtraMiss`, `kShortCall336ExtraMiss`) share one
+  shape per code: 160 bits in 224 or 336, 16 or 24 spread blocks. A lost one costs the fallback to
+  the full Connect (~30 s), so 2.7 % extra loss spends the 0.82 s saved.
+  - Measured with robust_fer `--control short-chirp` (tools.md, registered on #368): frame 3 at
+    first contact behind each chirp on one draw, the short one at the prior the station keeps from
+    the call signature, on the seeds whose signature decoded; 200 seeds a point from 81001, dial
+    7.3 Hz, clocks 100 ppm, Good, Moderate and Poor. The worst channel's frames the short chirp
+    loses that the full one delivers, at -3, 0 and +3 dB: 30 of 183, 13 of 197 and 2 of 200 at 224;
+    11 of 183, 3 of 197 and 0 of 200 at 336, the last taken as 1 of 200. At 10 dB none of 600 at
+    either code. Frame 4, whose caller knows some of its bits, is priced as frame 3.
+  - So a 30 s fallback names Short from about +2 dB at 224 and -1 dB at 336.
+  - Whole calls of 20 bytes, the rows against both frames forced Full, 100 pairs a cell from 81201:
+    -1.60 s on Good, -1.65 on Moderate and -1.61 on Poor at 10 dB, -1.62 on AWGN at 20 dB, and
+    -1.14 s (se 0.56) on Good at 3 dB, where half the frames went Short. Every call was delivered in
+    both arms; the fallbacks were 1 against 2 in 500.
+  - The same at 0 dB, 100 pairs a channel from 81401: -1.08 s (se 0.44) on Good, -0.42 (0.50) on
+    Moderate and +0.54 (0.60) on Poor. All 600 calls were delivered, with 20 fallbacks against 18.
+  - An earlier sweep on whole stations (10,800 arm runs at +3 and +6 dB, #368) asked for the worst
+    cell's 95 % bound under the break-even and had too few pairs to give it. Its pooled net extra
+    loss, 0.35 % at 224 and 0.44 % at 336, agrees with these rows. What decides is the calls' time
+    with the fallbacks in it, not a bound on each cell's loss.
 - A frame decoded alone was read at the CFO it reports (a CRC or a signature's code accepted it
   there). A joined decode (rx's `copies > 1`) confirms its payload but no copy's CFO, so rx
   reports its span unknown (NaN), and a short chirp named on it is read at its own reading and

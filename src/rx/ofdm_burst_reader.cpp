@@ -13,7 +13,9 @@
 #include "base/units.hpp"
 #include "fec/codec.hpp"
 #include "phy/ofdm_rx.hpp"
+#include "rx/copy_combiner.hpp"
 #include "rx/ofdm_burst_decoder.hpp"
+#include "rx/ofdm_cfo_reading.hpp"
 #include "sync/burst_places.hpp"
 #include "sync/chirp_level.hpp"
 
@@ -36,28 +38,6 @@ sync::CfoPrior anchorPrior(const OfdmAnchor& anchor, const sync::ChirpGeometry& 
     return {.hz = anchor.chirp.cfo_hz,
             .bound_hz = anchor.cfo_span_hz.value_or(sync::phantomBoundHz(chirp)),
             .certified = false};
-}
-
-// The grid a decoded frame's CRC passed on and what its own LTS measured: a code tolerates some
-// offset, so a CRC at a grid does not measure it (sync.md, CfoTracker). None without a reading.
-std::optional<sync::CfoReading> cfoReading(const OfdmDecision& decision) {
-    if (!decision.accepted || !std::isfinite(decision.read_cfo_hz) ||
-        !std::isfinite(decision.lts_residual_sigma_hz))
-        return std::nullopt;
-    return sync::CfoReading{.read_hz = decision.read_cfo_hz,
-                            .measured_hz = decision.chirp_cfo_hz + decision.lts_residual_hz,
-                            .sigma_hz = decision.lts_residual_sigma_hz};
-}
-
-// How far the sender may lie from the grid a frame was read at: what its own LTS certified, within
-// the prior's bound (sync::boundAtGrid).
-double cfoSpanHz(const OfdmDecision& decision, const sync::CfoPrior& prior) {
-    if (!std::isfinite(decision.read_cfo_hz)) return prior.bound_hz;
-    double own_hz = std::numeric_limits<double>::infinity();
-    if (const std::optional<sync::CfoReading> reading = cfoReading(decision))
-        if (const auto certified = sync::certifiedBy(std::span(&*reading, 1)))
-            own_hz = certified->bound_hz;
-    return sync::boundAtGrid(decision.read_cfo_hz, own_hz, prior.hz, prior.bound_hz);
 }
 
 }  // namespace
@@ -187,6 +167,9 @@ SampleTime OfdmBurstReader::heardBy(std::size_t samples) const {
 
 void OfdmBurstReader::startFrame() {
     const auto& g = decoder_->front.geometry();
+    if (rung_ && decoder_->pool && !copies_)
+        copies_ = std::make_unique<BurstCopies>(decoder_->pool->copies(),
+                                                FrameCut{.rung = *rung_, .epoch = epoch_});
     const double ratio = ratio_ + (line_ ? line_->slope() : 0.0);
     const OfdmOrigin origin{.first = heardFirst(),
                             .stride = ratio * static_cast<double>(phy::symbolSamples(g)),
@@ -209,10 +192,13 @@ void OfdmBurstReader::startFrame() {
                             .ready = frameHeard(),
                             .reserved = primariesFrom(rung_ ? member_ + 2 : 1)};
     if (rung_) {
-        reader_.emplace(
-            decoder_->front, std::span(&candidate, 1), origin, decoder_->expected.accepts,
-            OfdmReaderOptions{
-                .pooled = pooled, .budget = readBudget(), .costs = costs, .ledger = entry});
+        reader_.emplace(decoder_->front, std::span(&candidate, 1), origin,
+                        decoder_->expected.accepts,
+                        OfdmReaderOptions{.pooled = pooled,
+                                          .budget = readBudget(),
+                                          .costs = costs,
+                                          .copies = copies_.get(),
+                                          .ledger = entry});
     } else {
         candidate.known = {.values = decoder_->head.values, .mask = decoder_->head.mask};
         const auto accepts = [burst = decoder_.get(), anchored = anchor_.has_value()](
@@ -304,7 +290,7 @@ SampleTime OfdmBurstReader::burstEnd() const {
 // (sync::CfoTracker). The prior plus the residual would teach a grid no CRC passed on (Codex on
 // #360: frames decoded at 7.3 Hz certified 7.33). A frame without a reading adds none.
 void OfdmBurstReader::noteCfo(const OfdmDecision& decision) {
-    decided_any_ = decided_any_ || decision.accepted.has_value();
+    decided_any_ = decided_any_ || (decision.accepted && decision.decode != OfdmDecode::Joined);
     last_attempts_ = decision.fec_attempts;
     if (const std::optional<sync::CfoReading> reading = cfoReading(decision))
         cfo_reads_.push_back(*reading);
@@ -316,7 +302,7 @@ std::optional<sync::CfoTracker> OfdmBurstReader::pathCfo() const {
 }
 
 void OfdmBurstReader::teachCfo() const {
-    if (!decoder_->pool || !decided_any_) return;
+    if (!decided_any_) return;
     sync::CfoTracker& tracker = decoder_->pool->cfo();
     const SampleTime at = burstStart();
     // A short anchor was read at the tracker's own prior: it is no new evidence of where the
@@ -334,6 +320,26 @@ void OfdmBurstReader::commitPrior(const OfdmDecision& decision, bool accepted) c
     if (!decoder_->pool || !decision.prior) return;
     if (!accepted && !(rung_ && member_ < sent_)) return;
     decoder_->pool->add(frame_start_, decision.prior->evidence);
+}
+
+// A failed member waits for its resend; a decoded one's earlier copies are done. A slot past an
+// announced burst's end held no frame.
+void OfdmBurstReader::keepCopy(OfdmDecision& decision, std::span<const std::uint8_t> info) {
+    if (!copies_) return;
+    if (decision.accepted) {
+        const fec::Codec& codec = decoder_->format(rung_).codec;
+        copies_->decoded(codewordLlrs(codec, info),
+                         relatedAgreement(codec.systematicAirBits(), codec.spec().air_bits));
+    } else if (!decision.member_llrs.empty() && (sent_ == 0 || member_ < sent_)) {
+        copies_->failed(std::move(decision.member_llrs));
+    }
+}
+
+void OfdmBurstReader::close() {
+    if (!decoder_->pool || !rung_) return;
+    teachCfo();
+    if (copies_) decoder_->pool->copies().close(proven_, std::move(*copies_));
+    copies_.reset();
 }
 
 RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
@@ -360,9 +366,11 @@ RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
                   .info = std::move(decision.info),
                   .evidence = evidence,
                   .outcome = decision.outcome,
+                  .copies = decision.copies,
                   .member = member_};
     if (rung_) {
         commitPrior(decision, decision.accepted.has_value());
+        keepCopy(decision, event.info);
         ++member_;
     } else {
         if (decision.accepted) event.descriptor = decoder_->parse(event.info, anchor_.has_value());
@@ -373,7 +381,10 @@ RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
             event.descriptor ? RxEventKind::DescriptorDecoded : RxEventKind::DescriptorLost;
         event.burst_end = burstEnd();
         rung_ = event.descriptor ? event.descriptor->rung : decoder_->expected.settled_rung;
+        if (event.descriptor) epoch_ = event.descriptor->move_epoch;
     }
+    proven_ = proven_ || event.kind == RxEventKind::DescriptorDecoded ||
+              event.kind == RxEventKind::FrameDecoded;
     return event;
 }
 

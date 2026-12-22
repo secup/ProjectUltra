@@ -573,7 +573,6 @@ set(sweep_isolated theFileGoesFromBToAWhenBSends aWholeCallTracksTheShortHandsha
                    aScriptedClimbReachesTheReceiverWhenBSends theHoldArmsFirstAckCommandsNothing
                    aStoppedBurstKeepsItsSequenceNumbersAcrossARecut)
 set(whole_calls_py "${CMAKE_SOURCE_DIR}/tests/tools/test_whole_calls.py")
-set(sweep_plan SweepPlan)
 if(ULTRA_SANITIZE OR ULTRA_TSAN OR ULTRA_SANITIZER_SIZED)
   target_compile_definitions(test_transfer_sweep PRIVATE ULTRA_SANITIZER_SIZED=1)
   # Three live cases together took 1,082 s under ASan. Give each the hang bound,
@@ -587,20 +586,19 @@ if(ULTRA_SANITIZE OR ULTRA_TSAN OR ULTRA_SANITIZER_SIZED)
     set_tests_properties(transfer_sweep_swapped_call_${name} PROPERTIES
                          FIXTURES_REQUIRED sweep_registry SKIP_RETURN_CODE 77 TIMEOUT 1200)
   endforeach()
-
-  # SweepPlan exceeds 180 s together, but each method has an independent directory.
-  # Use unittest's own selection so newly added methods get a job too.
-  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${whole_calls_py}"
-               "${CMAKE_SOURCE_DIR}/tests/tools/whole_call_fixtures.py")
-  execute_process(COMMAND "${Python3_EXECUTABLE}" -I -B "${whole_calls_py}" --list-plan
-                  OUTPUT_VARIABLE sweep_plan OUTPUT_STRIP_TRAILING_WHITESPACE
-                  COMMAND_ERROR_IS_FATAL ANY)
-  if(NOT sweep_plan)
-    message(FATAL_ERROR "SweepPlan has no test methods")
-  endif()
 else()
   add_test(NAME transfer_sweep_swapped_call COMMAND test_transfer_sweep --isolated ${sweep_isolated})
   set_tests_properties(transfer_sweep_swapped_call PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+endif()
+# SweepPlan's sweeps together pass 180 s in a debug or sanitizer build, and each method has a
+# directory of its own: a job each, by unittest's own selection, so a new method gets one too.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${whole_calls_py}"
+             "${CMAKE_SOURCE_DIR}/tests/tools/whole_call_fixtures.py")
+execute_process(COMMAND "${Python3_EXECUTABLE}" -I -B "${whole_calls_py}" --list-plan
+                OUTPUT_VARIABLE sweep_plan OUTPUT_STRIP_TRAILING_WHITESPACE
+                COMMAND_ERROR_IS_FATAL ANY)
+if(NOT sweep_plan)
+  message(FATAL_ERROR "SweepPlan has no test methods")
 endif()
 # All comparisons inside WholeCalls share a single pair of real sweeps.
 foreach(suite IN ITEMS ${sweep_plan} SweepPaths SweepAudit WholeCalls)
@@ -637,7 +635,8 @@ endif()
 # Robust DATA and call frames against the channel SNR through the production path, on the sweeps'
 # scale (docs/design/tools.md).
 add_executable(robust_fer robust_fer/control.cpp robust_fer/control_sweep.cpp
-                          robust_fer/control_test.cpp robust_fer/frame.cpp
+                          robust_fer/control_test.cpp robust_fer/chirp_sweep.cpp
+                          robust_fer/frame.cpp
                           robust_fer/foreign.cpp robust_fer/foreign_row.cpp
                           robust_fer/foreign_sweep.cpp robust_fer/foreign_test.cpp
                           robust_fer/main.cpp robust_fer/measure.cpp
@@ -661,6 +660,15 @@ foreach(kind connect answer disconnect)
   add_test(NAME robust_fer_control_${kind}
            COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:robust_fer> "-DARGS=${args}" -DEXIT=0
                    "-DPATTERN=,${kind},spread,[^\n]*,72001,1,0,1,[^\n]*,spread"
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
+endforeach()
+# The short call's frames 3 and 4 behind each chirp: both decode on AWGN at 20 dB.
+foreach(code 224 336)
+  string(JOIN "|" args --control short-chirp --code ${code} --fading awgn --snr-db 20 --frames 2
+                       --seed 1)
+  add_test(NAME robust_fer_short_chirp_${code}
+           COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:robust_fer> "-DARGS=${args}" -DEXIT=0
+                   "-DPATTERN=awgn,20,${code},1,1,[^\n]*,1,1\n"
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
 endforeach()
 # --outcomes: each point's lines count what its row prints, and two arms pair frame by frame.

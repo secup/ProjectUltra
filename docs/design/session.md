@@ -347,8 +347,9 @@ band has one and rate's verdict pays (`rate::shortChirpPays`) for the frame's sh
 named code) at the station's reading of the signature it answers (`HeardSignature::channel_snr_db`, rx's chirp SNR), what a missed frame
 costs (the sender's wait for the reply that never comes, `missedAnswerOver` past the latest
 start, then the full Connect's first exchange) and what the short chirp saves (the two chirps'
-difference). Without a reading, or for a shape rate has not measured, Full: frames 3 and 4 (16
-and 24 spread blocks) have no row yet, so this station names them Full today. A peer's request
+difference). Without a reading, or for a shape rate has not measured, Full. Frames 3 and 4
+are measured at both codes: at the full Connect's cost they go Short from a reading of about +2 dB
+at 224 bits and -1 dB at 336 (rate.md, Short chirps). A peer's request
 is kept wherever the band has a Short chirp (`CallControl::requested`; on the 500 Hz band every
 request is Full). The sender keys the named length
 (`tx::TxJob::chirp`); the receiver searches for the Short chirp only while it awaits that frame

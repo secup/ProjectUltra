@@ -26,6 +26,7 @@
 #include "phy/ofdm_rx.hpp"
 #include "rx/acceptance.hpp"
 #include "rx/data_reducer.hpp"
+#include "rx/member_copies.hpp"
 #include "rx/read_budget.hpp"
 
 namespace ultra::rx {
@@ -53,8 +54,9 @@ struct OfdmOrigin {
 };
 
 // Which decode a decision reports: the accepted one, else the primary. Reread: the named DATA
-// member's soft re-read (rx.md, Soft re-read), whose measurements stay its primary's.
-enum class OfdmDecode : std::uint8_t { None, Primary, Alternate, Reread };
+// member's soft re-read (rx.md, Soft re-read), Joined: its primary's soft bits plus its earlier
+// copies' (rx.md, An OFDM member's copies). Both keep the primary's measurements.
+enum class OfdmDecode : std::uint8_t { None, Primary, Alternate, Reread, Joined };
 
 inline constexpr double kOfdmNaN = std::numeric_limits<double>::quiet_NaN();
 
@@ -84,6 +86,9 @@ struct OfdmDecision {
     // attempt refused, the decoder reached with energy) and whether its block was accepted.
     bool reread_attempted = false;
     bool reread_accepted = false;
+    std::size_t copies = 1;  // the receptions the accepted block was decoded from
+    // The named DATA member's primary soft bits, for its copies; empty without a decode.
+    std::vector<float> member_llrs;
     // Use the accepted read's prior and evidence, or the named primary's on refusal.
     // The wrong CFO can look like Doppler. No value if the selected read had no prior.
     std::optional<phy::PriorChoice> prior;
@@ -103,6 +108,10 @@ struct OfdmReaderOptions {
     // spent plus their own cost fits.
     std::optional<SampleTime> budget = std::nullopt;
     OfdmReadCosts costs{};
+    // The failed members this burst's reading may join, borrowed: a refused primary joined with its
+    // copies is decoded before any other retry, at a read's cost, in the soft re-read's place.
+    // None: no join.
+    const BurstCopies* copies = nullptr;
     // Under a candidate's ledger (rx.md, Read budget): every read is timed on it.
     std::optional<LedgerEntry> ledger = std::nullopt;
 };
@@ -151,7 +160,10 @@ class OfdmFrameReader {
                        phy::OfdmSoftCells& soft);
     bool decodeAt(Grid& grid, std::size_t candidate, OfdmDecode which);
     bool rereadable(std::size_t candidate, OfdmDecode which) const;
+    bool joinCopies();
     bool reread();
+    void acceptAsPrimary(OfdmDecode decode, std::vector<std::uint8_t> info,
+                         const fec::DecodeOutcome& outcome);
     SampleTime pass() const;
     OfdmDecision conclude(bool accepted);
     std::optional<OfdmDecision> step(std::span<const dsp::Complex> stream, std::size_t offset);
@@ -174,8 +186,10 @@ class OfdmFrameReader {
     OfdmDecision decision_;
     std::vector<double> primary_bits_;  // each candidate's primary bit information
     phy::PriorEvidence pooled_;
+    bool join_refused_ = false;
     FrameAllowance allowance_;  // the reads' cost so far, against the frame's budget
     OfdmReadCosts costs_;
+    const BurstCopies* copies_;
     std::optional<phy::PriorChoice> primary_prior_;  // the named primary read's choice
     std::optional<phy::PriorChoice> last_prior_;     // the latest read's
     // The named DATA member's primary decode, kept for its soft re-read: its noise per carrier,

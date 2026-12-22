@@ -5,16 +5,29 @@
 // metrics gives what one reception at their combined SNR would.
 
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <span>
 #include <utility>
 #include <vector>
 
+#include "fec/codec.hpp"
 #include "phy/soft_bits.hpp"
 #include "wire/data_frame.hpp"
 
 namespace ultra::rx {
+
+// A reception's t = tanh(LLR / 2) a bit, what the codeword tests multiply: kept where one reception
+// is compared with many, so a comparison is products alone.
+class SoftSigns {
+   public:
+    explicit SoftSigns(std::span<const float> llrs);
+    std::span<const float> bits() const { return bits_; }
+
+   private:
+    std::vector<float> bits_;
+};
 
 // Whether two receptions read as one codeword, a test of identity rather than of any relation.
 // With S = sum(t_a t_b) and M = sum((t_a t_b)^2): S / sqrt(M) must stand out of what
@@ -30,6 +43,7 @@ namespace ultra::rx {
 // alone and cannot tell a related frame from a copy (Codex on #133): two seq-differing Connects at
 // mean |LLR| 0.77 join about 3 % of the time.
 bool sameCodeword(std::span<const float> a, std::span<const float> b, double related);
+bool sameCodeword(const SoftSigns& a, const SoftSigns& b, double related);
 
 // Whether `b` is proven a reception of `a`'s codeword: S stands kMatchZ spreads (S's spread is at
 // most sqrt(M) under any codeword) above f M, the mean S of a codeword sharing (1 + f) / 2 of its
@@ -42,6 +56,7 @@ bool sameCodeword(std::span<const float> a, std::span<const float> b, double rel
 // |t| 0.05 did). A reception too weak to prove itself stays held until its epoch's capacity or its
 // age pushes it out.
 bool provenSameCodeword(std::span<const float> a, std::span<const float> b, double related);
+bool provenSameCodeword(const SoftSigns& a, const SoftSigns& b, double related);
 // The M a proof needs at least, (kMatchZ / (1 - related))^2: a reception whose M is under it is
 // never proven, whatever the codeword.
 double proofFloor(double related);
@@ -51,6 +66,10 @@ double proofFloor(double related);
 // Under v2's fixed whitening real frames of one call shared 0.70-0.74, and up to 0.85 (Codex on
 // #133); wire's head whitening (#135) brings them to about 0.5.
 double relatedAgreement(std::size_t systematic_air_bits, std::size_t air_bits);
+
+// The codeword of an accepted block as certain soft bits, |t| = 1: what a release proves the held
+// receptions against.
+std::vector<float> codewordLlrs(const fec::Codec& codec, std::span<const std::uint8_t> info);
 
 struct JoinedCopies {
     phy::SoftSymbols symbols;           // the new reception plus every matching held one

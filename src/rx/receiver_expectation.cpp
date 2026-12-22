@@ -265,7 +265,7 @@ bool RobustReceiver::advanceOfdm(Candidate& candidate, std::vector<RxEvent>& eve
     // Until the chirp's own frame is decided (a control's CRC known), neither an event nor a
     // channel reservation may escape.
     if (!candidate.ofdm) return true;  // advance() reads the burst and calls this only when armed
-    const auto& burst = *candidate.ofdm;
+    auto& burst = *candidate.ofdm;
     if (!candidate.first_decided) return false;
     switch (settleSpan(candidate)) {
         case SpanOwner::Undecided:
@@ -291,7 +291,7 @@ bool RobustReceiver::advanceOfdm(Candidate& candidate, std::vector<RxEvent>& eve
     }
     candidate.ahead.clear();
     if (!burst.done()) return false;
-    burst.teachCfo();
+    burst.close();
     combiner_.confirm(candidate.held);  // only a wholly unproven burst has holds left
     return true;
 }

@@ -137,7 +137,8 @@ std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
     FormatCache own;       // a caller with no cache: the decoder's formats are its own
     auto decoder = std::make_shared<OfdmBurstDecoder>(data->shape, *expected, budget,
                                                       std::move(pool), formats ? *formats : own);
-    // rx.md, Read budget: a member's three reads fit its own airtime, so none waits on another.
+    // rx.md, Read budget: a member's attempts, at most three, fit its own airtime, so none waits on
+    // another: the primary, the alternate and the re-read, or a join for one of the last two.
     assert(!budget || 2 * budget->ofdm.read + budget->ofdm.reread <=
                           static_cast<SampleTime>(decoder->places.member_samples));
     return decoder;

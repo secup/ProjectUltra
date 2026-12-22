@@ -1,0 +1,277 @@
+// A failed DATA member's soft bits joined with its resend's (docs/design/rx.md, An OFDM member's
+// copies).
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <utility>
+#include <vector>
+
+#include "base/arq_limits.hpp"
+#include "check.hpp"
+#include "dsp/analytic.hpp"
+#include "ofdm_burst_air.hpp"
+#include "phy/ofdm.hpp"
+#include "rx/analytic_design.hpp"
+#include "rx/member_copies.hpp"
+#include "rx/ofdm_burst_reader.hpp"
+#include "rx/prior_pool.hpp"
+
+namespace ultra::rx {
+
+namespace {
+
+constexpr RungCode kRung{5};
+constexpr std::size_t kMembers = 4;
+constexpr auto kOrder = sync::ChirpOrder::UpDown;
+constexpr double kUnderDb = 4.0;  // rung 5 on AWGN, below its decode threshold
+
+// +-`level` soft bits, their signs a codeword's stand-in drawn from `word`; every `wrong`-th one
+// against it.
+std::vector<float> softWord(std::uint32_t word, float level, std::size_t wrong) {
+    std::vector<float> llrs(2592);
+    std::uint32_t state = word;
+    for (std::size_t i = 0; i < llrs.size(); ++i) {
+        state = state * 1664525U + 1013904223U;
+        const float bit = (state >> 31U) != 0 ? -level : level;
+        llrs[i] = i % wrong == wrong - 1 ? -bit : bit;
+    }
+    return llrs;
+}
+
+struct Hearing {
+    std::size_t decoded = 0;
+    std::vector<RxEvent> events;
+};
+
+// The burst sent through its own noise, its reader on the call's `pool`; `won`: this reading of the
+// burst closes it, as the receiver does with the one it keeps.
+Hearing hear(const burst_test::Burst& sent, std::uint64_t seed,
+             const std::shared_ptr<PriorPool>& pool, bool won = true) {
+    const auto& g = phy::kWideOfdm;
+    const auto heard =
+        test::overTheAir(sent.audio, {.snr_db = kUnderDb, .dial_offset_hz = 7.3, .seed = seed});
+    std::vector<dsp::Complex> analytic(heard.audio.size());
+    dsp::AnalyticFilter filter(kReceiverAnalytic, kSampleRateHz);
+    filter.process(heard.audio, analytic);
+    const auto decoder = prepareOfdmBurst(burst_test::expect(g, kOrder, kMembers).ofdm_burst,
+                                          sync::ofdmChirp(g), pool);
+    CHECK(decoder != nullptr);
+    Hearing result;
+    if (!decoder) return result;
+    const sync::ChirpDetection chirp{.start = static_cast<SampleTime>(sent.anchor + heard.delay),
+                                     .start_fraction = 0.0,
+                                     .cfo_hz = 7.3,
+                                     .strength = 1.0,
+                                     .order = kOrder};
+    OfdmBurstReader reader(decoder, OfdmAnchor{.chirp = chirp}, {}, filter.delaySamples());
+    while (auto event = reader.next(analytic, 0, true)) {
+        if (event->kind == RxEventKind::FrameDecoded) {
+            CHECK(event->info == sent.blocks[event->member]);
+            ++result.decoded;
+        }
+        result.events.push_back(std::move(*event));
+    }
+    if (won) reader.close();
+    return result;
+}
+
+std::shared_ptr<PriorPool> newPool() {
+    return std::make_shared<PriorPool>(PriorPath{{1}, {2}, phy::kWideOfdm.carriers});
+}
+
+// The call's channel evidence as `pool` holds it, without its copies.
+std::shared_ptr<PriorPool> withoutCopies(const PriorPool& pool) {
+    auto same = std::make_shared<PriorPool>(pool);
+    same->copies() = {};
+    return same;
+}
+
+BurstCopies failing(const MemberCopies& call, std::vector<float> llrs, FrameCut cut = {kRung, {}}) {
+    BurstCopies burst(call, cut);
+    burst.failed(std::move(llrs));
+    return burst;
+}
+
+bool joins(const MemberCopies& call, FrameCut cut, std::span<const float> llrs) {
+    return BurstCopies(call, cut).join(llrs).has_value();
+}
+
+}  // namespace
+
+// Copies of one word at one rung join and add; another word and another rung do not.
+ULTRA_TEST(onlyTheSameWordAtTheSameRungJoins) {
+    MemberCopies copies;
+    const auto first = softWord(1, 0.5F, 3);
+    const auto again = softWord(1, 0.75F, 4);
+    CHECK(!joins(copies, {kRung, {}}, again));
+    copies.close(false, failing(copies, first));
+    copies.close(false, failing(copies, softWord(2, 0.5F, 3)));
+    const auto joined = BurstCopies(copies, {kRung, {}}).join(again);
+    CHECK(joined.has_value());
+    if (joined) {
+        CHECK(joined->copies == 2);
+        for (std::size_t i = 0; i < again.size(); ++i)
+            CHECK(joined->llrs[i] == again[i] + first[i]);
+    }
+    CHECK(!joins(copies, {kRung, {}}, softWord(3, 0.75F, 4)));
+    CHECK(!joins(copies, {RungCode{6}, {}}, again));
+}
+
+// A burst's own failed members join within it, and reach the call only when it closes.
+ULTRA_TEST(aBurstKeepsItsOwnFailuresUntilItCloses) {
+    MemberCopies copies;
+    BurstCopies burst = failing(copies, softWord(1, 0.5F, 3));
+    CHECK(burst.join(softWord(1, 0.75F, 4)).has_value());
+    CHECK(copies.size() == 0);
+    copies.close(true, std::move(burst));
+    CHECK(copies.size() == 1);
+}
+
+// A decoded frame drops the copies proven to be it. One too weak to tell stays, though its few
+// soft bits agree with the frame's.
+ULTRA_TEST(onlyAProvenCopyIsDropped) {
+    MemberCopies copies;
+    std::vector<float> weak(2592, 0.0F);
+    const auto word = softWord(1, 32.0F, 2593);
+    for (std::size_t i = 0; i < 16; ++i)
+        weak[i] = word[i] > 0.0F ? 0.1F : -0.1F;
+    copies.close(true, failing(copies, softWord(1, 1.0F, 8)));
+    copies.close(true, failing(copies, weak));
+    CHECK(joins(copies, {kRung, {}}, weak));
+    BurstCopies burst(copies, {kRung, {}});
+    burst.decoded(word, 0.75);
+    copies.close(true, std::move(burst));
+    CHECK(copies.size() == 1);
+}
+
+ULTRA_TEST(theOldestCopyMakesRoom) {
+    MemberCopies copies;
+    for (std::uint32_t word = 1; word <= MemberCopies::kCapacity + 1; ++word)
+        copies.close(false, failing(copies, softWord(word, 0.5F, 3)));
+    CHECK(copies.size() == MemberCopies::kCapacity);
+    CHECK(!joins(copies, {kRung, {}}, softWord(1, 0.5F, 3)));
+    CHECK(joins(copies, {kRung, {}}, softWord(2, 0.5F, 3)));
+}
+
+// Only proven bursts age a copy: it goes at the last one its frame could have been sent in, or at
+// the first one read at another rung.
+ULTRA_TEST(aCopyGoesWithItsLastSendOrItsRung) {
+    MemberCopies copies;
+    const auto word = softWord(1, 0.5F, 3);
+    copies.close(true, failing(copies, word));
+    for (int sends = 2; sends < kMaxSends; ++sends) {
+        copies.close(true, BurstCopies(copies, {kRung, {}}));
+        copies.close(false, BurstCopies(copies, {RungCode{6}, {}}));
+    }
+    CHECK(copies.size() == 1);
+    copies.close(true, BurstCopies(copies, {kRung, {}}));
+    CHECK(copies.size() == 0);
+    copies.close(true, failing(copies, word));
+    copies.close(true, BurstCopies(copies, {RungCode{6}, {}}));
+    CHECK(copies.size() == 0);
+}
+
+// A re-cut keeps the rung but takes a new epoch: its frames are other codewords. A lost descriptor
+// names no epoch, so its burst joins either.
+ULTRA_TEST(aCopyOfAnEarlierEpochDoesNotJoin) {
+    MemberCopies copies;
+    const auto word = softWord(1, 0.5F, 3);
+    copies.close(true, failing(copies, word, {kRung, std::uint8_t{1}}));
+    CHECK(joins(copies, {kRung, std::uint8_t{1}}, word));
+    CHECK(joins(copies, {kRung, {}}, word));
+    CHECK(!joins(copies, {kRung, std::uint8_t{2}}, word));
+    copies.close(false, BurstCopies(copies, {kRung, std::uint8_t{2}}));
+    CHECK(copies.size() == 1);
+    copies.close(true, BurstCopies(copies, {kRung, std::uint8_t{2}}));
+    CHECK(copies.size() == 0);
+}
+
+// A copy whose burst never named its epoch may be of any: the first burst that names one tries it,
+// and proven, ends it.
+ULTRA_TEST(aCopyOfNoEpochEndsAtTheFirstNamedOne) {
+    MemberCopies copies;
+    const auto word = softWord(1, 0.5F, 3);
+    copies.close(true, failing(copies, word));
+    CHECK(joins(copies, {kRung, std::uint8_t{2}}, word));
+    copies.close(true, BurstCopies(copies, {kRung, {}}));
+    CHECK(copies.size() == 1);
+    copies.close(true, BurstCopies(copies, {kRung, std::uint8_t{2}}));
+    CHECK(copies.size() == 0);
+}
+
+// A reading open when the call's copies were cleared brings none back.
+ULTRA_TEST(aClearedCallTakesNoOlderReadingsFailures) {
+    MemberCopies copies;
+    BurstCopies open = failing(copies, softWord(1, 0.5F, 3));
+    copies.clear();
+    copies.close(true, std::move(open));
+    CHECK(copies.size() == 0);
+}
+
+// A repeated tail sends its frames again within the burst: two failures and the join that decodes
+// leave nothing held, and a repeat that fails after its frame decoded is not kept.
+ULTRA_TEST(aDecodedRepeatLeavesNoCopyOfItsBurst) {
+    MemberCopies copies;
+    BurstCopies burst(copies, {kRung, std::uint8_t{1}});
+    burst.failed(softWord(1, 1.0F, 8));
+    burst.failed(softWord(2, 1.0F, 8));
+    const auto joined = burst.join(softWord(1, 1.0F, 9));
+    CHECK(joined && joined->copies == 2);
+    burst.decoded(softWord(1, 32.0F, 2593), 0.75);
+    burst.failed(softWord(1, 1.0F, 7));
+    copies.close(true, std::move(burst));
+    CHECK(copies.size() == 1);
+    CHECK(joins(copies, {kRung, std::uint8_t{1}}, softWord(2, 1.0F, 8)));
+}
+
+// Under a member's own threshold every send fails alone, on the call's channel evidence too, and
+// the second decodes with the first: the sum has 3 dB more. A reading that did not win leaves the
+// call no copy.
+ULTRA_TEST(aResendDecodesWithItsFailedCopy) {
+    const auto sent = burst_test::render(phy::kWideOfdm, kOrder, kMembers);
+    std::size_t alone = 0;
+    std::size_t joined = 0;
+    for (std::uint64_t seed = 52021; seed <= 52024; ++seed) {
+        const auto pool = newPool();
+        alone += hear(sent, seed, pool, false).decoded;
+        CHECK(pool->copies().size() == 0);
+        alone += hear(sent, seed, pool).decoded;
+        CHECK(pool->copies().size() == kMembers);
+        alone += hear(sent, seed + 100, withoutCopies(*pool)).decoded;
+        joined += hear(sent, seed + 100, pool).decoded;
+        CHECK(pool->copies().size() < kMembers);
+    }
+    CHECK(alone == 0);
+    CHECK(joined >= 15);
+}
+
+// The sum confirms the payload, not where its sender stands: a burst decoded by joins alone, its
+// descriptor lost, leaves a certified CFO as it was and reports no CFO span.
+ULTRA_TEST(aJoinTeachesNoCfo) {
+    const auto elsewhere =
+        burst_test::render(phy::kWideOfdm, kOrder, kMembers,
+                           {.descriptor = wire::ControlFrame{
+                                0, {3}, {4}, burst_test::announce(kMembers, kRung).body}});
+    const auto pool = newPool();
+    pool->cfo().chirp(7.0, 5.0, 0);
+    pool->cfo().accepted(
+        std::vector<sync::CfoReading>{{.read_hz = 7.0, .measured_hz = 7.0, .sigma_hz = 0.05}}, 0);
+    const auto before = pool->cfo().prior(samplesFromSeconds(1.0));
+    CHECK(before && before->certified);
+    CHECK(hear(elsewhere, 52021, pool).decoded == 0);
+    const Hearing again = hear(elsewhere, 52121, pool);
+    CHECK(again.events.front().kind == RxEventKind::DescriptorLost);
+    CHECK(again.decoded > 0);
+    for (const RxEvent& event : again.events) {
+        if (event.kind != RxEventKind::FrameDecoded) continue;
+        CHECK(event.copies == 2);
+        CHECK(std::isnan(event.evidence.cfo_span_hz));
+    }
+    const auto after = pool->cfo().prior(samplesFromSeconds(1.0));
+    CHECK(after && after->certified);
+    if (before && after) CHECK(after->hz == before->hz && after->bound_hz == before->bound_hz);
+}
+
+}  // namespace ultra::rx
