@@ -13,7 +13,7 @@ namespace ultra::session {
 using namespace harness;
 
 // W1AW's hash twin answers the signature but cannot open frame 3 sealed to W1AW.
-// Its closing Ident occupies part of every timely answer to W1AW's own Connect.
+// Its closing Ident would overlap a late answer to W1AW's own Connect.
 ULTRA_TEST(aCrossedAnswerLeavesTheShortCalleeItsIdent) {
     Station lower = shortStation("VE2ABC", 3);
     Station higher = stationOf("W1AW", 4);
@@ -24,18 +24,18 @@ ULTRA_TEST(aCrossedAnswerLeavesTheShortCalleeItsIdent) {
     twin.control.takeCalls(true);
     CHECK(lower.control.call(callsignOf("W1AW")));
     const auto brief = sendShortRequest(lower, twin);
-    twin.control.advance(brief.request.end);
+    giveUp(twin, brief.request.end);
     const auto ident = twin.transmit(brief.request.end, wire::kEveryStation).value_or(OnAir{});
     CHECK(ident.decoded && std::holds_alternative<wire::Ident>(ident.frame.body));
 
     CHECK(higher.control.call(callsignOf("VE2ABC")));
-    const auto crossing =
-        higher.transmit(brief.request.end + kReplySlack / 2, lower.hash).value_or(OnAir{});
+    // As late as frame 4 could still come: the lower station has not given its short call up.
+    const auto fourth = link::replyWindow(brief.request.end, kDeafAfter, kReplySlack);
+    const auto crossing = higher.transmit(fourth.latest, lower.hash).value_or(OnAir{});
     CHECK(crossing.decoded && std::holds_alternative<wire::Connect>(crossing.frame.body));
     CHECK(crossing.start >= lower.ready && crossing.end <= ident.start);
     const auto earliest = link::replyNotBefore(crossing.end, kDeafAfter);
-    CHECK(earliest + CallControl::longFrameSamples(Band::Wide) > ident.start);
-    CHECK(earliest + kReplySlack < ident.end);
+    CHECK(earliest + kReplySlack + CallControl::longFrameSamples(Band::Wide) > ident.start);
     lower.control.advance(crossing.start);
     CHECK(lower.control.acceptanceCode() == kFrame4);
     lower.control.heard(heardOf(crossing));
@@ -46,8 +46,9 @@ ULTRA_TEST(aCrossedAnswerLeavesTheShortCalleeItsIdent) {
     CHECK(!sent || !std::holds_alternative<wire::ConnectAck>(sent->frame.body));
     CHECK(!lower.control.takeSetup());
 
-    const auto retry = nextFrame(higher, std::max(twin.ready, lower.ready), lower.hash);
-    CHECK(retry && retry->start >= twin.ready + kReplyGuard && retry->air == crossing.air);
+    const auto retry =
+        nextFrame(higher, std::max(twin.ready, lower.ready) + kReplyGuard, lower.hash);
+    CHECK(retry && retry->air == crossing.air);
     if (!retry) return;
     lower.control.heard(heardOf(*retry));
     const auto ack = lower.transmit(retry->end, higher.hash).value_or(OnAir{});

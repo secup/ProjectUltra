@@ -394,9 +394,19 @@ request. Its report still accounts for identification. The answer supplies the
 peer's actual recovery time, so the report adds no wait for a missed answer.
 An abandoned request with no answer retains the ordinary guard for a late report.
 
-The callee waits for frame 3 from any caller and still takes a full Connect. A callee that never
-receives frame 3 returns to Idle and identifies to every station. Before retry or fallback the
-caller leaves room for both a missed reply and that possible Ident.
+**The full Connect after a failed short call** starts as soon as the reply the caller missed must be
+over: after an unheard answer, that signature at its latest and the longest deaf-after; after a lost
+frame 3 or 4, the longer short frame at its latest and the callee's announced deaf-after. It does
+not wait for the callee's Ident, because the callee still listens for it.
+
+The callee waits for frame 3 from any caller and still takes a full Connect. Past frame 3's latest
+start it listens on until that Connect could have started (`CallControl::connectPatience`). On the
+wide band that is two short frames (2.76 s each), two reply slacks and round trips, three guards and
+both deaf-afters: 9.3 s at 100 ms deaf-afters and the protocol's 1.5 s slack, 14.2 s at the longest
+ones, 2 s more on the narrow band. Meanwhile it takes no other call signature, so a second caller
+gets through on its full Connect, which the callee does take. A callee that receives neither
+returns to Idle and identifies to every station. Another short attempt, and every Connect after the
+first, leaves room for a missed reply and for that Ident.
 
 ### A first burst
 
@@ -502,9 +512,10 @@ an Ident with a full Connect, changing peers and starting another signature all 
   clears the debt, while an unreported signature can still require an Ident.
 - A short caller uses the answer signature's end and deaf-after class to find the last possible
   start of frame 3. For an unheard answer it uses the latest answer start plus the signature
-  length and the largest class. The callee waits through `missedAnswerOver` of the frame 3
-  deadline. From there allow a reply window for keying its Ident, one long frame, its recovery
-  and the guard. Apply this only when leaving the attempt so frame 3 can go on time.
+  length and the largest class. The callee listens `connectPatience` longer, then waits through
+  `missedAnswerOver` of that deadline. From there allow a reply window for keying its Ident, one
+  long frame, its recovery and the guard. Frame 3 and the first full Connect after the attempt go
+  before that; everything later waits for it.
 
 This bound assumes a station meeting the reply envelope. Before setup, a candidate at the
 deadline can need at most one long frame to read. The short-call detector's `maxReportLag`

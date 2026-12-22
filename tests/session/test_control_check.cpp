@@ -350,8 +350,8 @@ void checkTwinContact(const char* listener, const char* caller, bool awaiting_re
     CHECK(!b.transmit(end, b.hash));
     CHECK(!b.control.takeSetup());
     CHECK(!b.control.takeEvent());
-    // The full frame outlasts the wait for frame 3. Its deadline must still expire.
-    b.control.advance(end);
+    // The refused frame leaves the wait for frame 3 and the full Connect as it was: it expires.
+    b.control.advance(end + samplesFromMs(60'000));
     CHECK(b.control.state() == CallState::Idle);
     checkNextCaller(b, settings.me, end);
 }
