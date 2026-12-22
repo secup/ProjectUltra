@@ -123,23 +123,23 @@ ULTRA_TEST(aFullConnectsFirstAnchorIsFull) {
     CHECK(at_b && at_b->first_chirp == sync::ChirpLength::Full);
 }
 
-// Frames 3 and 4 have no measured row (rate::kShortChirpLosses: 16 and 24 spread blocks, not the
-// DATA frames'): this station names them Full at any reading, and awaits them Full.
-ULTRA_TEST(frames3And4AreNamedFullUntilTheirShapeIsMeasured) {
+// Frames 3 and 4 go Short where the station that will receive them reads its peer well, and Full on
+// a weak reading or none; the signatures before them are always Full.
+ULTRA_TEST(frames3And4AreNamedOnTheReading) {
     for (const double snr_db : {kStrongDb, kWeakDb, kNoReading}) {
+        const auto chirp = snr_db == kStrongDb ? sync::ChirpLength::Short : sync::ChirpLength::Full;
+        const bool named = chirp == sync::ChirpLength::Short;
         Station a = shortStation("VE2ABC", 1);
         Station b = shortStation("W1AW", 2);
         const ShortExchange x = shortCallAt(a, b, snr_db);
         const auto answer = signatureOf(x.answer, wire::SignatureKind::Answer, b.hash, kFrame4);
-        CHECK(answer && !answer->signature.reply_short);
+        CHECK(answer && answer->signature.reply_short == named);
         CHECK(x.call.chirp == sync::ChirpLength::Full && x.answer.chirp == sync::ChirpLength::Full);
-        CHECK(x.request.decoded && x.request.chirp == sync::ChirpLength::Full);
+        CHECK(x.request.decoded && x.request.chirp == chirp);
         const auto* request = std::get_if<wire::ShortConnect>(&x.request.frame.body);
-        CHECK(request && !request->reply_short);
-        CHECK(x.accept.decoded && x.accept.chirp == sync::ChirpLength::Full);
+        CHECK(request && request->reply_short == named);
+        CHECK(x.accept.decoded && x.accept.chirp == chirp);
         CHECK(a.control.state() == CallState::Connected);
-        CHECK(a.control.acceptanceChirp() == sync::ChirpLength::Full);
-        CHECK(b.control.acceptanceChirp() == sync::ChirpLength::Full);
     }
 }
 

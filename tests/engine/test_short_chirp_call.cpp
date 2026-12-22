@@ -1,7 +1,7 @@
 // A short call over the air at the chirps its receivers named (session.md, A short call): the first
 // DATA burst Short from a strong peer on a measured rung, found by the answerer's Short detector at
-// the prior the engine gives it, Full from a weak one; frames 3 and 4 Full until rate measures
-// their shapes. The signatures, which nobody names, stay Full.
+// the prior the engine gives it, Full from a weak one, and frames 3 and 4 alike. The signatures,
+// which nobody names, stay Full.
 
 #include <cmath>
 #include <cstddef>
@@ -128,9 +128,10 @@ ULTRA_TEST(theFirstDataBurstFollowsTheName) {
         CHECK(chirp == ChirpLength::Full);
 }
 
-// Frames 3 and 4 have no measured row yet (rate::kShortChirpLosses): Full on a quiet path too.
-ULTRA_TEST(frames3And4GoFullAtEveryLevelUntilMeasured) {
-    checkCall(kQuiet, sync::ChirpLength::Full);
+// Frames 3 and 4 go Short on a quiet path, whose reading and prior their rows hold at, and Full on
+// a weak one.
+ULTRA_TEST(frames3And4FollowTheReading) {
+    checkCall(kQuiet, sync::ChirpLength::Short);
     checkCall(weakLevel(), sync::ChirpLength::Full);
 }
 

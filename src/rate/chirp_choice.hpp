@@ -65,13 +65,30 @@ inline constexpr std::array<ExtraMiss, 1> kOfdmAnchorExtraMiss{{
     {.reading_db = 10.0, .share = 0.015},
 }};
 
-// The frame shapes behind the short chirp, one row per DATA rung (rx::dataShapeOf), each with its
-// table: spread's and DQPSK's measured frames, OFDM's anchor. A shape without a row takes the full
-// chirp: the short call's frames 3 and 4 (16 and 24 spread blocks: their lock, drift and CFO grids
-// are not the DATA frames', Codex on cut23). Every table holds at any prior rx reads a short
-// chirp's frame at (bound under rx::kWideShortPriorLimitHz; past it rx reads at the chirp's own
-// estimate, which none measured): spread searches its CFO across the bound and was measured up to
-// 19 Hz, DQPSK and OFDM read at the prior's centre (OFDM's LTS correcting within the bound).
+// The short call's frames 3 and 4, whose shape their code gives: 160 information bits in 224 or 336
+// (16 or 24 spread blocks). robust_fer --control short-chirp: frame 3 at first contact, behind each
+// chirp on one draw, at the prior the station keeps from the call signature it decoded before; 200
+// seeds a point from 81001, dial 7.3 Hz, clocks 100 ppm; the worst of ITU Good, Moderate and Poor
+// at each SNR, rounded up. None of 200 lost is taken as one (336 at +3 dB); none was lost at 10 dB
+// at either code (docs/design/rate.md, Short chirps).
+inline constexpr std::array<ExtraMiss, 3> kShortCall224ExtraMiss{{
+    {.reading_db = -3.0, .share = 0.164},
+    {.reading_db = 0.0, .share = 0.066},
+    {.reading_db = 3.0, .share = 0.01},
+}};
+inline constexpr std::array<ExtraMiss, 3> kShortCall336ExtraMiss{{
+    {.reading_db = -3.0, .share = 0.0602},
+    {.reading_db = 0.0, .share = 0.0153},
+    {.reading_db = 3.0, .share = 0.005},
+}};
+
+// The frame shapes behind the short chirp, each with its table: one row per DATA rung
+// (rx::dataShapeOf: spread's and DQPSK's measured frames, OFDM's anchor), then the short call's two
+// (tx::shortCallCode). A shape without a row takes the full chirp. Every table holds at any prior
+// rx reads a short chirp's frame at (bound under rx::kWideShortPriorLimitHz; past it rx reads at
+// the chirp's own estimate, which none measured): spread searches its CFO across the bound and was
+// measured up to 19 Hz, DQPSK and OFDM read at the prior's centre (OFDM's LTS correcting within the
+// bound).
 struct ShortChirpLoss {
     rx::RobustShape shape;
     std::span<const ExtraMiss> table;
@@ -85,10 +102,16 @@ constexpr std::span<const ExtraMiss> shortChirpTableOf(const Rung& rung) {
     return kDqpskDataExtraMiss;
 }
 
-inline constexpr std::array<ShortChirpLoss, kRungs.size()> kShortChirpLosses = [] {
-    std::array<ShortChirpLoss, kRungs.size()> rows{};
+inline constexpr std::array<ShortChirpLoss, kRungs.size() + 2> kShortChirpLosses = [] {
+    std::array<ShortChirpLoss, kRungs.size() + 2> rows{};
     for (std::size_t k = 0; k < kRungs.size(); ++k)
         rows[k] = {.shape = rx::dataShapeOf(kRungs[k]), .table = shortChirpTableOf(kRungs[k])};
+    rows[kRungs.size()] = {
+        .shape = {.modulation = Modulation::Spread, .code = {.info_bits = 160, .air_bits = 224}},
+        .table = kShortCall224ExtraMiss};
+    rows[kRungs.size() + 1] = {
+        .shape = {.modulation = Modulation::Spread, .code = {.info_bits = 160, .air_bits = 336}},
+        .table = kShortCall336ExtraMiss};
     return rows;
 }();
 

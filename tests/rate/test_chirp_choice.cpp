@@ -2,7 +2,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <vector>
 
 #include "base/rung.hpp"
 #include "check.hpp"
@@ -25,8 +24,7 @@ constexpr double kReadableBoundHz = 1.0;
 // One row per DATA rung, its frame's shape as rx reads it: spread's two on one table, DQPSK's on
 // its own, every OFDM rung on the anchor's.
 ULTRA_TEST(everyDataRungHasItsRow) {
-    CHECK(kShortChirpLosses.size() == kRungs.size());
-    for (std::size_t k = 0; k < kShortChirpLosses.size(); ++k) {
+    for (std::size_t k = 0; k < kRungs.size(); ++k) {
         const Rung& rung = kRungs[k];
         CHECK(rx::sameShape(kShortChirpLosses[k].shape, rx::dataShapeOf(rung)));
         const ExtraMiss* table = isOfdm(rung) ? kOfdmAnchorExtraMiss.data()
@@ -35,6 +33,19 @@ ULTRA_TEST(everyDataRungHasItsRow) {
                                      : kDqpskDataExtraMiss.data();
         CHECK(kShortChirpLosses[k].table.data() == table);
     }
+}
+
+// The short call's frames 3 and 4 at each code: a lost one costs about 30 s, the fallback to the
+// full Connect, so the short chirp pays from about +2 dB at 224 bits and -1 dB at 336.
+ULTRA_TEST(theShortCallsFramesHaveTheirRows) {
+    constexpr double kFallbackS = 30.0;
+    const auto pays = [](std::size_t air_bits, double reading_db) {
+        return shortChirpPays(
+            {.modulation = Modulation::Spread, .code = {.info_bits = 160, .air_bits = air_bits}},
+            reading_db, kReadableBoundHz, kFallbackS, 0.82);
+    };
+    CHECK(pays(224, 2.5) && !pays(224, 1.5));
+    CHECK(pays(336, -0.5) && !pays(336, -1.5));
 }
 
 // An OFDM burst goes Short only from a 10 dB reading (the user's rule: a good link), where the
@@ -114,23 +125,16 @@ ULTRA_TEST(aTableHoldsAtThePriorsRxReadsAt) {
             CHECK(!shortChirpPays(row.shape, 30.0, unread, 0.1, 0.82));
         }
     }
-    const rx::RobustShape frame3{.modulation = Modulation::Spread,
-                                 .code = {.info_bits = 160, .air_bits = 224}};
-    CHECK(!shortChirpReadable(frame3, kReadableBoundHz));
 }
 
-// A frame of a shape never measured behind the short chirp takes the full one, at any reading and
-// however cheap a retry (Codex on cut23): spread frames of the short call's lengths (frames 3 and
-// 4: 160 bits at 224 and 336, tx::kShortCallCodes; 16 and 24 blocks against the DATA frames' 80
-// and 160).
+// A shape never measured behind the short chirp takes the full one, at any reading and however
+// cheap a retry (Codex on cut23): a full Connect's frame.
 ULTRA_TEST(anUnmeasuredShapeTakesTheFullChirp) {
-    const std::vector<rx::RobustShape> unmeasured{
-        {.modulation = Modulation::Spread, .code = {.info_bits = 160, .air_bits = 224}},
-        {.modulation = Modulation::Spread, .code = {.info_bits = 160, .air_bits = 336}}};
-    for (const rx::RobustShape& next : unmeasured) {
-        CHECK(shortChirpExtraMiss(next, 30.0) == 1.0);
-        CHECK(!shortChirpPays(next, 30.0, kReadableBoundHz, 0.1, 0.82));
-    }
+    const rx::RobustShape next{.modulation = Modulation::Spread,
+                               .code = {.info_bits = 304, .air_bits = 1408}};
+    CHECK(!shortChirpReadable(next, kReadableBoundHz));
+    CHECK(shortChirpExtraMiss(next, 30.0) == 1.0);
+    CHECK(!shortChirpPays(next, 30.0, kReadableBoundHz, 0.1, 0.82));
 }
 
 }  // namespace ultra::rate
