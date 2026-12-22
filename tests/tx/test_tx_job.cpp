@@ -34,6 +34,22 @@ ULTRA_TEST(aJobIsItsFramesBackToBack) {
     CHECK(std::equal(expected.begin(), expected.end(), with_lead_in.begin() + 960));
 }
 
+// A lone frame's chirp goes in its job's order: UpDown unless the job says otherwise.
+ULTRA_TEST(aLoneFramesChirpTakesItsJobsOrder) {
+    const std::size_t bits = controlCode(Modulation::Spread, wire::kShortContentBytes).air_bits;
+    const std::vector<std::vector<std::uint8_t>> one{std::vector<std::uint8_t>(bits / 8, 0x3C)};
+    TxJob job;
+    job.frames.push_back({Modulation::Spread, one[0], bits});
+    const auto behind = [&](sync::ChirpOrder order) {
+        return robustBurst(Modulation::Spread, one, bits, 0.5,
+                           {.band = Band::Wide, .order = order});
+    };
+    CHECK(renderJob(job, 0.5, 0) == behind(sync::ChirpOrder::UpDown));
+    job.order = sync::ChirpOrder::DownUp;
+    CHECK(renderJob(job, 0.5, 0) == behind(sync::ChirpOrder::DownUp));
+    CHECK(behind(sync::ChirpOrder::DownUp) != behind(sync::ChirpOrder::UpDown));
+}
+
 // The station renders through renderJob: a burst job is robustBurst exactly (one chirp, the
 // members at their places, one tail), the audio rx's burst tests decode; two control frames are
 // still two chirped frames.

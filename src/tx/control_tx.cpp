@@ -67,16 +67,30 @@ std::optional<TxFrame> controlTxFrame(const wire::ControlFrame& frame, Modulatio
     return out;
 }
 
-std::vector<std::uint8_t> ofdmDescriptorAir(const wire::ControlFrame& frame) {
-    assert(std::holds_alternative<wire::Descriptor>(frame.body) && frame.seq == 0);
+namespace {
+
+// The block in a burst's descriptor place: `frame` packed, sealed with `key` and encoded.
+std::vector<std::uint8_t> descriptorBlockAir(const wire::ControlFrame& frame, std::uint32_t key) {
     std::vector<std::uint8_t> content(wire::kShortContentBytes);
     wire::packControl(frame, content);
     std::vector<std::uint8_t> block(wire::kShortBlockBytes);
-    wire::sealInfoBlock(content, wire::pairKey(frame.from, frame.to), block);
+    wire::sealInfoBlock(content, key, block);
     const fec::CodeSpec spec = kDescriptorCode;
     std::vector<std::uint8_t> air(fec::airBytes(spec));
     fec::Codec(spec).encode(block, air);
     return air;
+}
+
+}  // namespace
+
+std::vector<std::uint8_t> ofdmDescriptorAir(const wire::ControlFrame& frame) {
+    assert(std::holds_alternative<wire::Descriptor>(frame.body) && frame.seq == 0);
+    return descriptorBlockAir(frame, wire::pairKey(frame.from, frame.to));
+}
+
+std::vector<std::uint8_t> callBurstAir(const wire::ControlFrame& frame, std::uint32_t callee_key) {
+    assert(std::holds_alternative<wire::CallBurst>(frame.body));
+    return descriptorBlockAir(frame, wire::controlKey(frame, callee_key));
 }
 
 SampleTime robustFrameSamples(Band band, Modulation modulation, std::size_t air_bits,

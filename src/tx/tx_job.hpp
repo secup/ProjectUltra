@@ -58,8 +58,9 @@ struct TxJob {
     std::vector<TxFrame> frames;
     TxShape shape = TxShape::RobustFrames;
     // A RobustBurst's chirp order: link's mark, the parity of the sender's rung changes (DownUp
-    // when odd; docs/design/link.md, Rung changes). Control frames are always UpDown: each is
-    // found alone, and its order means nothing.
+    // when odd; docs/design/link.md, Rung changes). A control frame is found alone, so its order
+    // carries nothing: UpDown, but for the frame 3 a caller sends where its callee also expects a
+    // first burst, DownUp so the callee reads neither as the other (session.md, A short call).
     sync::ChirpOrder order = sync::ChirpOrder::UpDown;
     // The call's band: every shape's chirp, and an OfdmBurst's geometry (phy::ofdmOf).
     Band band = Band::Wide;

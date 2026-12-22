@@ -64,6 +64,9 @@ std::optional<TxFrame> controlTxFrame(const wire::ControlFrame& frame, Modulatio
 // packed, sealed with pairKey(from, to) and encoded with kDescriptorCode, the same on
 // both geometries.
 std::vector<std::uint8_t> ofdmDescriptorAir(const wire::ControlFrame& frame);
+// The same of a call's first burst's header (`frame` a CallBurst), sealed as the call request it
+// is: with wire::controlKey(frame, callee_key).
+std::vector<std::uint8_t> callBurstAir(const wire::ControlFrame& frame, std::uint32_t callee_key);
 
 // Samples a robust frame of `air_bits` on `band` puts on the air: its dual chirp at `length`, its
 // symbols, peak control's tail. Equal to robustFrame(...).size().

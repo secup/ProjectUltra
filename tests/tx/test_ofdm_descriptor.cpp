@@ -139,6 +139,29 @@ ULTRA_TEST(theDescriptorsAirDecodesUnderThePairKeyAlone) {
           d.window_base == 4321 && d.move_epoch == 2);
 }
 
+// A first burst's header takes the same place: it decodes to a block only the station called opens.
+ULTRA_TEST(aCallBurstsAirDecodesUnderTheCallsKeyAlone) {
+    const std::uint32_t callee_key = 0x12345678;
+    const wire::ControlFrame frame{7, kFrom, kTo, wire::CallBurst{1, RungCode{4}, 170, 58}};
+    const std::vector<std::uint8_t> air = callBurstAir(frame, callee_key);
+    const fec::CodeSpec code = ofdmDescriptorShape(phy::kWideOfdm).code;
+    CHECK(air.size() == code.air_bits / 8);
+    std::vector<fec::Llr> llrs(code.air_bits);
+    for (std::size_t i = 0; i < code.air_bits; ++i)
+        llrs[i] = bitOf(air, i) != 0 ? -8.0F : 8.0F;
+    fec::Codec codec(code);
+    std::vector<std::uint8_t> block(code.info_bits / 8);
+    const std::uint32_t pair = wire::pairKey(kFrom, kTo);
+    CHECK(codec.decode(llrs, fec::InfoCheck{&wire::infoBlockAccepts, &pair}, block).stop !=
+          fec::DecodeStop::Accepted);
+    const std::uint32_t key = wire::callPairKey(kFrom, kTo, callee_key);
+    CHECK(codec.decode(llrs, fec::InfoCheck{&wire::infoBlockAccepts, &key}, block).stop ==
+          fec::DecodeStop::Accepted);
+    const auto opened = wire::openCallBurst(block, {kTo, callee_key});
+    CHECK(opened && opened->from == kFrom && opened->seq == 7);
+    CHECK(!wire::openCallBurst(block, {kTo, callee_key + 1}));
+}
+
 // A burst with its descriptor: the descriptor's body sits at sync's place for it (after the
 // anchor) and every member at memberStart(k), each matching its frame rendered alone and one
 // sample off not; the layout counts the descriptor's frame, the burst is layout.total long and

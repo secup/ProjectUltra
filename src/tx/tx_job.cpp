@@ -134,7 +134,7 @@ std::vector<float> renderJob(const TxJob& job, double peak, std::size_t lead_in)
         const std::vector<std::vector<std::uint8_t>> one{frame.air};
         const std::vector<float> rendered =
             robustBurst(frame.modulation, one, frame.air_bits, peak,
-                        {.band = job.band, .order = sync::ChirpOrder::UpDown, .length = job.chirp});
+                        {.band = job.band, .order = job.order, .length = job.chirp});
         audio.insert(audio.end(), rendered.begin(), rendered.end());
     }
     return audio;
