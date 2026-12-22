@@ -192,8 +192,10 @@ bool RobustReceiver::readableUnderAnchor(const Candidate& candidate,
 // with the stream while a longer control frame is possible.
 void RobustReceiver::readOfdm(Candidate& candidate, bool ended) {
     if (!candidate.ofdm) return;
-    // The control reads are held against the anchor's own further reads alone.
-    if (candidate.ledger) candidate.ledger->expectControls(controlReads(candidate));
+    // Held against the members' further reads alone: the descriptor's settle whether the chirp
+    // heads a control frame at all, and a decoded one saves the whole burst.
+    if (candidate.ledger && !candidate.ahead.empty())
+        candidate.ledger->expectControls(controlReads(candidate));
     while (auto event =
                candidate.ofdm->next(history_, static_cast<std::size_t>(history_start_), ended)) {
         candidate.ahead.push_back(std::move(*event));
@@ -209,6 +211,7 @@ void RobustReceiver::readOfdm(Candidate& candidate, bool ended) {
 void RobustReceiver::decideBurst(Candidate& candidate) {
     const RxEventKind kind = candidate.ahead.back().kind;
     const bool proven = kind == RxEventKind::DescriptorDecoded || kind == RxEventKind::FrameDecoded;
+    if (candidate.ledger && !proven) candidate.ledger->expectControls(controlReads(candidate));
     if (candidate.first_decided || !proven) return;
     combiner_.forget(candidate.held);
     candidate.held.clear();
