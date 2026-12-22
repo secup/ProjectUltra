@@ -1847,8 +1847,9 @@ every held copy added.
 - **Which copy.** No wire field says it. A copy is one whose soft bits agree with the member's as
   two receptions of one codeword do (`sameCodeword`, the robust combiner's test), of the same rung
   and move epoch (`rx::FrameCut`; a burst whose descriptor was lost may be of any epoch). The CRC
-  judges the join. Every re-cut takes a new epoch, so its frames meet no copy of an older one, but one: a copy whose own
-  epoch was never heard is tried by the first burst that names one, and ended by it.
+  judges the join. Every re-cut takes a new epoch, so its frames meet no copy of an older one. The
+  exception is a copy whose own epoch was never heard: the first burst that names an epoch may try
+  it, and ends it once proven.
 - **When.** After the primary, before the alternate CFO. A join decodes soft bits at hand, a part of
   a read's work and of a re-read's, so it is charged the cheaper of the two. A member takes at most
   three attempts: the primary, the alternate and the soft re-read, or a refused join in place of one

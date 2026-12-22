@@ -84,14 +84,14 @@ class MemberCopies {
 
     // A burst is over: holds its failed members and drops the copies its decoded ones were.
     // `proven`: its descriptor or a member decoded. Such a burst has re-cut every frame in flight
-    // to its own cut, so the copies of any other are done, and those of an epoch
-    // never heard once a burst names its own, and it ages the rest: a copy goes at the
-    // kMaxSends-th proven burst from its own, inclusive (every burst carries every unacknowledged
-    // frame), or CopyCombiner::kHoldDecodes decoded frames later, before its seq can come round
-    // again.
+    // to its own cut, so the copies of any other are done, and once it names its epoch so are those
+    // whose epoch was never heard. It ages the rest: a copy goes at the kMaxSends-th proven burst
+    // from its own, inclusive (every burst carries every unacknowledged frame), or
+    // CopyCombiner::kHoldDecodes decoded frames later, before its seq can come round again.
     void close(bool proven, BurstCopies burst);
     // The sender's DATA came on another waveform: every frame in flight was re-cut, an open
-    // reading's among them.
+    // reading's among them. A monitor hears two senders and drops both ends' copies on purpose:
+    // that only costs it join attempts.
     void clear();
     std::size_t size() const { return held_.size(); }
 
