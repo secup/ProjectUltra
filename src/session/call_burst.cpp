@@ -93,6 +93,7 @@ void CallControl::heardFirstBurst(const HeardFirstBurst& heard) {
 void CallControl::dataAnswered() {
     ident_unconfirmed_ = false;
     if (short_ != ShortStep::Bursting) return;
+    callee_ident_until_ = 0;  // the callee is in the call: it owes no Ident of a failed attempt
     short_ = ShortStep::None;
     state_ = CallState::Connected;
     emit(CallEventKind::Connected);

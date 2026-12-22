@@ -78,8 +78,8 @@ ULTRA_TEST(theShortCallIsRefusedByTheCalledStationsHashTwin) {
     Station a(withShortAttempts("VE2ABC", 1, 1));
     Station twin(withShortAttempts(kTwin, 2, 1));
     callTheTwin(a, twin);
-    // The twin answers the signature but cannot open frame 3. Its closing Ident must finish
-    // before the caller falls back to a full Connect.
+    // The twin answers the signature but can open neither frame 3 nor the full Connect that
+    // follows at once. Its closing Ident comes after that Connect.
     CHECK(twin.controls_sent.size() == 2 &&
           twin.controls_sent[0].control == session::ControlJob::AnswerSignature &&
           twin.controls_sent[1].control == session::ControlJob::Ident);
@@ -88,7 +88,7 @@ ULTRA_TEST(theShortCallIsRefusedByTheCalledStationsHashTwin) {
     const auto calls = transmissions(a);
     const auto answers = transmissions(twin);
     CHECK(calls.size() >= 3 && answers.size() == 2);
-    if (calls.size() >= 3 && answers.size() == 2) CHECK(calls[2].first > answers[1].second);
+    if (calls.size() >= 3 && answers.size() == 2) CHECK(calls[2].second < answers[1].first);
     CHECK(!twin.saw(Kind::Connected) && !a.saw(Kind::Connected));
 }
 
@@ -106,7 +106,7 @@ ULTRA_TEST(onlyTheCalledStationTakesTheShortCall) {
 
     Air air{0, 11, 22};
     std::uint64_t noise = air.noise_b;  // the same path and noise as B
-    while (air.at < kLinkLost && !b.saw(Kind::Disconnected)) {
+    while (air.at < kLinkLost && (!b.saw(Kind::Disconnected) || twin.sent < 2)) {
         twin.capture(a, air.at, noise, kQuiet);
         twin.transmit(air.at, twin.core.period(twin.heard, twin.played));
         twin.poll();
