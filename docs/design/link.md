@@ -554,6 +554,12 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
 - **Why.** The first rung is chosen with margin on the setup's few readings, and the measured
   rung is often two to three times faster. A slot at the first rung costs the same air as one at
   the next and carries that much less, so the first burst should be only long enough to be read.
+- **Measured,** two slots and four against a full first window (registered on #368): AWGN, Good
+  and Poor at 5 to 20 dB, Moderate at 10 to 20, slowest station costs, 5,000 bytes on 48 seeds a
+  cell from 100401 and 16,000 on 24 from 100501, every call delivered. Two slots deliver 2.84 s
+  sooner (standard error 0.36) and 3.41 s (0.51); AWGN at 10 and 15 dB gains most, 10 to 13 s.
+  At 5 dB on Good and Poor 5,000 bytes take about 3 s longer, within the noise. Four slots gain
+  less and lose 7.7 s (3.3) on Poor at 5 dB.
 - **Unheard,** the resend is as short. A receiver in the call that lost the descriptor answers
   from W's end, so the miss is charged from there, as for a tail burst. A caller's first burst
   pays no such wait: a callee that lost its header is in no call.
