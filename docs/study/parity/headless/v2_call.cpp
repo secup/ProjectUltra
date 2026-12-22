@@ -85,6 +85,7 @@ QueueResult runQueue(const Case& scenario, std::span<const BatchItem> items) {
     do {
         air.run(std::min(kObserve, limit - air.now()));
         collect(a.core, left, result.sender, limit, batch);
+        right.burst_seq = left.burst_seq;  // what a Connect after a first burst sends again
         collect(b.core, right, result.receiver, limit, batch);
         result.matches = batch.complete(limit);
     } while (!update(result, air.now(), limit));

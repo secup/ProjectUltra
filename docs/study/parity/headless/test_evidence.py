@@ -13,9 +13,9 @@ CASE = evidence.Case("file", 100, 21, "good", 5, 0, "slowest", evidence.HZ)
 HEADER = ("generation,kind,bytes,seed,fading,snr_db,dial_hz,costs,limit,caller_up,peer_up,"
           "caller_down,peer_down,confirmed,received,caller_failed,peer_failed,"
           "confirmations,receipts,matches,elapsed,timeout,delivered,filter_outside_a,"
-          "filter_outside_b").split(",")
+          "filter_outside_b,first_data").split(",")
 ROW = dict(zip(HEADER, ("v1,file,100,21,good,5,0,none,48000,20,25,-1,-1,"
-                        "80,100,-1,-1,1,1,1,100,0,1,0,0").split(",")))
+                        "80,100,-1,-1,1,1,1,100,0,1,0,0,-1").split(",")))
 
 
 def result(**changes):
@@ -49,9 +49,11 @@ class EvidenceTest(unittest.TestCase):
                 for size in (0, limit + 1):
                     with self.assertRaises(ValueError):
                         replace(case, size=size)
-                for mode in ("short", "full", "fallback"):
-                    overhead = header + (18 if mode == "short" else 0)
-                    row = dict(example(), kind=kind, setup=mode, fallback=str(int(mode == "fallback")))
+                for mode in evidence.MODES[1:]:
+                    overhead = header + (18 if mode in evidence.PREFIXED else 0)
+                    row = dict(example(), kind=kind, setup=mode,
+                               fallback=str(int(mode in evidence.FALLBACKS)))
+                    call = replace(call, early=mode in evidence.EARLY)
                     for payload in (100, 75):
                         row["stream_bytes"] = str(payload + overhead)
                         self.assertEqual(evidence.setup(row, case, call).saved_bytes, 100 - payload)
@@ -61,6 +63,34 @@ class EvidenceTest(unittest.TestCase):
                             evidence.setup(row, case, call)
         with self.assertRaises(ValueError):
             replace(CASE, kind="other")
+
+    def test_a_first_burst_starts_the_transfer_before_the_connection(self):
+        v2 = dict(ROW, generation="v2", costs="slowest", first_data="30", caller_up="100",
+                  received="80", confirmed="100")
+        call = evidence.check(v2, "v2", CASE)
+        self.assertTrue(call.early and call.delivered)
+        self.assertEqual((call.connect_s, call.transfer_s),
+                         (30 / evidence.HZ, 70 / evidence.HZ))
+        # DATA after the connection leaves the span at the connection.
+        late = evidence.check(dict(v2, caller_up="20"), "v2", CASE)
+        self.assertEqual((late.early, late.transfer_s), (False, 80 / evidence.HZ))
+        for change in (dict(first_data="81"), dict(first_data="-1"), dict(first_data="-2"),
+                       dict(first_data=str(CASE.limit + 1))):
+            with self.subTest(change), self.assertRaises(ValueError):
+                evidence.check(dict(v2, **change), "v2", CASE)
+        with self.assertRaisesRegex(ValueError, "first DATA"):
+            result(first_data=30)
+        for mode, early in (("burst", False), ("short", True), ("full", True)):
+            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "disagrees"):
+                evidence.setup(dict(example(), setup=mode), CASE,
+                               replace(result(), elapsed_s=20, early=early))
+        # Bursts nobody answered: turns, but no connection and no stream.
+        lost = replace(result(), elapsed_s=20, connect_s=None, early=True, received=False,
+                       delivered=False)
+        sent = dict(example(), setup="none", picked_rung="0", stream_bytes="0")
+        self.assertIsNone(evidence.setup(sent, CASE, lost).saved_bytes)
+        with self.assertRaisesRegex(ValueError, "without a connected caller"):
+            evidence.setup(sent, CASE, replace(lost, early=False))
 
     def test_the_record_names_the_planned_costs(self):
         call = replace(result(), elapsed_s=20)

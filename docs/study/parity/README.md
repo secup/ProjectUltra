@@ -59,7 +59,7 @@ allow 1 to 16,777,188 bytes.
 
 Compare profiles at the same application size and channel seeds. A file
 name adds 20 bytes of v2 metadata. Both item types have an eight-byte
-header. A successful short setup adds 18 bytes of caller identification.
+header. A successful short setup or a first burst adds 18 bytes of caller identification.
 For example, a raw 20-byte message takes 46 stream bytes on a short call.
 The same content as a named file takes 66, crossing the 50-byte robust
 frame boundary. Keep these effects distinct from waveform speed.
@@ -105,7 +105,9 @@ record, mismatched receipt or missing pair invalidates the experiment.
 The final `call.csv` records the station events and verdict in samples.
 A delivery requires sender confirmation and matching bytes at the receiver
 by the cutoff. The later of the two events ends a successful call.
-In either generation the caller must connect before the peer can receive the item.
+The caller must connect before the peer can receive the item, except from a v2 first
+burst: DATA straight behind the answer signature, whose answer connects the caller.
+`first_data` is that burst's start. The connection then ends and the transfer begins there.
 The v1 application can report receipt after sender confirmation. Its DATA
 transmissions must start at or after queueing and cannot overlap on the
 same radio. Members of one transmission share its time span.
@@ -129,7 +131,8 @@ the exact set of pair directories and creates a new summary file.
 * For v1, `v1_data.csv` and `levels.csv` record the actual transmit modes and
   playout. A lone OFDM frame may use different coding from the session.
   Padding and unfinished transmissions add no delivered capacity.
-* For v2, `v2.csv` includes setup, fallback, encoded stream size, the selected
+* For v2, `v2.csv` includes setup (`burst`: a first burst made the call; `burst-fallback`: a full
+  Connect after one), fallback, encoded stream size, the selected
   and first transmitted rungs and completed DATA bursts by rung.
 * Check the reported physical limits before interpreting goodput. Capacity
   includes repeated transmissions. Application bytes count each delivered
@@ -196,7 +199,7 @@ refers to the named file alone. Allow 1 through 16,777,160 bytes so that
 the raw file, its 28 bytes of overhead and the 28-byte status item fit in
 one stream. Both arms use the same first 20 application bytes of the
 `status` profile. Each item is compressed independently. The caller's
-identification appears once at the start of the stream on short setup.
+identification appears once at the start of the stream on short setup or after a first burst.
 The station uses a full Connect if that prefix would exceed the limit.
 
 Freeze the plan, binary, adapter, analysis, decision and stop rules as

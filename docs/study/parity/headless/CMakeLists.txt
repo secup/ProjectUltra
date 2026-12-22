@@ -111,7 +111,7 @@ if(TARGET transfer_sweep_calls)
   file(GENERATE OUTPUT "${receipts}/sample.bin" CONTENT "WX")
   file(GENERATE OUTPUT "${receipts}/other.bin" CONTENT "WX")
   add_test(NAME v1_receipt COMMAND test_v1_receipt "${receipts}")
-  add_executable(test_parity_v2_audit test_v2_audit.cpp test_batch_audit.cpp test_batch_call.cpp v2_call.cpp
+  add_executable(test_parity_v2_audit test_v2_audit.cpp test_v2_burst.cpp test_batch_audit.cpp test_batch_call.cpp v2_call.cpp
                  "${CMAKE_SOURCE_DIR}/tests/test_main.cpp")
   target_include_directories(test_parity_v2_audit PRIVATE "${CMAKE_SOURCE_DIR}/tests")
   target_link_libraries(test_parity_v2_audit PRIVATE transfer_sweep_calls)

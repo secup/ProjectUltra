@@ -107,6 +107,7 @@ def call_pair(root, index, case):
 
 def traffic(row, name, items, calls):
     row[name + "_short"] = sum(x.mode == "short" for x in items)
+    row[name + "_burst"] = sum(x.mode == "burst" for x in items)
     row[name + "_fallback_attempts"] = sum(x.fallback for x in items)
     row[name + "_data_turns"] = sum(sum(x.bursts) for x in items)
     row[name + "_members"] = sum(sum(x.members) for x in items)

@@ -1,7 +1,8 @@
 """Read one headless call and reconstruct credit from the endpoint sample clocks.
 
 Use a planned Case, never the run's own labels, to pair generations. The sender's
-transfer interval matches the original goodput gate. A later application receipt
+transfer interval matches the original goodput gate: from its connection, or from its
+first DATA when that goes out before the connection. A later application receipt
 extends the dial-to-verdict interval only. Neither interval measures hangup.
 """
 
@@ -18,7 +19,7 @@ HZ = 48_000
 HEADER = """generation kind bytes seed fading snr_db dial_hz costs limit caller_up
 peer_up caller_down peer_down confirmed received caller_failed peer_failed
 confirmations receipts matches elapsed timeout delivered filter_outside_a
-filter_outside_b""".split()
+filter_outside_b first_data""".split()
 
 
 def require(condition, reason):
@@ -68,6 +69,7 @@ class Result:
     transfer_bps: Optional[float]
     dial_bps: float
     received: bool  # matching application receipt by the cutoff, even without confirmation
+    early: bool = False  # DATA went out before the caller connected, or without it connecting
     v1: Optional[Ledger] = None
 
 
@@ -88,6 +90,12 @@ class Setup:
 
 
 RUNGS = tuple(range(1, 14))
+# How a caller connected. A first burst is DATA behind the answer signature: its answer connects
+# the caller, or a full Connect follows and sends the same stream.
+FALLBACKS = ("fallback", "burst-fallback")
+EARLY = ("burst", "burst-fallback")
+PREFIXED = ("short",) + EARLY  # the stream begins with the caller's 18-byte identity
+MODES = ("none", "full", "fallback") + PREFIXED
 SETUP = ("seed kind bytes policy costs setup fallback stream_bytes picked_rung "
          "first_sent_rung").split() + [f"bursts_r{r}" for r in RUNGS]
 SETUP += ["occupied_hz", "shannon_bps", "capacity_bytes"]
@@ -132,7 +140,7 @@ def setup(row, case, result):
     require(row["policy"] == "provisional", "wrong adaptive policy")
     require(row["costs"] == case.costs, "wrong station costs")
     mode = row["setup"]
-    require(mode in ("none", "full", "short", "fallback"), "setup mode")
+    require(mode in MODES, "setup mode")
     fallback = number("fallback")
     require(fallback in (0, 1), "fallback flag")
     stream = number("stream_bytes")
@@ -142,14 +150,16 @@ def setup(row, case, result):
     saved = None
     if result.connect_s is None:
         # A failed fallback can transmit Connect without making a connection.
-        require(mode == "none" and not (picked or sent or stream or any(counts)),
+        require(mode == "none" and not (picked or stream) and
+                bool(sent) == any(counts) == result.early,
                 "DATA or setup without a connected caller")
     else:
-        require(mode != "none" and fallback == int(mode == "fallback"), "setup conflict")
+        require(mode != "none" and fallback == int(mode in FALLBACKS), "setup conflict")
+        require((mode in EARLY) == result.early, "first burst disagrees with setup")
         require(picked in RUNGS, "missing or invalid negotiated rung")
         # One 8-byte item header, a 20-byte metadata item for sample.bin,
-        # and the 18-byte caller identity only on the short handshake.
-        payload = stream - 8 - (20 if case.is_file else 0) - (18 if mode == "short" else 0)
+        # and the 18-byte caller identity on a short handshake or after a first burst.
+        payload = stream - 8 - (20 if case.is_file else 0) - (18 if mode in PREFIXED else 0)
         require(0 < stream <= 2**24 and (payload == case.size or 4 < payload < case.size),
                 "impossible stream length")
         saved = case.size - payload
@@ -172,7 +182,7 @@ def setup(row, case, result):
                  capacity, bound, raw, saved)
 
 
-def endpoint(number, limit, side, event, count):
+def endpoint(number, limit, side, event, count, early):
     def observed(key):
         stamp = number(key)
         require(stamp >= -1, key)
@@ -184,7 +194,8 @@ def endpoint(number, limit, side, event, count):
     # while refusing to let a future timestamp establish delivery.
     require(number(count) == int(number(event) >= 0), count)
     if success is not None:
-        require(up is not None and up < success and failure is None, event)
+        require(up is not None and failure is None and
+                (up < success or (early and up == success)), event)
         require(down is None or down < up or down >= success, "disconnected")
     return up, down, success, failure
 
@@ -210,15 +221,21 @@ def check(row, generation, case):
     for key in ("filter_outside_a", "filter_outside_b"):
         require(0 <= number(key) <= case.limit, "filter count")
 
-    up, _, sent, fail = endpoint(number, case.limit, "caller", "confirmed", "confirmations")
-    _, left, received, refused = endpoint(number, case.limit, "peer", "received", "receipts")
+    # The answer to a first burst connects the caller and can confirm its item at once.
+    data, caller_up = number("first_data"), number("caller_up")
+    require(-1 <= data <= case.limit and (generation == "v2" or data == -1), "first DATA")
+    early = data >= 0 and not 0 <= caller_up <= data
+    up, _, sent, fail = endpoint(number, case.limit, "caller", "confirmed", "confirmations", early)
+    _, left, received, refused = endpoint(number, case.limit, "peer", "received", "receipts", early)
     require(number("matches") == int(received is not None), "receiver evidence")
     require(sent is None or received is not None, "unbacked confirmation")
-    # Both callers wait for setup before submitting DATA. Check even the last
+    # A caller sends DATA once connected, or a v2 first burst before. Check even the last
     # callback's lookahead. A v1 application can receive after confirmation.
     receipt, confirmation = number("received"), number("confirmed")
+    start = data if early else up
     if receipt >= 0:
-        require(0 <= number("caller_up") <= receipt, "receipt without caller setup")
+        require(0 <= (data if early else caller_up) <= receipt,
+                "receipt without caller setup")
         if generation == "v2":
             require(confirmation < 0 or receipt <= confirmation, "early v2 confirmation")
     delivered = sent is not None and received is not None
@@ -235,10 +252,10 @@ def check(row, generation, case):
     require(0 < elapsed == number("elapsed"), "wrong elapsed")
     require(number("timeout") == int(timeout), "wrong timeout")
     require(number("delivered") == int(delivered), "wrong delivery credit")
-    transfer = (sent - up) / HZ if delivered else None
-    return Result(delivered, timeout, elapsed / HZ, None if up is None else up / HZ,
+    transfer = (sent - start) / HZ if delivered else None
+    return Result(delivered, timeout, elapsed / HZ, None if up is None else start / HZ,
                   transfer, 8 * case.size / transfer if delivered else None,
-                  8 * case.size * HZ / elapsed if delivered else 0.0, received is not None)
+                  8 * case.size * HZ / elapsed if delivered else 0.0, received is not None, early)
 
 
 def record(folder, name, fields):

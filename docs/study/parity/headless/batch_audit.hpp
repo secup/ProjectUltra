@@ -109,7 +109,7 @@ class BatchAudit {
             item.receiver.success = stamps.received;
             item.matches = by(stamps.received, limit);
             if (stamps.received >= 0 &&
-                (!by(result.sender.connected, stamps.received) ||
+                (!by(caller.dataFrom(result.sender), stamps.received) ||
                  !peer.identifiedBy(stamps.received) ||
                  (stamps.confirmed >= 0 && stamps.confirmed < stamps.received)))
                 throw std::runtime_error("out-of-order batch receipt");
@@ -151,7 +151,7 @@ class BatchAudit {
 
     StationAudit itemView(const StationAudit& station, std::size_t i) const {
         const auto prefix =
-            station.code ? static_cast<std::uint32_t>(link::kCallsignItemBytes) : 0U;
+            station.prefixed ? static_cast<std::uint32_t>(link::kCallsignItemBytes) : 0U;
         if (station.bytes != items_.back().end || station.bytes > wire::kStreamLimit - prefix ||
             station.expected_end != station.bytes + prefix)
             throw std::runtime_error("wrong batch stream size");

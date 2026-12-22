@@ -59,6 +59,7 @@ struct Call {
             station->seq = kSeq;
             station->rung = kOfdmRungCodes.front();
             if (brief) station->code = wire::ControlCode::Bits224;
+            station->prefixed = brief;
             station->expected_end = station->bytes + prefix;
             station->identified_seq = kSeq;
         }

@@ -115,7 +115,7 @@ void report(const Case& c, const Result& r, char** argv) {
            "down,"
            "peer_down,"
            "confirmed,received,caller_failed,peer_failed,confirmations,receipts,matches,elapsed,"
-           "timeout,delivered,filter_outside_a,filter_outside_b\n"
+           "timeout,delivered,filter_outside_a,filter_outside_b,first_data\n"
         << argv[1] << ',' << argv[2] << ',' << c.payload.size() << ',' << c.seed << ',' << argv[5]
         << ',' << c.cell.paths[0].snr_db << ',' << c.cell.radios.dial_hz << ','
         << (r.v2 ? r.v2->costs : "none") << ',' << timeoutSamples(c.cell.timeout_s) << ','
@@ -124,7 +124,7 @@ void report(const Case& c, const Result& r, char** argv) {
         << r.sender.failed << ',' << r.receiver.failed << ',' << r.sender.successes << ','
         << r.receiver.successes << ',' << r.matches << ',' << r.verdict.elapsed << ','
         << r.verdict.timeout << ',' << r.verdict.delivered << ',' << r.outside_a << ','
-        << r.outside_b << '\n';
+        << r.outside_b << ',' << (r.v2 ? r.v2->first_data : -1) << '\n';
     out.close();
     if (!out) throw std::runtime_error("cannot write call record");
     std::filesystem::rename(pending, c.directory / "call.csv");
