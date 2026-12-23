@@ -30,7 +30,7 @@ inline std::size_t payload(RungCode rung) {
 }
 
 inline Ceilings limits() {
-    const auto bounds = ceilings(phy::kWideOfdm, kLow, 20);
+    const auto bounds = ceilings(Band::Wide, kLow, 20);
     if (!bounds) throw std::logic_error("test needs valid channel bounds");
     return *bounds;
 }

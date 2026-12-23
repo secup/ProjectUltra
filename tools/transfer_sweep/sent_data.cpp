@@ -33,14 +33,14 @@ struct MemberLayout {
 // A crossing can change both the layout and capacity. Read the rung of this transmission, and
 // its chirp's length from the record (never from where its audio ended: a Full burst cut short
 // looks like a whole Short one).
-MemberLayout layoutOf(const engine::CallTrace& burst) {
+MemberLayout layoutOf(Band band, const engine::CallTrace& burst) {
     const auto* rung = rungOfCode(burst.rung);
     if (!rung) throw std::invalid_argument("unknown DATA rung");
     const bool anchored = burst.anchor != engine::TraceAnchor::Omitted;
     if (!anchored && (!isOfdm(*rung) || !burst.flag))
         throw std::invalid_argument("missing chirpless DATA descriptor");
     if (isOfdm(*rung)) {
-        const auto data = rx::ofdmDataShape(phy::ofdmOf(kCallBand), burst.rung);
+        const auto data = rx::ofdmDataShape(phy::ofdmOf(band), burst.rung);
         if (!data) throw std::invalid_argument("invalid OFDM shape");
         const auto layout =
             tx::ofdmBurstLayout(data->shape, burst.count, burst.flag, anchored, burst.chirp);
@@ -49,8 +49,8 @@ MemberLayout layoutOf(const engine::CallTrace& burst) {
     }
     // Robust members follow their chirp directly. One peak-control tail closes the burst.
     const auto first =
-        static_cast<SampleTime>(sync::anchorSamples(sync::chirpOf(kCallBand, burst.chirp)));
-    return {first, engine::dataBurstSamples(kCallBand, burst.rung, 1, true, burst.chirp) - first -
+        static_cast<SampleTime>(sync::anchorSamples(sync::chirpOf(band, burst.chirp)));
+    return {first, engine::dataBurstSamples(band, burst.rung, 1, true, burst.chirp) - first -
                        static_cast<SampleTime>(tx::kPeakControlTailSamples)};
 }
 
@@ -63,11 +63,11 @@ void addBurst(SentData& result, const AuditCall& call, std::size_t index,
     if (burst.count == 0 || burst.count > link::kMaxWindow ||
         burst.count >= records.size() - index || burst.chirp_at < 0)
         throw std::invalid_argument("invalid DATA report");
-    const auto [first, stride] = layoutOf(burst);
+    const auto [first, stride] = layoutOf(call.band, burst);
     if (burst.chirp_at > std::numeric_limits<SampleTime>::max() - first - burst.count * stride)
         throw std::invalid_argument("invalid DATA time");
     const auto capacity =
-        wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(kCallBand, burst.rung)));
+        wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(call.band, burst.rung)));
     for (std::size_t slot = 0; slot < burst.count; ++slot) {
         const auto& member = records[index + slot + 1];
         if (member.kind != TraceKind::Member || member.turn != burst.turn ||

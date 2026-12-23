@@ -150,7 +150,7 @@ ULTRA_TEST(theStationVerdictDoesNotInventAMissingRung) {
 // S5a's provisional policy (calls.hpp): one the station accepts, its cost one member's airtime
 // (a full burst's airtime divided by its window) on every wideband rung and in every direction.
 ULTRA_TEST(theProvisionalPolicyIsOneMembersCostAndTheStationTakesIt) {
-    const rate::OfdmRatePolicy policy = provisionalOfdmPolicy();
+    const rate::OfdmRatePolicy policy = provisionalOfdmPolicy(Band::Wide);
     engine::StationSettings settings = stationSettings("N0CALL", {}, 1);
     settings.ofdm_rate = policy;
     CHECK(engine::validStationSettings(settings));

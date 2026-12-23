@@ -72,16 +72,15 @@ std::optional<std::vector<FileRange>> FileCoverage::acknowledge(std::size_t offs
     return gaps;
 }
 
-std::optional<Ceilings> ceilings(const phy::OfdmGeometry& geometry, RungCode code, double snr_db) {
+std::optional<Ceilings> ceilings(Band band, RungCode code, double snr_db) {
     const Rung* rung = rungOfCode(code);
-    if ((code != kNoRung && rung == nullptr) ||
-        (geometry != phy::kWideOfdm && geometry != phy::kNarrowOfdm))
-        return std::nullopt;
+    if (code != kNoRung && (rung == nullptr || !carries(band, *rung))) return std::nullopt;
+    const phy::OfdmGeometry& geometry = phy::ofdmOf(band);
     // Use the same channel for all starts, even when a call crosses waveforms.
     // Scale the 3 kHz noise to the occupied FFT bins. Peak as average is optimistic.
     const auto carriers = static_cast<double>(geometry.carriers);
-    const double band = carriers * phy::carrierSpacingHz(geometry);
-    const double snr = powerRatioFromDb(snr_db) * kSnrNoiseBandwidthHz / band;
+    const double occupied_hz = carriers * phy::carrierSpacingHz(geometry);
+    const double snr = powerRatioFromDb(snr_db) * kSnrNoiseBandwidthHz / occupied_hz;
     if (!(snr > 0.0) || !std::isfinite(snr)) return std::nullopt;
     std::optional<double> raw;
     if (rung && isOfdm(*rung)) {
@@ -90,16 +89,15 @@ std::optional<Ceilings> ceilings(const phy::OfdmGeometry& geometry, RungCode cod
             carriers * kSampleRateHz / static_cast<double>(phy::symbolSamples(geometry));
         raw = cells * infoBitsPerSymbol(*rung);
     } else if (rung) {
-        if (geometry != phy::kWideOfdm) return std::nullopt;
         // One information block over the modem's frame, including its pilots or
         // phase reference. The burst chirp and turnaround are shared overhead.
         const auto frame = rx::robustDataShape(*rung);
         const auto samples =
-            phy::robustModem(Band::Wide, frame.modulation).frame_samples(frame.code.air_bits);
+            phy::robustModem(band, frame.modulation).frame_samples(frame.code.air_bits);
         raw = static_cast<double>(frame.code.info_bits) * kSampleRateHz /
               static_cast<double>(samples);
     }
-    return Ceilings{band, band * std::log2(1.0 + snr), raw};
+    return Ceilings{occupied_hz, occupied_hz * std::log2(1.0 + snr), raw};
 }
 
 namespace {
