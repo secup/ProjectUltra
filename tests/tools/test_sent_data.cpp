@@ -207,15 +207,14 @@ ULTRA_TEST(theCapacityFollowsEachSentRungAndStopsWhereAFrameCouldNotDecode) {
     call.elapsed_s = airSeconds(end - 1, call.sender.clock_ppm);
     CHECK(sentData(call, true, limits()).capacity_bytes == payload(kLow));
     call.elapsed_s = 60.0;
-    // Stopped with as many coded bits on the air as it holds information bits, the last frame
-    // can decode; one sample earlier it cannot. Either way it is no sent member.
+    // Rung 13 holds 11,664 information bits. Its 38th data symbol, the frame's 40th, takes the
+    // coded bits sent from 11,454 at most to 11,766: stopped in it the frame can decode, stopped
+    // before it cannot. Either way it is no sent member.
     const auto& last = full.members.back();
-    const CodeRate rate = rungOfCode(kHigh)->rate;
-    const auto needed =
-        ((last.end - last.begin) * rate.numerator + rate.denominator - 1) / rate.denominator;
+    constexpr SampleTime kNeeded = 39 * 1152 + 1;
     for (const SampleTime short_by : {SampleTime{0}, SampleTime{1}}) {
         for (std::size_t i = 3; i < records.size(); ++i)
-            records[i].at = last.begin + needed - short_by;
+            records[i].at = last.begin + kNeeded - short_by;
         const auto stopped = sentData(call, true, limits());
         CHECK(stopped.members.size() == 1);
         CHECK(stopped.capacity_bytes == (short_by == 0 ? bytes : payload(kLow)));
