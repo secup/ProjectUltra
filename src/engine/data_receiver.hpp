@@ -14,6 +14,7 @@
 #include "engine/controller_side.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/ofdm_wishes.hpp"
+#include "engine/open_bursts.hpp"
 #include "engine/receiver_request.hpp"
 #include "link/arq.hpp"
 #include "link/file_stream.hpp"
@@ -174,7 +175,8 @@ class DataReceiver {
 
    private:
     MemberRead readMember(const rx::RxEvent& event);
-    std::optional<AckJob> close(SampleTime input_latency, DataOutcome& outcome);
+    std::optional<AckJob> close(const OpenBurst& burst, SampleTime input_latency,
+                                DataOutcome& outcome);
     // close() of a burst with no member event: its decoded descriptor alone, if any.
     void closeOnDescriptor(const rx::RxEvent& head, SampleTime input_latency, DataOutcome& outcome);
     // rate's wish from the closed burst, robust or OFDM, into the commander.
@@ -219,12 +221,10 @@ class DataReceiver {
     std::optional<std::size_t> burst_members_;
     sync::ChirpLength burst_chirp_ = sync::ChirpLength::Full;
     std::uint32_t bursts_closed_ = 0;              // the call trace's rx_burst
+    std::optional<SampleTime> answered_from_;      // the last answer's AckJob::not_before
     std::optional<rx::ReplyWindow> reply_window_;  // the last ACK's, until a burst closes
     std::optional<sync::CfoTracker> path_cfo_;     // the latest OFDM burst's (RxEvent::path_cfo)
-    // The burst being read: its events (rx reports them in order, all at one shape), and whether a
-    // member decoded but wire refused it (rate then counts it as not decoded).
-    std::vector<rx::RxEvent> burst_;
-    std::vector<bool> refused_;
+    OpenBursts open_;                              // the bursts being read
 };
 
 }  // namespace ultra::engine

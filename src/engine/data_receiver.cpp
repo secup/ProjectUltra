@@ -110,12 +110,8 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
     assert(isData(event));
     DataOutcome outcome;
     outcome.rx_burst = bursts_closed_ + 1;
-    // rx closes every burst it opens with one `last`; a chirp before it ends one rx gave up.
     if (event.path_cfo) path_cfo_ = event.path_cfo;
-    if (!burst_.empty() && burst_.front().evidence.start != event.evidence.start) {
-        burst_.clear();
-        refused_.clear();
-    }
+    OpenBurst& burst = open_.of(event);
     // A decoded descriptor announces the sender's epoch (link.md, The receiver adopts a re-cut from
     // the descriptor): a new one is adopted from its window base, a repeat is not read.
     if (event.kind == rx::RxEventKind::DescriptorDecoded && event.descriptor)
@@ -124,25 +120,28 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
     const MemberRead read = readMember(event);
     if (!isDescriptor(event)) {
         outcome.read = read;
-        outcome.read->slot = static_cast<std::uint16_t>(std::count_if(
-            burst_.begin(), burst_.end(), [](const rx::RxEvent& e) { return !isDescriptor(e); }));
+        outcome.read->slot = static_cast<std::uint16_t>(
+            std::count_if(burst.events.begin(), burst.events.end(),
+                          [](const rx::RxEvent& e) { return !isDescriptor(e); }));
     }
     const bool refused = read.reading == MemberReading::Refused;
     outcome.evidence =
         read.reading == MemberReading::Decoded || event.kind == rx::RxEventKind::DescriptorDecoded;
-    if (outcome.evidence && bursts_closed_ > 0) caller_went_on_ = true;
+    // A second burst's, not the first one's read again: it follows the first one's answer.
+    const bool follows = event.evidence.start - input_latency > answered_from_.value_or(0);
+    if (outcome.evidence && bursts_closed_ > 0 && follows) caller_went_on_ = true;
     outcome.accepted = arq_.takeAccepted();
     for (const link::StreamPiece& piece : arq_.takeDelivered()) {
         file_.add(piece.offset, piece.bytes);
         outcome.covered.push_back(
             {.offset = piece.offset, .length = static_cast<std::uint32_t>(piece.bytes.size())});
     }
-    burst_.push_back(event);
-    refused_.push_back(refused);
+    burst.events.push_back(event);
+    burst.refused.push_back(refused);
     if (event.last) {
         const auto before = marks();
         const bool may_be_asked = asked_code_.has_value();
-        outcome.ack = close(input_latency, outcome);
+        outcome.ack = close(open_.take(event), input_latency, outcome);
         outcome.expectation_changed = marks() != before || may_be_asked != asked_code_.has_value();
     }
     return outcome;
@@ -198,10 +197,11 @@ void DataReceiver::closeOnDescriptor(const rx::RxEvent& head, SampleTime input_l
     side_.commanded(commander_.ackRung());
 }
 
-std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome& outcome) {
-    const std::vector<rx::RxEvent> events = std::exchange(burst_, {});
+std::optional<AckJob> DataReceiver::close(const OpenBurst& burst, SampleTime input_latency,
+                                          DataOutcome& outcome) {
+    const std::vector<rx::RxEvent>& events = burst.events;
     reply_window_.reset();  // answered, or not: the window was that burst's
-    const std::vector<bool> refused = std::exchange(refused_, {});
+    const std::vector<bool>& refused = burst.refused;
     const ClosedBurst closed{
         .events = &events, .refused = &refused, .input_latency = input_latency};
     outcome.settled = settlementOf(closed, ++bursts_closed_);
@@ -229,6 +229,9 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     // shape, which says nothing of the sender's rung; weighed, it could queue a command that a
     // later, unrelated ACK carries. Nothing is answered or learned.
     if (!end) return std::nullopt;
+    // The peer had finished before this station's last answer could begin, so it heard that one:
+    // the same transmission read again (its chirp found twice), neither answered nor weighed again.
+    if (answered_from_ && *end <= *answered_from_) return std::nullopt;
     if (proven) settle(*proven, outcome.settled->decoded > 0);
     const bool nameless = namesCaller() && !caller();
     const tx::AckShape* shape = ackShapeOf(band_, proven, highest);
@@ -260,6 +263,7 @@ AckJob DataReceiver::answer(const tx::AckShape& shape, SampleTime end, ClosedBur
             ? nextBurstNamedFrom(band_, timing_, closed, next_rung, latest_ack_end)
             : std::nullopt;
     plan.word.next_short = named_from.has_value();
+    answered_from_ = plan.not_before;
     return AckJob{.word = plan.word,
                   .key = ack_key_,
                   .shape = &shape,
@@ -378,12 +382,13 @@ rx::Expectation DataReceiver::expectation() const {
 }
 
 SampleTime DataReceiver::openBurstAnswerBound(SampleTime input_latency) const {
-    if (burst_.empty()) return 0;
+    const std::optional<SampleTime> anchor = open_.latestAnchor(band_);
+    if (!anchor) return 0;
     // The heard burst's first event, its anchor (or where it would start): the peer's lead is
     // already behind it, and from it the burst ends within the longest RF burst
     // (kMaxBurstSamples, not the wall span).
-    const SampleTime start = anchorStart(burst_.front().evidence, band_) - input_latency;
-    return link::replyNotBefore(start + kMaxBurstSamples, timing_.peer_deaf_after);
+    return link::replyNotBefore(*anchor - input_latency + kMaxBurstSamples,
+                                timing_.peer_deaf_after);
 }
 
 }  // namespace ultra::engine
