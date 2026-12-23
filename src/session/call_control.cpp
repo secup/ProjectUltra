@@ -217,6 +217,9 @@ void CallControl::onConnect(const Heard& heard) {
     if ((!idle_call && !crossed && !renewed) || !mostRobustHeld(offered)) return;
     // A renewed call ends the session the operator saw open.
     if (renewed && state_ == CallState::Connected) emit(CallEventKind::Disconnected);
+    // The higher hash never answers a crossed call: our Connect still on the air awaits no reply.
+    for (Taken& job : taken_)
+        if (crossed && job.exchange == exchange_) job.answered = true;
     endExchange();
     becomeAnswerer(heard.band);
     peer_ = frame.from;
@@ -321,7 +324,7 @@ void CallControl::sent(const Sent& sent) {
     }
     shortSent(taken, sent);
     if (taken.exchange != exchange_) {
-        if (taken.kind == ControlJob::Connect)
+        if (taken.kind == ControlJob::Connect && !taken.answered)
             holdJobsUntil(missedAnswerOver(taken.band, replyLatest(sent, announced_)));
         if (state_ == CallState::Idle && taken.kind != ControlJob::Ident) identifyAtEnd(0);
         return;

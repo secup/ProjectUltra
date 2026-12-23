@@ -199,7 +199,7 @@ class CallControl {
         std::uint32_t exchange;
         std::optional<wire::Callsign> peer;  // a Disconnect's, if its callsign is known
         Band band;              // it went out on: its reply comes there, whatever call follows
-        bool answered = false;  // frame 4 reached control ahead of frame 3's report
+        bool answered = false;  // no reply to wait for: it came first, or a crossed call has none
     };
 
     void endExchange();
