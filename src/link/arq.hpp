@@ -229,6 +229,10 @@ class ArqReceiver {
     // first hole, and the sender's oldest due piece is the epoch's first. False once a repeat of
     // the epoch named another base: one of the two is not this sender's.
     bool atOrigin() const { return next_ == origin_ && !origin_disputed_; }
+    // Whether the adopted epoch is `epoch` with `origin` its first seq.
+    bool opensAt(std::uint8_t epoch, std::uint16_t origin) const {
+        return epoch_ == epoch && origin_ == origin;
+    }
     // The sequence window's epoch: a data frame of another is not this window's.
     std::uint8_t epoch() const { return epoch_; }
 

@@ -149,6 +149,16 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
     return outcome;
 }
 
+// A frame near its epoch's start names it, as a descriptor does: adopted, or known already. One
+// that names another start for this epoch, or an epoch the receiver has left, is no frame of the
+// stream it holds.
+bool DataReceiver::placed(const wire::DataHeader& header) {
+    if (header.from_origin == wire::kFarFromOrigin) return true;
+    const auto origin = static_cast<std::uint16_t>(header.seq - header.from_origin);
+    (void)arq_.adopt(header.move_epoch, origin, 16);
+    return arq_.opensAt(header.move_epoch, origin);
+}
+
 // A member's block into ARQ, if it decoded and parses. A descriptor, or a block of no data rung's
 // size, reads as Failed (no data); a decoded block wire will not parse, as Refused.
 MemberRead DataReceiver::readMember(const rx::RxEvent& event) {
@@ -161,7 +171,7 @@ MemberRead DataReceiver::readMember(const rx::RxEvent& event) {
     std::vector<std::uint8_t> content(wire::contentBytes(block_bytes));
     wire::openInfoBlock(event.info, content);
     const std::optional<wire::DataFrame> frame = wire::parseData(content);
-    if (!frame) {
+    if (!frame || !placed(frame->header)) {
         read.reading = MemberReading::Refused;
         return read;
     }
@@ -169,11 +179,8 @@ MemberRead DataReceiver::readMember(const rx::RxEvent& event) {
     read = {.slot = 0,
             .reading = MemberReading::Decoded,
             .epoch = header.move_epoch,
-            .seq = header.seq};
-    // A frame near its epoch's start names it, as a descriptor does.
-    if (header.from_origin != wire::kFarFromOrigin)
-        (void)arq_.adopt(header.move_epoch,
-                         static_cast<std::uint16_t>(header.seq - header.from_origin), 16);
+            .seq = header.seq,
+            .copies = event.copies};
     // A frame of an epoch not yet adopted is staged; a duplicate is still this call's DATA.
     const bool kept = arq_.receiveIn(
         header.move_epoch, header.seq,

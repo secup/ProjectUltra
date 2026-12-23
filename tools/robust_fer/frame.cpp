@@ -43,9 +43,9 @@ constexpr SampleTime kTrailSamples = 48000;
 // DATA belongs to the pair's first call.
 constexpr std::uint16_t kCallSeq = 1;
 
-// A full DATA frame of random payload at a random seq, stream offset, epoch and rebase flag, packed
+// A full DATA frame of random payload at a random seq, stream offset, epoch and distance, packed
 // and sealed with the call's key as engine's DataSender packs and seals one: every header field
-// and reserved bit legal, so the wire accepts it as sent.
+// legal, so the wire accepts it as sent.
 std::vector<std::uint8_t> drawBlock(std::uint64_t seed, std::uint32_t key) {
     sim::Random random = sim::Random(seed).child("information");
     std::vector<std::uint8_t> content(wire::contentBytes(rx::kDataInfoBits / 8));

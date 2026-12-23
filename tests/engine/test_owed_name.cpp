@@ -44,6 +44,7 @@ session::DataSetup owedSetup() {
 struct Member {
     std::uint16_t seq;
     std::uint32_t offset;
+    std::uint8_t from_origin = wire::kFarFromOrigin;
 };
 
 // One burst of two slots at `start`: its descriptor (none: lost), then each slot's member.
@@ -51,6 +52,7 @@ struct Burst {
     std::optional<wire::Descriptor> head{};
     std::optional<Member> first{};
     std::optional<Member> second{};
+    std::uint8_t epoch = 0;  // the members', their descriptor lost
 };
 
 wire::Descriptor headAt(std::uint8_t epoch, std::uint16_t base) {
@@ -65,7 +67,7 @@ std::vector<std::uint8_t> blockOf(Member member, std::uint8_t epoch) {
     const std::vector<std::uint8_t> bytes(wire::dataCapacityBytes(content.size()), 0x5A);
     wire::packData({.seq = member.seq,
                     .offset = member.offset,
-                    .from_origin = wire::kFarFromOrigin,
+                    .from_origin = member.from_origin,
                     .move_epoch = epoch},
                    bytes, content);
     const auto setup = owedSetup();
@@ -92,7 +94,7 @@ std::optional<engine::AckJob> answerTo(engine::DataReceiver& receiver, SampleTim
         member.last = slot + 1 == kSlots;
         const auto& sent = slot == 0 ? burst.first : burst.second;
         member.kind = sent ? rx::RxEventKind::FrameDecoded : rx::RxEventKind::FrameFailed;
-        if (sent) member.info = blockOf(*sent, burst.head ? burst.head->move_epoch : 0);
+        if (sent) member.info = blockOf(*sent, burst.head ? burst.head->move_epoch : burst.epoch);
         ack = receiver.event(member, 0).ack;
     }
     return ack;
@@ -182,6 +184,36 @@ ULTRA_TEST(aDisputedOriginIsNotAnsweredUntilTheNextEpoch) {
     CHECK(!answerTo(receiver, 2 * kTurn, {.head = headAt(1, 1)}));
     CHECK(!answerTo(receiver, 3 * kTurn, {.head = headAt(1, 2)}));
     checkOwns(answerTo(receiver, 4 * kTurn, {.head = headAt(2, 3)}), 2, 3, 0);
+}
+
+// A member names its epoch's origin as a descriptor does: adopted with none heard, the same as the
+// descriptor that follows; another origin is the same dispute.
+ULTRA_TEST(aMemberNamesItsEpochsOriginAsADescriptorDoes) {
+    engine::DataReceiver receiver(owedSetup(), call_fixture::kB);
+    checkOwns(answerTo(receiver, kTurn, {.second = Member{3, 152, 1}, .epoch = 1}), 1, 2, 2);
+    checkOwns(answerTo(receiver, 2 * kTurn, {.head = headAt(1, 2)}), 1, 2, 2);
+    CHECK(!answerTo(receiver, 3 * kTurn, {.second = Member{3, 152, 0}, .epoch = 1}));
+    CHECK(!answerTo(receiver, 4 * kTurn, {.head = headAt(1, 2)}));
+    checkOwns(answerTo(receiver, 5 * kTurn, {.second = Member{5, 152, 1}, .epoch = 2}), 2, 4, 2);
+}
+
+// A member that contradicts what the receiver holds is refused: it proves nothing, is neither held
+// nor staged, and no ACK claims it. A repeat of a held one still proves its burst.
+ULTRA_TEST(aMemberOfAnotherStreamIsRefused) {
+    engine::DataReceiver receiver(call_fixture::setupAt(session::CallRole::Answerer, kRung),
+                                  call_fixture::kB);
+    checkOwns(answerTo(receiver, kTurn, {.second = Member{11, 152, 1}, .epoch = 2}), 2, 10, 2);
+    // A frame waits for epoch 3, whose start it is too far from to name.
+    checkOwns(answerTo(receiver, 2 * kTurn, {.second = Member{60, 152}, .epoch = 3}), 2, 10, 2);
+    // Epoch 1, left behind: its start lies before what the receiver expects.
+    CHECK(!answerTo(receiver, 3 * kTurn, {.second = Member{6, 0, 1}, .epoch = 1}));
+    // This epoch with another start, alone and beside the descriptor that names the right one.
+    CHECK(!answerTo(receiver, 4 * kTurn, {.second = Member{12, 304, 0}, .epoch = 2}));
+    checkOwns(answerTo(receiver, 5 * kTurn, {.head = headAt(2, 10), .second = Member{12, 304, 0}}),
+              2, 10, 2);
+    checkOwns(answerTo(receiver, 6 * kTurn, {.second = Member{11, 152, 1}, .epoch = 2}), 2, 10, 2);
+    // The waiting frame was not displaced: its epoch's first frame places it.
+    checkOwns(answerTo(receiver, 7 * kTurn, {.head = headAt(3, 58)}), 3, 58, 4);
 }
 
 // The sender's own limits end a call whose name never arrives: the receiver, which cannot see
