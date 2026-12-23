@@ -8,9 +8,11 @@
 #include <optional>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "fec/codec.hpp"
+#include "sim/if_filter.hpp"
 #include "sim/path.hpp"
 #include "tx/ack_tx.hpp"
 
@@ -26,6 +28,8 @@ struct Channel {
     std::optional<double> place_s = std::nullopt;
     // The ACK's code: tx's full ACK, or its study shape (--ack short).
     fec::CodeSpec ack = tx::ackShapeFor(kNoRung).code;
+    Band band = Band::Wide;
+    std::optional<sim::IfFilter> if_filter = std::nullopt;  // the receiving radio's
 };
 
 struct AckTrial {

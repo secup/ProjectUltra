@@ -47,7 +47,7 @@ Heard overTheAir(std::vector<float> audio, const Channel& channel, const sim::Ra
          .dial_offset_hz = channel.dial_hz},
         random.child("path"));
     sim::Receiver receiver(
-        {.noise_sigma = kNoiseSigma, .if_filter = std::nullopt, .rx_gain_db = 0.0},
+        {.noise_sigma = kNoiseSigma, .if_filter = channel.if_filter, .rx_gain_db = 0.0},
         random.child("receiver"));
     Heard heard{.audio = std::vector<float>(audio.size()),
                 .delay = transmitter.latencySamples() + receiver.latencySamples()};
@@ -63,7 +63,7 @@ std::size_t windowSamples(const Channel& channel) {
 // Silence to send: the lead, the window, the ACK, the receiver's decision and a second.
 std::vector<float> silence(const Channel& channel) {
     return std::vector<float>(kLead + windowSamples(channel) +
-                                  phy::ackSamples(channel.ack.air_bits) +
+                                  phy::ackSamples(channel.ack.air_bits, channel.band) +
                                   static_cast<std::size_t>(kSampleRateHz),
                               0.0F);
 }
@@ -75,7 +75,7 @@ struct Listened {
 };
 
 Listened listen(const Heard& heard, const Channel& channel, rx::Acceptance accepts) {
-    rx::AckReceiver receiver;
+    rx::AckReceiver receiver(channel.band);
     const SampleTime from = static_cast<SampleTime>(kLead) + static_cast<SampleTime>(heard.delay);
     receiver.expect({.from = from,
                      .to = from + static_cast<SampleTime>(windowSamples(channel)),
@@ -116,7 +116,7 @@ SentAck sentAck(const Channel& channel, std::uint64_t seed, sim::Random& random)
     for (std::size_t i = 0; i < channel.ack.air_bits; ++i)
         bits.push_back(static_cast<std::uint8_t>(bitOf(air, i)));
     sent.audio.assign(kLead + sent.offset, 0.0F);
-    phy::ackModulate(bits, kPeak, sent.audio);
+    phy::ackModulate(bits, kPeak, sent.audio, channel.band);
     sent.audio.resize(silence(channel).size(), 0.0F);
     return sent;
 }
@@ -141,14 +141,15 @@ AckTrial ackTrial(const Channel& channel, std::uint64_t seed) {
     const rx::AckEvent& event = listened.events.front();
     const SampleTime truth = static_cast<SampleTime>(kLead) + static_cast<SampleTime>(sent.offset) +
                              static_cast<SampleTime>(heard.delay);
-    return {.decoded = event.decoded && event.info == info,
-            .start_error = event.start - truth,
-            .offset = static_cast<SampleTime>(sent.offset),
-            .sync = event.sync,
-            .attempts = event.attempts,
-            .early = event.early,
-            .latency = listened.pushed - truth -
-                       static_cast<SampleTime>(phy::ackSamples(channel.ack.air_bits))};
+    return {
+        .decoded = event.decoded && event.info == info,
+        .start_error = event.start - truth,
+        .offset = static_cast<SampleTime>(sent.offset),
+        .sync = event.sync,
+        .attempts = event.attempts,
+        .early = event.early,
+        .latency = listened.pushed - truth -
+                   static_cast<SampleTime>(phy::ackSamples(channel.ack.air_bits, channel.band))};
 }
 
 NoiseTrial noiseTrial(const Channel& channel, std::uint64_t seed, bool mismatched) {

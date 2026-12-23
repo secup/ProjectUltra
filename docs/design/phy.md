@@ -19,7 +19,8 @@ Symbols are 1024 samples (46.875 baud). Every tone and carrier sits on a bin of 
 
 - **Tone ACK (16-FSK):** tone i on bin 10 + 3i (468.75 + 140.625 i Hz, i = 0..15; 469-2578 Hz). Spacing 3
   bins: orthogonal for any phase, and two noise bins between neighbours. (v1 spaced them 2.84
-  bins, so neighbours leaked into each other.)
+  bins, so neighbours leaked into each other.) At 500 Hz (`kNarrowTones`): symbols of 2048 samples,
+  tone i on bin 57 + i of their own FFT (Tone ACK, below).
 - **DPSK:** carrier c on bin 11 + 6c (515.6 + 281.25 c Hz, c = 0..7; centred on 1500 Hz).
   Spacing 6 bins: orthogonal, five noise bins between neighbours. (v1 spaced them 6.1 bins.)
 
@@ -1112,6 +1113,24 @@ the full PEP.
   matter (none: 4.8 % at -12). These tables predate the whole-word timing (rx.md): the Good curve's
   tail (+2 dB) included ACKs timed whole symbols late on their own data, not only fading outage;
   rx.md measures before and after, paired by seed, on AWGN, Good, Moderate and Poor.
+- **At 500 Hz** (`toneBankOf(Band::Narrow)`): the same sync, code and symbols, each symbol 2048
+  samples and the tones 23.4 Hz apart (one bin, orthogonal for any phase): 1335.9-1687.5 Hz, 3.07 s.
+  A symbol holds twice the energy, so the floor lies 3 dB lower.
+  - **Noise.** Bins beside the tones lie on a 500 Hz filter's skirts (flat 1300-1700 Hz, 100 Hz wide)
+    and read the noise low, so it is read on the tones: 15 of a symbol's 16 hold noise alone, and the
+    energy at 15/32 of all their order is the noise's median.
+  - **Measured**, 400 ACKs a cell, seeds 24000001-400, a 3 Hz dial, the window's CFO 1 Hz off,
+    behind an IF filter of 1250-1750 Hz. Without the filter each cell is within 3 points of these;
+    with the noise read on bins 54, 55, 74 and 75 instead, up to 3.3 points more were lost.
+
+    | Channel | SNR dB: FER % |
+    |---|---|
+    | AWGN | -17: 72, -16: 25, -15: 1.2, -14: 0 |
+    | ITU Good | -12: 31, -8: 7.5, -4: 1.8 |
+    | ITU Poor | -14: 19, -12: 3.2, -10: 0.2 |
+
+    `ack_probe fer --band narrow --if-filter 1250,1750 --dial-hz 3 --cfo-error-hz 1 --trials 400
+    --seed 24000001`.
 - **Why this size.** A scratch design study (not kept) compared shorter words: 12 + 56/192
   (1.28 s) and 8 + 48/176 (1.11 s) lost about 10 % at -12 dB AWGN where 56/240 lost 2 %, and
   four Hamming (15,11) copies of 60 bits, with the timing given, lost 15 % at -12 dB AWGN and kept

@@ -13,12 +13,14 @@
 #include <span>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/sample_time.hpp"
 #include "dsp/analytic.hpp"
 #include "dsp/fft.hpp"
 #include "fec/codec.hpp"
 #include "phy/ack_tone.hpp"
 #include "phy/fsk16.hpp"
+#include "rx/ack_grid.hpp"
 #include "rx/robust_receiver.hpp"
 #include "rx/tone_word_law.hpp"
 
@@ -67,8 +69,8 @@ struct AckEvent {
 
 class AckReceiver {
    public:
-    // Each window brings its ACK's shape (AckWindow::code).
-    AckReceiver();
+    // The tone ACKs of a call on `band`; each window brings its ACK's shape (AckWindow::code).
+    explicit AckReceiver(Band band = Band::Wide);
 
     // The history kept with no window pending: a window may open this far back.
     static constexpr SampleTime kIdleHistory = 96'000;
@@ -133,6 +135,11 @@ class AckReceiver {
     std::size_t indexOf(SampleTime stream_sample) const;  // in history_
     void trimHistory();
 
+    std::size_t startsOver(SampleTime from, SampleTime to) const;
+
+    Band band_;
+    phy::ToneBank bank_;
+    ack_grid::Steps steps_;
     // The current window's shape (takeShape): its code, word and the word's noise law.
     fec::CodeSpec code_{.info_bits = 0, .air_bits = 0};
     std::size_t word_symbols_ = 0;  // the sync's and the coded bits'

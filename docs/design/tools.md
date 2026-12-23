@@ -323,6 +323,7 @@ bits.
 ack_probe fer --snr-db -13[,-12,...] [--fading awgn|good|moderate|poor] [--dial-hz 37]
               [--cfo-error-hz 0] [--window-s 1.5] [--place-s S] [--ack full|short]
               [--trials 400] [--seed 1] [--jobs 1] [--require-all 0|1] [--misses 0|1]
+              [--band wide|narrow] [--if-filter LOW,HIGH[,SKIRT[,TILT]]]
 ack_probe noise [--trials 20000] [--mismatched-ack-db S] [same channel options] [--seed 1]
                 [--jobs 1]
 ack_probe self-test

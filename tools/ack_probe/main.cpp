@@ -2,7 +2,8 @@
 //
 //   ack_probe fer --snr-db -13[,-12,...] [--fading awgn|good|moderate|poor] [--dial-hz 37]
 //                 [--cfo-error-hz 0] [--window-s 1.5] [--place-s S] [--ack full|short]
-//                 [--trials 400] [--seed 1] [--jobs 1] [--require-all 0|1] [--misses 0|1]
+//                 [--band wide|narrow] [--if-filter LOW,HIGH[,SKIRT[,TILT]]] [--trials 400]
+//                 [--seed 1] [--jobs 1] [--require-all 0|1] [--misses 0|1]
 //   ack_probe noise [--trials 20000] [--mismatched-ack-db S] [same channel options] [--seed 1]
 //                   [--jobs 1]
 //   ack_probe self-test
@@ -36,7 +37,8 @@
 #include "ack_probe/study.hpp"
 #include "ack_probe/trial.hpp"
 #include "base/units.hpp"
-#include "phy/symbol_grid.hpp"
+#include "phy/fsk16.hpp"
+#include "sweep_common/if_filter.hpp"
 #include "sweep_common/statistics.hpp"
 
 namespace ultra::ackprobe {
@@ -75,11 +77,12 @@ void printRow(const Plan& plan, const Channel& channel, const Tally& row) {
     const auto [low, high] = sweep::wilson(failed, plan.trials);
     const double rate = static_cast<double>(failed) / static_cast<double>(plan.trials);
     std::cout << std::fixed << std::setprecision(1) << "| " << channel.snr_db << " | "
-              << plan.fading_name << " | " << channel.dial_hz << " | " << std::setprecision(2)
-              << channel.cfo_error_hz << " | " << channel.window_s << " | " << channel.ack.air_bits
-              << " | " << row.decoded << "/" << plan.trials << " | " << std::setprecision(1)
-              << 100.0 * rate << " (" << 100.0 * low << "-" << 100.0 * high << ") | " << row.worst
-              << " | ";
+              << (channel.band == Band::Wide ? "wide" : "narrow") << " | "
+              << sweep::ifFilterText(channel.if_filter) << " | " << plan.fading_name << " | "
+              << channel.dial_hz << " | " << std::setprecision(2) << channel.cfo_error_hz << " | "
+              << channel.window_s << " | " << channel.ack.air_bits << " | " << row.decoded << "/"
+              << plan.trials << " | " << std::setprecision(1) << 100.0 * rate << " (" << 100.0 * low
+              << "-" << 100.0 * high << ") | " << row.worst << " | ";
     if (row.decoded > 0)
         std::cout << 100.0 * static_cast<double>(row.early) / static_cast<double>(row.decoded)
                   << " | " << std::setprecision(0)
@@ -103,18 +106,20 @@ void printMisses(const Plan& plan, double snr, const std::vector<AckTrial>& tria
                   << " offset " << trial.offset << " room " << window - trial.offset << " error "
                   << trial.start_error << " (" << std::setprecision(2)
                   << static_cast<double>(trial.start_error) /
-                         static_cast<double>(phy::kRobustSymbolSamples)
+                         static_cast<double>(phy::toneBankOf(plan.channel.band).symbol_samples)
                   << " symbols) sync " << std::setprecision(1) << trial.sync << " attempts "
                   << trial.attempts << (trial.early ? " early" : " late") << "\n";
     }
 }
 
 int fer(const Plan& plan) {
-    std::cout
-        << "| SNR dB | channel | dial Hz | CFO err Hz | window s | ACK bits | decoded | FER % (95 "
-           "%) "
-           "| worst start err | early % | latency ms median / max | decodes per window |\n"
-           "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n";
+    std::cout << "| SNR dB | band | filter | channel | dial Hz | CFO err Hz | window s | ACK bits "
+                 "| decoded | FER % (95 "
+                 "%) "
+                 "| worst start err | early % | latency ms median / max | decodes per window |\n"
+                 "| ---: | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: "
+                 "| ---: "
+                 "| ---: |\n";
     bool all = true;
     for (const double snr : plan.snrs) {
         Channel channel = plan.channel;

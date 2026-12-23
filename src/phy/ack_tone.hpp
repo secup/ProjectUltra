@@ -9,6 +9,8 @@
 #include <span>
 #include <vector>
 
+#include "base/band.hpp"
+
 namespace ultra::phy {
 
 inline constexpr std::size_t kAckSyncSymbols = 12;
@@ -22,9 +24,10 @@ inline constexpr std::size_t kAckAirBits = 240;
 std::array<int, kAckSyncSymbols> ackSyncTones();
 
 // Samples an ACK of `air_bits` coded bits puts on the air (the sync, then air_bits / 4 symbols).
-std::size_t ackSamples(std::size_t air_bits);
+std::size_t ackSamples(std::size_t air_bits, Band band = Band::Wide);
 
 // Appends the ACK: the sync, then the coded bits (one bit per element) as fsk16Modulate sends them.
-void ackModulate(std::span<const std::uint8_t> bits, double amplitude, std::vector<float>& audio);
+void ackModulate(std::span<const std::uint8_t> bits, double amplitude, std::vector<float>& audio,
+                 Band band = Band::Wide);
 
 }  // namespace ultra::phy

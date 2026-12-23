@@ -32,13 +32,13 @@ struct Frame {
 
 // One frame of random bits through a transmitter's analytic filter, a simulated path and receiver
 // (noise at snr_db, a 3 Hz dial offset) and the receiver's analytic filter.
-Frame receive(double snr_db, std::uint64_t seed) {
+Frame receive(double snr_db, std::uint64_t seed, const ToneBank& bank = kWideTones) {
     sim::Random random(seed);
     Frame frame;
     for (std::size_t n = 0; n < kFsk16BitsPerSymbol * kSymbols; ++n)
         frame.bits.push_back(random.uniform() < 0.5 ? 0 : 1);
     std::vector<float> audio(kLead, 0.0f);
-    fsk16Modulate(frame.bits, kAmplitude, audio);
+    fsk16Modulate(bank, frame.bits, kAmplitude, audio);
     audio.resize(audio.size() + kLead, 0.0f);
     sim::PathConfig path_config;
     path_config.gain = sim::pathGainForSnr(snr_db, kAmplitude, kNoiseSigma);
@@ -46,14 +46,14 @@ Frame receive(double snr_db, std::uint64_t seed) {
     test::Received received = test::throughChannel(audio, path_config, kNoiseSigma, random);
     frame.analytic = std::move(received.analytic);
     frame.grid = {.first = static_cast<double>(kLead) + received.delay,
-                  .stride = static_cast<double>(kRobustSymbolSamples),
+                  .stride = static_cast<double>(bank.symbol_samples),
                   .count = kSymbols};
     return frame;
 }
 
-std::vector<float> demodulate(const Frame& frame) {
+std::vector<float> demodulate(const Frame& frame, const ToneBank& bank = kWideTones) {
     std::vector<float> llrs(frame.bits.size());
-    Fsk16Demodulator demodulator;
+    Fsk16Demodulator demodulator(bank);
     demodulator.demodulate(frame.analytic, frame.grid, 3.0, llrs);
     return llrs;
 }
@@ -75,14 +75,19 @@ double theoryBitErrorRate(double es_n0) {
 }  // namespace
 
 ULTRA_TEST(fsk16TonesSitOnTheirBins) {
-    for (const int tone : {0, 15}) {
-        const double hz = tone == 0 ? 468.75 : 2578.125;
+    struct Edge {
+        const ToneBank& bank;
+        int tone;
+        double hz;
+    };
+    for (const Edge& edge : {Edge{kWideTones, 0, 468.75}, Edge{kWideTones, 15, 2578.125},
+                             Edge{kNarrowTones, 0, 1335.9375}, Edge{kNarrowTones, 15, 1687.5}}) {
         std::vector<float> audio;
-        fsk16AppendTone(tone, 1.0, audio);
-        CHECK(audio.size() == kRobustSymbolSamples);
+        fsk16AppendTone(edge.bank, edge.tone, 1.0, audio);
+        CHECK(audio.size() == edge.bank.symbol_samples);
         for (std::size_t n = 0; n < audio.size(); ++n) {
             const double phase =
-                2.0 * std::numbers::pi * hz * static_cast<double>(n) / kSampleRateHz;
+                2.0 * std::numbers::pi * edge.hz * static_cast<double>(n) / kSampleRateHz;
             CHECK_NEAR(audio[n], std::cos(phase), std::numeric_limits<float>::epsilon());
         }
     }
@@ -97,29 +102,32 @@ ULTRA_TEST(fsk16RoundTripsWithoutNoise) {
     CHECK(wrong == 0);
 }
 
-// The channel scale's SNR (PEP over noise in 3 kHz) is Es/N0 times 46.875 / 3000 for a constant
-// envelope at the peak.
+// The channel scale's SNR (PEP over noise in 3 kHz) is Es/N0 over the symbol's length times 3 kHz
+// for a constant envelope at the peak: at 500 Hz, symbols twice as long, the same Es/N0 3 dB lower.
 ULTRA_TEST(fsk16BitErrorRateMeetsTheory) {
-    const double snr_db = -12.0;
-    const double es_n0 =
-        powerRatioFromDb(snr_db) * kSnrNoiseBandwidthHz * kRobustSymbolSamples / kSampleRateHz;
-    long errors = 0;
-    long bits = 0;
-    double predicted = 0.0;
-    for (std::uint64_t seed = 1; seed <= 10; ++seed) {
-        const Frame frame = receive(snr_db, seed);
-        const std::vector<float> llrs = demodulate(frame);
-        for (std::size_t n = 0; n < llrs.size(); ++n) {
-            errors += (llrs[n] < 0.0f) != (frame.bits[n] == 1) ? 1 : 0;
-            predicted += 1.0 / (1.0 + std::exp(std::abs(static_cast<double>(llrs[n]))));
-            ++bits;
+    for (const auto& [band, snr_db] :
+         {std::pair{Band::Wide, -12.0}, std::pair{Band::Narrow, -15.0}}) {
+        const ToneBank& bank = toneBankOf(band);
+        const double es_n0 = powerRatioFromDb(snr_db) * kSnrNoiseBandwidthHz *
+                             static_cast<double>(bank.symbol_samples) / kSampleRateHz;
+        long errors = 0;
+        long bits = 0;
+        double predicted = 0.0;
+        for (std::uint64_t seed = 1; seed <= 10; ++seed) {
+            const Frame frame = receive(snr_db, seed, bank);
+            const std::vector<float> llrs = demodulate(frame, bank);
+            for (std::size_t n = 0; n < llrs.size(); ++n) {
+                errors += (llrs[n] < 0.0f) != (frame.bits[n] == 1) ? 1 : 0;
+                predicted += 1.0 / (1.0 + std::exp(std::abs(static_cast<double>(llrs[n]))));
+                ++bits;
+            }
         }
+        const double rate = static_cast<double>(errors) / static_cast<double>(bits);
+        // 6480 bits: three standard deviations of the measured rate.
+        CHECK_NEAR(rate, theoryBitErrorRate(es_n0), 0.015);
+        // Calibrated soft bits predict their own error rate.
+        CHECK_NEAR(predicted / static_cast<double>(bits) / rate, 1.0, 0.1);
     }
-    const double rate = static_cast<double>(errors) / static_cast<double>(bits);
-    // 6480 bits: three standard deviations of the measured rate.
-    CHECK_NEAR(rate, theoryBitErrorRate(es_n0), 0.015);
-    // Calibrated soft bits predict their own error rate.
-    CHECK_NEAR(predicted / static_cast<double>(bits) / rate, 1.0, 0.1);
 }
 
 ULTRA_TEST(fsk16ReadsNoAbsoluteLevel) {
@@ -153,7 +161,7 @@ ULTRA_TEST(fsk16GivesNoEvidenceFromSilenceOrBeyondTheSpan) {
 ULTRA_TEST(fsk16ReadsACutFrameAsItsHeardPart) {
     Frame frame = receive(0.0, 4);
     std::vector<float> whole(frame.bits.size());
-    Fsk16Demodulator demodulator;
+    Fsk16Demodulator demodulator(kWideTones);
     const FrameQuality whole_quality =
         demodulator.demodulate(frame.analytic, frame.grid, 3.0, whole);
     const std::size_t cut = kSymbols / 2;

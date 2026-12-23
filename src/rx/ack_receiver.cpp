@@ -11,7 +11,6 @@
 
 #include "base/units.hpp"
 #include "phy/ack_tone.hpp"
-#include "phy/symbol_grid.hpp"
 #include "rx/ack_grid.hpp"
 #include "rx/analytic_design.hpp"
 
@@ -20,10 +19,7 @@ namespace ultra::rx {
 namespace {
 
 using ack_grid::kPerSymbol;
-using ack_grid::kRefineSpan;
 using ack_grid::kRefineSteps;
-using ack_grid::kSearchStep;
-using ack_grid::kSymbol;
 using ack_grid::kSyncSpan;
 using ack_grid::kTones;
 using ack_grid::symbolEnergy;
@@ -46,21 +42,27 @@ double windowLevel(const ToneWordLaw& law, std::size_t starts) {
     return noiseLevel(law, kNoiseChance / static_cast<double>(std::max<std::size_t>(starts, 1)));
 }
 
-// The search's starts from `from`, every kSearchStep, to the word timing's reach past `to`.
-std::size_t startsOver(SampleTime from, SampleTime to) {
-    return static_cast<std::size_t>((std::max(from, to) + kRefineSpan - from) / kSearchStep) + 1;
-}
-
 }  // namespace
 
-AckReceiver::AckReceiver()
-    : sync_law_{.known = phy::kAckSyncSymbols, .unknown = 0, .tones = kTones},
+AckReceiver::AckReceiver(Band band)
+    : band_(band),
+      bank_(phy::toneBankOf(band)),
+      steps_(ack_grid::stepsOf(bank_)),
+      sync_law_{.known = phy::kAckSyncSymbols, .unknown = 0, .tones = kTones},
       sync_tones_(phy::ackSyncTones()),
       analytic_(kReceiverAnalytic, kSampleRateHz),
-      fft_(phy::kRobustSymbolSamples),
-      mixer_(phy::kRobustSymbolSamples),
-      work_(phy::kRobustSymbolSamples),
+      fft_(bank_.symbol_samples),
+      demodulator_(bank_),
+      mixer_(bank_.symbol_samples),
+      work_(bank_.symbol_samples),
       energies_(kTones) {}
+
+// The search's starts from `from`, every search step, to the word timing's reach past `to`.
+std::size_t AckReceiver::startsOver(SampleTime from, SampleTime to) const {
+    return static_cast<std::size_t>((std::max(from, to) + steps_.refine_span - from) /
+                                    steps_.search) +
+           1;
+}
 
 // A window's shape: its word's length and the word's law on noise, and the code's decoder, built
 // the first time the code is met (windows of a call alternate between at most two shapes).
@@ -98,9 +100,9 @@ void AckReceiver::expect(AckWindow window) {
     SampleTime to = window_->to;
     std::size_t late_starts = 0;
     if (late_) {
-        late_after_ = to + kRefineSpan;  // the first interval's last start
+        late_after_ = to + steps_.refine_span;  // the first interval's last start
         // Intervals whose starts meet are one search: no start searched twice, none between them.
-        if (late_->from <= late_after_ + kSearchStep) {
+        if (late_->from <= late_after_ + steps_.search) {
             to = std::max(to, late_->to);
             late_.reset();
         } else {
@@ -120,10 +122,10 @@ void AckReceiver::openScan(SampleTime from, SampleTime to, std::size_t other,
     const SampleTime oldest = history_start_ - static_cast<SampleTime>(analytic_.delaySamples());
     scan_ = {};
     scan_.attempts = attempts;
-    scan_.from = std::max(from, oldest + kRefineSpan);
+    scan_.from = std::max(from, oldest + steps_.refine_span);
     // The starts run past the last by the word timing's reach, which the decision lag holds: the
     // channel delays the heard word, and an ACK at `to` is best aligned past it.
-    scan_.last = std::max(scan_.from, to) + kRefineSpan;
+    scan_.last = std::max(scan_.from, to) + steps_.refine_span;
     scan_.starts = startsOver(scan_.from, to);
     scan_.positions = scan_.starts + word_span_;
     scan_.sync_positions = scan_.starts + kSyncSpan;
@@ -135,7 +137,7 @@ void AckReceiver::openScan(SampleTime from, SampleTime to, std::size_t other,
 }
 
 SampleTime AckReceiver::decisionLag() const {
-    return static_cast<SampleTime>(analytic_.delaySamples()) + kRefineSpan;
+    return static_cast<SampleTime>(analytic_.delaySamples()) + steps_.refine_span;
 }
 
 void AckReceiver::push(std::span<const float> audio, std::vector<AckEvent>& events) {
@@ -165,14 +167,14 @@ void AckReceiver::push(std::span<const float> audio, std::vector<AckEvent>& even
 std::optional<AckEvent> AckReceiver::search(const AckWindow& window) {
     readArrived();
     std::optional<AckEvent> event = advance(window);
-    const auto ack = static_cast<SampleTime>(phy::ackSamples(code_.air_bits));
-    if (!event && stream_end_ >= scan_.last - kRefineSpan + ack + decisionLag())
+    const auto ack = static_cast<SampleTime>(phy::ackSamples(code_.air_bits, band_));
+    if (!event && stream_end_ >= scan_.last - steps_.refine_span + ack + decisionLag())
         event = decide(window);
     return event;
 }
 
 SampleTime AckReceiver::startOf(std::size_t start) const {
-    return scan_.from + static_cast<SampleTime>(start) * kSearchStep;
+    return scan_.from + static_cast<SampleTime>(start) * steps_.search;
 }
 
 // Reads every search position whose symbol has arrived, keeping the noise bins of the sync's
@@ -180,7 +182,7 @@ SampleTime AckReceiver::startOf(std::size_t start) const {
 void AckReceiver::readArrived() {
     Scan& s = scan_;
     const auto delay = static_cast<SampleTime>(analytic_.delaySamples());
-    while (s.read < s.positions && startOf(s.read) + delay + kSymbol <= stream_end_) {
+    while (s.read < s.positions && startOf(s.read) + delay + steps_.symbol <= stream_end_) {
         readSymbol(startOf(s.read), std::span(s.energies).subspan(s.read * kTones, kTones),
                    s.read < s.sync_positions);
         s.gap_end.push_back(gaps_.size());
@@ -198,8 +200,9 @@ std::optional<AckEvent> AckReceiver::advance(const AckWindow& window) {
     Scan& s = scan_;
     const auto delay = static_cast<SampleTime>(analytic_.delaySamples());
     while (s.summed < s.starts && s.summed + kSyncSpan < s.read) {
-        const SampleTime arrives =
-            startOf(s.summed) + static_cast<SampleTime>(phy::kAckSyncSymbols) * kSymbol + delay;
+        const SampleTime arrives = startOf(s.summed) +
+                                   static_cast<SampleTime>(phy::kAckSyncSymbols) * steps_.symbol +
+                                   delay;
         if (std::optional<AckEvent> event = attemptBy(window, arrives)) return event;
         sum(s.summed++);
     }
@@ -217,7 +220,8 @@ std::optional<AckEvent> AckReceiver::attemptBy(const AckWindow& window, SampleTi
     if (!s.pending) return std::nullopt;
     const std::size_t sync_start = *s.pending;
     const std::size_t last = std::min(sync_start + kRefineSteps, s.starts - 1);
-    const auto word_end = startOf(last) + static_cast<SampleTime>(phy::ackSamples(code_.air_bits)) +
+    const auto word_end = startOf(last) +
+                          static_cast<SampleTime>(phy::ackSamples(code_.air_bits, band_)) +
                           static_cast<SampleTime>(analytic_.delaySamples());
     if (word_end > now) return std::nullopt;
     s.pending.reset();

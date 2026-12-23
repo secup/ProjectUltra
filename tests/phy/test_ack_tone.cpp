@@ -27,10 +27,7 @@ int strongestTone(const std::vector<float>& audio, std::size_t first) {
     fft.forward(work);
     int best = 0;
     for (int tone = 1; tone < kFsk16Tones; ++tone) {
-        const auto bin = [](int t) {
-            return static_cast<std::size_t>(kFsk16FirstBin) +
-                   static_cast<std::size_t>(kFsk16SpacingBins) * static_cast<std::size_t>(t);
-        };
+        const auto bin = [](int t) { return kWideTones.bin(static_cast<std::size_t>(t)); };
         if (std::norm(work[bin(tone)]) > std::norm(work[bin(best)])) best = tone;
     }
     return best;
@@ -68,7 +65,7 @@ ULTRA_TEST(anAckIsItsSyncThenItsBits) {
     for (std::size_t k = 0; k < tones.size(); ++k)
         CHECK(strongestTone(audio, k * kRobustSymbolSamples) == tones[k]);
     std::vector<float> data;
-    fsk16Modulate(bits, 0.5, data);
+    fsk16Modulate(kWideTones, bits, 0.5, data);
     CHECK(std::equal(
         data.begin(), data.end(),
         audio.begin() + static_cast<std::ptrdiff_t>(kAckSyncSymbols * kRobustSymbolSamples)));

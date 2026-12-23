@@ -2216,7 +2216,8 @@ searches it as the stream arrives, times the ACK on its whole word, and decides 
 word whose sync clears what noise alone reaches in the window, plus `decisionLag()`, when its
 block checks; otherwise once the latest ACK the window allows has ended, plus `decisionLag()`.
 
-- **The search.** Every eighth of a symbol (128 samples), one FFT mixed by -CFO reads the 16
+- **The search.** Every eighth of a symbol (128 samples; every step here is a share of the band's
+  symbol, 500 Hz twice the wideband's), one FFT mixed by -CFO reads the 16
   tones, from the window's first start to a quarter symbol past its last (the word timing's reach,
   below), and on to the last start's word end.
 - **The sync: the early decision's evidence.** At each start, the Costas tones' energy summed

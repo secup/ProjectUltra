@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cmath>
 #include <complex>
+#include <iterator>
 #include <limits>
 #include <numbers>
 
@@ -14,10 +15,6 @@
 namespace ultra::phy {
 
 namespace {
-
-int toneBin(int tone) {
-    return kFsk16FirstBin + kFsk16SpacingBins * tone;
-}
 
 // Each tone's bits (the Gray code's inverse), MSB first.
 constexpr std::array<std::size_t, kFsk16Tones> kToneValue = [] {
@@ -40,17 +37,17 @@ void symbolMetrics(std::span<const double> energies, const RicianLaw& law, doubl
 
 }  // namespace
 
-void fsk16AppendTone(int tone, double amplitude, std::vector<float>& audio) {
+void fsk16AppendTone(const ToneBank& bank, int tone, double amplitude, std::vector<float>& audio) {
     assert(tone >= 0 && tone < kFsk16Tones);
-    const auto bin = static_cast<std::size_t>(toneBin(tone));
-    for (std::size_t n = 0; n < kRobustSymbolSamples; ++n) {
-        const double turns = static_cast<double>((bin * n) % kRobustSymbolSamples) /
-                             static_cast<double>(kRobustSymbolSamples);
+    const auto bin = bank.bin(static_cast<std::size_t>(tone));
+    for (std::size_t n = 0; n < bank.symbol_samples; ++n) {
+        const double turns = static_cast<double>((bin * n) % bank.symbol_samples) /
+                             static_cast<double>(bank.symbol_samples);
         audio.push_back(static_cast<float>(amplitude * std::cos(2.0 * std::numbers::pi * turns)));
     }
 }
 
-void fsk16Modulate(std::span<const std::uint8_t> bits, double amplitude,
+void fsk16Modulate(const ToneBank& bank, std::span<const std::uint8_t> bits, double amplitude,
                    std::vector<float>& audio) {
     assert(bits.size() % kFsk16BitsPerSymbol == 0);
     for (std::size_t first = 0; first + kFsk16BitsPerSymbol <= bits.size();
@@ -58,11 +55,12 @@ void fsk16Modulate(std::span<const std::uint8_t> bits, double amplitude,
         int value = 0;
         for (std::size_t b = 0; b < kFsk16BitsPerSymbol; ++b)
             value = (value << 1) | (bits[first + b] & 1);
-        fsk16AppendTone(value ^ (value >> 1), amplitude, audio);
+        fsk16AppendTone(bank, value ^ (value >> 1), amplitude, audio);
     }
 }
 
-Fsk16Demodulator::Fsk16Demodulator() : fft_(kRobustSymbolSamples), work_(kRobustSymbolSamples) {}
+Fsk16Demodulator::Fsk16Demodulator(const ToneBank& bank)
+    : bank_(bank), fft_(bank.symbol_samples), work_(bank.symbol_samples) {}
 
 FrameQuality Fsk16Demodulator::demodulate(std::span<const dsp::Complex> analytic,
                                           const SymbolGrid& grid, double cfo_hz,
@@ -96,7 +94,7 @@ FrameQuality Fsk16Demodulator::demodulate(std::span<const dsp::Complex> analytic
     // The FFT's own rounding is noise too: a noiseless frame still gives finite soft bits.
     const double eps = std::numeric_limits<float>::epsilon();
     noise =
-        std::max(noise, eps * eps * std::log2(static_cast<double>(kRobustSymbolSamples)) * mean);
+        std::max(noise, eps * eps * std::log2(static_cast<double>(bank_.symbol_samples)) * mean);
     const double noise_bins = kFsk16Tones - 1;
     const EnergyMoments signal_bin{
         .mean = mean - noise_bins * noise,
@@ -115,6 +113,17 @@ FrameQuality Fsk16Demodulator::demodulate(std::span<const dsp::Complex> analytic
             .residual_bound_hz = std::numeric_limits<double>::infinity()};
 }
 
+// The noise per bin from the heard symbols' tones, 15 of 16 of them noise alone, the 16th mostly
+// above them all: the energy at 15/32 of their order is the noise's median, whatever the signal.
+double Fsk16Demodulator::noiseOfTones() {
+    order_.clear();
+    std::ranges::copy_if(energies_, std::back_inserter(order_), [](double e) { return e > 0.0; });
+    if (order_.empty()) return 0.0;
+    const auto middle = order_.begin() + static_cast<std::ptrdiff_t>(order_.size() * 15 / 32);
+    std::ranges::nth_element(order_, middle);
+    return *middle / std::numbers::ln2;
+}
+
 // A symbol the span does not hold, or not heard, leaves its energies at 0: no evidence either way.
 double Fsk16Demodulator::measure(std::span<const dsp::Complex> analytic, const SymbolGrid& grid,
                                  double cfo_hz) {
@@ -123,11 +132,11 @@ double Fsk16Demodulator::measure(std::span<const dsp::Complex> analytic, const S
     std::size_t noise_count = 0;
     for (std::size_t k = 0; k < grid.count; ++k) {
         const long long start = std::llround(grid.first + static_cast<double>(k) * grid.stride);
-        if (start < 0 || static_cast<std::size_t>(start) + kRobustSymbolSamples > analytic.size())
+        if (start < 0 || static_cast<std::size_t>(start) + bank_.symbol_samples > analytic.size())
             continue;
-        if (!heardSymbol(analytic.subspan(static_cast<std::size_t>(start), kRobustSymbolSamples)))
+        if (!heardSymbol(analytic.subspan(static_cast<std::size_t>(start), bank_.symbol_samples)))
             continue;
-        for (std::size_t n = 0; n < kRobustSymbolSamples; ++n) {
+        for (std::size_t n = 0; n < bank_.symbol_samples; ++n) {
             const double phase =
                 -2.0 * std::numbers::pi * cfo_hz * static_cast<double>(n) / kSampleRateHz;
             work_[n] = analytic[static_cast<std::size_t>(start) + n] *
@@ -135,17 +144,14 @@ double Fsk16Demodulator::measure(std::span<const dsp::Complex> analytic, const S
                                     static_cast<float>(std::sin(phase)));
         }
         fft_.forward(work_);
-        for (int tone = 0; tone < kFsk16Tones; ++tone) {
-            const auto bin = static_cast<std::size_t>(toneBin(tone));
-            energies_[k * kFsk16Tones + static_cast<std::size_t>(tone)] =
-                std::norm(std::complex<double>(work_[bin]));
-            // The bins between this tone and the next carry noise alone.
-            for (std::size_t gap = 1; tone + 1 < kFsk16Tones && gap < kFsk16SpacingBins; ++gap) {
-                noise += std::norm(std::complex<double>(work_[bin + gap]));
-                ++noise_count;
-            }
-        }
+        for (std::size_t tone = 0; tone < kFsk16Tones; ++tone)
+            energies_[k * kFsk16Tones + tone] =
+                std::norm(std::complex<double>(work_[bank_.bin(tone)]));
+        for (const std::size_t bin : bank_.noise_bins)
+            noise += std::norm(std::complex<double>(work_[bin]));
+        noise_count += bank_.noise_bins.size();
     }
+    if (bank_.noiseOnTones()) return noiseOfTones();
     return noise_count > 0 ? noise / static_cast<double>(noise_count) : 0.0;
 }
 

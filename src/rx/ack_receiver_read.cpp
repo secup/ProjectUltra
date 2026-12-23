@@ -17,12 +17,8 @@
 
 namespace ultra::rx {
 
-using ack_grid::kRefineSpan;
-using ack_grid::kRefineStep;
-using ack_grid::kSymbol;
 using ack_grid::kTones;
 using ack_grid::symbolEnergy;
-using ack_grid::toneBin;
 
 // The word at `start`, refined on the whole word up to `latest` (the latest start whose word has
 // arrived) and decoded under the window's acceptance.
@@ -34,8 +30,8 @@ AckEvent AckReceiver::decodeAt(const AckWindow& window, SampleTime start, Sample
                    .outcome = {fec::DecodeStop::NoEnergy, 0, 0.5F}};
     const phy::SymbolGrid grid{
         .first = static_cast<double>(
-            indexOf(event.start + static_cast<SampleTime>(phy::kAckSyncSymbols) * kSymbol)),
-        .stride = static_cast<double>(kSymbol),
+            indexOf(event.start + static_cast<SampleTime>(phy::kAckSyncSymbols) * steps_.symbol)),
+        .stride = static_cast<double>(steps_.symbol),
         .count = code_.air_bits / static_cast<std::size_t>(phy::kFsk16BitsPerSymbol)};
     const phy::FrameQuality quality = demodulator_.demodulate(history_, grid, window.cfo_hz, llrs_);
     event.carrier_snr_db = phy::carrierSnrDb(quality.signal_per_bin, quality.noise_per_bin);
@@ -44,20 +40,21 @@ AckEvent AckReceiver::decodeAt(const AckWindow& window, SampleTime start, Sample
     event.decoded = event.outcome.stop == fec::DecodeStop::Accepted;
     if (event.decoded) {
         event.info = std::move(info);
-        event.end = event.start + static_cast<SampleTime>(phy::ackSamples(code_.air_bits));
+        event.end = event.start + static_cast<SampleTime>(phy::ackSamples(code_.air_bits, band_));
     }
     return event;
 }
 
 // The timing within two search steps of `start`, and not past `latest`, that holds the most of the
-// word's energy (symbolEnergy), in 16-sample steps.
+// word's energy (symbolEnergy), in steps of a 64th of a symbol.
 SampleTime AckReceiver::refine(SampleTime start, SampleTime latest) {
     double best_energy = -1.0;
     SampleTime best = start;
-    for (SampleTime d = -kRefineSpan; d <= kRefineSpan && start + d <= latest; d += kRefineStep) {
+    for (SampleTime d = -steps_.refine_span; d <= steps_.refine_span && start + d <= latest;
+         d += steps_.refine) {
         double energy = 0.0;
         for (std::size_t k = 0; k < word_symbols_; ++k) {
-            readSymbol(start + d + static_cast<SampleTime>(k) * kSymbol, energies_, false);
+            readSymbol(start + d + static_cast<SampleTime>(k) * steps_.symbol, energies_, false);
             energy += symbolEnergy(k, energies_, sync_tones_);
         }
         if (energy > best_energy) {
@@ -69,7 +66,7 @@ SampleTime AckReceiver::refine(SampleTime start, SampleTime latest) {
 }
 
 // One symbol from stream sample `at`, mixed by the window's -CFO: its tones' energies, and (for the
-// search's noise) the bins between neighbouring tones into gaps_, unless the symbol is digital
+// search's noise) the bank's noise bins into gaps_, unless the symbol is digital
 // silence (the only absolute test: every sample exactly zero).
 void AckReceiver::readSymbol(SampleTime at, std::span<double> energies, bool keep_gaps) {
     const std::size_t first = indexOf(at);
@@ -81,13 +78,11 @@ void AckReceiver::readSymbol(SampleTime at, std::span<double> energies, bool kee
     }
     fft_.forward(work_);
     keep_gaps = keep_gaps && !silent;
-    for (std::size_t tone = 0; tone < kTones; ++tone) {
-        const std::size_t bin = toneBin(tone);
-        energies[tone] = std::norm(std::complex<double>(work_[bin]));
-        for (std::size_t gap = 1; keep_gaps && tone + 1 < kTones && gap < toneBin(1) - toneBin(0);
-             ++gap)
-            gaps_.push_back(std::norm(std::complex<double>(work_[bin + gap])));
-    }
+    for (std::size_t tone = 0; tone < kTones; ++tone)
+        energies[tone] = std::norm(std::complex<double>(work_[bank_.bin(tone)]));
+    if (!keep_gaps) return;
+    for (const std::size_t bin : bank_.noise_bins)
+        gaps_.push_back(std::norm(std::complex<double>(work_[bin])));
 }
 
 std::size_t AckReceiver::indexOf(SampleTime stream_sample) const {
@@ -99,11 +94,11 @@ std::size_t AckReceiver::indexOf(SampleTime stream_sample) const {
 
 // Keeps what a pending window may read (from its search's earliest refined start, which a late
 // interval is after) or, idle, what a window opened kIdleHistory back may: the refinement reads
-// kRefineSpan before its first search step. Drops a second or more at a time.
+// steps_.refine_span before its first search step. Drops a second or more at a time.
 void AckReceiver::trimHistory() {
     const auto delay = static_cast<SampleTime>(analytic_.delaySamples());
-    SampleTime keep_from = stream_end_ - kIdleHistory - kRefineSpan;
-    if (window_) keep_from = std::min(keep_from, scan_.from - kRefineSpan);
+    SampleTime keep_from = stream_end_ - kIdleHistory - steps_.refine_span;
+    if (window_) keep_from = std::min(keep_from, scan_.from - steps_.refine_span);
     const SampleTime drop = keep_from + delay - history_start_;
     if (drop < static_cast<SampleTime>(kSampleRateHz)) return;
     history_.erase(history_.begin(), history_.begin() + static_cast<std::ptrdiff_t>(drop));

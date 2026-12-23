@@ -10,27 +10,34 @@
 #include "base/sample_time.hpp"
 #include "phy/ack_tone.hpp"
 #include "phy/fsk16.hpp"
-#include "phy/symbol_grid.hpp"
 
 namespace ultra::rx::ack_grid {
 
-inline constexpr auto kSymbol = static_cast<SampleTime>(phy::kRobustSymbolSamples);
 inline constexpr auto kTones = static_cast<std::size_t>(phy::kFsk16Tones);
 // The search steps an eighth of a symbol: the sync's energy is down at most ~0.5 dB half a step
 // off, and the word timing refines it.
-inline constexpr SampleTime kSearchStep = kSymbol / 8;
-inline constexpr auto kPerSymbol = static_cast<std::size_t>(kSymbol / kSearchStep);
+inline constexpr std::size_t kPerSymbol = 8;
 inline constexpr std::size_t kSyncSpan =
     (phy::kAckSyncSymbols - 1) * kPerSymbol;  // positions past a start
-// The word timing: 16-sample steps, two search steps either side of the best word's start. Its
-// reach past a start covers the channel's delay spread (2 ms design: 96 samples) and half a step.
-inline constexpr SampleTime kRefineStep = 16;
-inline constexpr SampleTime kRefineSpan = 2 * kSearchStep;
-inline constexpr auto kRefineSteps = static_cast<std::size_t>(kRefineSpan / kSearchStep);
+// The word timing reaches two search steps either side of the best word's start: past a start that
+// covers the channel's delay spread (2 ms design: 96 samples) and half a step.
+inline constexpr std::size_t kRefineSteps = 2;
 
-inline std::size_t toneBin(std::size_t tone) {
-    return static_cast<std::size_t>(phy::kFsk16FirstBin) +
-           static_cast<std::size_t>(phy::kFsk16SpacingBins) * tone;
+// The steps in samples, a band's symbol setting them: wideband 128, 16 and 256.
+struct Steps {
+    SampleTime symbol;
+    SampleTime search;
+    SampleTime refine;       // the word timing's
+    SampleTime refine_span;  // its reach
+};
+
+constexpr Steps stepsOf(const phy::ToneBank& bank) {
+    const auto symbol = static_cast<SampleTime>(bank.symbol_samples);
+    const SampleTime search = symbol / static_cast<SampleTime>(kPerSymbol);
+    return {.symbol = symbol,
+            .search = search,
+            .refine = search / 8,
+            .refine_span = static_cast<SampleTime>(kRefineSteps) * search};
 }
 
 // A symbol's energy in the word: a sync symbol's on its own tone; a data symbol's on its strongest,

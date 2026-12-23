@@ -2,8 +2,10 @@
 
 #include <set>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "sim/path.hpp"
+#include "sweep_common/if_filter.hpp"
 #include "sweep_common/options.hpp"
 #include "tx/ack_tx.hpp"
 
@@ -14,8 +16,8 @@ namespace {
 using sweep::Options;
 
 std::optional<Options> pairs(std::span<const std::string> args, bool noise) {
-    std::set<std::string> known{"fading", "dial-hz", "cfo-error-hz", "window-s", "place-s",
-                                "ack",    "trials",  "seed",         "jobs"};
+    std::set<std::string> known{"fading", "dial-hz", "cfo-error-hz", "window-s", "place-s",  "ack",
+                                "trials", "seed",    "jobs",         "band",     "if-filter"};
     if (noise)
         known.insert("mismatched-ack-db");
     else
@@ -90,6 +92,14 @@ std::optional<Plan> planOf(std::span<const std::string> args) {
         if (a->second != "full" && a->second != "short") return std::nullopt;
         plan.channel.ack =
             (a->second == "short" ? tx::shortAckShape() : tx::ackShapeFor(kNoRung)).code;
+    }
+    if (const auto b = options->find("band"); b != options->end()) {
+        if (b->second != "wide" && b->second != "narrow") return std::nullopt;
+        plan.channel.band = b->second == "wide" ? Band::Wide : Band::Narrow;
+    }
+    if (const auto filter = options->find("if-filter"); filter != options->end()) {
+        plan.channel.if_filter = sweep::parseIfFilter(filter->second);
+        if (!plan.channel.if_filter) return std::nullopt;
     }
     if (!fading || !read(*options, plan)) return std::nullopt;
     plan.channel.fading = *fading;

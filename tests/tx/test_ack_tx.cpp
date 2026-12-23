@@ -56,7 +56,7 @@ std::optional<wire::AckWord> readBack(const std::vector<float>& audio, fec::Code
         .stride = static_cast<double>(phy::kRobustSymbolSamples),
         .count = code.air_bits / 4};
     std::vector<float> llrs(code.air_bits);
-    phy::Fsk16Demodulator().demodulate(analytic, grid, 0.0, llrs);
+    phy::Fsk16Demodulator(phy::kWideTones).demodulate(analytic, grid, 0.0, llrs);
     std::array<std::uint8_t, wire::kAckBlockBytes> block{};
     const fec::DecodeOutcome out = fec::Codec(code).decode(llrs, {wire::ackAccepts, &key}, block);
     if (out.stop != fec::DecodeStop::Accepted) return std::nullopt;

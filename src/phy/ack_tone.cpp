@@ -3,7 +3,6 @@
 #include <cassert>
 
 #include "phy/fsk16.hpp"
-#include "phy/symbol_grid.hpp"
 
 namespace ultra::phy {
 
@@ -25,15 +24,17 @@ std::array<int, kAckSyncSymbols> ackSyncTones() {
     return tones;
 }
 
-std::size_t ackSamples(std::size_t air_bits) {
+std::size_t ackSamples(std::size_t air_bits, Band band) {
     assert(air_bits % kBitsPerSymbol == 0);
-    return (kAckSyncSymbols + air_bits / kBitsPerSymbol) * kRobustSymbolSamples;
+    return (kAckSyncSymbols + air_bits / kBitsPerSymbol) * toneBankOf(band).symbol_samples;
 }
 
-void ackModulate(std::span<const std::uint8_t> bits, double amplitude, std::vector<float>& audio) {
+void ackModulate(std::span<const std::uint8_t> bits, double amplitude, std::vector<float>& audio,
+                 Band band) {
+    const ToneBank& bank = toneBankOf(band);
     for (const int tone : ackSyncTones())
-        fsk16AppendTone(tone, amplitude, audio);
-    fsk16Modulate(bits, amplitude, audio);
+        fsk16AppendTone(bank, tone, amplitude, audio);
+    fsk16Modulate(bank, bits, amplitude, audio);
 }
 
 }  // namespace ultra::phy

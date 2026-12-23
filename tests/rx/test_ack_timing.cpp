@@ -57,7 +57,7 @@ std::size_t blocksOffered(const Heard& heard, std::size_t width) {
         ++offered;
         return false;
     };
-    test::receiveAck(heard, counts, 0, Air{}.dial_offset_hz, width);
+    test::receiveAck(heard, counts, {.width = width});
     return offered;
 }
 
@@ -78,7 +78,7 @@ ULTRA_TEST(anAckWhoseSyncFadedUnderItsDataDecodes) {
         fadeSync(sent, 20.0);
         const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 57401 + i});
         const std::vector<AckEvent> whole = test::receive(sent, heard);
-        const std::vector<AckEvent> pieces = test::receive(sent, heard, 480);
+        const std::vector<AckEvent> pieces = test::receive(sent, heard, {.chunk = 480});
         CHECK(whole.size() == 1 && pieces.size() == 1);
         if (whole.size() != 1 || pieces.size() != 1) continue;
         CHECK(whole[0].decoded && whole[0].info == sent.infos[0]);
@@ -98,7 +98,7 @@ ULTRA_TEST(anAckAtTheWindowsLastStartDecodesThroughADelayedChannel) {
         const Heard heard = test::overTheAir(
             sent.audio, Air{.snr_db = 15.0, .fading = sim::kItuModerate, .seed = seed});
         const std::vector<AckEvent> whole = test::receive(sent, heard);
-        const std::vector<AckEvent> pieces = test::receive(sent, heard, 480);
+        const std::vector<AckEvent> pieces = test::receive(sent, heard, {.chunk = 480});
         CHECK(whole.size() == 1 && pieces.size() == 1);
         if (whole.size() != 1 || pieces.size() != 1) continue;
         CHECK(whole[0].decoded && whole[0].info == sent.infos[0]);
@@ -129,7 +129,7 @@ ULTRA_TEST(theWordsTimingIsTheSameWhateverThePushes) {
         if (whole.size() != 1) continue;
         CHECK(whole[0].decoded && timingError(whole[0], sent, heard) <= 128.0);
         for (const std::size_t chunk : {std::size_t{1}, std::size_t{480}, std::size_t{4096}}) {
-            const std::vector<AckEvent> pieces = test::receive(sent, heard, chunk);
+            const std::vector<AckEvent> pieces = test::receive(sent, heard, {.chunk = chunk});
             CHECK(pieces.size() == 1);
             if (pieces.size() != 1) continue;
             CHECK(pieces[0].decoded == whole[0].decoded && pieces[0].start == whole[0].start);
@@ -171,7 +171,8 @@ ULTRA_TEST(aMismatchedCallOrNoiseAcceptsNothing) {
     SentAck sent = test::ackOf({other.begin(), other.end()}, 0);
     fadeSync(sent, 20.0);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 57450});
-    const std::vector<AckEvent> refused = test::receiveAck(heard, test::ackUnder(call_key), 480);
+    const std::vector<AckEvent> refused =
+        test::receiveAck(heard, test::ackUnder(call_key), {.chunk = 480});
     CHECK(refused.size() == 1);
     if (refused.size() == 1) {
         CHECK(!refused[0].decoded && refused[0].attempts == 1);
@@ -184,7 +185,7 @@ ULTRA_TEST(aMismatchedCallOrNoiseAcceptsNothing) {
     for (std::uint64_t w = 0; w < kWindows; ++w) {
         const Heard noise = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 57460 + w});
         const std::vector<AckEvent> events =
-            test::receiveAck(noise, test::ackUnder(call_key), 4800);
+            test::receiveAck(noise, test::ackUnder(call_key), {.chunk = 4800});
         CHECK(events.size() == 1);
         if (events.size() != 1) continue;
         accepted += events[0].decoded ? 1 : 0;
