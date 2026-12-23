@@ -25,6 +25,7 @@ namespace ultra::rx {
 namespace {
 
 constexpr RungCode kRung{5};
+constexpr SampleTime kEnd = 4800;  // of a burst whose verdict is open
 constexpr std::size_t kMembers = 4;
 constexpr auto kOrder = sync::ChirpOrder::UpDown;
 constexpr double kUnderDb = 4.0;  // rung 5 on AWGN, below its decode threshold
@@ -45,12 +46,16 @@ std::vector<float> softWord(std::uint32_t word, float level, std::size_t wrong) 
 struct Hearing {
     std::size_t decoded = 0;
     std::vector<RxEvent> events;
+    std::optional<OfdmBurstReader> open;  // its verdict still to come
 };
 
-// The burst sent through its own noise, its reader on the call's `pool`; `won`: this reading of the
-// burst closes it, as the receiver does with the one it keeps.
+enum class Verdict : std::uint8_t { Won, Dropped, Open };
+
+// The burst sent through its own noise from stream sample `at`, its reader on the call's `pool`: a
+// reading that won closes it, as the receiver does with the one it keeps.
 Hearing hear(const burst_test::Burst& sent, std::uint64_t seed,
-             const std::shared_ptr<PriorPool>& pool, bool won = true) {
+             const std::shared_ptr<PriorPool>& pool, Verdict verdict = Verdict::Won,
+             SampleTime at = 0) {
     const auto& g = phy::kWideOfdm;
     const auto heard =
         test::overTheAir(sent.audio, {.snr_db = kUnderDb, .dial_offset_hz = 7.3, .seed = seed});
@@ -62,20 +67,22 @@ Hearing hear(const burst_test::Burst& sent, std::uint64_t seed,
     CHECK(decoder != nullptr);
     Hearing result;
     if (!decoder) return result;
-    const sync::ChirpDetection chirp{.start = static_cast<SampleTime>(sent.anchor + heard.delay),
-                                     .start_fraction = 0.0,
-                                     .cfo_hz = 7.3,
-                                     .strength = 1.0,
-                                     .order = kOrder};
+    const sync::ChirpDetection chirp{
+        .start = at + static_cast<SampleTime>(sent.anchor + heard.delay),
+        .start_fraction = 0.0,
+        .cfo_hz = 7.3,
+        .strength = 1.0,
+        .order = kOrder};
     OfdmBurstReader reader(decoder, OfdmAnchor{.chirp = chirp}, {}, filter.delaySamples());
-    while (auto event = reader.next(analytic, 0, true)) {
+    while (auto event = reader.next(analytic, static_cast<std::size_t>(at), true)) {
         if (event->kind == RxEventKind::FrameDecoded) {
             CHECK(event->info == sent.blocks[event->member]);
             ++result.decoded;
         }
         result.events.push_back(std::move(*event));
     }
-    if (won) reader.close();
+    if (verdict == Verdict::Won) reader.close();
+    if (verdict == Verdict::Open) result.open = std::move(reader);
     return result;
 }
 
@@ -250,7 +257,6 @@ ULTRA_TEST(aReadingFromBeforeAClearLeavesTheCopiesAlone) {
 // A burst read to its end whose verdict is open serves only a burst after it: another reading of
 // its own samples joins none. Its win confirms the copies.
 ULTRA_TEST(anOpenBurstsCopiesServeOnlyLaterBursts) {
-    constexpr SampleTime kEnd = 4800;
     constexpr FrameCut kCut{kRung, {}};
     MemberCopies copies;
     const auto word = softWord(1, 0.5F, 3);
@@ -263,9 +269,23 @@ ULTRA_TEST(anOpenBurstsCopiesServeOnlyLaterBursts) {
     CHECK(joins(copies, kCut, word));
 }
 
+// Two bursts lost in a row each count once in the third, and either goes alone.
+ULTRA_TEST(twoOpenBurstsCountOnceEach) {
+    MemberCopies copies;
+    const auto word = softWord(1, 0.5F, 3);
+    std::optional first = failing(copies, word);
+    copies.offer(*first, 100);
+    BurstCopies second = failing(copies, word);
+    copies.offer(second, 200);
+    const BurstCopies third(copies, {kRung, {}}, 200);
+    const auto joined = [&] { return third.join(word).value_or(JoinedMember{}).copies; };
+    CHECK(joined() == 3);
+    first.reset();
+    CHECK(joined() == 2);
+}
+
 // A reading dropped for another takes back what it offered, and it never pushed a copy out.
 ULTRA_TEST(aDroppedReadingTakesItsCopiesBack) {
-    constexpr SampleTime kEnd = 4800;
     MemberCopies copies;
     for (std::uint32_t word = 1; word <= MemberCopies::kCapacity; ++word)
         copies.close(false, failing(copies, softWord(word, 0.5F, 3)));
@@ -283,7 +303,6 @@ ULTRA_TEST(aDroppedReadingTakesItsCopiesBack) {
 
 // The resend that decodes before the first burst's verdict ends its copy too.
 ULTRA_TEST(aDecodedResendEndsAnOpenBurstsCopy) {
-    constexpr SampleTime kEnd = 4800;
     MemberCopies copies;
     BurstCopies open = failing(copies, softWord(1, 1.0F, 8));
     copies.offer(open, kEnd);
@@ -319,7 +338,7 @@ ULTRA_TEST(aResendDecodesWithItsFailedCopy) {
     std::size_t joined = 0;
     for (std::uint64_t seed = 52021; seed <= 52024; ++seed) {
         const auto pool = newPool();
-        alone += hear(sent, seed, pool, false).decoded;
+        alone += hear(sent, seed, pool, Verdict::Dropped).decoded;
         CHECK(pool->copies().size() == 0);
         alone += hear(sent, seed, pool).decoded;
         CHECK(pool->copies().size() == kMembers);
@@ -328,6 +347,26 @@ ULTRA_TEST(aResendDecodesWithItsFailedCopy) {
         CHECK(pool->copies().size() < kMembers);
     }
     CHECK(alone == 0);
+    CHECK(joined >= 15);
+}
+
+// The resend that comes before the first burst's verdict decodes with its copies, not alone, and
+// not with those of a reading dropped before it.
+ULTRA_TEST(aResendDecodesWithAnOpenBurstsCopies) {
+    const auto sent = burst_test::render(phy::kWideOfdm, kOrder, kMembers);
+    std::size_t joined = 0;
+    for (std::uint64_t seed = 52021; seed <= 52024; ++seed) {
+        const auto pool = newPool();
+        Hearing first = hear(sent, seed, pool, Verdict::Open);
+        CHECK(first.decoded == 0 && pool->copies().size() == kMembers);
+        const auto again = [&](const std::shared_ptr<PriorPool>& with) {
+            return hear(sent, seed + 100, with, Verdict::Dropped, samplesFromSeconds(20.0)).decoded;
+        };
+        CHECK(again(withoutCopies(*pool)) == 0);
+        joined += again(pool);
+        first.open.reset();
+        CHECK(again(pool) == 0);
+    }
     CHECK(joined >= 15);
 }
 
