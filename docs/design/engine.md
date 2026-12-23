@@ -406,8 +406,8 @@ answerer), across rung changes. To design in link before the engine relies on it
 - real rendered ACKs at both window ends, unequal latencies, both drift signs, PTT and VOX; an
   `expect` applied exactly `kIdleHistory` late and one sample more;
 - `test_robust_recovery.cpp` drives rate, `RungCommander`, `SenderTurns` and `ArqSender` over
-  half-duplex audio. A rise in noise, to -14.5 dB where only rung 1 carries (rate.md, The
-  curves), forces a drop from rung 3 to 1. With the first command erased, a delayed, mistuned
+  half-duplex audio. A rise in noise, to -17 dB where rung 2 does not carry even with two copies
+  joined, forces a drop from rung 3 to 1. With the first command erased, a delayed, mistuned
   chirp overlaps the wanted sweeps in the opposite order. Both mark errors reach the receiver
   with the sweeps absent and with them 30 dB down. The test checks DATA back on rung 3 and
   in-order delivery before the send limit.
