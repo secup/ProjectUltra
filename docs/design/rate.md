@@ -832,16 +832,16 @@ anchors are therefore fitted to the readings themselves:
 | 12 | 13.648 | 14.147 | −0.54 |
 | 13 | 15.265 | 15.657 | −0.54 |
 
-* 2,000 calls of 6,000 bytes held at their rung (`tools/fit_rung_curves.py`, seeds 23000201-205 and
+* 1,760 calls of 6,000 bytes held at their rung (`tools/fit_rung_curves.py`, seeds 23000201-205 and
   23000211-215, +7.3 Hz, the slowest station's costs): each rung at eight AWGN levels from 0.5 dB
-  under its threshold to 1.5 dB over and at four levels each on ITU Good, Moderate and Poor; 26,750
-  members. A member counts as decoded only if it decoded alone, and a burst's last one is left out
+  under its threshold to 1.5 dB over and at up to four levels each on ITU Good, Moderate and Poor
+  (none above 25 dB); 26,750 members. A member counts as decoded only if it decoded alone, and a burst's last one is left out
   (tools.md). The two seed blocks' 50 % points differ by 0.14 dB at most.
 * Refitted on the drawn interleavers (fec.md). Rung 4 moved, −0.13 dB; the others by 0.1 or less,
   as much as two blocks differ.
 * One logistic curve per rung, the four channels weighted alike (rung 13 on Poor decoded 4 of 73:
   left out by its own fit, kept in the pool). Bootstrap standard error of the 50 % points 0.02 to 0.04 dB.
-* On the first fit's 1,000 calls the mean log loss falls on every rung and channel (rung 5: AWGN 1.007 to 0.420, Good 0.252 to
+* On the first fit's 880 calls the mean log loss falls on every rung and channel (rung 5: AWGN 1.007 to 0.420, Good 0.252 to
   0.065, Moderate 0.181 to 0.056, Poor 0.431 to 0.102). Fitted alone, the channels' 50 % points lie
   within 0.5 dB at rungs 4 to 9 and 0.9 at 10: Poor's lowest, AWGN's highest.
 * 500 Hz is not fitted and keeps its AWGN table.
@@ -857,12 +857,11 @@ out, and rung 6 loses 88 % at a mean reading of 2.68 dB and 1 % at 3.16, where t
     p = f × mean of p_member(x_i) + (1 − f) × p_steady(mean x),   f = max(0, 1 − v / V),
 
 V the readings' variance in the window and v one reading's on a steady channel, so that f is the
-share of the spread that is the channel's. One reading that stands
-more than three noise deviations from the median is kept out of V and both means and read on the
-member curve by itself: a single member in a short fade would pass for a fading channel, and on a
-quarter of the 39-member AWGN windows one does; there the squared error falls from 0.036 to 0.019.
-The furthest reading taken out always, apart or not, makes windows of four to six worse (0.039 to
-0.045 at four, AWGN); so gated they keep their error, and fading windows move by 0.0006 at most. V
+share of the spread that is the channel's. Each reading that
+stands more than three noise deviations from the median is kept out of V and both means and read on
+the member curve by itself: a few members in short fades would pass for a fading channel. Among the
+39-member AWGN windows that takes the squared error from 0.025 to 0.017; short ones keep theirs, and
+fading ones rise by 0.0009 at most. V
 has a weak prior (1 dB² with a quarter of a reading's say): one reading alone is taken as mostly
 fading. p_steady is widened by v / n, what is still unknown of a mean of n. A pair of joined copies
 reads its power sum through the same law and the same f; a member that left nothing decodes nothing,

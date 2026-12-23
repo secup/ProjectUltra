@@ -971,8 +971,8 @@ effect must come from the call trace.
   verdict alone cannot establish a command or a byte range.
 * `readings.csv`, written only with `--readings 1`: one row for each OFDM DATA member that left a
   reading in a burst whose descriptor was read. It gives the burst's rung, the member's slot,
-  whether it decoded alone (no copy joined) and its equivalent SNR in dB at every OFDM rung, what
-  the rate controller weighs. `tools/fit_rung_curves.py run SWEEP DIR` makes about 1,000 held calls
+  whether it is the burst's last, whether it decoded alone (no copy joined) and its equivalent SNR in dB at every OFDM rung, what
+  the rate controller weighs. `tools/fit_rung_curves.py run SWEEP DIR` makes 880 held calls
   with it (17 minutes on five cores) and `fit DIR...` prints the tables of
   `src/rate/ofdm_anchors.hpp`. A burst's last member is left out of the fit: it may be decoded with
   its copies at once, so whether it decodes alone is never tried.

@@ -64,20 +64,35 @@ double decodedShare(const ReadingLaw& law, std::span<const double> readings_db, 
     return fading * onMemberCurve(law, readings_db) + (1.0 - fading) * steady;
 }
 
-// The reading that stands apart, or their count if none does: one member in a short fade, or one
-// bad reading, further from the median than a steady channel's noise puts it. It would pass for a
-// fading channel, so it is read by itself. Of three readings none can be told from the rest.
-std::size_t standingApart(const ReadingLaw& law, std::span<const double> readings_db) {
+// Which readings stand apart: members in a short fade, or bad readings, further from the median
+// than a steady channel's noise puts them. A few would pass for a fading channel, so each is read
+// by itself. Of three readings none can be told from the rest.
+std::vector<bool> standingApart(const ReadingLaw& law, std::span<const double> readings_db) {
     constexpr std::size_t kFewest = 4;
     constexpr double kDeviations = 3.0;
-    if (readings_db.size() < kFewest) return readings_db.size();
+    std::vector<bool> apart(readings_db.size(), false);
+    if (readings_db.size() < kFewest) return apart;
     std::vector<double> sorted(readings_db.begin(), readings_db.end());
     std::ranges::sort(sorted);
     const double median = (sorted[(sorted.size() - 1) / 2] + sorted[sorted.size() / 2]) / 2.0;
-    const auto away = [median](double x) { return std::abs(x - median); };
-    const auto furthest = std::ranges::max_element(readings_db, {}, away);
-    if (away(*furthest) <= kDeviations * std::sqrt(law.noise_db2)) return readings_db.size();
-    return static_cast<std::size_t>(furthest - readings_db.begin());
+    for (std::size_t i = 0; i < apart.size(); ++i)
+        apart[i] = std::abs(readings_db[i] - median) > kDeviations * std::sqrt(law.noise_db2);
+    return apart;
+}
+
+// A window's members, or its pairs, by what they read: with the others, or by themselves.
+struct Sends {
+    std::vector<double> together;
+    std::vector<double> apart;
+};
+
+double shareOf(const ReadingLaw& law, const Sends& sends, double fading, std::size_t members) {
+    const auto together = static_cast<double>(sends.together.size());
+    const auto apart = static_cast<double>(sends.apart.size());
+    if (together + apart == 0.0) return 0.0;
+    return (together * decodedShare(law, sends.together, fading, members) +
+            apart * onMemberCurve(law, sends.apart)) /
+           (together + apart);
 }
 
 }  // namespace
@@ -102,28 +117,19 @@ WindowShares windowShares(const ReadingLaw& law, std::span<const double> powers,
         assert(std::isfinite(power) && power > 0.0);
         readings.push_back(decibels(power));
     }
-    const std::size_t odd = standingApart(law, readings);
-    std::vector<double> once;
-    std::vector<double> twice;
-    std::vector<double> with_odd;  // the odd one's pairs
+    const std::vector<bool> apart = standingApart(law, readings);
+    Sends once;
+    Sends twice;
     for (std::size_t a = 0; a < powers.size(); ++a) {
-        if (a != odd) once.push_back(readings[a]);
+        (apart[a] ? once.apart : once.together).push_back(readings[a]);
         for (std::size_t b = a; b < powers.size(); ++b)
-            (a == odd || b == odd ? with_odd : twice).push_back(decibels(powers[a] + powers[b]));
+            (apart[a] || apart[b] ? twice.apart : twice.together)
+                .push_back(decibels(powers[a] + powers[b]));
     }
-    const double fading = fadingShare(law, once);
-    const auto over = [](double sum, std::size_t count) {
-        return count == 0 ? 0.0 : sum / static_cast<double>(count);
-    };
-    const double odd_once =
-        odd < readings.size() ? odds(decodeLogit(law.member, readings[odd])) : 0.0;
-    const double singles =
-        static_cast<double>(once.size()) * decodedShare(law, once, fading, once.size());
-    const double pairs =
-        static_cast<double>(twice.size()) * decodedShare(law, twice, fading, once.size()) +
-        static_cast<double>(with_odd.size()) * onMemberCurve(law, with_odd);
-    return withMissing({.once = over(singles + odd_once, powers.size()),
-                        .twice = over(pairs, twice.size() + with_odd.size())},
+    const double fading = fadingShare(law, once.together);
+    const std::size_t members = once.together.size();
+    return withMissing({.once = shareOf(law, once, fading, members),
+                        .twice = shareOf(law, twice, fading, members)},
                        powers.size(), missing);
 }
 

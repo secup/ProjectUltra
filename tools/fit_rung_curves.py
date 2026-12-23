@@ -4,8 +4,8 @@
   fit_rung_curves.py run SWEEP DIR [--seed N] [--jobs N]  calls held at every rung
   fit_rung_curves.py fit DIR [DIR ...]                    the tables of src/rate/ofdm_anchors.hpp
 
-`run` holds calls at each rung on AWGN around its threshold and at four levels each on Good,
-Moderate and Poor: about 1,000 calls. `fit` pools runs of different seeds and takes a member as
+`run` holds calls at each rung on AWGN around its threshold and at up to four levels each on Good,
+Moderate and Poor, none above the sweep's 25 dB: 880 calls. `fit` pools runs of different seeds and takes a member as
 decoded only if it decoded alone.
 """
 
@@ -44,10 +44,6 @@ def run(sweep, out, first_seed, jobs):
                 sys.exit(f"{' '.join(command)}\n{done.stderr[-500:]}")
 
 
-def burst(row):
-    return row["cell"], row["seed"], row["rx_burst"]
-
-
 def readings(runs):
     """{rung: {channel: {level: [(x_db, decoded alone)]}}}, a held call's members at its rung
     but each burst's last."""
@@ -59,9 +55,8 @@ def readings(runs):
                 held = [row for row in csv.DictReader(rows) if int(row["rung"]) == rung]
             # A burst's last member may be decoded with its copies at once (rx.md, An OFDM member's
             # copies): whether it decodes alone is then never tried.
-            last = {burst(row): row["slot"] for row in held}  # slots go up within a burst
             for row in held:
-                if row["slot"] != last[burst(row)]:
+                if row["last"] == "0":
                     levels.setdefault(int(row["cell"]), []).append(
                         (float(row[f"x_db_r{rung}"]), row["alone"] == "1"))
     return data
@@ -89,6 +84,10 @@ def logistic(points):
         a, b = a + step * da, b + step * db
         if abs(da) + abs(db) < 1e-8:
             break
+    else:
+        sys.exit("a curve's fit does not converge")
+    if b <= 0.0:
+        sys.exit("a curve does not rise with the reading")
     return centre - a / b, centre + (LN9 - a) / b
 
 
@@ -97,6 +96,8 @@ def member_curve(channels):
     points = []
     for levels in channels.values():
         members = [m for level in levels.values() for m in level]
+        if not members:
+            sys.exit("a channel without a member")
         points += [(x, decoded, 1000.0 / len(members)) for x, decoded in members]
     return logistic(points)
 

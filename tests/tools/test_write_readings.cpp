@@ -31,12 +31,13 @@ CallTrace member(std::uint32_t burst, std::uint16_t slot, bool alone) {
     return row;
 }
 
-CallTrace settled(std::uint32_t burst, RungCode announced, RungCode read) {
+CallTrace settled(std::uint32_t burst, RungCode announced, RungCode read, std::uint16_t members) {
     CallTrace row{};
     row.kind = TraceKind::Settled;
     row.rx_burst = burst;
     row.rung = announced;
     row.read_rung = read;
+    row.count = members;
     return row;
 }
 
@@ -46,16 +47,26 @@ CallTrace settled(std::uint32_t burst, RungCode announced, RungCode read) {
 // been read in the wrong shape: none of its members.
 ULTRA_TEST(readingsAreTheMembersOfBurstsWithADescriptor) {
     std::vector<CallTrace> trace{member(1, 0, true), member(1, 1, false),
-                                 settled(1, RungCode{6}, RungCode{6}), member(2, 0, true),
-                                 settled(2, kNoRung, RungCode{6})};
+                                 settled(1, RungCode{6}, RungCode{6}, 2), member(2, 0, true),
+                                 settled(2, kNoRung, RungCode{6}, 1)};
     trace[1].information = {};  // no reading
     std::ostringstream out;
     writeReadingColumns(out);
     CHECK(writeReadings(out, "3,17,", trace));
     const std::string text = out.str();
     CHECK(std::ranges::count(text, '\n') == 2);
-    CHECK(text.starts_with("cell,seed,rx_burst,rung,slot,alone,x_db_r4,"));
-    CHECK(text.find("\n3,17,1,6,0,1,") != std::string::npos);
+    CHECK(text.starts_with("cell,seed,rx_burst,rung,slot,last,alone,x_db_r4,"));
+    CHECK(text.find("\n3,17,1,6,0,0,1,") != std::string::npos);
+}
+
+// Two members of an abandoned burst, then one of the burst that took its number.
+ULTRA_TEST(anAbandonedBurstsMembersAreNotTheNextOnes) {
+    const std::vector<CallTrace> trace{member(1, 0, true), member(1, 1, true), member(1, 0, true),
+                                       settled(1, RungCode{8}, RungCode{8}, 1)};
+    std::ostringstream out;
+    CHECK(writeReadings(out, "0,1,", trace));
+    CHECK(std::ranges::count(out.str(), '\n') == 1);
+    CHECK(out.str().starts_with("0,1,1,8,0,1,1,"));
 }
 
 }  // namespace ultra::sweep

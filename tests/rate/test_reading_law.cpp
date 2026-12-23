@@ -72,6 +72,21 @@ ULTRA_TEST(aReadingWithinTheNoiseIsNotTakenApart) {
     CHECK_NEAR(shares(kLaw, {2.6, 2.7, 2.8, 3.2}).once, 0.4987, 1e-3);
 }
 
+// Two of them neither: they do not pass for a fading channel, on which half would decode.
+ULTRA_TEST(twoLowReadingsLeaveTheOthersSteady) {
+    std::vector<double> readings = about(2.5, 0.1, 11);
+    const double before = shares(kLaw, readings).once;
+    readings.insert(readings.end(), {-3.0, -3.0});
+    CHECK(shares(kLaw, readings).once <= before);
+}
+
+// By hand: three readings, one far below them, and two members that left nothing.
+ULTRA_TEST(aWindowWithEveryKindOfMember) {
+    const WindowShares all = shares(kLaw, {2.3, 2.8, 3.0, -3.0}, 2);
+    CHECK_NEAR(all.once, 0.200509827705, 1e-9);
+    CHECK_NEAR(all.twice, 0.538761666333, 1e-9);
+}
+
 // A member that arrived as nothing decodes nothing, and its pair is what the other brings.
 ULTRA_TEST(aSilentMemberLeavesItsPairTheOther) {
     const std::vector<double> readings = about(2.5, 0.0, 12);
