@@ -36,8 +36,4 @@ KnownBits knownConnectAck(std::uint16_t seq, const Callsign& answerer, StationHa
 std::optional<KnownBits> knownShortConnectAck(std::uint16_t seq, StationHash answerer,
                                               StationHash caller, std::uint32_t callee_key);
 
-// A repeat of the first burst that made this station's call: its header's head.
-KnownBits knownCallBurst(std::uint16_t seq, StationHash caller, StationHash callee,
-                         std::uint32_t callee_key);
-
 }  // namespace ultra::wire
