@@ -1904,6 +1904,14 @@ every held copy added.
   most three windows, the oldest dropped first. A burst can be read under two hypotheses at once, so
   each reading keeps its own (`rx::BurstCopies`) and only the one that won hands them to the call,
   when it closes: the same samples never count as two receptions.
+- **A burst whose verdict is open.** A burst nothing decoded from closes only once the longest robust
+  burst its chirp could head is ruled out, 16.7 s after its start, and a short stream's resend comes
+  sooner (link.md, The tail). So a reading done with its last member offers its failed ones at once
+  (`MemberCopies::offer`), held provisionally: only a burst that starts at or after its end joins
+  them, closing confirms them, a reading dropped for another takes them back, and they push no
+  confirmed copy out. Without it one frame at rung 4 and 0 dB AWGN needed a third burst in 31 of 40
+  calls, with it in none: 38.2 s a call against 25.2 (transfer_sweep `--rung 4`, 40 bytes, seeds from
+  12199301).
 - **What drops a copy.** A decoded frame, for the copies proven to be its codeword (re-encoded, the
   robust release's test). A proven burst at another rung or epoch, or a DATA frame on a robust rung (the
   path's CFO and channel history stay): the sender has re-cut every frame in flight.
