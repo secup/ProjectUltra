@@ -75,12 +75,12 @@ namespace {
 // measurement (DQPSK's and spread's agree to 0.0001 dB on paired frames); only spread's is asked
 // for, the robust controller climbing no higher than rung 4. An OFDM member has no chirp.
 std::optional<double> onTargetDb(const FrameReading& frame, RungCode target) {
+    if (frame.silent) return std::nullopt;  // its burst's chirp says nothing of it
     const std::optional<CarrierScale> source = carrierScale(frame.rung);
     const std::optional<CarrierScale> aim = carrierScale(target);
     if (!source || !aim) return std::nullopt;
     const std::optional<RobustCurves> robust = robustCurves(target);
     if (robust && source == aim) {
-        if (frame.silent) return std::nullopt;
         const double widths =
             (frame.bit_information - robust->information.x50) / robust->information.width;
         return robust->carrier_snr_db.x50 + widths * robust->carrier_snr_db.width;

@@ -131,12 +131,9 @@ RungCode RobustRate::burst(RungCode rung, std::span<const FrameReading> frames) 
     const std::optional<RungCode> up = neighbour(current_, +1);
     if (!up || !carried || !mayStepUpTo(*up)) return best;
     // Across to OFDM a frame's failed copies are weighed as that side weighs them, joined, on both
-    // sides of the comparison, and must beat this rung by enough to be worth a failed try
-    // (rate.md, The controller).
+    // sides of the comparison (rate.md, The controller). A step down stands before it.
     if (robustCurves(*up)) return goodput(*up) > best_goodput ? *up : best;
-    if (best == current_ && joinedGoodput(*up) > kCrossingGain * joinedGoodput(current_))
-        return *up;
-    return best;
+    return best == current_ && joinedGoodput(*up) > joinedGoodput(current_) ? *up : best;
 }
 
 }  // namespace ultra::rate

@@ -268,4 +268,23 @@ ULTRA_TEST(aSilentCopyAddsNothing) {
     CHECK(joinedOdds(silent, silent, RungCode{3}) == 0.0);
 }
 
+// Nor toward an OFDM rung, which a spread frame reads by its burst's chirp: the chirp was heard,
+// the silent member was not. A heard one with no carrier reading keeps its chirp.
+ULTRA_TEST(aSilentSpreadMemberIsNoEvidenceForOfdm) {
+    const RungCode four = kOfdmRungCodes.front();
+    const FrameReading heard{.rung = RungCode{2},
+                             .bit_information = 0.5,
+                             .carrier_snr_db = -std::numeric_limits<double>::infinity(),
+                             .decoded = false,
+                             .chirp_snr_db = 10.0};
+    FrameReading silent = heard;
+    silent.silent = true;
+    const double alone = decodeOdds(heard, four);
+    CHECK(alone > 0.9);
+    CHECK(decodeOdds(silent, four) == 0.0);
+    CHECK(joinedOdds(silent, silent, four) == 0.0);
+    CHECK_NEAR(joinedOdds(heard, silent, four), alone, 1e-12);
+    CHECK_NEAR(joinedOdds(silent, heard, four), alone, 1e-12);
+}
+
 }  // namespace ultra::rate

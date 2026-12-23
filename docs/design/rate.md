@@ -375,12 +375,17 @@ seed (mean and its 95 % t interval over the 10 seeds): it pairs the seeds the me
   alike, over the window's frames and their pairs (`joinedGoodput`). A pair is the power sum of the
   two readings the odds are taken from, and never less than two tries apart (`joinedOdds`). By the
   full rate times the mean odds the crossing was held back: at odds of 0.12 rung 4 looked worth 11
-  bytes a second against rung 3's 15, joined it is worth 34. At 0 dB on Poor eight of twelve calls
-  of 16,000 bytes stayed on rung 3 for 1,120 to 1,165 s, and took 647 to 819 s once it counted
-  (seeds 20250001-012, where the fault was found).
-- **The steps among rungs 1 to 3 do not.** Weighed so too, files of 1,000 bytes at -6 dB took 6 %
-  longer on Good, 12 % on Moderate and 14 % on Poor (8 calls each, seeds 23000911-918): rung 3
-  came too early.
+  bytes a second against rung 3's 15, joined it is worth 34.
+  - **Two rules, not one ranking.** The steps among rungs 1 to 3 keep the full rate times the mean
+    odds. Weighed joined too, files of 1,000 bytes at -6 dB took 6 % longer on Good, 12 % on Moderate
+    and 14 % on Poor (8 calls each, seeds 23000911-918): rung 3 came too early. A step down that
+    rule asks for stands before the crossing: only a burst that keeps its rung may cross.
+  - **It needs link's half.** A crossing carries only if the sender stays for the second copy and the
+    receiver credits it (link.md, Rung changes and crossings). With both, files of 5,000 and 16,000
+    bytes from -3 to 3 dB on AWGN, Good, Moderate and Poor took 9.0 % less time (standard error 1.4,
+    28 cells of 8 calls, seeds 23000941-948); no cell was slower by 3 % and two standard errors.
+  - **No margin.** Asking rung 4 to beat rung 3 by half took 7.2 % off the same calls, less than no
+    margin did: a crossing that fails comes back after two turns and waits.
 - **A failed up step waits longer each time.** An up step whose burst carried nothing makes that
   rung wait 1, 2, 4 .. 16 bursts (`kMaxHoldBursts`) before the next try. A burst that carries at
   the rung clears its wait.
@@ -1334,7 +1339,8 @@ call start at a measured rung.
   LTS pair's resolution), nor spread to rung 4 (spread's carrier SNR saturates). Spread reads the
   OFDM rungs by its chirp instead, which passes at every rung; OFDM to DQPSK has no odds, so a
   drop lands on spread and the robust controller climbs. A spread frame in the robust window reads
-  rung 4 at its chirp's odds; the crossing waits until rung 4's worth beats rung 3's, and probation answers a crossing that fails; the acceptance measures it.
+  rung 4 at its chirp's odds; the crossing waits until rung 4's worth beats rung 3's, both with
+  failed copies joined, and probation answers a crossing that fails.
 
 ### The connect pick
 
