@@ -59,6 +59,9 @@ void contactThroughAFade(Station& caller, Station& callee, const char* called, A
            air.at < limit)
         step(caller, callee, air, air.level);
     CHECK(air.at < limit && caller.count(StationEventKind::FileSent) == 0);
+    // The key-down the path is lost in: its report is the next.
+    const auto faded = static_cast<std::size_t>(caller.sent);
+    const SampleTime lost = air.at;
     caller.deaf_to_peer = callee.deaf_to_peer = true;
     for (const SampleTime back = air.at + kFade; air.at < back;)
         step(caller, callee, air, air.level);
@@ -67,6 +70,8 @@ void contactThroughAFade(Station& caller, Station& callee, const char* called, A
               return caller.count(StationEventKind::Disconnected) == closes + 1 &&
                      callee.count(StationEventKind::Disconnected) == closes + 1;
           }) > 0.0);
+    CHECK(caller.rungs_sent.size() > faded && caller.rungs_sent[faded] == RungCode{1});
+    CHECK(caller.data_frames_sent[faded] > 0 && caller.sent_at[faded] > lost + kFade / 4);
     CHECK(caller.count(StationEventKind::FileSent) == 1);
     CHECK(callee.count(StationEventKind::FileReceived) == 1);
     CHECK(caller.failed_why.empty() && callee.failed_why.empty());

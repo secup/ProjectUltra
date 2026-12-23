@@ -93,6 +93,8 @@ class CallControl {
     static SampleTime disconnectKeyDownEnd(Band band, SampleTime end) {
         return end + longFrameSamples(band);
     }
+    // The current call's peer by name, once known.
+    const std::optional<wire::Callsign>& peerCallsign() const { return peer_callsign_; }
     // When the peer hears again after the latest frame heard from it (its end, its announced
     // deaf-after, the guard): link's first data burst after Connected keys no earlier.
     SampleTime peerFreeAt() const { return peer_free_at_; }

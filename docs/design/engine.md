@@ -319,7 +319,8 @@ side names it, and the ACK receiver of that band answers (one a band, both fed).
 listens on its own band, or with `StationSettings::answers_both_bands` on both (rx.md, Two bands):
 from the frame that calls it to the end of the closing the receiver follows the call's band alone.
 A redial queued behind that closing keeps its own band: the closing call's ACKs, requests and waits
-stay on the one it had.
+stay on the one it had. Only a Connect from the closing call's own peer, by its callsign where known,
+ends that closing: a station sharing the address does not.
 The second search costs an idle station as much again (Open: its time on a Pi). Both ends compute the
 nominal window from the band and the rung alone. A band carries every rung
 wideband, and at 500 Hz every rung but DQPSK's rung 3 (base's `carries`, held to phy's modems by a

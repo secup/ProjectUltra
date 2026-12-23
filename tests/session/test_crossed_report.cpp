@@ -115,4 +115,31 @@ ULTRA_TEST(anAddressTwinOfTheStationCalledDoesNotCrossTheCall) {
     }
 }
 
+// Nor does the twin's call end one that is up, or repeat it: only the peer's own does.
+ULTRA_TEST(anAddressTwinOfThePeerNeitherRenewsNorRepeatsItsCall) {
+    for (const bool same_seq : {true, false})
+        for (const bool twin : {true, false}) {
+            Station a = dialler("W1AW", 1, Band::Wide);
+            Station b = dialler("VE2ABC", 2, Band::Wide);
+            b.control.takeCalls(true);
+            CHECK(a.control.call(callsignOf("VE2ABC")));
+            const OnAir request = a.transmit(0, b.hash).value_or(OnAir{});
+            b.control.heard(heardOf(request));
+            const OnAir ack = b.transmit(request.end, a.hash).value_or(OnAir{});
+            CHECK(b.control.state() == CallState::Connected && b.control.takeSetup());
+            Station other = dialler(twin ? "N15TJZU" : "W1AW", 3, Band::Wide);
+            CHECK(other.control.call(callsignOf("VE2ABC")));
+            OnAir later = other.transmit(ack.end + 1'000'000, b.hash).value_or(OnAir{});
+            later.frame.seq = request.frame.seq;
+            if (!same_seq) ++later.frame.seq;
+            const SampleTime last = b.control.lastPeerStart();
+            b.control.heard(heardOf(later));
+            CHECK(b.control.nextJob().has_value() == !twin);
+            CHECK((b.control.lastPeerStart() == last) == twin);
+            CHECK(b.control.callSeq() == (twin ? request.frame.seq : later.frame.seq));
+            CHECK((b.control.state() == CallState::Connected) == (twin || same_seq));
+            CHECK(b.control.peerCallsign() == callsignOf("W1AW"));
+        }
+}
+
 }  // namespace ultra::session

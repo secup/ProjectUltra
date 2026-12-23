@@ -243,6 +243,7 @@ possible reply turn. Let `end` be the later of the actual and planned frame ends
 caller's deadline is `D = max(hears_again, end + d_A) + 2G + slack + 2τ`, with `d_A` the
 deaf-after it announced, since the peer waits for that one. One reception delivered twice is
 answered once, and a Connect older than the exchange's latest frame from the peer reopens nothing.
+Nor does one from another callsign once the peer's is known: another station can share its address.
 
 When the lower hash's full Connect crosses a short attempt, the higher hash retires that
 attempt before starting its full series. It drops queued short frames, closes the signature
