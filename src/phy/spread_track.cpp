@@ -224,74 +224,81 @@ void readSlots(const Code& code, const Baseband& frame, const Paths& paths, Trac
     }
 }
 
-// Each path's mean |raw gain|^2 over the heard pilots, and how many were heard.
+// Over the heard pilots, per path: the raw gains' mean energy, signal and noise, and their power,
+// the signal's alone: the mean product of each gain with the next one's conjugate, whose noises are
+// independent. The channel turns little from pilot to pilot (32 to 43 ms: at ITU Poor's Doppler the
+// product keeps 0.99 of the power).
 struct PilotEnergies {
     std::vector<double> mean;
+    std::vector<double> power;
     std::size_t heard = 0;
+    std::size_t pairs = 0;
 };
 
 PilotEnergies pilotEnergies(const Code& code, const Baseband& frame, const Track& track) {
     const std::size_t n = track.paths;
-    PilotEnergies energies{.mean = std::vector<double>(n, 0.0), .heard = 0};
-    for (const std::size_t slot : code.pilots) {
+    PilotEnergies energies{.mean = std::vector<double>(n, 0.0),
+                           .power = std::vector<double>(n, 0.0)};
+    for (std::size_t q = 0; q < code.pilots.size(); ++q) {
+        const std::size_t slot = code.pilots[q];
         if (frame.heard[slot] == 0) continue;
         ++energies.heard;
         for (std::size_t i = 0; i < n; ++i)
             energies.mean[i] += std::norm(track.raw[slot * n + i]);
+        if (q + 1 == code.pilots.size() || frame.heard[code.pilots[q + 1]] == 0) continue;
+        ++energies.pairs;
+        for (std::size_t i = 0; i < n; ++i)
+            energies.power[i] += static_cast<double>(
+                (track.raw[slot * n + i] * std::conj(track.raw[code.pilots[q + 1] * n + i]))
+                    .real());
     }
     for (double& mean : energies.mean)
         mean = energies.heard == 0 ? 0.0 : mean / static_cast<double>(energies.heard);
+    for (double& power : energies.power)
+        power =
+            energies.pairs == 0 ? 0.0 : std::max(0.0, power / static_cast<double>(energies.pairs));
     return energies;
 }
 
-// The noise reading holds the receiver's noise and every path's chips, s_j E^2 P_j, with each
-// path's power the pilots' energy less its noise, P_j = m_j - noise (R^-1)_jj / E^2: one linear
-// equation in the receiver's noise. It resolves no finer than its own standard error: the noise
-// reading's and the pilot energies' (each an average of exponential readings, std = mean /
-// sqrt(count)) through the equation.
-double thermalNoise(const Code& code, const Paths& paths, const PilotEnergies& energies,
-                    const Track& track) {
-    const std::size_t n = track.paths;
+// The noise reading holds the receiver's noise and every path's chips, s_j E^2 P_j: the receiver's
+// is what is left without them. It resolves no finer than its own standard error: the noise
+// reading's (an average of exponential readings, std = mean / sqrt(count)) and the powers'.
+double thermalNoise(const Code& code, const Paths& paths, const PilotEnergies& energies) {
     const double e2 = std::pow(code.reference_energy, 2);
-    double numerator = paths.noise;
-    double denominator = 1.0;
+    double noise = paths.noise;
     double variance = std::pow(paths.noise, 2) /
                       static_cast<double>(std::max<std::size_t>(paths.noise_readings, 1));
-    for (std::size_t j = 0; j < n; ++j) {
-        const double chips = paths.noise_shares[j] * e2 * energies.mean[j];
-        numerator -= chips;
-        denominator -= paths.noise_shares[j] * track.inverse[j * n + j];
-        variance += chips * chips / static_cast<double>(std::max<std::size_t>(energies.heard, 1));
+    for (std::size_t j = 0; j < energies.mean.size(); ++j) {
+        const double share = paths.noise_shares[j] * e2;
+        noise -= share * energies.power[j];
+        variance += std::pow(share * energies.mean[j], 2) /
+                    static_cast<double>(std::max<std::size_t>(energies.pairs, 1));
     }
-    return std::max(numerator / denominator, std::sqrt(variance));
+    return std::max(noise, std::sqrt(variance));
 }
 
 // The noise model of a slot's correlations: the receiver's noise (shaped by R) and, in each path's,
-// the other paths' chips; then each path's power. The chips' share in a path's correlation is
-// first order in the shares (0.15), the power it leaves second order (2 %): the powers it uses
-// are the receiver noise's alone.
+// the other paths' chips.
 void modelNoise(const Code& code, const Baseband& frame, const Paths& paths, Track& track) {
     const std::size_t n = track.paths;
     const double e2 = std::pow(code.reference_energy, 2);
     const PilotEnergies energies = pilotEnergies(code, frame, track);
-    track.thermal_noise = thermalNoise(code, paths, energies, track);
+    track.power = energies.power;
+    track.thermal_noise = thermalNoise(code, paths, energies);
     track.interference.assign(n, 0.0);
     for (std::size_t i = 0; i < n; ++i)
         for (std::size_t j = 0; j < n; ++j) {
             if (j == i) continue;
-            const double power = std::max(
-                0.0, energies.mean[j] - track.thermal_noise * track.inverse[j * n + j] / e2);
             const double lag_samples = paths.delays_samples[i] - paths.delays_samples[j];
-            track.interference[i] += chipInterference(code.geometry, lag_samples) * e2 * power;
+            track.interference[i] +=
+                chipInterference(code.geometry, lag_samples) * e2 * track.power[j];
         }
     track.raw_noise.assign(n, 0.0);
-    track.power.assign(n, 0.0);
     for (std::size_t i = 0; i < n; ++i) {
         double noise = track.thermal_noise * track.inverse[i * n + i];
         for (std::size_t k = 0; k < n; ++k)
             noise += std::pow(track.inverse[i * n + k], 2) * track.interference[k];
         track.raw_noise[i] = noise / e2;
-        track.power[i] = std::max(0.0, energies.mean[i] - track.raw_noise[i]);
     }
 }
 

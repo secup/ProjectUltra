@@ -470,6 +470,13 @@ grids, seeds 74101-75100, bootstrap state 75101), decides whether this merges.
 | Spreading code | m-sequence x^15 + x + 1, from all ones | period 32 767 chips, longer than a frame's 20 480, so no two slots share a pattern. |
 | Wrap | cyclic chip train | The last chip's falling half lies under the first chip's rising half, so the envelope holds from the first sample to the last. It also makes the frame exactly periodic (a whole number of carrier cycles), which lets a test read its exact spectrum from one transform. |
 
+**At 500 Hz** (`kNarrowSpread`): 128 samples a chip (375 chips/s, 99 % band 442 Hz, 1279-1721 Hz)
+and 2 chips a bit. A bit's energy is its length's, whatever its chips: 256 samples against 192, so a
+frame takes 1.33 times the wideband's airtime and carries 1.2 dB more. 128 samples, not the 114 the
+band allows, so that a block is 4 whole robust symbols. Its pulse, 256 samples, is longer than the
+design delay: one path (`maxPaths`), read in blocks of 3 pilots (128 ms). Slots, pilots and the
+spreading code are the wideband's.
+
 ### Energy, peak and spectrum
 
 Measured from tx's own peak control, which is what tx would apply under the clip rule for a
@@ -528,7 +535,7 @@ All of it reads the pilots only, on two delay grids at step 4 samples. Half a st
 - **Paths** (`spread_paths.cpp`). The delays are chosen by the pilots' likelihood with each
   block's gains unknown. Its criterion is the energy of the received pilots' projection on the
   delays' references, J(S) = sum over blocks of y^H R^-1 y. Here y holds the block's coherent sums
-  at the delays, R their pulse correlations, and the noise is sigma_y^2 kBlockPilots R.
+  at the delays, R their pulse correlations, and the noise is sigma_y^2 Q R, Q the block's pilots.
   - **Join.** Paths join strongest first while J's increment passes the noise law. A delay that
     holds no path adds a Gamma(B) of known scale, one block's innovation |.|^2 over its share.
     The threshold is that law's quantile (`dsp::gammaTailQuantile`) at p = 0.0027 (3 sigma),
@@ -565,17 +572,32 @@ All of it reads the pilots only, on two delay grids at step 4 samples. Half a st
 - **Raw gains.** Per slot, the paths' outputs y (one per path). The joint least-squares gains are
   z = R^-1 y / E, where R holds the pulse correlations between the path delays and E = 192 is
   the reference energy.
-- **Noise model.** With m_j the mean |z_j|^2 over the heard pilots and s_j path j's share of M
-  (averaged over the 4 noise delays), the receiver's noise sigma_y^2 solves
-  M = sigma_y^2 + E^2 sum_j s_j P_j with P_j = m_j - sigma_y^2 (R^-1)_jj / E^2:
-  sigma_y^2 = (M - E^2 sum s_j m_j) / (1 - sum s_j (R^-1)_jj), floored at its own standard error
-  (M's and the m_j's, each an average of exponential readings). Path i's output adds the other
-  paths' chips, D_i = E^2 sum_{j != i} s(d_i - d_j) P_j. At one chip apart (ITU Good's rays) s
-  reads 0.138, against 0.136 from the exact pairwise sum, which pairs a slot's chips both ways;
-  the chips' effect on the powers is second order (s^2 ~ 2 %) and left out. A raw gain's noise
-  is s2_i = [R^-1 (sigma_y^2 R + D) R^-1]_ii / E^2, and a path's power
-  P_i = m_i - s2_i, floored at 0. Under a drift, D's place within a chip moves along the frame,
-  and s with it by at most 2.5 % of the chips' part.
+- **Noise model.** A path's power P_j is the mean over neighbouring heard pilots of
+  Re(z_q z*_{q+1}): the two gains' noises are independent, so only the signal is left (32 ms apart,
+  43 ms at 500 Hz: at ITU Poor's Doppler the product keeps 0.99 of P). With s_j path j's share of M
+  (averaged over the 4 noise delays), the receiver's noise is sigma_y^2 = M - E^2 sum_j s_j P_j,
+  floored at its own standard error (M's, an average of exponential readings, and the P_j's). Path
+  i's output adds the other paths' chips, D_i = E^2 sum_{j != i} s(d_i - d_j) P_j. At one chip apart
+  (ITU Good's rays) s reads 0.138, against 0.136 from the exact pairwise sum, which pairs a slot's
+  chips both ways. A raw gain's noise is s2_i = [R^-1 (sigma_y^2 R + D) R^-1]_ii / E^2. Under a
+  drift, D's place within a chip moves along the frame, and s with it by at most 2.5 % of the chips'
+  part.
+  - **Why a product.** The power was the pilots' energy less the noise reading, so the reading's
+    error fell on the power whole, and with it M's chips: at 2 chips a bit they are 0.6 of a path's
+    slot energy, and AWGN frames were lost to a power read as 0. The frame's signal over noise per
+    1024 samples, wideband, 60 half frames a point, mean / spread in dB, the channel's own value
+    18.06 dB over its SNR:
+
+    | Channel | True | Product | Energy less noise |
+    |---|---|---|---|
+    | AWGN -16 dB | 2.06 | 2.00 / 1.39 | 1.09 / 4.13 |
+    | AWGN -13 dB | 5.06 | 5.02 / 0.86 | 4.80 / 1.41 |
+    | AWGN -10 dB | 8.06 | 7.97 / 0.62 | 7.83 / 0.92 |
+    | ITU Poor -4 dB | 14.06 | 13.83 / 1.10 | 14.71 / 1.56 |
+    | ITU Poor 2 dB | 20.06 | 19.24 / 1.24 | 22.49 / 2.33 |
+
+    Frames decoded, 400 paired at each of 12 points (rungs 1 and 2; AWGN, Good, Poor): 29 by the
+    product alone, 18 by the other alone, no difference.
   - **Measured.** With M taken as the noise, the soft bits were under-confident by the chips'
     share: the errors they predicted over the errors made were 1.08 at -14 dB, 1.25 at -10 and
     1.77 at -6 (AWGN, 30 half frames each; their measured scale 0.93 / 0.84 / 0.67 against

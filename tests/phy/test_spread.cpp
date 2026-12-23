@@ -2,6 +2,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "base/bits.hpp"
@@ -34,15 +35,16 @@ int airBit(const std::vector<std::uint8_t>& air, std::size_t n) {
     return bitOf(air, n);
 }
 
-std::vector<float> modulated(const std::vector<std::uint8_t>& air, std::size_t air_bits) {
+std::vector<float> modulated(const std::vector<std::uint8_t>& air, std::size_t air_bits,
+                             const SpreadGeometry& geometry = kWideSpread) {
     std::vector<float> audio;
-    spreadModulate(kWideSpread, air, air_bits, kSpreadAmplitude, audio);
+    spreadModulate(geometry, air, air_bits, kSpreadAmplitude, audio);
     return audio;
 }
 
 std::vector<float> demodulate(const test::SpreadReception& reception, const RobustFrameRead& read,
-                              std::size_t air_bits) {
-    SpreadDemodulator demodulator(kWideSpread, air_bits);
+                              std::size_t air_bits, const SpreadGeometry& geometry = kWideSpread) {
+    SpreadDemodulator demodulator(geometry, air_bits);
     std::vector<float> llrs(air_bits);
     demodulator.demodulate(read, reception.analytic, llrs);
     return llrs;
@@ -56,10 +58,10 @@ std::size_t wrongBits(const std::vector<float>& llrs, const std::vector<std::uin
 }
 
 // Coherent BPSK's bit error rate at a slot's Es/N0: a constant envelope at the PEP gives each
-// 4 ms slot Es/N0 = SNR x 3000 Hz x 4 ms.
-double coherentBitErrors(double snr_db) {
+// slot Es/N0 = SNR x 3000 Hz x its length.
+double coherentBitErrors(const SpreadGeometry& geometry, double snr_db) {
     const double es_n0 = powerRatioFromDb(snr_db) * kSnrNoiseBandwidthHz *
-                         static_cast<double>(kWideSpread.slotSamples()) / kSampleRateHz;
+                         static_cast<double>(geometry.slotSamples()) / kSampleRateHz;
     return 0.5 * std::erfc(std::sqrt(es_n0));
 }
 
@@ -145,6 +147,7 @@ ULTRA_TEST(spreadRoundTripsThroughTwoPathsAndAnOffsetChirp) {
 // A point of the soft bits' calibration check: a frame's ratio of the errors its odds predict to
 // the errors it makes spreads `ratio_spread` (measured over 30 frames; derivation below).
 struct CalibrationPoint {
+    Band band;
     double snr_db;
     double ratio_spread;
 };
@@ -154,32 +157,66 @@ struct CalibrationPoint {
 // own odds predict meet the count within three standard errors. A frame's ratio spreads with the
 // pilots-only gain's amplitude, which scales the soft bits by 1 / sqrt(2 Es/N0 pilots) (8 % at
 // -14 dB, 5 % at -10), and with the count's binomial (7 %, 12 %). At -10 dB the code's own chips
-// in the noise reading, uncorrected, would make the ratio 1.25.
+// in the noise reading, uncorrected, would make the ratio 1.25. At 500 Hz a slot is 1.33 times as
+// long and its 2 chips weigh 4 times as much in the noise reading: the same bounds hold.
 ULTRA_TEST(spreadSoftBitsMeetCoherentTheory) {
     constexpr std::uint64_t kFrames = 16;
-    for (const CalibrationPoint point : {CalibrationPoint{.snr_db = -14.0, .ratio_spread = 0.14},
-                                         CalibrationPoint{.snr_db = -10.0, .ratio_spread = 0.17}}) {
+    for (const CalibrationPoint point :
+         {CalibrationPoint{.band = Band::Wide, .snr_db = -14.0, .ratio_spread = 0.14},
+          CalibrationPoint{.band = Band::Wide, .snr_db = -10.0, .ratio_spread = 0.17},
+          CalibrationPoint{.band = Band::Narrow, .snr_db = -14.0, .ratio_spread = 0.14},
+          CalibrationPoint{.band = Band::Narrow, .snr_db = -10.0, .ratio_spread = 0.17}}) {
+        const SpreadGeometry& geometry = spreadOf(point.band);
         std::size_t wrong = 0;
         std::size_t bits = 0;
         double predicted = 0.0;
         for (std::uint64_t seed = 10; seed < 10 + kFrames; ++seed) {
             const std::vector<std::uint8_t> air = randomAir(kHalfBits, seed);
-            const test::SpreadReception reception =
-                test::receiveSpread(modulated(air, kHalfBits), {.snr_db = point.snr_db}, seed);
+            const test::SpreadReception reception = test::receiveSpread(
+                modulated(air, kHalfBits, geometry), {.snr_db = point.snr_db}, seed);
             const std::vector<float> llrs =
-                demodulate(reception, test::spreadReadOf(reception, 0.0), kHalfBits);
+                demodulate(reception, test::spreadReadOf(reception, 0.0), kHalfBits, geometry);
             wrong += wrongBits(llrs, air);
             for (const float llr : llrs)
                 predicted += 1.0 / (1.0 + std::exp(std::abs(llr)));
             bits += llrs.size();
         }
         const double rate = static_cast<double>(wrong) / static_cast<double>(bits);
-        const double best = coherentBitErrors(point.snr_db);
+        const double best = coherentBitErrors(geometry, point.snr_db);
         const double sigma = std::sqrt(best * (1.0 - best) / static_cast<double>(bits));
         CHECK(rate > best - 3.0 * sigma);
-        CHECK(rate < coherentBitErrors(point.snr_db - 0.1) + 3.0 * sigma);
+        CHECK(rate < coherentBitErrors(geometry, point.snr_db - 0.1) + 3.0 * sigma);
         CHECK_NEAR(predicted / static_cast<double>(bits) / rate, 1.0,
                    3.0 * point.ratio_spread / std::sqrt(static_cast<double>(kFrames)));
+    }
+}
+
+// The frame's signal over noise per 1024 samples is the channel's, SNR x 3000 Hz x 1024 samples: a
+// frame's reading spreads 1.4 dB at -16 dB and 0.6 at -10 (measured, 60 half frames), so 16 frames'
+// mean lies within three standard errors of it.
+ULTRA_TEST(spreadSnrReadingIsTheChannels) {
+    constexpr std::uint64_t kFrames = 16;
+    for (const Band band : {Band::Wide, Band::Narrow}) {
+        const SpreadGeometry& geometry = spreadOf(band);
+        for (const auto& [snr_db, spread_db] : {std::pair{-16.0, 1.4}, std::pair{-10.0, 0.6}}) {
+            double sum_db = 0.0;
+            for (std::uint64_t seed = 40; seed < 40 + kFrames; ++seed) {
+                const std::vector<std::uint8_t> air = randomAir(kHalfBits, seed);
+                const test::SpreadReception reception = test::receiveSpread(
+                    modulated(air, kHalfBits, geometry), {.snr_db = snr_db}, seed);
+                SpreadDemodulator demodulator(geometry, kHalfBits);
+                std::vector<float> llrs(kHalfBits);
+                const FrameQuality quality = demodulator.demodulate(
+                    test::spreadReadOf(reception, 0.0), reception.analytic, llrs);
+                sum_db += dbFromPowerRatio(quality.signal_per_bin / quality.noise_per_bin);
+            }
+            const double truth_db =
+                snr_db +
+                dbFromPowerRatio(kSnrNoiseBandwidthHz * static_cast<double>(kRobustSymbolSamples) /
+                                 kSampleRateHz);
+            CHECK_NEAR(sum_db / static_cast<double>(kFrames), truth_db,
+                       3.0 * spread_db / std::sqrt(static_cast<double>(kFrames)));
+        }
     }
 }
 

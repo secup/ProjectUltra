@@ -191,7 +191,7 @@ ULTRA_TEST(theRobustAudioIsPinned) {
 ULTRA_TEST(theRobustSoftBitsArePinned) {
     constexpr double kEsN0Db[] = {2.0, 3.0};
     constexpr SoftPins kPins[] = {
-        {38.5489266, 3950.081656, -71.38082718, 2.473700395, 6.730385302, -0.6038801899},
+        {37.15155411, 3807.235002, -68.80808001, 2.552828947, 3.850594002, -0.6038801899},
         {-7.204105591, 4350.230133, 265.1590832, 2.114713599, 4.245893528, 0.108842102}};
     for (std::size_t f = 0; f < std::size(kFrames); ++f) {
         CHECK(matches(softPins(kFrames[f], kEsN0Db[f], 8100 + kFrames[f].seed_offset), kPins[f]));

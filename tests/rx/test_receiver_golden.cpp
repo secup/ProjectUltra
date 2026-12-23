@@ -221,9 +221,9 @@ Transmission frames(const RobustShape& shape, std::uint64_t first_seed, std::siz
 ULTRA_TEST(goldenSpreadOnAwgn) {
     const Hearings actual =
         receive(frames(dataShape(1), 7100, 4), Air{.snr_db = -16.25, .seed = 4});
-    checkGolden(actual, {.pins = {{true, 2, 1}, {true, {}, 1}, {true, 1, 1}, {true, 1, 1}},
-                         .information = 1.0825553557,
-                         .carrier_snr_db = 2.9756967181});
+    checkGolden(actual, {.pins = {{true, 2, 1}, {true, 2, 1}, {true, 1, 1}, {true, 1, 1}},
+                         .information = 1.0872408080,
+                         .carrier_snr_db = 5.0745262122});
 }
 
 // Rung 2's DATA frames (the spread modem, R3/7) at -13 dB AWGN, near its single decode's floor:
@@ -231,8 +231,8 @@ ULTRA_TEST(goldenSpreadOnAwgn) {
 ULTRA_TEST(goldenHalfSlotSpreadOnAwgn) {
     const Hearings actual = receive(frames(dataShape(2), 7200, 4), Air{.snr_db = -13.0, .seed = 1});
     checkGolden(actual, {.pins = {{false, 8, 1}, {false, 8, 1}, {true, 1, 1}, {true, 2, 1}},
-                         .information = 4.8065777154,
-                         .carrier_snr_db = 1.6612799264});
+                         .information = 4.9290764232,
+                         .carrier_snr_db = 16.0030250454});
 }
 
 // Rung 1's DATA frames (the spread modem) on ITU Good at -13.5 dB: three decode at once, the last
@@ -241,24 +241,24 @@ ULTRA_TEST(goldenSpreadOnGood) {
     const Hearings actual = receive(frames(dataShape(1), 7300, 4),
                                     Air{.snr_db = -13.5, .fading = sim::kItuGood, .seed = 2});
     checkGolden(actual, {.pins = {{true, 1, 1}, {true, 1, 1}, {true, 1, 1}, {false, 8, 1}},
-                         .information = 2.1094235885,
-                         .carrier_snr_db = 9.8883931902});
+                         .information = 2.0273098140,
+                         .carrier_snr_db = -8.0859605468});
 }
 
-// DQPSK R1/4 DATA frames at -4.25 dB AWGN, the other CFO's reading on each refused one: on one air
-// the strongest carrier reading of both refusals is the DQPSK DATA shape (eight passes).
-// On the other it is the short spread control (one pass) on all three refusals. That choice
-// sets the reported pass count outside a named burst (rx.md, Open).
+// DQPSK R1/4 DATA frames at -4.25 dB AWGN on two airs. A refused frame reports its strongest
+// carrier reading over every shape the receiver tries, so the shape it names, and with it the
+// reported passes (8 for a DATA shape that ran them all), differ between refusals. That choice sets
+// the reported pass count outside a named burst (rx.md, Open).
 ULTRA_TEST(goldenQuarterRateDqpskOnAwgn) {
     const Transmission sent = frames(dataShape(3), 7400, 4);
     checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 199}),
                 {.pins = {{true, 2, 1}, {false, 8, 1}, {true, 1, 1}, {false, 8, 1}},
-                 .information = 2.2073213106,
-                 .carrier_snr_db = -11.3254888329});
+                 .information = 2.2440085443,
+                 .carrier_snr_db = -16.6751248536});
     checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 193}),
-                {.pins = {{false, 1, 1}, {false, 1, 1}, {true, 1, 1}, {false, 1, 1}},
-                 .information = 2.2500597849,
-                 .carrier_snr_db = 1.7201505358});
+                {.pins = {{false, 8, 1}, {false, 3, 1}, {true, 1, 1}, {false, 7, 1}},
+                 .information = 2.9097031188,
+                 .carrier_snr_db = -38.2140724035});
 }
 
 // One rung-1 DATA block (the spread modem) sent twice at -17.5 dB AWGN, under its floor, to a
@@ -277,8 +277,8 @@ ULTRA_TEST(goldenPinnedAndJoinedSpread) {
         known.mask[b] = 0xFF;
     const Hearings actual = receive(sent, Air{.snr_db = -17.5, .seed = 1}, {known});
     checkGolden(actual, {.pins = {{false, 8, 1}, {true, 1, 2}},
-                         .information = 1.1071750025,
-                         .carrier_snr_db = -24.3396819300});
+                         .information = 1.3102470808,
+                         .carrier_snr_db = -7.1924559422});
 }
 
 }  // namespace ultra::rx
