@@ -16,8 +16,7 @@
 // none of 64 moves moves in under 3/64 of hearings (95 %), while a pass count near the threshold
 // moves in 1 to 70 % of them, and four hearings passed pins that 64 then moved. Each seed is one
 // whose decodes none of the 64 moves. Passes, not iterations (a pass's iterations move first);
-// the soft bits' sums match within kSoftTolerance, or within what the perturbed hearings move
-// them where that is more: a carrier SNR near the noise floor turns rounding into 1e-3 dB.
+// the soft bits' sums match within kSoftTolerance, or within the scenario's own limit.
 
 #include <algorithm>
 #include <cmath>
@@ -86,19 +85,19 @@ bool fits(const std::vector<Pin>& heard, const std::vector<Pin>& pinned) {
     return true;
 }
 
+// The sums' rounding apart between platforms: the soft bits' float FFTs (about 1e-6 relative per
+// bin, 24-bit mantissas over log2(1024) stages) moved by fused multiply-adds, summed over about
+// a hundred readings.
+constexpr double kSoftTolerance = 1e-4;
+
 // A scenario's events, and sums over every reading of a frame (the event's own and each refused
 // shape's): its soft bits' mean information, and its carrier SNR where it heard any carrier.
 struct Golden {
     std::vector<Pin> pins;
     double information;
     double carrier_snr_db;
+    double carrier_snr_limit_db = kSoftTolerance;
 };
-
-// The sums' rounding apart between platforms: the soft bits' float FFTs (about 1e-6 relative per
-// bin, 24-bit mantissas over log2(1024) stages) moved by fused multiply-adds, summed over about
-// a hundred readings.
-constexpr double kSoftTolerance = 1e-4;
-constexpr double kSoftCeiling = 1e-2;
 
 void addReading(Golden& golden, double information, double carrier_snr_db) {
     golden.information += information;
@@ -151,7 +150,7 @@ Golden eventsOf(const Transmission& sent, std::span<const float> audio,
 // A scenario's events as heard, and its events' pins in each perturbed hearing.
 struct Hearings {
     Golden heard;
-    std::vector<Golden> perturbed;
+    std::vector<std::vector<Pin>> perturbed;
 };
 
 // The events of `sent` heard over `air`, as is and perturbed.
@@ -160,16 +159,16 @@ Hearings receive(const Transmission& sent, const Air& air,
     const Heard heard = test::overTheAir(sent.audio, air);
     Hearings hearings{.heard = eventsOf(sent, heard.audio, known), .perturbed = {}};
     for (std::uint64_t p = 1; p <= kPerturbations; ++p)
-        hearings.perturbed.push_back(eventsOf(sent, perturbed(heard.audio, p), known));
+        hearings.perturbed.push_back(eventsOf(sent, perturbed(heard.audio, p), known).pins);
     return hearings;
 }
 
 // The events as heard, each one's passes kept only where every perturbed hearing gives them.
 std::vector<Pin> stablePins(const Hearings& hearings) {
     std::vector<Pin> pins = hearings.heard.pins;
-    for (const Golden& other : hearings.perturbed)
-        for (std::size_t e = 0; e < std::min(pins.size(), other.pins.size()); ++e)
-            if (other.pins[e].passes != pins[e].passes) pins[e].passes.reset();
+    for (const std::vector<Pin>& other : hearings.perturbed)
+        for (std::size_t e = 0; e < std::min(pins.size(), other.size()); ++e)
+            if (other[e].passes != pins[e].passes) pins[e].passes.reset();
     return pins;
 }
 
@@ -187,32 +186,21 @@ void printPins(const Hearings& hearings) {
     std::printf("},\n   .information = %.10f,\n   .carrier_snr_db = %.10f}\n",
                 hearings.heard.information, hearings.heard.carrier_snr_db);
     bool settled = true;
-    for (const Golden& other : hearings.perturbed)
-        settled = fits(other.pins, pins) && settled;
+    for (const std::vector<Pin>& other : hearings.perturbed)
+        settled = fits(other, pins) && settled;
     if (!settled) std::printf("  a perturbed hearing moves a decode: pick another seed\n");
-}
-
-// How far a sum may lie from its pin: what the perturbed hearings move it by, ten times the
-// rounding, never less than kSoftTolerance and never more than kSoftCeiling, so that a reading
-// grown more sensitive cannot widen its own limit.
-double toleranceOf(const Hearings& hearings, double Golden::* sum) {
-    double most = kSoftTolerance;
-    for (const Golden& other : hearings.perturbed)
-        most = std::max(most, std::abs(other.*sum - hearings.heard.*sum));
-    return std::min(most, kSoftCeiling);
 }
 
 // The scenario's hearings against their pins, and its soft bits' sums as heard; on a mismatch,
 // the pins every hearing could hold.
 void checkGolden(const Hearings& actual, const Golden& expected) {
     const Golden& heard = actual.heard;
-    bool same = fits(heard.pins, expected.pins) &&
-                std::abs(heard.information - expected.information) <=
-                    toleranceOf(actual, &Golden::information) &&
-                std::abs(heard.carrier_snr_db - expected.carrier_snr_db) <=
-                    toleranceOf(actual, &Golden::carrier_snr_db);
-    for (const Golden& other : actual.perturbed)
-        same = fits(other.pins, expected.pins) && same;
+    bool same =
+        fits(heard.pins, expected.pins) &&
+        std::abs(heard.information - expected.information) <= kSoftTolerance &&
+        std::abs(heard.carrier_snr_db - expected.carrier_snr_db) <= expected.carrier_snr_limit_db;
+    for (const std::vector<Pin>& other : actual.perturbed)
+        same = fits(other, expected.pins) && same;
     CHECK(same);
     if (!same) printPins(actual);
 }
@@ -276,7 +264,9 @@ ULTRA_TEST(goldenQuarterRateDqpskOnAwgn) {
 // One rung-1 DATA block (the spread modem) sent twice at -17.5 dB AWGN, under its floor, to a
 // receiver that knows its first eight bytes: each DATA shape runs its pinned chain and its free
 // chain, the first copy is refused after its eight passes, and the second, joined with it,
-// decodes on its first.
+// decodes on its first. Its carrier SNR's sum lies near the noise floor, where four perturbations
+// of ten times the FFT's rounding moved it by up to 6e-3 dB and macOS reads 2.1e-4 from Windows:
+// its limit is a sixth of the former.
 ULTRA_TEST(goldenPinnedAndJoinedSpread) {
     const RobustShape shape = dataShape(1);
     Transmission sent;
@@ -290,7 +280,8 @@ ULTRA_TEST(goldenPinnedAndJoinedSpread) {
     const Hearings actual = receive(sent, Air{.snr_db = -17.5, .seed = 1}, {known});
     checkGolden(actual, {.pins = {{false, 8, 1}, {true, 1, 2}},
                          .information = 1.0152705084,
-                         .carrier_snr_db = -37.8502908367});
+                         .carrier_snr_db = -37.8502908367,
+                         .carrier_snr_limit_db = 1e-3});
 }
 
 }  // namespace ultra::rx

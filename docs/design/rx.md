@@ -2448,8 +2448,8 @@ spread modem on AWGN, rung 1's on ITU Good, DQPSK R1/4 on two airs, and a rung-1
 DATA block sent twice to a receiver that knows part of it: pinned and free chains and a join) gives
 its decoded blocks and
 copies exactly, its passes where they are stable, and its readings' soft-bit information and
-carrier SNR within 1e-4. A frame near its code's threshold decodes on another pass, or not at all,
-a rounding apart: a Debug and a Release build read the soft bits equal to 1e-8 and decoded 16-FSK
+carrier SNR within 1e-4 (1e-3 for one whose sum lies near the noise floor).
+A frame near its code's threshold decodes on another pass, or not at all, a rounding apart: a Debug and a Release build read the soft bits equal to 1e-8 and decoded 16-FSK
 frames a pass apart, and MSVC, on bit-identical 16-FSK audio, decoded a frame and a join a pass
 earlier each and decoded at pass 7 a frame the Mac refuses. So each scenario is also heard with
 every sample moved by 1e-5 relative (ten times a float FFT's rounding) and every hearing must give

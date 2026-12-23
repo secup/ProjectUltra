@@ -852,7 +852,7 @@ The curve above is the chance that a member decodes **given its own noisy readin
 steady channel has an error of 0.2 to 0.5 dB, more than the code's own step from 90 % lost to 10 %,
 so the curve is flat. Averaged over a window on a steady channel it is too flat: the noise averages
 out, and rung 6 loses 88 % at a mean reading of 2.68 dB and 1 % at 3.16, where the member curve says
-53 and 17 %. The controller therefore takes both (`rate/reading_law.hpp`):
+55 and 15 %. The controller therefore takes both (`rate/reading_law.hpp`):
 
     p = f × mean of p_member(x_i) + (1 − f) × p_steady(mean x),   f = max(0, 1 − v / V),
 
