@@ -46,9 +46,10 @@ class Fit(unittest.TestCase):
             for channel in ("awgn", *fit.FADING):
                 out = run / f"{rung}-{channel}"
                 out.mkdir(parents=True)
-                summary = {**dict.fromkeys(fit.SETTINGS, "1"), "arm": "hold", "channel": channel,
-                           "initial_rung": rung, "snr_db": "5", "seeds": "1", "audit_calls": "1",
-                           "audit_invalid": "0", **changed}
+                summary = {**dict.fromkeys(fit.SETTINGS, "1"), **fit.HELD, "channel": channel,
+                           "initial_rung": rung, "snr_db": "5", "snr_ba_db": "5",
+                           "first_seed": seed, "seeds": "1", "audit_calls": "1",
+                           "audit_capacity_failures": "0", **changed}
                 reading = {"cell": 0, "seed": seed, "rung": rung, "last": 0, "alone": 1,
                            f"x_db_r{rung}": "2.5"}
                 for name, row in (("summary", summary), ("readings", reading),
@@ -68,13 +69,16 @@ class Fit(unittest.TestCase):
             self.refuses("twice", fit.readings, [first, first])
             self.refuses("other settings", fit.readings,
                          [first, self.write(root / "c", 3, geometry="narrow")])
-            self.refuses("clean air audit", fit.readings,
-                         [self.write(root / "d", 4, audit_invalid="1")])
-            self.refuses("clean air audit", fit.readings,
-                         [self.write(root / "e", 5, audit_calls="0")])
-            self.refuses("not calls held", fit.readings,
-                         [self.write(root / "f", 6, arm="adapt")])
-            self.refuses("its summary's", fit.readings, [self.write(root / "g", 7, snr_db="6")])
+            for i, (field, value) in enumerate((
+                    ("audit_invalid", "1"), ("audit_calls", "0"), ("audit_capacity_failures", "1"),
+                    ("arm", "adapt"), ("policy", "scripted"), ("direction", "ba"),
+                    ("level_ab", "0:0;9:3"), ("level_ba", "0:0;9:3"), ("snr_ba_db", "6"))):
+                run = self.write(root / f"refused{i}", 4, **{field: value})
+                self.refuses(f"not a clean call .*{field} {value}", fit.readings, [run])
+            for name, changed in (("snr", {"snr_db": "6", "snr_ba_db": "6"}),
+                                  ("seed", {"first_seed": "9"})):
+                self.refuses("its summary's", fit.readings,
+                             [self.write(root / name, 5, **changed)])
             (first / "4-awgn" / "summary.csv").unlink()
             self.refuses("No such file", fit.readings, [first])
 

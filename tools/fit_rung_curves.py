@@ -68,30 +68,37 @@ def rows_of(path):
 
 # What a pooled member's odds may depend on, a summary row's: the same in every run of a fit.
 SETTINGS = ("geometry", "peak", "dial_hz", "clock_ppm", "keying", "timeout_samples", "file_bytes",
-            "ofdm_window")
+            "ofdm_window", "caller_short", "callee_short")
+# A plain hold's: the rung and both directions' SNR stay as given for the whole call.
+HELD = {"arm": "hold", "policy": "no_receiver_commands", "direction": "ab", "level_ab": "none",
+        "level_ba": "none", "audit_invalid": "0"}
 
 
 def held_calls(out, rung, channel):
-    """({(cell, seed): (level, seed)}, settings) of one finished sweep whose air audit is clean."""
-    summary = rows_of(out / "summary.csv")
-    calls = rows_of(out / "calls.csv")
+    """({(cell, seed): level}, settings) of one finished sweep whose air audit is clean."""
+    summary, calls = rows_of(out / "summary.csv"), rows_of(out / "calls.csv")
     if not summary:
         sys.exit(f"{out}: an unfinished sweep")
-    levels = {}
-    for row in summary:
-        if (row["arm"], row["initial_rung"], row["channel"]) != ("hold", str(rung), channel):
-            sys.exit(f"{out}: not calls held at rung {rung} on {channel}")
-        if row["audit_calls"] != row["seeds"] or row["audit_invalid"] != "0":
-            sys.exit(f"{out}: a call without a clean air audit")
-        levels[row["snr_db"]] = int(row["seeds"])
+    expected = collections.Counter()
+    for cell, row in enumerate(summary):
+        failed = [name for name in row if name.startswith("audit_") and name.endswith("_failures")]
+        asked = {**HELD, "initial_rung": str(rung), "channel": channel,
+                 "snr_ba_db": row["snr_db"], "audit_calls": row["seeds"],
+                 **dict.fromkeys(failed, "0")}
+        for name, value in asked.items():
+            if row[name] != value:
+                sys.exit(f"{out}: not a clean call held at rung {rung} on {channel}: "
+                         f"{name} {row[name]}")
+        first = int(row["first_seed"])
+        expected.update((cell, seed, float(row["snr_db"]))
+                        for seed in range(first, first + int(row["seeds"])))
     settings = {tuple(row[name] for name in SETTINGS) for row in summary}
     if len(settings) != 1:
         sys.exit(f"{out}: calls of different settings")
-    named = {(row["cell"], row["seed"]): (float(row["snr_db"]), row["seed"]) for row in calls}
-    counted = collections.Counter(row["snr_db"] for row in calls)
-    if len(levels) != len(summary) or len(named) != len(calls) or counted != levels:
+    named = [(int(row["cell"]), int(row["seed"]), float(row["snr_db"])) for row in calls]
+    if collections.Counter(named) != expected:
         sys.exit(f"{out}: its calls are not its summary's")
-    return named, settings.pop()
+    return {(cell, seed): level for cell, seed, level in named}, settings.pop()
 
 
 def readings(runs):
@@ -106,17 +113,18 @@ def readings(runs):
             settings.add(setting)
             if len(settings) != 1:
                 sys.exit(f"{out}: other settings than the runs before it")
-            if not pooled.isdisjoint(calls.values()):
+            given = [(level, seed) for (_, seed), level in calls.items()]
+            if len(set(given)) != len(given) or not pooled.isdisjoint(given):
                 sys.exit(f"{out}: a call given twice")
-            pooled.update(calls.values())
+            pooled.update(given)
             for row in rows_of(out / "readings.csv"):
-                if (row["cell"], row["seed"]) not in calls:
+                call = int(row["cell"]), int(row["seed"])
+                if call not in calls:
                     sys.exit(f"{out}: a reading of no call")
                 # A burst's last member may be decoded with its copies at once (rx.md, An OFDM
                 # member's copies): whether it decodes alone is then never tried.
                 if int(row["rung"]) == rung and row["last"] == "0":
-                    level, _ = calls[row["cell"], row["seed"]]
-                    levels.setdefault(level, []).append(
+                    levels.setdefault(calls[call], []).append(
                         (float(row[f"x_db_r{rung}"]), row["alone"] == "1"))
     return data
 

@@ -221,6 +221,22 @@ ULTRA_TEST(theCapacityFollowsEachSentRungAndStopsWhereAFrameCouldNotDecode) {
     }
 }
 
+// DQPSK is no 500 Hz rung: a record that names it there is refused.
+ULTRA_TEST(aRungItsBandDoesNotCarryIsRefused) {
+    std::vector<CallTrace> records;
+    send(records, 0, RungCode{3});
+    AuditCall call{{records}, {}, {payload(RungCode{3}), link::kFileHeaderBytes}, 60.0};
+    CHECK(sentData(call, true, limits()).members.size() == 1);
+    call.band = Band::Narrow;
+    bool refused = false;
+    try {
+        (void)sentData(call, true, limits());
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    CHECK(refused);
+}
+
 // 480 information bits: spread's 480th data slot starts 548 slots of 192 samples in, its pilots
 // among them, and DQPSK's 30th data symbol follows its reference.
 ULTRA_TEST(aRobustFrameStoppedEarnsCapacityOnceItsDataCouldDecode) {

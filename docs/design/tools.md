@@ -979,6 +979,7 @@ effect must come from the call trace.
   `tools/fit_rung_curves.py run SWEEP DIR [--band narrow]` makes the held calls with it and
   `fit DIR...` prints the tables of `src/rate/ofdm_anchors.hpp`. A burst's last member is left out
   of the fit: it may be decoded with its copies at once, so whether it decodes alone is never tried.
+  At 500 Hz a burst has two members, so those curves are its first member's.
 * `calls.csv` lists the zero-based cell index, SNR, seed, elapsed time,
   connect time when known, `transfer_s` (a delivered call's transfer start to its sender's
   FileSent, the span of `goodputBps`: every resend and turnaround in it, not the connect or the

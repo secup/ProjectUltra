@@ -42,7 +42,7 @@ struct MemberLayout {
 // looks like a whole Short one).
 MemberLayout layoutOf(Band band, const engine::CallTrace& burst) {
     const auto* rung = rungOfCode(burst.rung);
-    if (!rung) throw std::invalid_argument("unknown DATA rung");
+    if (!rung || !carries(band, *rung)) throw std::invalid_argument("unknown DATA rung");
     const bool anchored = burst.anchor != engine::TraceAnchor::Omitted;
     if (!anchored && (!isOfdm(*rung) || !burst.flag))
         throw std::invalid_argument("missing chirpless DATA descriptor");
