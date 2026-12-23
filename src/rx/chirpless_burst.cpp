@@ -202,6 +202,7 @@ void ChirplessBurst::dropInside(StreamSpan span) {
     dropped_.push_back(span);
     std::erase_if(found_,
                   [&](const Found& found) { return inside(span, input(found.candidate.origin)); });
+    dropLost();
 }
 
 bool ChirplessBurst::mayRead(StreamSpan span) const {
@@ -222,6 +223,12 @@ void ChirplessBurst::endBefore(SampleTime at) {
     std::erase_if(found_, [&](const Found& found) {
         return !sync::beforeCut(found.candidate, analytic(at));
     });
+    dropLost();
+}
+
+// The hypotheses of a candidate no longer in the window end with it, and the copies they offered.
+void ChirplessBurst::dropLost() {
+    if (found_.empty() || lost_.origin != found_.front().candidate.origin) lost_ = {};
 }
 
 std::optional<StreamSpan> ChirplessBurst::takeDecodedSpan() {

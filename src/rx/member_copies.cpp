@@ -27,28 +27,37 @@ bool isFrame(const HeldMember& held, const SoftSigns& codeword, double related) 
            provenSameCodeword(codeword, held.signs, related);
 }
 
+// Whether two readings placed their member on the same air. Two readings of one burst place it a
+// few samples apart, two members of one burst a whole member.
+bool sameAir(StreamSpan a, StreamSpan b) {
+    return 2 * (std::min(a.end, b.end) - std::max(a.start, b.start)) > a.end - a.start;
+}
+
 }  // namespace
 
 std::optional<JoinedMember> BurstCopies::join(std::span<const float> llrs) const {
     std::optional<JoinedMember> joined;
     const SoftSigns signs(llrs);
+    std::vector<StreamSpan> used{air_};
     const auto add = [&](const HeldMember& held) {
         if (held.llrs.size() != llrs.size() || !sameMember(signs, held.signs)) return;
+        if (std::ranges::any_of(used, [&](StreamSpan air) { return sameAir(air, held.air); }))
+            return;
+        used.push_back(held.air);
         if (!joined) joined = JoinedMember{.llrs = {llrs.begin(), llrs.end()}};
         std::ranges::transform(joined->llrs, held.llrs, joined->llrs.begin(), std::plus<>{});
         ++joined->copies;
     };
     if (cleared_ == call_->cleared_)
         for (const MemberCopies::Held& held : call_->held_)
-            if (sameCut(held.cut, cut_) && MemberCopies::standsBefore(held, start_))
-                add(held.member);
+            if (sameCut(held.cut, cut_) && !MemberCopies::withdrawn(held)) add(held.member);
     for (const HeldMember& held : failed_)
         add(held);
     return joined;
 }
 
 void BurstCopies::failed(std::vector<float> llrs) {
-    HeldMember member(std::move(llrs));
+    HeldMember member(std::move(llrs), air_);
     const bool done = std::ranges::any_of(decoded_, [&member](const Codeword& codeword) {
         return isFrame(member, codeword.signs, codeword.related);
     });
@@ -65,16 +74,11 @@ void BurstCopies::decoded(std::span<const float> codeword, double related) {
     decoded_.push_back(frame);
 }
 
-BurstCopies::BurstCopies(const MemberCopies& call, FrameCut cut, SampleTime start)
-    : call_(&call), cut_(cut), start_(start), cleared_(call.cleared_) {}
-
-bool MemberCopies::standsBefore(const Held& held, SampleTime start) {
-    return !held.provisional ||
-           (!held.provisional->reading.expired() && held.provisional->end <= start);
-}
+BurstCopies::BurstCopies(const MemberCopies& call, FrameCut cut)
+    : call_(&call), cut_(cut), cleared_(call.cleared_) {}
 
 bool MemberCopies::withdrawn(const Held& held) {
-    return held.provisional && held.provisional->reading.expired();
+    return held.provisional && held.provisional->expired();
 }
 
 std::size_t MemberCopies::size() const {
@@ -92,9 +96,9 @@ void MemberCopies::hold(BurstCopies& burst, const std::optional<Provisional>& pr
     burst.failed_.clear();
 }
 
-void MemberCopies::offer(BurstCopies& burst, SampleTime end) {
+void MemberCopies::offer(BurstCopies& burst) {
     std::erase_if(held_, withdrawn);
-    if (burst.cleared_ == cleared_) hold(burst, Provisional{.reading = burst.reading_, .end = end});
+    if (burst.cleared_ == cleared_) hold(burst, burst.reading_);
 }
 
 void MemberCopies::clear() {
@@ -109,7 +113,7 @@ void MemberCopies::close(bool proven, BurstCopies burst) {
                std::ranges::find(burst.done_, held.id) != burst.done_.end();
     });
     for (Held& held : held_)
-        if (held.provisional && held.provisional->reading.lock() == burst.reading_)
+        if (held.provisional && held.provisional->lock() == burst.reading_)
             held.provisional.reset();
     hold(burst, std::nullopt);
     bursts_ += proven ? 1 : 0;

@@ -278,6 +278,7 @@ bool RobustReceiver::advanceOfdm(Candidate& candidate, std::vector<RxEvent>& eve
             return false;
         case SpanOwner::Window:  // read to its end with none decoded: the window reports the span
             candidate.ahead.clear();
+            candidate.ofdm.reset();  // a later chirp of this step joins none of its copies
             combiner_.confirm(candidate.held);
             return true;
         case SpanOwner::Chirp:
