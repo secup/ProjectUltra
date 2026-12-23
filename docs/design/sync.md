@@ -134,11 +134,17 @@ decodes bits. M2 builds the dual chirp.
   is pending when a recording ends. A caller that must hear a chirp sooner (a reply that starts
   within the answer-lateness bound after a short call ends) gives the detector a `max_report_lag`:
   the matched filters then take the shortest FFT blocks it needs, and
-  `ChirpDetector::reportLagWithin` says beforehand what lag that gives, or that the sweep's taps
-  cannot meet it (wide 2.74 -> 2.05 s at 32,768 points, narrow 5.82 -> 4.45 s at 65,536; the
+  `ChirpDetector::reportLagWithin` says beforehand what lag that gives, or that the bound comes
+  before a pair's second sweep is known (wide 2.74 -> 2.05 s at 32,768 points, narrow 5.82 -> 4.45 s at 65,536; the
   shortest each sweep's taps hold, for 2.2 times the matched filters' work per sample). The chirps
   found are the same to the filters' rounding: the statistic's rounding floor follows the FFT's
   length and the blocks it spans, by its derivation, and moves only beside digital silence.
+  A 500 Hz short call sets 165,933 samples (its signature and the analytic allowance), 47,844 under
+  what every rival takes. There a pair is decided at the bound, on the rivals known by then. The
+  rival it can miss is the pair its second sweep would begin, so a stray sweep one spacing before a
+  chirp, within the pair window (19,467 samples each way), can take the chirp's first sweep. Noise
+  makes 2.7 to 2.8 sweeps an hour in a direction (Longer control), so that is 1 chirp in about 1,600, and a
+  retry recovers it. The cross-response tests' cut 500 Hz chirps pass under this bound too.
 - **A cross-response is no sweep.** An up sweep read with the down template (or the reverse)
   correlates where their frequencies cross: the product of the two turns at pi (s / L_c)^2, L_c =
   fs / sqrt(2k) the coherent length (490 samples wide, 1518 at 500 Hz). Content of amplitude a in
