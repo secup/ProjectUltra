@@ -149,8 +149,8 @@ void CallControl::requestShort(const HeardSignature& heard, sync::ChirpLength re
     short_code_ = heard.named;  // frame 4's
     awaited_chirp_ = reply;
     const wire::ShortConnect request{
-        .waveform_mask = catalogWaveformMask(),  // every rung's waveform, as the long Connect
-        .forced_rung = settings_.data_rung,      // as the Connect: kNoRung, the answerer picks
+        .waveform_mask = catalogWaveformMask(settings_.band),  // as the long Connect
+        .forced_rung = settings_.data_rung,  // as the Connect: kNoRung, the answerer picks
         .forced_codewords = 0,
         .deaf_after_ms = static_cast<std::uint16_t>(announced_ / kSamplesPerMs),
         .answer_code = heard.named,
@@ -173,14 +173,14 @@ void CallControl::onShortConnect(const Heard& heard) {
     if (!taking_calls_) return;  // switched off since the answer: no new call
     const wire::ControlFrame& frame = heard.frame;
     const auto& request = std::get<wire::ShortConnect>(frame.body);
-    if (!mostRobustHeld(request.waveform_mask)) return;   // no rung offered: as the Connect
+    const std::uint8_t offered = servable(request.waveform_mask);
+    if (!mostRobustHeld(offered)) return;                 // no rung offered: as the Connect
     assert(tx::shortCallCode(*short_code_).has_value());  // frame 3's code, as the answer named
     peer_ = frame.from;
     seq_ = frame.seq;
     deadline_.reset();
     notePeer(heard, request.deaf_after_ms);
-    first_rung_ =
-        connectRung(heard, request.waveform_mask, request.forced_rung, request.payload_bytes);
+    first_rung_ = connectRung(heard, offered, request.forced_rung, request.payload_bytes);
     short_ = ShortStep::Accepting;
     accepted_bytes_ = request.payload_bytes;
     callsign_item_ = request.payload_bytes != 0;
