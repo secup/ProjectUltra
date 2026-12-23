@@ -64,7 +64,7 @@ constexpr std::size_t kPeriod = 480;  // one 10 ms card period
 Reception receive(const std::vector<float>& sent, std::span<const RobustShape> shapes,
                   const Expectation& expected, std::size_t push = kPeriod) {
     const test::Heard heard = test::overTheAir(sent, test::Air{.snr_db = 15.0, .seed = 91});
-    RobustReceiver receiver(sync::kWideChirp, shapes, expected.accepts);
+    RobustReceiver receiver(Band::Wide, shapes, expected.accepts);
     receiver.setExpectation(expected, 0);
     Reception out;
     const std::span<const float> audio(heard.audio);
@@ -80,7 +80,7 @@ Reception receive(const std::vector<float>& sent, std::span<const RobustShape> s
 ULTRA_TEST(aFrameOfTheSecondOfTwoShapesWaitsForBothReads) {
     constexpr RobustShape kOther{.modulation = Modulation::Spread,
                                  .code = {.info_bits = 320, .air_bits = 672}};
-    CHECK(frameSamples(kOther) == frameSamples(test::kShortControl));
+    CHECK(frameSamples(Band::Wide, kOther) == frameSamples(Band::Wide, test::kShortControl));
     const test::Transmission sent = shortControl();
     const std::vector<RobustShape> alone{test::kShortControl};
     const std::vector<RobustShape> second{kOther, test::kShortControl};
@@ -190,7 +190,7 @@ ULTRA_TEST(aRobustFramePutBehindAControlKeepsItsPasses) {
     const StationAir air(sent);
     const auto first_decoded = [&](const Expectation& expected) {
         // The report lag of a station that takes short calls.
-        RobustReceiver receiver(sync::kWideChirp, air.shapes, expected.accepts, 103'628);
+        RobustReceiver receiver(Band::Wide, air.shapes, expected.accepts, 103'628);
         receiver.setExpectation(expected, 0);
         std::vector<RxEvent> events;
         const std::span<const float> audio(heard.audio);

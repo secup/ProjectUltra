@@ -31,34 +31,33 @@ constexpr auto kNextChirpSlack = static_cast<SampleTime>(sync::kGapGuardSamples)
 
 }  // namespace
 
-RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
-                               std::span<const RobustShape> shapes, Acceptance accepts,
+RobustReceiver::RobustReceiver(Band band, std::span<const RobustShape> shapes, Acceptance accepts,
                                std::optional<SampleTime> max_report_lag,
                                std::optional<sync::ChirpGeometry> short_chirp)
-    : geometry_(geometry),
+    : band_(band),
+      geometry_(sync::chirpOf(band)),
       short_geometry_(short_chirp),
       shapes_(shapes.begin(), shapes.end()),
       acceptances_{{.from = std::numeric_limits<SampleTime>::min(),
                     .expected = {.accepts = std::move(accepts), .known = {}},
                     .epoch = 0}},
-      detector_(geometry, kFalseSweepsPerHour, max_report_lag),
+      detector_(geometry_, kFalseSweepsPerHour, max_report_lag),
       analytic_(kReceiverAnalytic, kSampleRateHz),
       keep_(0),
       detection_span_(0),
       formats_(std::make_shared<FormatCache>()) {
-    std::stable_sort(shapes_.begin(), shapes_.end(),
-                     [](const RobustShape& a, const RobustShape& b) {
-                         return frameSamples(a) < frameSamples(b);
-                     });
+    std::ranges::stable_sort(
+        shapes_, {}, [band](const RobustShape& shape) { return frameSamples(band, shape); });
     SampleTime longest = 0;
     std::vector<double> related;
     for (const RobustShape& shape : shapes_) {
         assert(fec::isValid(shape.code));
         codecs_.emplace_back(shape.code);
-        readers_.push_back(phy::robustModem(shape.modulation).make_reader(shape.code.air_bits));
+        readers_.push_back(
+            phy::robustModem(band_, shape.modulation).make_reader(shape.code.air_bits));
         related.push_back(
             relatedAgreement(codecs_.back().systematicAirBits(), shape.code.air_bits));
-        longest = std::max(longest, frameSamples(shape));
+        longest = std::max(longest, frameSamples(band_, shape));
     }
     combiner_ = CopyCombiner(std::move(related));
     reserveDemapping();
@@ -232,7 +231,7 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
             ++candidate.next_shape;
             continue;
         }
-        const double length = heard(frameSamples(shape), candidate.clock_ratio);
+        const double length = heard(frameSamples(band_, shape), candidate.clock_ratio);
         const double end = first + length + readTail(candidate, candidate.next_shape, 0);
         if (!ended && end + 1.0 > static_cast<double>(history_.size())) return false;
         const std::size_t arrived = candidate.next_shape;
@@ -272,11 +271,12 @@ void RobustReceiver::tryFirstShape(Candidate& candidate, std::size_t tried,
     RxEvent event = attempt(candidate, tried, 0);
     candidate.next_shape = std::max(candidate.next_shape, tried + 1);
     if (event.kind == RxEventKind::FrameDecoded) {
-        occupied_.push_back({.start = candidate.chirp.start,
-                             .end = candidate.chirp.start +
-                                    2 * sync::sweepSpacingSamples(geometryOf(candidate.length)) +
-                                    static_cast<SampleTime>(std::ceil(heard(
-                                        frameSamples(shapes_[tried]), candidate.clock_ratio)))});
+        occupied_.push_back(
+            {.start = candidate.chirp.start,
+             .end = candidate.chirp.start +
+                    2 * sync::sweepSpacingSamples(geometryOf(candidate.length)) +
+                    static_cast<SampleTime>(std::ceil(
+                        heard(frameSamples(band_, shapes_[tried]), candidate.clock_ratio)))});
         combiner_.forget(candidate.held);
         candidate.first_decided = true;
         if (candidate.ofdm) {
@@ -324,7 +324,7 @@ RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
     pass_reserve_ = 0;
     const bool decoded = outcome.stop == fec::DecodeStop::Accepted;
     if (!decoded) info.clear();
-    const double end = first + heard(frameSamples(expected), candidate.clock_ratio);
+    const double end = first + heard(frameSamples(band_, expected), candidate.clock_ratio);
     return {.kind = decoded ? RxEventKind::FrameDecoded : RxEventKind::FrameFailed,
             .modulation = expected.modulation,
             .code = expected.code,

@@ -1003,8 +1003,8 @@ effect must come from the call trace.
   give the file item as `stream_bytes` even on setup failure, or omit all lengths.
 
   The column `sent_path` records DATA reports in order. For example,
-  `3x2 command 4x1 local 3x1` means two robust bursts, one OFDM burst after
-  a command, then a return to robust after an unheard answer. Each count
+  `3x2 command 4x2 local 3x1` means two robust bursts, two OFDM bursts after
+  a command, then a return to robust after two unheard answers. Each count
   describes one run of consecutive reports on a rung. No DATA leaves it blank.
   The trace must match the sender's FrameSent events in order, end sample,
   rung and frame count, even for a burst that ended after disconnect.
@@ -1015,7 +1015,8 @@ effect must come from the call trace.
   DATA report in the same call at the resulting rung and epoch. An applied
   ACK naming that rung gives `command`, including a scripted request that
   took effect. A miss, an unusable reply or a command naming the sender's
-  own rung can cause a `local` drop. On probation this can undo the entire
+  own rung is an unheard turn, and two in a row at the rung cause a `local` drop: the
+  audit refuses one after a single turn. On probation this can undo the entire
   climb. A walk down crosses from any OFDM rung to 3 after two turns there, following another
   `local` step or as the last change the epoch bound allows (link.md, Timeouts and failure). A
   frame whose sends ran out at the rung also causes a `local` drop of
@@ -1586,7 +1587,7 @@ keys bind the callee's callsign through `wire::callPairKey`. Frame f of a point 
 ```
 robust_fer --rung 1[,2,3] --snr-db S[,S...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
            [--clock-ppm 0] [--frames 200] [--seed 1] [--jobs 1] [--require-fer F] [--outcomes FILE [--tx-label NAME]]
-           [--read-budget BOUND:READ:PASS] [--if-filter LOW,HIGH[,SKIRT[,TILT]]]
+           [--read-budget BOUND:READ:PASS] [--if-filter LOW,HIGH[,SKIRT[,TILT]]] [--band wide|narrow]
 robust_fer --self-test
 robust_fer --control connect|answer|disconnect --modem spread --seed N --frames N --snr-db S[,S...]
            [--jobs N] [--fading awgn|good|moderate|poor] [--dial-hz HZ] [--clock-ppm PPM]
@@ -1709,6 +1710,9 @@ SNR grid, as AWGN's on OFDM: shown, never used, so it refuses nothing), and
   two arms are one setting. The self-test runs a rung-2 (spread R3/7) frame refused at -15 dB
   under the spread modem's row: its read alone runs no later pass, R + 7 P runs all seven (the
   unbudgeted frame exactly), R + 7 P - 1 six.
+- **Band (`--band narrow`).** The 500 Hz call's frame: that band's chirp and spread modem, the
+  shapes its station listens for. A rung the band lacks (3) and a short chirp are refused. Its
+  outcomes name the geometry `robust500/callee`, so they never pool with the wideband's.
 - **IF filter (`--if-filter LOW,HIGH[,SKIRT[,TILT]]`).** ofdm_fer's option and parser
   (`sweep::parseIfFilter`): the receiving radio's IF filter (`sim::ReceiverConfig::if_filter` of
   station B, `stationConfigs`), the sender's radio unfiltered, the same filter whichever rung the

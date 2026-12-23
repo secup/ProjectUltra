@@ -38,7 +38,7 @@ robust receiver; OFDM members (M4) join the same steps.
   a chirp. `Acceptance(info, code)` judges the block with the decoding codec's own
   `CodeSpec`. This applies to every iteration, including known bits, retries, joins and
   soft rereads. Refusal leaves longer shapes in the search. The receiver exposes
-  `RobustReceiver(geometry, shapes, accepts)`;
+  `RobustReceiver(band, shapes, accepts)`: the band's full chirp and its robust modems;
   `push(audio, events)`; `finish(events)` when a recording ends; `bufferedSamples()`;
   - `setExpectation({accepts, known}, from)`: frames whose chirp starts at or after stream sample `from` are
     judged by `accepts`. Each frame takes the acceptance in force at its chirp's start when

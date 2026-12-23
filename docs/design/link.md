@@ -58,8 +58,8 @@ what the receiver and the sender know on the air (review on #120):
   `wire::packData`, then `sealInfoBlock` under `dataKey(callPairKey(me, peer, the callee's callsign
   key), the call's seq)`, then
   fec-encoded for the rung.
-- **Header:** seq (16 bits, from 0 each call), the move epoch, `epoch_rebase` on a frame whose seq
-  is the sender's window base after an epoch change, `partial` on the stream's last frame. No
+- **Header:** seq (16 bits, from 0 each call), the move epoch, `from_origin`, the seq's distance from
+  its epoch's first (0 to 30, 31 for further), `partial` on the stream's last frame. No
   slot index, count or turn flag (wire's #118 header loses them in a follow-up).
 - **The first burst** keys no earlier than the peer hears again after its ConnectAck
   (`session::CallControl::peerFreeAt`: its end, its announced deaf-after, the guard).
@@ -250,8 +250,8 @@ Poor 5 +13.3 (2.6), AWGN 0 and 5 identical; every call delivered in both arms.
 
 - Holds 32 seqs from its next expected seq (The reach; the ACK reports the first 16); delivers in order; a seq already held is
   a duplicate and is not stored again; a seq below the base is acknowledged again, not delivered.
-- An epoch change from the sender: deliver what is held in order, then re-anchor on the frame
-  marked `epoch_rebase`, acknowledging nothing until it arrives.
+- An epoch change from the sender: deliver what is held in order, then re-anchor on the epoch's first seq,
+  as the descriptor or any frame near it names it (below).
 - **File transfer.** One content item carries the file. Its first two big-endian words
   hold the stored byte count with bit 31 set for compression, then CRC-32C of the stored
   content. Only the low 24 bits hold length. A compressed item adds a third word for the
@@ -325,7 +325,9 @@ whenever the chirp is found, at no air cost):
   failed at a faster rung is taken on the mark's word, and the receiver commands the rung it last
   settled, a new flip, so nothing deadlocks. Never a third rung: the mark's parity tells only two
   apart. A misread heals: a sender still at the old rung sends the old mark, which is that
-  command applied.
+  command applied. A member that decodes at the faster rung after all, its copies joined, withdraws
+  the command: it answered a burst that brought nothing, and the first ACK that gets through must
+  not send the sender away from a rung that carries.
 - **A down step nothing decoded at is adopted provisionally, then confirmed** (Codex on the
   robust rate controller): rate steps down one rung at a time, and a fade can be deeper than that
   step. Kept outstanding, the command blocked every lower one and repeated a dead rung until the
@@ -692,7 +694,7 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
     `newlyAcked` (the call trace's Acknowledged) lists only the named epoch's cumulative prefix
     and mask; an ACK still naming the old epoch claims what it holds there (Codex's re-cut
     finding: across a re-cut the old frames' bytes were reported acknowledged though never held).
-  - **The receiver adopts a re-cut from the descriptor, once per epoch.** The descriptor's window
+  - **The receiver adopts a re-cut from the descriptor or a member, once per epoch.** The descriptor's window
     base is the first seq of the sender's newest epoch (not its ARQ base, which waits for an ACK),
     13 bits on the wire. Only a descriptor whose epoch differs from the receiver's adopted one is
     adopted: its base is expanded to the 16-bit seq nearest the receiver's next inside the live
@@ -706,9 +708,20 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
     offset: next moves there, nothing below is delivered, the bytes they stood for arrive under
     new seqs, placed by offset. Without the
     descriptor the receiver holds only seqs within 32 of its next; a frame beyond is lost, never
-    misplaced. On the robust rungs the frame marked `epoch_rebase` does the same.
+    misplaced.
+    A member names the same base: its seq less `from_origin`, all 16 bits, under the same rules.
+    The distance is the same on every send of the frame, so its copies stay bit-identical and join.
+    Two full windows of 13 lie within its 30, so whichever frame of an epoch's first two bursts
+    decodes, the epoch is adopted. Descriptors are single copies: at AWGN -1.5 dB rung 4's was lost
+    in 15 of 16 bursts whose members decoded joined, and a call that had crossed there got no credit
+    for them. A member that contradicts what the receiver holds is refused: it proves nothing and is
+    not staged. Its distance must be the one the held epoch's first seq gives; of a later epoch, 31
+    is taken only from 31 to 62 past the receiver's next, where such an epoch can have sent it. So
+    an old epoch's frame, decoded late from copies held, counts for nothing. A staged frame is not
+    checked again on adoption: a wrong distance there is no sender's, and its bytes are placed by
+    offset. After 65,536 frames of one epoch the distances recur, against the same first seq.
   - **A member of an epoch not yet adopted is staged, never delivered** (Codex, on e8a0113b). Its
-    header names its epoch; until that epoch is adopted (its descriptor, or `epoch_rebase`), the
+    header names its epoch; until that epoch is adopted (its descriptor, or a frame near its start), the
     frame is kept apart from the adopted epoch's window: it does not move next, set a mask bit
     or deliver a byte, and the ACK still speaks for the adopted epoch. Delivering it would move
     next past the adopted epoch's last legal value: epoch 0 sent as 0-12, its ACK lost, epoch 1
@@ -719,8 +732,8 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
     staged at a time, at most 32 frames (a member of another unadopted epoch replaces them: the
     sender keeps only its newest). On adoption the staged frames whose seqs fall in the new
     window are placed as if just received, a byte already delivered (by offset) is not delivered
-    again, and the rest are dropped. A staged member never adopts its epoch by itself: it does
-    not carry the base.
+    again, and the rest are dropped. Only a frame further than 30 from its epoch's first seq is
+    staged: it does not carry the base.
   - **Regression, the burst's end** (Codex on 748d29d3): one TX/RX/link fixture per geometry
     compares the rendered exclusive end with the end inferred from the descriptor and from an
     anchor with every decode erased; anchored and chirpless, zero and nonzero VOX lead, equal
@@ -743,9 +756,12 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   sender's next burst is of the other waveform (an OFDM burst after a crossing up carries the
   anchor), and the re-cut rule above makes it lossless. The receiver listens for both waveforms
   (rx, dual listen). The sender's own walk down after unheard windows crosses to rung 3
-  (Timeouts and failure). Up-crossings are on probation as in v1: the first missing ACK at the new
-  waveform steps the sender back, which the step-down rule already does after two; whether one
-  is better is measured on the gate, not assumed.
+  (Timeouts and failure). Up-crossings are on probation: two missing ACKs at the new
+  waveform, the step-down rule's count, step the sender back to the rung it left. v1 went back
+  after one. Where rung 4 begins to pay, a first copy fails and two joined decode, so one missing
+  ACK ended every crossing just before the copy that would have carried it: at AWGN -1.5 dB calls
+  that began on rung 3 crossed four times for one burst each and took 427 s for 5,000 bytes, where
+  calls that began on rung 4 took 176 to 226 s.
 - **Built (M5 S3).** `ArqSender::recut` (the span and epoch bounds; abandoned seqs; an ACK read
   in the epoch it names, `ArqSender::onAck`), `ArqReceiver::adopt` and `receiveIn` (adoption
   once per epoch, one staged epoch of at most 32 frames), and `SenderTurns`' capacity rule: a
@@ -753,7 +769,7 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   the rung, and the mark flips only at a change touching a robust rung. A call has no type
   (M5 S6): any catalog rung may be commanded, and the sender's own walk down goes one OFDM
   rung, then across to rung 3, and on to rung 1, the floor of every call. An up-crossing
-  is on probation: until a usable word answers at the new waveform, one unanswered window steps
+  is on probation: until a usable word answers at the new waveform, two unanswered windows step
   the sender back to the rung it left (`SenderTurns`, `crossesUp`). The engine's sender cuts each burst at its own rung's block and its descriptor
   carries the newest epoch and its first seq; the receiver adopts from each decoded descriptor,
   takes a member's block from its shape, and a decoded descriptor proves the burst's rung. The
@@ -774,7 +790,7 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
 | Group-start marker (the first LTS negated) | Dropped | The descriptor heads every burst; members are placed from it |
 | Holes resent first in the next burst | Kept | The same rule as the robust burst |
 | Rung change re-cuts from the window base | Re-cut only the unacknowledged bytes, offsets in the header | A rung change resends nothing held |
-| Up-crossing probation | Kept, its count measured | Same physics: the new waveform may not carry |
+| Up-crossing probation | Kept, two windows for v1's one | The new waveform may not carry; the second burst's copies join the first's |
 
 ## The ACK's length follows the acknowledged burst (built as identity; the table is the study's)
 

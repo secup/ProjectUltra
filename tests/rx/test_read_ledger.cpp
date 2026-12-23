@@ -130,7 +130,7 @@ struct Heard {
 };
 
 Heard hear(std::span<const float> audio, const Expectation& expected) {
-    RobustReceiver receiver(sync::kWideChirp, kWithData, expected.accepts);
+    RobustReceiver receiver(Band::Wide, kWithData, expected.accepts);
     receiver.setExpectation(expected, 0);
     Heard out;
     for (std::size_t at = 0, push = 0; at < audio.size(); at += 480, ++push) {

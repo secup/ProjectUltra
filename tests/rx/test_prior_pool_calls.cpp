@@ -60,7 +60,7 @@ Transmission transmission(Direction direction, std::uint16_t seq, std::size_t co
 }
 
 struct Listener {
-    RobustReceiver rx{sync::ofdmChirp(kGeometry), kShapes,
+    RobustReceiver rx{sync::ofdmChirpBand(kGeometry), kShapes,
                       [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; }};
     SampleTime at = 0;
 

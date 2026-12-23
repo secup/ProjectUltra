@@ -66,7 +66,7 @@ Transmission expectedFrames(std::size_t count) {
 }
 
 test::Score received(const Transmission& sent, const Heard& heard, const Expectation& expected) {
-    RobustReceiver receiver(sync::kWideChirp, kShapes, expected.accepts);
+    RobustReceiver receiver(Band::Wide, kShapes, expected.accepts);
     receiver.setExpectation(expected, 0);
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);
@@ -97,7 +97,7 @@ void checkFullTemplate(double snr_db, std::uint8_t changed) {
                           .values = sealed.back(),
                           .mask = std::vector<std::uint8_t>(kLong.info_bits / 8, 0xFF)};
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = snr_db});
-    RobustReceiver receiver(sync::kWideChirp, kWithAlternate, test::sentBlocks(sealed));
+    RobustReceiver receiver(Band::Wide, kWithAlternate, test::sentBlocks(sealed));
     receiver.setExpectation({.accepts = test::sentBlocks(sealed), .known = {full}}, 0);
     // A second past the shorter hypothesis, still inside the spread frame.
     const std::size_t early =
@@ -198,7 +198,7 @@ void checkReplies(const Transmission& sent, const Heard& heard, const KnownBlock
                   SampleTime budget, ReplyCheck expected) {
     const auto accepts = test::sentBlocks(sent.infos);
     const auto lag = tx::signatureSamples(Band::Wide, wire::SignatureKind::Call);
-    RobustReceiver receiver(sync::kWideChirp, std::span(sent.shapes).first(1), accepts, lag);
+    RobustReceiver receiver(Band::Wide, std::span(sent.shapes).first(1), accepts, lag);
     const ReadBudget costs{.decode_bound = budget, .robust = sameForEveryModem(kReplyCosts)};
     receiver.setExpectation({.accepts = accepts, .known = {known}, .read_budget = costs}, 0);
     std::vector<RxEvent> events;
@@ -262,7 +262,7 @@ ULTRA_TEST(aSignatureIsReadOnlyWhileItsHashIsKnown) {
     const KnownBlock hash{
         .code = kCall.code, .values = {0x12, 0x34, 0x56, 0x00}, .mask = {0xFF, 0xFF, 0xFF, 0x00}};
     for (const bool awaited : {true, false}) {
-        RobustReceiver receiver(sync::kWideChirp, kWithCall, accepts);
+        RobustReceiver receiver(Band::Wide, kWithCall, accepts);
         receiver.setExpectation(
             {.accepts = accepts, .known = awaited ? std::vector{hash} : std::vector<KnownBlock>{}},
             0);
@@ -297,8 +297,7 @@ ULTRA_TEST(aBoundedReceiverDecodesASignatureByItsEnd) {
         sync::ChirpDetector::reportLagWithin(sync::kWideChirp, static_cast<SampleTime>(frame));
     CHECK(bound.has_value());
     for (const bool bounded : {true, false}) {
-        RobustReceiver receiver(sync::kWideChirp, kWithCall, accepts,
-                                bounded ? bound : std::nullopt);
+        RobustReceiver receiver(Band::Wide, kWithCall, accepts, bounded ? bound : std::nullopt);
         CHECK(!bounded || receiver.chirpReportLag() == bound);
         receiver.setExpectation({.accepts = accepts, .known = {hash}}, 0);
         std::vector<RxEvent> events;

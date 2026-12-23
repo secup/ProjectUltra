@@ -56,7 +56,7 @@ struct Received {
 Received receive(const Heard& heard, const Transmission& sent,
                  const std::vector<RobustShape>& shapes, const BurstExpectation& named,
                  std::vector<BurstExpectation> others) {
-    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
     receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
                              .known = {},
                              .burst = named,
@@ -133,12 +133,12 @@ ULTRA_TEST(anErasedBurstClosesOnceWithinItsClosureLag) {
         Transmission sent = burstOf(sent_shape, 1);
         sent.audio.resize(  // past rung 1's length after the chirp, whatever was sent
             sent.audio.size() + 10 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
-        const auto member = static_cast<std::size_t>(frameSamples(sent_shape));
+        const auto member = static_cast<std::size_t>(frameSamples(Band::Wide, sent_shape));
         std::fill_n(sent.audio.begin() + static_cast<std::ptrdiff_t>(sent.frame_starts[0] + chirp),
                     member, 0.0F);
         const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 5.0, .seed = 5});
         const BurstExpectation named{.member = sent_shape, .members = 1};
-        RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+        RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
         std::vector<BurstExpectation> others;
         others.reserve(shapes.size());
         for (const RobustShape& shape : shapes)
@@ -149,7 +149,8 @@ ULTRA_TEST(anErasedBurstClosesOnceWithinItsClosureLag) {
                                  .other_bursts = std::move(others)},
                                 0);
         const std::size_t first = heard.delay + sent.frame_starts[0] + chirp;
-        const std::size_t longest_end = first + static_cast<std::size_t>(frameSamples(longest));
+        const std::size_t longest_end =
+            first + static_cast<std::size_t>(frameSamples(Band::Wide, longest));
         const std::size_t bound =
             first + member + static_cast<std::size_t>(receiver.closureLag(named));
         const std::span<const float> audio(heard.audio);

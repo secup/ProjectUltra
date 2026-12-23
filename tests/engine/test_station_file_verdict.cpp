@@ -81,7 +81,7 @@ std::vector<float> corruptBurst(const StationSettings& caller, const wire::Calls
     const auto encode = [&] {
         wire::packData({.seq = static_cast<std::uint16_t>(member),
                         .offset = pieces[member].offset,
-                        .epoch_rebase = member == 0,
+                        .from_origin = static_cast<std::uint8_t>(member),
                         .move_epoch = 0},
                        bytes, content);
         wire::sealInfoBlock(content, key, block);

@@ -238,4 +238,53 @@ ULTRA_TEST(theCurvesRiseFromNothingToCertain) {
     }
 }
 
+// A frame of the rung's own modulation is read by its bit information, alone and joined alike: on
+// spread R3/7 at 0.30 bits, 4.97 widths under x50, 3 dB more are 3.24 widths of its carrier curve
+// and leave it at 0.15, whatever carrier SNR the frame claims. Two copies without any reading at
+// the target are two frames that fail.
+ULTRA_TEST(twoCopiesReadAsTheOneDoesWithTwiceThePower) {
+    FrameReading frame{
+        .rung = RungCode{2}, .bit_information = 0.30, .carrier_snr_db = 3.0, .decoded = false};
+    CHECK_NEAR(decodeOdds(frame, RungCode{2}), 0.007, 0.001);
+    CHECK_NEAR(joinedOdds(frame, frame, RungCode{2}), 0.150, 0.005);
+    frame.carrier_snr_db = -std::numeric_limits<double>::infinity();
+    CHECK_NEAR(joinedOdds(frame, frame, RungCode{2}), 0.150, 0.005);
+    CHECK(joinedOdds(frame, frame, RungCode{3}) == 0.0);
+}
+
+// A copy of which nothing was heard adds no power: with it a frame is worth what it is alone, in
+// either order. The mark says so, not the carrier SNR, which a heard frame may lack too (above).
+ULTRA_TEST(aSilentCopyAddsNothing) {
+    const FrameReading heard{
+        .rung = RungCode{3}, .bit_information = 0.335, .carrier_snr_db = 4.0, .decoded = false};
+    const FrameReading silent{.rung = RungCode{3},
+                              .bit_information = 0.0,
+                              .carrier_snr_db = -std::numeric_limits<double>::infinity(),
+                              .decoded = false,
+                              .silent = true};
+    const double alone = decodeOdds(heard, RungCode{3});
+    CHECK_NEAR(joinedOdds(heard, silent, RungCode{3}), alone, 1e-12);
+    CHECK_NEAR(joinedOdds(silent, heard, RungCode{3}), alone, 1e-12);
+    CHECK(joinedOdds(silent, silent, RungCode{3}) == 0.0);
+}
+
+// Nor toward an OFDM rung, which a spread frame reads by its burst's chirp: the chirp was heard,
+// the silent member was not. A heard one with no carrier reading keeps its chirp.
+ULTRA_TEST(aSilentSpreadMemberIsNoEvidenceForOfdm) {
+    const RungCode four = kOfdmRungCodes.front();
+    const FrameReading heard{.rung = RungCode{2},
+                             .bit_information = 0.5,
+                             .carrier_snr_db = -std::numeric_limits<double>::infinity(),
+                             .decoded = false,
+                             .chirp_snr_db = 10.0};
+    FrameReading silent = heard;
+    silent.silent = true;
+    const double alone = decodeOdds(heard, four);
+    CHECK(alone > 0.9);
+    CHECK(decodeOdds(silent, four) == 0.0);
+    CHECK(joinedOdds(silent, silent, four) == 0.0);
+    CHECK_NEAR(joinedOdds(heard, silent, four), alone, 1e-12);
+    CHECK_NEAR(joinedOdds(silent, heard, four), alone, 1e-12);
+}
+
 }  // namespace ultra::rate

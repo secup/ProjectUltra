@@ -37,7 +37,6 @@
 #include "frame_probe/self_test.hpp"
 #include "frame_probe/simulate.hpp"
 #include "rx/robust_receiver.hpp"
-#include "sync/chirp.hpp"
 
 namespace ultra::probe {
 
@@ -98,12 +97,11 @@ std::size_t copiesOf(const Options& options) {
 }
 
 std::vector<rx::RxEvent> receive(const std::vector<float>& audio,
-                                 const std::vector<PlannedFrame>& plan,
-                                 const sync::ChirpGeometry& chirp) {
+                                 const std::vector<PlannedFrame>& plan) {
     std::vector<rx::RobustShape> shapes;
     for (const ProbeShape& shape : probeShapes())
         shapes.push_back(shape.shape);
-    rx::RobustReceiver receiver(chirp, shapes,
+    rx::RobustReceiver receiver(Band::Wide, shapes,
                                 [&plan](std::span<const std::uint8_t> info, const fec::CodeSpec&) {
                                     return plannedBlock(info, plan);
                                 });
@@ -149,7 +147,7 @@ int read(const Options& options) {
                             .offset_samples = std::nullopt};
     return verdict(
         options,
-        printReport(std::cout, plan, receive(wav->samples, plan, times.chirp),
+        printReport(std::cout, plan, receive(wav->samples, plan),
                     {.snr_db = snr, .dial_offset_hz = optionalNumber(options, "dial-hz")}, times));
 }
 
@@ -183,11 +181,10 @@ int simulate(const Options& options) {
                             .copies = copiesOf(options),
                             .clock_ratio = capture.truth.clock_ratio,
                             .offset_samples = capture.truth.offset_samples};
-    return verdict(options,
-                   printReport(std::cout, plan, receive(capture.recorded, plan, times.chirp),
-                               {.snr_db = capture.truth.snr_db,
-                                .dial_offset_hz = capture.truth.dial_offset_hz},
-                               times));
+    return verdict(options, printReport(std::cout, plan, receive(capture.recorded, plan),
+                                        {.snr_db = capture.truth.snr_db,
+                                         .dial_offset_hz = capture.truth.dial_offset_hz},
+                                        times));
 }
 
 int usage() {

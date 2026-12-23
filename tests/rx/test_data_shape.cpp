@@ -41,7 +41,7 @@ ULTRA_TEST(everyRobustRungCarriesOneDataBlock) {
               shape.code.air_bits * rung.rate.numerator);
         if (robust < kAir.size()) {
             CHECK(shape.code.air_bits == kAir[robust]);
-            CHECK(frameSamples(shape) == kSamples[robust]);
+            CHECK(frameSamples(Band::Wide, shape) == kSamples[robust]);
         }
         ++robust;
     }

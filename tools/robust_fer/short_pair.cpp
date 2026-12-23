@@ -105,8 +105,8 @@ Reception listen(const Sent& sent, const TrialStations& stations, const FrameSet
     const engine::ReadingStation station{wire::hashCallsign(settings.callsign),
                                          engine::readBudget(settings)};
     const auto expected = engine::callExpectation(sent.request, station);
-    const auto shapes = engine::stationShapes();
-    rx::RobustReceiver receiver(sync::kWideChirp, shapes, expected.accepts,
+    const auto shapes = engine::stationShapes(Band::Wide);
+    rx::RobustReceiver receiver(Band::Wide, shapes, expected.accepts,
                                 engine::shortCallReportLag(settings),
                                 sync::chirpOf(Band::Wide, sync::ChirpLength::Short));
     engine::applyAcceptance(receiver, sent.request, station);

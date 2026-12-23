@@ -41,7 +41,8 @@ class RungCommander {
     // - A decoded member is the sender's rung, whatever the mark said: the commander follows it
     //   (DATA-proven), settling a command it carries, and re-synchronising after misreads.
     // - Without one the mark names the rung (0 reversals in 3,905 found chirps, link.md), and moves
-    //   the commander only on a step nothing decoded at: an up step is commanded back; a down step
+    //   the commander only on a step nothing decoded at: an up step is commanded back,
+    //   a command that a member decoded there later withdraws; a down step
     //   is adopted provisionally (a fade deeper than rate's one step otherwise repeated a dead
     //   rung), confirmed by the next burst at its mark (mark-confirmed, never DATA-proven), healed
     //   by a flip back.
@@ -91,6 +92,9 @@ class RungCommander {
     bool provisional_ = false;
     std::optional<RungCode> restore_;  // the command a provisional step's flip back restores
     std::optional<RungCode> outstanding_;
+    // The rung of an up step whose first burst brought nothing: commanded back from, until a member
+    // decodes there.
+    std::optional<RungCode> silent_;
     std::optional<RungCode> other_;  // the rung last left: the other mark's, with no command
     BurstLength length_;
 };

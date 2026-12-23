@@ -50,11 +50,11 @@ std::vector<rx::RobustShape> shortCallShapes() {
 }
 
 // Those, then a call's data frame on every robust rung (a burst expectation's member is one of
-// the receiver's shapes).
-std::vector<rx::RobustShape> stationShapes() {
+// the receiver's shapes) the band carries.
+std::vector<rx::RobustShape> stationShapes(Band band) {
     std::vector<rx::RobustShape> shapes = controlShapes();
     std::ranges::copy(shortCallShapes(), std::back_inserter(shapes));
-    for (const RungCode rung : kRobustRungCodes)
+    for (const RungCode rung : robustRungsOf(band))
         shapes.push_back(rx::robustDataShape(*rungOfCode(rung)));
     return shapes;
 }
@@ -76,8 +76,8 @@ StationCore::Impl::Impl(const StationSettings& s)
     : settings(s),
       me(wire::hashCallsign(s.callsign)),
       playout(s.keying, kQueuedKeyDowns),
-      shapes(stationShapes()),
-      receiver(sync::chirpOf(s.band), shapes,
+      shapes(stationShapes(s.band)),
+      receiver(s.band, shapes,
                session::ControlCheck(session::Acceptance::None, me, me, std::nullopt,
                                      session::CallKeys{}),
                shortCallReportLag(s),

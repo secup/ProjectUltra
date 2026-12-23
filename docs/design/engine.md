@@ -316,7 +316,9 @@ the burst; never read live from rx on the control thread), rounded to the neares
 **The call's band.** Every length, window, shape and expectation of the data path takes the
 call's band (`session::DataSetup::band`, from `CallSettings::band`). Both ends compute the
 nominal window from the band and the rung alone. A band carries every rung
-wideband and the OFDM rungs at 500 Hz (`bandCarries`), and every rung it carries renders one
+wideband, and at 500 Hz every rung but DQPSK's rung 3 (base's `carries`, held to phy's modems by a
+test): there the robust rungs are 1 and 2, their windows 1 and 2, and a step down from rung 4 goes
+to rung 2 (`rungBelow`, `robustRungsOf`). Every rung a band carries renders one
 member within the nominal longest burst (`kMaxBurstSamples`, link.md, Window): the window is at
 least 1. The descriptor's code is the same on both bands (`tx::kDescriptorCode`); its cells
 are the band's geometry's. A station accepts `Band::Wide` alone until a 500 Hz call is built.
@@ -411,6 +413,10 @@ answerer), across rung changes. To design in link before the engine relies on it
   chirp overlaps the wanted sweeps in the opposite order. Both mark errors reach the receiver
   with the sweeps absent and with them 30 dB down. The test checks DATA back on rung 3 and
   in-order delivery before the send limit.
+- `test_crossing_trial.cpp` crosses from rung 3 to 4 over the same audio. On a steady channel where
+  one copy of a member fails and two joined decode, the second burst's members are credited with
+  its descriptor lost, and the call stays. Where rung 4 brings nothing it ends after two bursts, and
+  the next try waits a burst longer.
 - silence and one-way churn apart: the call ends on both ends, by link lost or by link's progress
   limit; duplicate-only DATA and repeated unchanged ACKs;
 - completion: the file byte for byte with its CRC, the sender's queue empty, a lost final ACK, a

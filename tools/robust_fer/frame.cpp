@@ -43,9 +43,9 @@ constexpr SampleTime kTrailSamples = 48000;
 // DATA belongs to the pair's first call.
 constexpr std::uint16_t kCallSeq = 1;
 
-// A full DATA frame of random payload at a random seq, stream offset, epoch and rebase flag, packed
+// A full DATA frame of random payload at a random seq, stream offset, epoch and distance, packed
 // and sealed with the call's key as engine's DataSender packs and seals one: every header field
-// and reserved bit legal, so the wire accepts it as sent.
+// legal, so the wire accepts it as sent.
 std::vector<std::uint8_t> drawBlock(std::uint64_t seed, std::uint32_t key) {
     sim::Random random = sim::Random(seed).child("information");
     std::vector<std::uint8_t> content(wire::contentBytes(rx::kDataInfoBits / 8));
@@ -53,7 +53,7 @@ std::vector<std::uint8_t> drawBlock(std::uint64_t seed, std::uint32_t key) {
     const wire::DataHeader header{.seq = static_cast<std::uint16_t>(random.next() >> 48U),
                                   .offset = static_cast<std::uint32_t>(
                                       random.next() % (wire::kStreamLimit - payload.size() + 1)),
-                                  .epoch_rebase = (random.next() >> 63U) != 0,
+                                  .from_origin = static_cast<std::uint8_t>(random.next() >> 59U),
                                   .move_epoch = static_cast<std::uint8_t>(random.next() >> 62U)};
     for (std::uint8_t& byte : payload)
         byte = static_cast<std::uint8_t>(random.next() >> 56U);
@@ -215,7 +215,7 @@ FrameRunner::FrameRunner(const FrameSetup& setup)
       call_(dataCall(setup.rung)),
       shape_(rx::robustDataShape(*rungOfCode(setup.rung))),
       codec_(shape_.code),
-      shapes_(engine::stationShapes()) {}
+      shapes_(engine::stationShapes(setup.band)) {}
 
 std::vector<float> FrameRunner::dataAudio(std::uint64_t seed, std::uint32_t key) const {
     return burstAudio(drawBlock(seed, key), setup_.chirp);
@@ -234,6 +234,7 @@ std::vector<float> FrameRunner::burstAudio(std::span<const std::uint8_t> block,
     job.shape = tx::TxShape::RobustBurst;
     job.order = sync::ChirpOrder::UpDown;
     job.chirp = chirp;
+    job.band = setup_.band;
     return tx::renderJob(job, sweep::kPeak, 0);
 }
 
@@ -278,8 +279,11 @@ Reception FrameRunner::hear(
     expected.burst = rx::BurstExpectation{.member = shape_, .members = 1};
     expected.read_budget = setup_.read_budget;
     // The station's receiver, both chirp lengths (sync::chirpOf): a full chirp is read anywhere.
-    rx::RobustReceiver receiver(sync::kWideChirp, shapes_, expected.accepts, std::nullopt,
-                                sync::chirpOf(Band::Wide, sync::ChirpLength::Short));
+    rx::RobustReceiver receiver(
+        setup_.band, shapes_, expected.accepts, std::nullopt,
+        sync::hasShortChirp(setup_.band)
+            ? std::optional(sync::chirpOf(setup_.band, sync::ChirpLength::Short))
+            : std::nullopt);
     receiver.setExpectation(expected, 0);
     if (chirp == sync::ChirpLength::Full) return throughAir(setup_, draw, audio, receiver);
     return throughAir(setup_, draw, audio, receiver, [&](const sim::LinkTruth& link) {
@@ -298,7 +302,7 @@ std::optional<sync::CfoPrior> FrameRunner::previousPrior(std::uint64_t seed) con
     const Reception heard = hear(draw, block, sync::ChirpLength::Full, {});
     const FrameResult before = judge(heard.events, block, heard.chirp_start, call_, shape_);
     if (!before.heard) return std::nullopt;
-    return engine::namedChirpPrior(Band::Wide, *before.heard,
+    return engine::namedChirpPrior(setup_.band, *before.heard,
                                    before.heard->start + samplesFromSeconds(kShortPriorAgeS));
 }
 

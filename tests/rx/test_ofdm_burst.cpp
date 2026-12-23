@@ -135,7 +135,7 @@ ULTRA_TEST(aStartedOfdmBurstKeepsItsAcceptanceToTheLastSlot) {
     const auto heard =
         test::overTheAir(sent.audio, {.snr_db = 20.0, .dial_offset_hz = 7.3, .seed = 52005});
     const auto expected = expect(g, order, sent.blocks.size());
-    RobustReceiver receiver(sync::ofdmChirp(g), kShapes, expected.accepts);
+    RobustReceiver receiver(sync::ofdmChirpBand(g), kShapes, expected.accepts);
     std::vector<RxEvent> events;
     const auto audio = std::span(heard.audio);
     const auto before = sent.boundaries[0] + (sent.boundaries[1] - sent.boundaries[0]) / 2;
@@ -147,7 +147,8 @@ ULTRA_TEST(aStartedOfdmBurstKeepsItsAcceptanceToTheLastSlot) {
     // the third. Its decision releases the descriptor and both completed members.
     const auto report = sent.anchor + static_cast<std::size_t>(
                                           sync::ChirpDetector(sync::ofdmChirp(g), 1.0).reportLag());
-    const auto control = sent.descriptor + static_cast<std::size_t>(frameSamples(kShapes.front())) +
+    const auto control = sent.descriptor +
+                         static_cast<std::size_t>(frameSamples(Band::Wide, kShapes.front())) +
                          test::firstReadTail(kShapes.front());
     CHECK(sent.boundaries[2] < control);
     const auto after =
@@ -176,7 +177,7 @@ ULTRA_TEST(aControlRetryWinsUnderTheExpectedOfdmAnchor) {
         test::overTheAir(sent.audio, {.snr_db = 20.0, .dial_offset_hz = 7.3, .seed = 52008});
     auto expected = expect(phy::kWideOfdm, sync::ChirpOrder::UpDown, 13);
     expected.accepts = test::sentBlocks(sent.infos);
-    RobustReceiver receiver(sync::kWideChirp, kShapes, expected.accepts);
+    RobustReceiver receiver(Band::Wide, kShapes, expected.accepts);
     receiver.setExpectation(expected, 0);
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);
@@ -214,7 +215,7 @@ ULTRA_TEST(aTruncatedOfdmRecordingClosesTheRemainingPlacesOnce) {
     const auto heard =
         test::overTheAir(sent.audio, {.snr_db = 20.0, .dial_offset_hz = 7.3, .seed = 52007});
     const auto expected = expect(g, order, sent.blocks.size());
-    RobustReceiver receiver(sync::ofdmChirp(g), kShapes, expected.accepts);
+    RobustReceiver receiver(sync::ofdmChirpBand(g), kShapes, expected.accepts);
     receiver.setExpectation(expected, 0);
     std::vector<RxEvent> events;
     const auto end =
@@ -249,7 +250,7 @@ ULTRA_TEST(aCallLearnsItsChannelFromItsBurstsAndANewCallForgetsIt) {
     const auto heard =
         test::overTheAir(sent.audio, {.snr_db = 20.0, .dial_offset_hz = 7.3, .seed = 52013});
     const auto expected = expect(g, order, sent.blocks.size());
-    RobustReceiver receiver(sync::ofdmChirp(g), kShapes, expected.accepts);
+    RobustReceiver receiver(sync::ofdmChirpBand(g), kShapes, expected.accepts);
     receiver.setExpectation(expected, 0);
     CHECK(receiver.channelEvidenceFrames() == 0);
     std::vector<RxEvent> events;

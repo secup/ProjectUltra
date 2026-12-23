@@ -97,15 +97,14 @@ struct Expectation {
 
 class RobustReceiver {
    public:
-    // shapes: every frame a chirp may carry (codes isValid, air bits whole symbols). accepts: the
-    // acceptance of every frame until setExpectation says otherwise. max_report_lag: a station that
-    // answers a short call reports a chirp within it (session::maxReportLag over the shortest
-    // call, which the engine computes), at 2.2 times the matched filters' work per sample
-    // (sync.md); it must be reachable (sync::ChirpDetector::reportLagWithin). Without it, the
-    // detector keeps its default lag. short_chirp: the band's short chirp (sync::chirpOf(band,
-    // Short)), found under expectations that name it; none: full chirps only.
-    RobustReceiver(const sync::ChirpGeometry& geometry, std::span<const RobustShape> shapes,
-                   Acceptance accepts, std::optional<SampleTime> max_report_lag = std::nullopt,
+    // band: its full chirp and robust modems. shapes: every frame a chirp may carry (modems of the
+    // band, codes isValid, air bits whole symbols). accepts: the acceptance of every frame until
+    // setExpectation says otherwise. max_report_lag: a station that answers a short call reports a
+    // chirp within it (session::maxReportLag over the shortest call), at 2.2 times the matched
+    // filters' work per sample (sync.md); it must be reachable (ChirpDetector::reportLagWithin).
+    // short_chirp: the band's, found under expectations that name it; none: full chirps only.
+    RobustReceiver(Band band, std::span<const RobustShape> shapes, Acceptance accepts,
+                   std::optional<SampleTime> max_report_lag = std::nullopt,
                    std::optional<sync::ChirpGeometry> short_chirp = std::nullopt);
 
     // How long after a chirp's start the detectors report it, either length: within
@@ -345,6 +344,7 @@ class RobustReceiver {
     SampleTime historyEnd() const;
     void trimHistory();
 
+    Band band_;
     sync::ChirpGeometry geometry_;
     std::optional<sync::ChirpGeometry> short_geometry_;
     PathPools pools_;                               // the call's prior evidence on its OFDM paths

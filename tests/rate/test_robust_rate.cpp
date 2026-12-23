@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -97,8 +98,9 @@ ULTRA_TEST(aStrongChannelClimbsOneRungABurst) {
 // A spread frame without a chirp reading counts as no decode at rung 4, yet at the engine's rates
 // it does not hold the crossing for a DQPSK-only window: from rung 2, three strong spread frames
 // wish rung 3, and the first burst of six DQPSK frames at 16.34 dB carrier (rung 4 at 0.9975
-// through the shift) wishes rung 4 with the spread burst still in the window: 746 bps x 6 / 9 x
-// 0.9975 = 496 against rung 3's 121.
+// through the shift) wishes rung 4 with the spread burst still in the window. By hand: a third of
+// the frames fail alone (0.335) and the 6 pairs of 45 with no reading in them fail joined (0.134),
+// so a frame takes 1 + 0.335 / (1 - 0.134 / 0.335) = 1.56 sends and rung 4 is worth 93.26 / 1.56.
 ULTRA_TEST(atTheEnginesRatesOneStrongDqpskBurstCrossesBesideASpreadBurst) {
     const RungCode four = kOfdmRungCodes.front();
     RobustRate rate(RungCode{2}, kEngineRate);
@@ -108,9 +110,8 @@ ULTRA_TEST(atTheEnginesRatesOneStrongDqpskBurstCrossesBesideASpreadBurst) {
                                                           .carrier_snr_db = 16.34,
                                                           .decoded = true});
     CHECK(rate.burst(RungCode{3}, dqpsk) == four);
-    CHECK_NEAR(rate.goodput(four),
-               kEngineRate[ladderIndex(four)] * 6.0 / 9.0 * decodeOdds(dqpsk.front(), four), 1e-9);
-    CHECK(rate.goodput(four) > 4.0 * rate.goodput(RungCode{3}));
+    CHECK_NEAR(rate.joinedGoodput(four), 59.8, 0.1);
+    CHECK(rate.joinedGoodput(four) > 3.5 * rate.joinedGoodput(RungCode{3}));
 }
 
 // A spread frame reads rung 4 by its chirp (decodeOdds): a strong spread burst left in the window
@@ -127,9 +128,26 @@ ULTRA_TEST(aSpreadBurstInTheWindowReadsRungFourByItsChirp) {
     CHECK(rate.burst(RungCode{3}, dqpsk) == four);
     const double chirp = decodeOdds(spread.front(), four);
     CHECK(chirp > 0.99);
-    CHECK_NEAR(rate.goodput(four),
+    CHECK_NEAR(rate.joinedGoodput(four),
                kEngineRate[ladderIndex(four)] * (chirp + decodeOdds(dqpsk.front(), four)) / 2.0,
-               1e-9);
+               1e-4);
+}
+
+// A weak fading channel at the engine's rates: rung 3 decodes everything and its frames read rung 4
+// at odds of 0.12. Copies never joined would make it worth 0.12 x 93.3 = 11.2 of rung 3's 15.1. A
+// second copy joined with the first lies 3 dB higher and decodes at 0.56, so a frame takes
+// 1 + 0.88 / (1 - 0.44 / 0.88) = 2.7 sends, 34 a second: the receiver crosses.
+ULTRA_TEST(aJoinedSecondCopyIsWorthTheCrossing) {
+    const RungCode four = kOfdmRungCodes.front();
+    const std::optional<double> shift =
+        carrierShiftDb(kDqpskScale, CarrierScale{rungOfCode(four)->modulation, four});
+    const std::optional<DecodeCurve> curve = carrierCurve(four);
+    CHECK(shift.has_value() && curve.has_value());
+    if (!shift || !curve) return;
+    const double at = curve->x50 + curve->width * std::log(0.12 / 0.88);
+    RobustRate rate(RungCode{3}, kEngineRate);
+    CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, at - *shift, true)) == four);
+    CHECK_NEAR(rate.joinedGoodput(four), 33.9, 0.5);
 }
 
 // A long clean run on AWGN at -11 dB, where rung 2 decodes all its frames, at the readings measured
@@ -258,7 +276,7 @@ ULTRA_TEST(rungFourIsTheUpNeighbourOfRungThree) {
     RobustRate rate(RungCode{3}, kFullRate);
     const std::vector<FrameReading> frames = burstAt(3, 0.95, carrier, true);
     CHECK(rate.burst(RungCode{3}, frames) == four);
-    CHECK_NEAR(rate.goodput(four), fullRate(four) * curve->at(carrier + *shift), 1e-9);
+    CHECK_NEAR(rate.joinedGoodput(four), fullRate(four) * curve->at(carrier + *shift), 1e-9);
     RobustRate two(RungCode{2}, kFullRate);
     CHECK(two.burst(RungCode{2}, burstAt(2, 0.95, 40.0, true)) == RungCode{3});
 }
@@ -275,6 +293,17 @@ ULTRA_TEST(aRungTheBandDoesNotCarryIsSteppedOver) {
     CHECK(rate.burst(RungCode{2}, frames) == RungCode{4});
     RobustRate wide(RungCode{2}, kFullRate);
     CHECK(wide.burst(RungCode{2}, frames) == RungCode{3});
+}
+
+// At the engine's rates the crossing's own step: a window of DQPSK frames at 4.5 dB carrier
+// crosses, joined copies counted and no margin asked; at 3.5 dB it stays.
+ULTRA_TEST(theCrossingComesWhereJoinedCopiesMakeRungFourWorthMore) {
+    for (const auto& [carrier, wanted] : {std::pair{4.5, 4}, std::pair{3.5, 3}}) {
+        RobustRate rate(RungCode{3}, kEngineRate);
+        std::vector<FrameReading> frames = burstAt(3, 0.50, carrier, true);
+        frames.insert(frames.end(), frames.begin(), frames.begin() + 3);
+        CHECK(rate.burst(RungCode{3}, frames).value == wanted);
+    }
 }
 
 // A crossing that did not hold keeps rung 4 out of reach for its wait, however strong the frames.

@@ -166,8 +166,8 @@ void stepDownPastUnheardRung3(std::optional<std::size_t> lost) {
             ack = outcome.ack;
         }
     }
-    // Its first member is the robust epoch's origin (epoch_rebase): lost, the others are staged,
-    // not delivered, until its resend adopts the epoch (link.md, The receiver adopts a re-cut).
+    // Its first member lost, the others name their epoch's start: held past the hole, not delivered
+    // until its resend (link.md, The receiver adopts a re-cut).
     CHECK(acks == 1 && (lost ? covered == 0 : covered > 0));
     CHECK(ack && ack->shape && ack->shape->code == tx::ackShapeFor(Band::Wide, kRung2).code);
     if (!ack) return;
@@ -311,15 +311,17 @@ ULTRA_TEST(aCrossingHeardOnlyByItsChirpWaitsBeforeRetrying) {
     const auto command = answer();
     CHECK(command == kRung4);
     if (command != kRung4) return;
-    at += 1000000;
-    const auto crossed = sendUnanswered(sender, at);
-    CHECK(crossed.rung == kRung4 && crossed.order == sync::ChirpOrder::DownUp);
-    auto lost = heardOfdmBurstFailed(kRung4, at);
-    lost.front().kind = rx::RxEventKind::DescriptorLost;
-    lost.front().descriptor.reset();
-    for (auto& event : lost)
-        event.evidence.chirp_order = crossed.order;
-    CHECK(!closeBurst(receiver, lost).ack);
+    for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n) {
+        at += 1000000;
+        const auto crossed = sendUnanswered(sender, at);
+        CHECK(crossed.rung == kRung4 && crossed.order == sync::ChirpOrder::DownUp);
+        auto lost = heardOfdmBurstFailed(kRung4, at);
+        lost.front().kind = rx::RxEventKind::DescriptorLost;
+        lost.front().descriptor.reset();
+        for (auto& event : lost)
+            event.evidence.chirp_order = crossed.order;
+        CHECK(!closeBurst(receiver, lost).ack);
+    }
     const auto on_return = answer();
     CHECK(on_return == kNoRung);
     if (on_return == kNoRung) CHECK(answer() == kRung4);

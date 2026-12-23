@@ -8,6 +8,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "engine/data_geometry.hpp"
@@ -63,16 +64,21 @@ struct StationAudit {
     SampleTime last_end = -1;
     std::uint32_t generation = 0;
     std::uint32_t turn = 0;
+    // After a first burst that did not make the call: its generation, and when the stream sent
+    // again began.
+    std::uint32_t missed_generation = 0;
+    SampleTime resumed = -1;
 
     // One outgoing dial. A sender can retry a full request without ever
-    // attempting a short call, for instance when the prefix would not fit.
+    // attempting a short call, for instance when the prefix would not fit. Frame 3
+    // asks once after an unanswered first burst.
     void request(const engine::StationEvent& event) {
         using Job = session::ControlJob;
         const auto job = event.control;
         if (job != Job::CallSignature && job != Job::ShortConnect && job != Job::Connect) return;
         if (event.peer != peer || connected >= 0 || event.at <= last_request ||
             (job != Job::Connect && full_request) ||
-            (job == Job::ShortConnect && (!signature || burst_seq)))
+            (job == Job::ShortConnect && (!signature || (burst_seq && short_request))))
             throw std::runtime_error("inconsistent v2 setup transmission");
         last_request = event.at;
         if (job == Job::CallSignature) signature = true;
@@ -91,7 +97,7 @@ struct StationAudit {
             (burst_seq && seq != *burst_seq))
             throw std::runtime_error("unbacked v2 caller connection");
         connected = at;
-        if (burst_seq && !by_burst) generation = 0;  // the ConnectAck's setup is a new one
+        if (burst_seq && !by_burst) missed_generation = std::exchange(generation, 0);
         evidence.setup = setupName();
         evidence.picked_rung = rung;
         evidence.stream_bytes = expected_end;
@@ -99,7 +105,7 @@ struct StationAudit {
 
     std::string_view setupName() const {
         if (by_burst) return "burst";
-        if (code) return "short";
+        if (code) return burst_seq ? "burst-short" : "short";
         if (burst_seq) return "burst-fallback";
         return evidence.fallback ? "fallback" : "full";
     }
@@ -116,7 +122,7 @@ struct StationAudit {
                 if (sender && by(event.at, limit)) request(event);
                 break;
             case Kind::Connected:
-                if (event.peer != peer || !engine::bandCarries(Band::Wide, event.data_rung) ||
+                if (event.peer != peer || !carries(Band::Wide, event.data_rung) ||
                     (event.short_code && !event.short_call))
                     throw std::runtime_error("wrong v2 connection");
                 // A lost frame 4 can renew the answerer's setup under a different seq.
@@ -166,10 +172,12 @@ struct StationAudit {
         const bool opening = connected < 0 && signature && !short_request && !full_request;
         if (!sender || !(opening || by(connected, begin)) || begin < last_end || row.call == 0 ||
             (opening && begin < last_request) || (generation != 0 && generation != row.call) ||
-            row.turn != turn + 1 || row.seq != (opening ? burst_seq.value_or(row.seq) : seq))
+            row.call == missed_generation || row.turn != turn + 1 ||
+            row.seq != (opening ? burst_seq.value_or(row.seq) : seq))
             throw std::runtime_error("stale or missing v2 DATA turn");
         if (opening) burst_seq = static_cast<std::uint16_t>(row.seq);
         if (evidence.first_data < 0) evidence.first_data = begin;
+        if (missed_generation != 0 && resumed < 0) resumed = begin;
         generation = row.call;
         turn = row.turn;
         last_end = row.at;
@@ -192,8 +200,7 @@ struct StationAudit {
         }
         if (row.kind == TraceKind::DataKeyDown) {
             if (!span || span->at != row.at || span->call != row.call || span->begin < 0 ||
-                row.at < span->begin || row.count == 0 ||
-                !engine::bandCarries(Band::Wide, row.rung) ||
+                row.at < span->begin || row.count == 0 || !carries(Band::Wide, row.rung) ||
                 row.count > engine::dataWindow(Band::Wide, row.rung))
                 throw std::runtime_error("missing or inconsistent v2 DATA span");
             const bool anchored = row.anchor != engine::TraceAnchor::Omitted;
@@ -245,14 +252,23 @@ inline void checkReceipts(const StationAudit& caller, const StationAudit& peer,
         throw std::runtime_error("early or unbacked v2 confirmation");
     const bool connected =
         by(result.sender.connected, limit) && by(result.receiver.connected, limit);
-    if (connected && (caller.seq != peer.seq || caller.rung != peer.rung ||
-                      caller.code != peer.code || caller.expected_end != peer.expected_end))
+    // Frame 4 after a first burst, lost: the full Connect that follows at the same seq is a repeat
+    // to the answerer, which keeps the setup it answered with.
+    const bool kept = peer.code && !caller.code && caller.burst_seq && caller.short_request &&
+                      caller.full_request;
+    if (connected &&
+        (caller.seq != peer.seq || caller.rung != peer.rung ||
+         (caller.code != peer.code && !kept) || caller.expected_end != peer.expected_end))
         throw std::runtime_error("mismatched v2 setup");
     if (!by(received, limit)) return;
     // A first burst delivers before its answer connects the caller.
     const bool opened = connected || (caller.burst_seq && by(result.receiver.connected, received));
     if (!opened || !result.matches || caller.turn == 0)
         throw std::runtime_error("unbacked v2 content");
+    // An answerer that another request connected read nothing of a first burst: what it has came
+    // later.
+    if (caller.burst_seq && !peer.by_burst && !by(caller.resumed, received))
+        throw std::runtime_error("v2 content from a missed first burst");
     // The short reply omits the answerer's name. The answerer must have verified the caller's
     // in-band name before it hands over content; an ACK before that asks for the name again.
     if (!peer.identifiedBy(received) ||

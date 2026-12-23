@@ -148,8 +148,8 @@ void checkFailedChirp(SampleTime start, bool in_call) {
     failure.modulation = shape.modulation;
     failure.code = shape.code;
     failure.evidence.start = start;
-    failure.evidence.end =
-        start + 2 * sync::sweepSpacingSamples(sync::kWideChirp) + rx::frameSamples(shape);
+    failure.evidence.end = start + 2 * sync::sweepSpacingSamples(sync::kWideChirp) +
+                           rx::frameSamples(Band::Wide, shape);
     failure.evidence.clock_ratio = 1.0;
     failure.last = true;
     const SampleTime at = failure.evidence.end + settings.decode_bound;

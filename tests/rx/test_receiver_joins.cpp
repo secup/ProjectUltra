@@ -41,7 +41,7 @@ struct Outcome {
 // Each frame's event, in the order the frames started.
 std::vector<Outcome> outcomes(const test::Heard& heard, std::span<const RobustShape> shapes,
                               const Acceptance& accepts) {
-    RobustReceiver receiver(sync::kWideChirp, shapes, accepts);
+    RobustReceiver receiver(Band::Wide, shapes, accepts);
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);
     receiver.finish(events);
@@ -58,14 +58,14 @@ std::vector<Outcome> outcomes(const test::Heard& heard, std::span<const RobustSh
 // a frame it accepts, a joined copy's included.
 bool joinedBy(const test::Heard& heard, std::span<const RobustShape> shapes,
               const test::Transmission& sent) {
-    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
     const std::size_t start = sent.frame_starts.back();
     const std::size_t copies = sent.frame_starts.size();
     const auto& shape = sent.shapes.back();
     const std::size_t end =
         start + heard.delay +
         2 * static_cast<std::size_t>(sync::sweepSpacingSamples(sync::kWideChirp)) +
-        static_cast<std::size_t>(frameSamples(shape)) + test::firstReadTail(shape);
+        static_cast<std::size_t>(frameSamples(Band::Wide, shape)) + test::firstReadTail(shape);
     const auto by = static_cast<std::size_t>(static_cast<SampleTime>(end) + receiver.decisionLag());
     std::vector<RxEvent> events;
     receiver.push(std::span(heard.audio).first(std::min(by, heard.audio.size())), events);
@@ -114,7 +114,7 @@ void checkControlRetry(const test::Transmission& sent, const test::Heard& heard,
     const auto accepts = test::sentBlocks(sent.infos);
     const auto audio = std::span(heard.audio);
     const auto split = sent.frame_starts.back();
-    RobustReceiver receiver(sync::kWideChirp, test::kControlShapes, accepts);
+    RobustReceiver receiver(Band::Wide, test::kControlShapes, accepts);
     Expectation expected{.accepts = accepts, .known = {}};
     if (members != 0)
         expected.ofdm_burst = burst_test::burstExpectation(phy::kWideOfdm, sync::ChirpOrder::UpDown,
@@ -157,7 +157,8 @@ ULTRA_TEST(weakControlCopiesJoinAcrossAnUnprovenBurst) {
         auto heard = test::overTheAir(sent.audio, air);
         // Extend only the quiet gap beyond the longest control attempt so both recordings
         // retain the exact noise of the close pair above.
-        const auto pause = static_cast<std::size_t>(frameSamples(test::kControlShapes.back()));
+        const auto pause =
+            static_cast<std::size_t>(frameSamples(Band::Wide, test::kControlShapes.back()));
         const auto middle = sent.frame_starts.back() - static_cast<std::size_t>(kSampleRateHz / 2);
         heard.audio.insert(heard.audio.begin() + static_cast<std::ptrdiff_t>(middle), pause, 0.0F);
         sent.frame_starts.back() += pause;
@@ -179,7 +180,7 @@ ULTRA_TEST(framesThatDecodeLeaveNothingHeld) {
     test::appendFrame(sent, Modulation::Spread, kLong, 1.0, 53);
     sent.audio.resize(sent.audio.size() + 2 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
     const test::Heard heard = test::overTheAir(sent.audio, test::Air{});
-    RobustReceiver receiver(sync::kWideChirp, test::kControlShapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, test::kControlShapes, test::sentBlocks(sent.infos));
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);
     receiver.finish(events);

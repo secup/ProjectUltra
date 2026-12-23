@@ -32,7 +32,7 @@ struct V2Bounds {
 // burst chirp. The information block includes the DATA header and CRC.
 inline double rawRate(const Rung& rung) {
     if (!isOfdm(rung)) {
-        const auto samples = rx::frameSamples(rx::robustDataShape(rung));
+        const auto samples = rx::frameSamples(Band::Wide, rx::robustDataShape(rung));
         return kSampleRateHz * rx::kDataInfoBits / static_cast<double>(samples);
     }
     const auto bound = sweep::ceilings(phy::kWideOfdm, rung.code, 0.0);

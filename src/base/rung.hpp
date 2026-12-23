@@ -9,6 +9,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
+
+#include "base/band.hpp"
 
 namespace ultra {
 
@@ -123,6 +126,33 @@ constexpr auto rungCodes() {
 // order, indexed by ofdmRungIndex.
 inline constexpr auto kOfdmRungCodes = detail::rungCodes<true>();
 inline constexpr auto kRobustRungCodes = detail::rungCodes<false>();
+
+// Whether a call on `band` may run a rung: every one wideband; at 500 Hz not DQPSK's, whose
+// carriers span 2 kHz (phy::robustModems holds the band's modems).
+constexpr bool carries(Band band, const Rung& rung) {
+    return band == Band::Wide || rung.waveform != Waveform::Dpsk;
+}
+constexpr bool carries(Band band, RungCode code) {
+    const Rung* rung = rungOfCode(code);
+    return rung != nullptr && carries(band, *rung);
+}
+
+// A band's robust rungs, slowest first; the last is the one an OFDM call crosses down to. Any rung
+// a band lacks is the fastest of them.
+constexpr std::span<const RungCode> robustRungsOf(Band band) {
+    std::size_t held = 0;
+    while (held < kRobustRungCodes.size() && carries(band, kRobustRungCodes[held]))
+        ++held;
+    return std::span(kRobustRungCodes).first(held);
+}
+
+// The next slower rung `band` carries; none below its slowest.
+constexpr std::optional<RungCode> rungBelow(Band band, RungCode code) {
+    std::optional<RungCode> below;
+    for (const Rung& rung : kRungs)
+        if (rung.code.value < code.value && carries(band, rung)) below = rung.code;
+    return below;
+}
 
 // A code's index in kOfdmRungCodes; nullopt for any code that is not an OFDM rung.
 constexpr std::optional<std::size_t> ofdmRungIndex(RungCode code) {

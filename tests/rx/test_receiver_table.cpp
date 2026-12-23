@@ -49,7 +49,7 @@ Transmission framesOf(std::span<const RobustShape> shapes, std::uint64_t seed) {
 
 std::vector<RxEvent> receive(const Transmission& sent, std::span<const float> audio,
                              std::span<const RobustShape> shapes, std::size_t chunk) {
-    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
     std::vector<RxEvent> events;
     for (std::size_t at = 0; at < audio.size(); at += chunk)
         receiver.push(audio.subspan(at, std::min(chunk, audio.size() - at)), events);
@@ -100,12 +100,12 @@ ULTRA_TEST(everyTableModemsLoneFrameClosesByItsLag) {
     for (std::size_t i = 0; i < shapes.size(); ++i) {
         const Transmission sent = framesOf(std::span(shapes).subspan(i, 1), 20);
         const Heard heard = test::overTheAir(sent.audio, Air{.seed = 2 + i});
-        RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+        RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
         const BurstExpectation burst{.member = shapes[i], .members = 1};
         receiver.setExpectation(
             {.accepts = test::sentBlocks(sent.infos), .known = {}, .burst = burst}, 0);
         const SampleTime end = static_cast<SampleTime>(sent.frame_starts[0] + heard.delay) + chirp +
-                               frameSamples(shapes[i]);
+                               frameSamples(Band::Wide, shapes[i]);
         const auto by = static_cast<std::size_t>(end + receiver.closureLag(burst));
         std::vector<RxEvent> events;
         receiver.push(std::span(heard.audio).first(by), events);

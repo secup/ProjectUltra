@@ -74,16 +74,21 @@ struct Opening {
         return data.at;
     }
 
-    void connect(StationAudit& station, End& end, bool brief, SampleTime at) {
+    void connect(StationAudit& station, End& end, bool brief, SampleTime at, bool coded = false) {
         auto e = event(Kind::Connected, station.peer, at);
         e.data_rung = kOfdmRungCodes.front();
         e.short_call = brief;
+        if (coded) e.short_code = wire::ControlCode::Bits224;
         station.observe(e, end, kLimit);
     }
 
     // The answerer takes the header, the caller's name, then the item.
     void receive(SampleTime at) {
         connect(peer, result.receiver, true, at);
+        take(at);
+    }
+
+    void take(SampleTime at) {
         peer.observe(event(Kind::PeerIdentified, kCaller, at + 5), result.receiver, kLimit);
         auto received = event(Kind::FileReceived, kCaller, at + 10);
         received.item_end = 141;  // with the 18-byte caller item
@@ -171,7 +176,90 @@ ULTRA_TEST(aFirstBurstFollowsACallSignatureAlone) {
     moved.send(Job::CallSignature, 5);
     const SampleTime end = moved.burst(100);
     CHECK(rejects([&] { moved.burst(end + 100, 1, kSeq + 1); }));
-    CHECK(rejects([&] { moved.send(Job::ShortConnect, end + 200); }));
+    moved.send(Job::ShortConnect, end + 200);  // frame 3 asks after it, once
+    CHECK(rejects([&] { moved.send(Job::ShortConnect, end + 400); }));
+}
+
+// The header is lost: frame 3 asks, frame 4 answers and the stream starts over.
+ULTRA_TEST(frame4AfterAFirstBurstSendsTheStreamAgain) {
+    Opening e;
+    e.send(Job::CallSignature, 5);
+    const SampleTime end = e.burst(100);
+    e.send(Job::ShortConnect, end + 200);
+    e.connect(e.peer, e.result.receiver, true, end + 300, true);
+    e.connect(e.caller, e.result.sender, true, end + 310, true);
+    Opening silent = e;  // the item again, but no DATA after the burst the answerer missed
+    Opening stale = e;
+    CHECK(rejects([&] { stale.burst(end + 400); }));  // the missed exchange's own generation
+    const SampleTime last = e.burst(end + 400, 2);
+    e.take(last + 20);
+    e.acknowledge(last + 40);
+    e.confirm(last + 60);
+    e.check();
+    CHECK(e.caller.evidence.setup == "burst-short" && !e.caller.evidence.fallback);
+    CHECK(e.caller.evidence.first_data == 100 && e.caller.evidence.stream_bytes == 141);
+    silent.take(last + 20);
+    silent.acknowledge(last + 40);
+    silent.confirm(last + 60);
+    CHECK(rejects([&] { silent.check(); }));
+}
+
+// Frame 4 is lost too: the answerer keeps its short setup through the full Connect.
+ULTRA_TEST(aConnectAfterALostFrame4FindsTheAnswerersShortSetup) {
+    Opening e;
+    e.send(Job::CallSignature, 5);
+    const SampleTime end = e.burst(100);
+    e.send(Job::ShortConnect, end + 200);
+    e.connect(e.peer, e.result.receiver, true, end + 300, true);
+    e.send(Job::Connect, end + 2000);
+    e.caller.observe(Opening::event(Kind::PeerIdentified, kPeer, end + 4000), e.result.sender,
+                     kLimit);
+    e.connect(e.caller, e.result.sender, false, end + 4000);
+    Opening silent = e;
+    const SampleTime last = e.burst(end + 5000, 2);
+    e.take(last + 20);
+    e.acknowledge(last + 40);
+    e.confirm(last + 60);
+    e.check();
+    CHECK(e.caller.evidence.setup == "burst-fallback");
+    silent.take(last + 20);
+    silent.acknowledge(last + 40);
+    silent.confirm(last + 60);
+    CHECK(rejects([&] { silent.check(); }));
+    // No frame 3 to have been answered, or another setup than the one kept: refused.
+    Opening unasked = e;
+    unasked.caller.short_request = false;
+    CHECK(rejects([&] { unasked.check(); }));
+    Opening moved = e;
+    moved.peer.seq = kSeq + 1;
+    CHECK(rejects([&] { moved.check(); }));
+    Opening slower = e;
+    slower.peer.rung = kOfdmRungCodes.back();
+    CHECK(rejects([&] { slower.check(); }));
+}
+
+// Neither the header nor frame 3 is read: the full Connect is the answerer's first word of the
+// call.
+ULTRA_TEST(aConnectAfterAMissedFrame3NeedsTheStreamAgain) {
+    Opening e;
+    e.send(Job::CallSignature, 5);
+    const SampleTime end = e.burst(100);
+    e.send(Job::ShortConnect, end + 200);
+    e.send(Job::Connect, end + 2000);
+    e.connect(e.peer, e.result.receiver, false, end + 3000);
+    e.caller.observe(Opening::event(Kind::PeerIdentified, kPeer, end + 4000), e.result.sender,
+                     kLimit);
+    e.connect(e.caller, e.result.sender, false, end + 4000);
+    Opening silent = e;
+    const SampleTime last = e.burst(end + 5000, 2);
+    for (Opening* call : {&e, &silent}) {
+        call->take(last + 20);
+        call->acknowledge(last + 40);
+        call->confirm(last + 60);
+    }
+    e.check();
+    CHECK(e.caller.evidence.setup == "burst-fallback");
+    CHECK(rejects([&] { silent.check(); }));
 }
 
 }  // namespace ultra::parity

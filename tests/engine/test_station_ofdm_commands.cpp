@@ -122,8 +122,8 @@ std::vector<rx::RxEvent> readBurst(const Call& call, std::span<const float> audi
     setup.seq = call.seq;
     setup.keys = {call.keys.callee, call.keys.callee};  // W1AW answering its own call
     const DataReceiver data(setup, call.to);
-    const auto shapes = stationShapes();
-    rx::RobustReceiver reader(sync::kWideChirp, shapes, data.expectation().accepts, std::nullopt,
+    const auto shapes = stationShapes(Band::Wide);
+    rx::RobustReceiver reader(Band::Wide, shapes, data.expectation().accepts, std::nullopt,
                               sync::chirpOf(Band::Wide, sync::ChirpLength::Short));
     auto expected = data.expectation();
     if (chirp == sync::ChirpLength::Short)  // A's own audio, no offset

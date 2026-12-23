@@ -72,7 +72,8 @@ RxEvent RobustReceiver::tryShape(Candidate& candidate, std::size_t shape, std::s
     if (event.kind == RxEventKind::FrameDecoded) return event;
     phy::SoftSymbols symbols = readers_[shape]->symbols();
     std::vector<float> llrs = llrs_;
-    const phy::RobustDecodeShape& decode = phy::robustModem(shapes_[shape].modulation).decode;
+    const phy::RobustDecodeShape& decode =
+        phy::robustModem(band_, shapes_[shape].modulation).decode;
     const std::optional<phy::ResidualCfo> other = otherReading(decode, quality_);
     // The sum's later passes leave the other reading its time where its first decode does.
     pass_reserve_ = other ? costs_.read : 0;

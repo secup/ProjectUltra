@@ -1,6 +1,7 @@
 // The answers of a short call's receiver whose stream still owes its caller's name (link.md, The
 // callsign item): a proven burst is asked for the name again, never credited with it.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -34,6 +35,7 @@ namespace {
 constexpr RungCode kRung = call_fixture::kRung5;
 constexpr std::size_t kSlots = 2;
 constexpr SampleTime kTurn = 1'700'000;
+constexpr std::uint8_t kFar = wire::kFarFromOrigin;
 
 session::DataSetup owedSetup() {
     auto setup = call_fixture::setupAt(session::CallRole::Answerer, kRung);
@@ -44,6 +46,7 @@ session::DataSetup owedSetup() {
 struct Member {
     std::uint16_t seq;
     std::uint32_t offset;
+    std::uint8_t from_origin = 1;
 };
 
 // One burst of two slots at `start`: its descriptor (none: lost), then each slot's member.
@@ -51,6 +54,7 @@ struct Burst {
     std::optional<wire::Descriptor> head{};
     std::optional<Member> first{};
     std::optional<Member> second{};
+    std::uint8_t epoch = 0;  // the members', their descriptor lost
 };
 
 wire::Descriptor headAt(std::uint8_t epoch, std::uint16_t base) {
@@ -63,9 +67,11 @@ std::vector<std::uint8_t> blockOf(Member member, std::uint8_t epoch) {
     std::vector<std::uint8_t> block(engine::dataBlockBytes(Band::Wide, kRung));
     std::vector<std::uint8_t> content(wire::contentBytes(block.size()));
     const std::vector<std::uint8_t> bytes(wire::dataCapacityBytes(content.size()), 0x5A);
-    wire::packData(
-        {.seq = member.seq, .offset = member.offset, .epoch_rebase = false, .move_epoch = epoch},
-        bytes, content);
+    wire::packData({.seq = member.seq,
+                    .offset = member.offset,
+                    .from_origin = member.from_origin,
+                    .move_epoch = epoch},
+                   bytes, content);
     const auto setup = owedSetup();
     const auto pair = wire::callPairKey(setup.peer, call_fixture::kB, setup.keys.callee);
     wire::sealInfoBlock(content, wire::dataKey(pair, setup.seq), block);
@@ -90,7 +96,7 @@ std::optional<engine::AckJob> answerTo(engine::DataReceiver& receiver, SampleTim
         member.last = slot + 1 == kSlots;
         const auto& sent = slot == 0 ? burst.first : burst.second;
         member.kind = sent ? rx::RxEventKind::FrameDecoded : rx::RxEventKind::FrameFailed;
-        if (sent) member.info = blockOf(*sent, burst.head ? burst.head->move_epoch : 0);
+        if (sent) member.info = blockOf(*sent, burst.head ? burst.head->move_epoch : burst.epoch);
         ack = receiver.event(member, 0).ack;
     }
     return ack;
@@ -167,7 +173,7 @@ ULTRA_TEST(aBurstInOrderWithoutTheNameIsNotAnswered) {
         engine::DataReceiver receiver(owedSetup(), call_fixture::kB);
         const auto head = recut ? headAt(1, 2) : headAt(0, 0);
         const auto origin = static_cast<std::uint16_t>(recut ? 2 : 0);
-        CHECK(!answerTo(receiver, kTurn, {.head = head, .first = Member{origin, 152}}));
+        CHECK(!answerTo(receiver, kTurn, {.head = head, .first = Member{origin, 152, 0}}));
         CHECK(!receiver.caller() && !receiver.mustClose());
     }
 }
@@ -180,6 +186,44 @@ ULTRA_TEST(aDisputedOriginIsNotAnsweredUntilTheNextEpoch) {
     CHECK(!answerTo(receiver, 2 * kTurn, {.head = headAt(1, 1)}));
     CHECK(!answerTo(receiver, 3 * kTurn, {.head = headAt(1, 2)}));
     checkOwns(answerTo(receiver, 4 * kTurn, {.head = headAt(2, 3)}), 2, 3, 0);
+}
+
+// A member names its epoch's origin as a descriptor does: adopted with none heard, the same as the
+// descriptor that follows; another origin is the same dispute.
+ULTRA_TEST(aMemberNamesItsEpochsOriginAsADescriptorDoes) {
+    engine::DataReceiver receiver(owedSetup(), call_fixture::kB);
+    checkOwns(answerTo(receiver, kTurn, {.second = Member{3, 152, 1}, .epoch = 1}), 1, 2, 2);
+    checkOwns(answerTo(receiver, 2 * kTurn, {.head = headAt(1, 2)}), 1, 2, 2);
+    CHECK(!answerTo(receiver, 3 * kTurn, {.second = Member{3, 152, 0}, .epoch = 1}));
+    CHECK(!answerTo(receiver, 4 * kTurn, {.head = headAt(1, 2)}));
+    checkOwns(answerTo(receiver, 5 * kTurn, {.second = Member{5, 152, 1}, .epoch = 2}), 2, 4, 2);
+}
+
+// A member that contradicts what the receiver holds is refused: it proves nothing, is neither held
+// nor staged, and no ACK claims it. A repeat of a held one still proves its burst.
+ULTRA_TEST(aMemberOfAnotherStreamIsRefused) {
+    engine::DataReceiver receiver(call_fixture::setupAt(session::CallRole::Answerer, kRung),
+                                  call_fixture::kB);
+    checkOwns(answerTo(receiver, kTurn, {.second = Member{11, 152, 1}, .epoch = 2}), 2, 10, 2);
+    // A frame waits for epoch 3, whose start it is too far from to name.
+    checkOwns(answerTo(receiver, 2 * kTurn, {.second = Member{43, 152, kFar}, .epoch = 3}), 2, 10,
+              2);
+    // Epoch 1, left behind: its start lies before what the receiver expects.
+    CHECK(!answerTo(receiver, 3 * kTurn, {.second = Member{6, 0, 1}, .epoch = 1}));
+    // Marked far: a late frame of an epoch left behind, one too near and one too far for a later
+    // epoch to have sent, and one of this epoch whose start is near.
+    int turns = 3;
+    const auto turn = [&] { return ++turns * kTurn; };
+    for (const std::uint16_t seq : std::array<std::uint16_t, 3>{9, 40, 73})
+        CHECK(!answerTo(receiver, turn(), {.second = Member{seq, 0, kFar}, .epoch = 1}));
+    CHECK(!answerTo(receiver, turn(), {.second = Member{12, 304, kFar}, .epoch = 2}));
+    // This epoch with another start, alone and beside the descriptor that names the right one.
+    CHECK(!answerTo(receiver, turn(), {.second = Member{12, 304, 0}, .epoch = 2}));
+    checkOwns(answerTo(receiver, turn(), {.head = headAt(2, 10), .second = Member{12, 304, 0}}), 2,
+              10, 2);
+    checkOwns(answerTo(receiver, turn(), {.second = Member{11, 152, 1}, .epoch = 2}), 2, 10, 2);
+    // The next epoch opens where its descriptor says.
+    checkOwns(answerTo(receiver, turn(), {.head = headAt(3, 12)}), 3, 12, 0);
 }
 
 // The sender's own limits end a call whose name never arrives: the receiver, which cannot see

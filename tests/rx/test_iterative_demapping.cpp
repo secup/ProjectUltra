@@ -28,7 +28,7 @@ constexpr double kHopelessSnrDb = -18.5;
 // Each frame of `sent` received alone by a receiver that knows only its shape.
 std::vector<RxEvent> receiveAlone(const Transmission& sent, const Air& air) {
     const Heard heard = test::overTheAir(sent.audio, air);
-    RobustReceiver receiver(sync::kWideChirp, std::span(sent.shapes).first(1),
+    RobustReceiver receiver(Band::Wide, std::span(sent.shapes).first(1),
                             test::sentBlocks(sent.infos));
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);
@@ -51,7 +51,7 @@ ULTRA_TEST(dataFramesUnderTheSingleDecodesFloorDecodeIteratively) {
     for (std::size_t f = 0; f < 4; ++f)
         test::appendFrame(sent, test::kHalfSlot.modulation, test::kHalfSlot.code, 1.0, 7200 + f);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -13.0, .seed = 1});
-    RobustReceiver receiver(sync::kWideChirp, std::span(&test::kHalfSlot, 1),
+    RobustReceiver receiver(Band::Wide, std::span(&test::kHalfSlot, 1),
                             test::sentBlocks(sent.infos));
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);
@@ -117,7 +117,7 @@ ULTRA_TEST(aPushReportsTheWorkOfEveryShapeAndChain) {
     KnownBlock half = known;
     half.code = test::kHalfSlot.code;
     half.scope = KnownBlock::Scope::Required;  // A control constraint cannot shorten a DATA chain.
-    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
     receiver.setExpectation({.accepts = test::sentBlocks(sent.infos), .known = {known, half}}, 0);
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);
@@ -138,7 +138,7 @@ ULTRA_TEST(aPushReportsTheWorkOfEveryShapeAndChain) {
 ULTRA_TEST(aFrameDecodedAsReadCostsOneRead) {
     const Transmission sent = oneFrame(test::kFullSlot, 68);
     const Heard heard = test::overTheAir(sent.audio, Air{});
-    RobustReceiver receiver(sync::kWideChirp, std::span(&test::kFullSlot, 1),
+    RobustReceiver receiver(Band::Wide, std::span(&test::kFullSlot, 1),
                             test::sentBlocks(sent.infos));
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);
@@ -160,7 +160,7 @@ ULTRA_TEST(aDecodeNeverGrowsTheDemappingWorkspace) {
     test::appendFrame(sent, test::kFullSlot.modulation, test::kFullSlot.code, 1.0, 66);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = kHopelessSnrDb});
     const std::array shapes{test::kHalfSlot, test::kFullSlot};
-    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
     const std::array<std::size_t, 5> reserved = receiver.demapCapacities();
     for (const std::size_t capacity : reserved)
         CHECK(capacity >= test::kFullSlot.code.air_bits);

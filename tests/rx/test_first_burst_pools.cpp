@@ -43,7 +43,7 @@ std::vector<FirstBurstId> named(const std::vector<RxEvent>& events) {
 void checkTwoCalls(const test::Heard& heard, bool swapped) {
     int opened = 0;
     const auto expected = expectAnyone(0, &opened);
-    RobustReceiver receiver(sync::ofdmChirp(phy::kWideOfdm), kShapes, expected.accepts);
+    RobustReceiver receiver(sync::ofdmChirpBand(phy::kWideOfdm), kShapes, expected.accepts);
     receiver.setExpectation(expected, 0);
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);
@@ -83,7 +83,7 @@ ULTRA_TEST(aBurstStillReadWhenItsCallStartsFillsTheCallsPool) {
     for (const bool takes : {true, false}) {
         int opened = 0;
         const auto expected = expectAnyone(0, &opened);
-        RobustReceiver receiver(sync::ofdmChirp(phy::kWideOfdm), kShapes, expected.accepts);
+        RobustReceiver receiver(sync::ofdmChirpBand(phy::kWideOfdm), kShapes, expected.accepts);
         receiver.setExpectation(expected, 0);
         std::vector<RxEvent> events;
         std::size_t at = 0;

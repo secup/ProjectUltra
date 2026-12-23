@@ -118,6 +118,16 @@ bool readBudget(const sweep::Options& options, Plan& plan) {
     return true;
 }
 
+// --band, if given: wide or narrow, and every rung of the plan one it carries.
+bool readBand(const sweep::Options& options, Plan& plan) {
+    if (const auto found = options.find("band"); found != options.end()) {
+        if (found->second != "wide" && found->second != "narrow") return false;
+        plan.band = found->second == "wide" ? Band::Wide : Band::Narrow;
+    }
+    return std::ranges::all_of(plan.rungs,
+                               [&plan](RungCode rung) { return carries(plan.band, rung); });
+}
+
 // --chirp and the short chirp's prior (--prior-error-hz, --prior-bound-hz, --prior) into `plan`,
 // and the short arm's name; false when one is malformed or they conflict.
 bool readChirp(const sweep::Options& options, Plan& plan) {
@@ -183,6 +193,7 @@ FrameSetup setupOf(const Plan& plan, RungCode rung) {
             .snr_db = 0.0,
             .dial_hz = plan.dial_hz,
             .clock_ppm = plan.clock_ppm,
+            .band = plan.band,
             .read_budget = plan.read_budget,
             .if_filter = plan.if_filter,
             .chirp = plan.chirp,
@@ -195,13 +206,15 @@ std::optional<Plan> planOf(std::span<const std::string> args) {
     const std::optional<sweep::Options> options = sweep::parseOptions(
         args, {"rung", "snr-db", "fading", "dial-hz", "clock-ppm", "frames", "seed", "jobs",
                "require-fer", "outcomes", "tx-label", "read-budget", "if-filter", "chirp",
-               "prior-error-hz", "prior", "prior-bound-hz"});
+               "prior-error-hz", "prior", "prior-bound-hz", "band"});
     if (!options || !options->contains("rung") || !options->contains("snr-db")) return std::nullopt;
     Plan plan;
     const std::optional<std::vector<RungCode>> rungs = rungsOf(options->at("rung"));
     if (!rungs || !readSweep(*options, plan) || !readBudget(*options, plan)) return std::nullopt;
     plan.rungs = *rungs;
-    if (!readChirp(*options, plan)) return std::nullopt;
+    if (!readBand(*options, plan) || !readChirp(*options, plan)) return std::nullopt;
+    if (plan.chirp == sync::ChirpLength::Short && !sync::hasShortChirp(plan.band))
+        return std::nullopt;
     if (const auto found = options->find("tx-label"); found != options->end()) {
         // A CSV field and a paired_outcomes arm: letters, digits and dots, never empty.
         const bool plain = !found->second.empty() && std::ranges::all_of(found->second, [](char c) {

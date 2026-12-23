@@ -90,7 +90,7 @@ ULTRA_TEST(aLostFirstDescriptorClosesAtItsOwnEnd) {
     const auto heard = hear(sent);
     int opened = 0;
     const auto expected = expectAnyone(1, &opened);
-    RobustReceiver receiver(sync::ofdmChirp(phy::kWideOfdm), kShapes, expected.accepts);
+    RobustReceiver receiver(sync::ofdmChirpBand(phy::kWideOfdm), kShapes, expected.accepts);
     receiver.setExpectation(expected, 0);
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);  // no finish
@@ -121,7 +121,7 @@ ULTRA_TEST(aNewCallersFailedMemberJoinsItsResend) {
     for (const bool named : {true, false}) {
         int opened = 0;
         const auto first = expectAnyone(0, &opened);
-        RobustReceiver receiver(sync::ofdmChirp(phy::kWideOfdm), kShapes, first.accepts);
+        RobustReceiver receiver(sync::ofdmChirpBand(phy::kWideOfdm), kShapes, first.accepts);
         receiver.setExpectation(first, 0);
         std::vector<RxEvent> events;
         receiver.push(audio.first(turn), events);
@@ -209,7 +209,7 @@ ULTRA_TEST(aControlInTheOtherOrderCostsNoReadOfTheBurstExpected) {
     int opened = 0;
     auto expected = expectAnyone(0, &opened);
     expected.accepts = test::sentBlocks(sent.infos);
-    RobustReceiver receiver(sync::kWideChirp, kShapes, expected.accepts);
+    RobustReceiver receiver(Band::Wide, kShapes, expected.accepts);
     receiver.setExpectation(expected, 0);
     std::vector<RxEvent> events;
     const std::span<const float> audio(heard.audio);

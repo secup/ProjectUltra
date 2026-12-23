@@ -119,7 +119,7 @@ TwoPeers twoPeers() {
 Said acrossSessions(const TwoPeers& peers) {
     std::vector<std::vector<std::uint8_t>> all = peers.old_sent.infos;
     all.insert(all.end(), peers.fresh_sent.infos.begin(), peers.fresh_sent.infos.end());
-    RobustReceiver receiver(sync::kWideChirp, std::span(&kMember, 1), test::sentBlocks(all));
+    RobustReceiver receiver(Band::Wide, std::span(&kMember, 1), test::sentBlocks(all));
     Expectation old_window = threeOf(peers.old_sent, 4);
     old_window.accepts = test::sentBlocks(all);
     receiver.setExpectation(std::move(old_window), 0);
@@ -145,7 +145,7 @@ Said acrossSessions(const TwoPeers& peers) {
 
 // The new peer's audio alone, to a fresh receiver.
 Said freshly(const TwoPeers& peers) {
-    RobustReceiver fresh(sync::kWideChirp, std::span(&kMember, 1),
+    RobustReceiver fresh(Band::Wide, std::span(&kMember, 1),
                          test::sentBlocks(peers.fresh_sent.infos));
     fresh.setExpectation(threeOf(peers.fresh_sent, 3), 0);
     Said said;
@@ -167,14 +167,14 @@ Said freshly(const TwoPeers& peers) {
 ULTRA_TEST(aReceiverLearnsItsPeersCardFromBursts) {
     const std::array<RobustShape, 1> shapes{kMember};
     const test::Transmission one = burstsOf(1);
-    RobustReceiver first(sync::kWideChirp, shapes, test::sentBlocks(one.infos));
+    RobustReceiver first(Band::Wide, shapes, test::sentBlocks(one.infos));
     const Session alone = listen(
         first, one,
         test::throughCard(test::overTheAir(one.audio, {.snr_db = 10.0, .seed = 21}).audio, 200.0));
     CHECK(alone.decoded == 3 && alone.ratio == 1.0);
 
     const test::Transmission sent = burstsOf(3);
-    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
     const Session three = listen(
         receiver, sent,
         test::throughCard(test::overTheAir(sent.audio, {.snr_db = 10.0, .seed = 22}).audio, 200.0));
@@ -193,7 +193,7 @@ ULTRA_TEST(aBurstsEventsCarryTheRatioItsChirpWasFoundUnder) {
     const test::Transmission sent = burstsOf(4);
     const std::vector<float> audio =
         test::throughCard(test::overTheAir(sent.audio, {.snr_db = 10.0, .seed = 23}).audio, 200.0);
-    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
     receiver.setExpectation(threeOf(sent, 3), 0);
     std::vector<double> before_burst{1.0};  // then the ratio after each burst's last event
     std::vector<RxEvent> events;
@@ -236,7 +236,7 @@ ULTRA_TEST(aBurstPendingAcrossANewSessionTeachesItNothing) {
 ULTRA_TEST(aFadingChannelIsNotTakenForDrift) {
     const std::array<RobustShape, 1> shapes{kMember};
     const test::Transmission sent = burstsOf(4);
-    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
     const test::Heard heard =
         test::overTheAir(sent.audio, {.snr_db = 15.0, .fading = sim::kItuGood, .seed = 23});
     const Session session = listen(receiver, sent, heard.audio);

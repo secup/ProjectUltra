@@ -37,7 +37,7 @@ struct Received {
 };
 
 Received receiveAll(std::span<const float> audio, const Expectation& expected) {
-    RobustReceiver receiver(sync::kWideChirp, kWithData, expected.accepts);
+    RobustReceiver receiver(Band::Wide, kWithData, expected.accepts);
     receiver.setExpectation(expected, 0);
     Received out;
     for (std::size_t at = 0; at < audio.size(); at += 777) {
@@ -145,7 +145,7 @@ ULTRA_TEST(aStepDownBurstWithItsFirstMemberLostKeepsItsLaterMembers) {
         if (k > 0) CHECK(read[k].info == sent.infos[k]);
     }
 
-    RobustReceiver unnamed(sync::kWideChirp, kWithData, anchored.accepts);
+    RobustReceiver unnamed(Band::Wide, kWithData, anchored.accepts);
     unnamed.setExpectation(listing(anchored), 0);
     std::vector<RxEvent> events;
     unnamed.push(heard.audio, events);

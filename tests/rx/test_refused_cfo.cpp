@@ -18,7 +18,7 @@ namespace {
 
 std::vector<RxEvent> readFrame(const test::Heard& heard, const Acceptance& accepts) {
     constexpr std::array kShapes{test::kShortControl, test::kLongControl};
-    RobustReceiver receiver(sync::kWideChirp, kShapes, accepts);
+    RobustReceiver receiver(Band::Wide, kShapes, accepts);
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);
     receiver.finish(events);

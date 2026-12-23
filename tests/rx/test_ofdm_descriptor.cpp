@@ -214,7 +214,7 @@ ULTRA_TEST(aDecodedFrameReleasesAShortTailBeforeTheLongestControl) {
             audio.resize(audio.size() + 400'000, 0.0F);  // quiet past the longest control's end
             const auto heard = test::overTheAir(audio, {.snr_db = 20.0, .seed = 52013});
             const auto expected = expect(g, kOrder, kWindow);
-            RobustReceiver receiver(sync::ofdmChirp(g), test::kControlShapes, expected.accepts);
+            RobustReceiver receiver(sync::ofdmChirpBand(g), test::kControlShapes, expected.accepts);
             receiver.setExpectation(expected, 0);
             // Lost: the descriptor's report and the first member's; else the whole tail.
             const std::size_t wanted = lost ? 2 : members + 1;
@@ -290,7 +290,7 @@ ULTRA_TEST(aShortTransferRepeatsSequencesToTheFullWindowEnd) {
         wire::openInfoBlock(info, content);
         const auto data = wire::parseData(content);
         CHECK(data.has_value());
-        if (data) CHECK(data->header.seq == 8191 + k % 2);
+        if (data) CHECK(data->header.seq == 8191 + k % 2 && data->header.from_origin == k % 2);
     }
 }
 

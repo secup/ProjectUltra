@@ -26,20 +26,19 @@ namespace ultra::engine {
 namespace {
 
 // The rung each side's controller is built at when the call starts on the other side: the side's
-// rung nearest the boundary (rung 3, rung 4), meaningful only once the call enters it.
-RungCode entryRung(bool ofdm) {
-    return ofdm ? kOfdmRungCodes.front() : kRobustRungCodes.back();
+// rung nearest the boundary, meaningful only once the call enters it.
+RungCode entryRung(Band band, bool ofdm) {
+    return ofdm ? kOfdmRungCodes.front() : robustRungsOf(band).back();
 }
 
 // A step-down from the OFDM side flips the mark at each robust rung: the one just below the
 // boundary rung heads its burst in the OFDM order (the boundary never heard). None at the floor.
-std::optional<RungCode> sameOrderStepDown() {
-    if (kRobustRungCodes.size() < 2) return std::nullopt;
-    return kRobustRungCodes[kRobustRungCodes.size() - 2];
+std::optional<RungCode> sameOrderStepDown(Band band) {
+    return rungBelow(band, robustRungsOf(band).back());
 }
 
-RungCode sideFirst(RungCode first, bool ofdm) {
-    return isRobust(first) != ofdm ? first : entryRung(ofdm);
+RungCode sideFirst(Band band, RungCode first, bool ofdm) {
+    return isRobust(first) != ofdm ? first : entryRung(band, ofdm);
 }
 
 // The call's full rates (fullRate): the peer sends at its deaf-after, this station acks at its own.
@@ -89,11 +88,11 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
                      return heardChirpToEnd(band_, rung, members, burst_clock_ratio_, burst_chirp_);
                  }),
       side_(setup.first_rung),
-      rate_(sideFirst(setup.first_rung, false), callLadder(setup)),
+      rate_(sideFirst(setup.band, setup.first_rung, false), callLadder(setup)),
       commands_(command.commands),
       wishes_(ofdmController(reducer, command.commands ? command.policy : std::nullopt,
                              {.band = setup.band,
-                              .first = sideFirst(setup.first_rung, true),
+                              .first = sideFirst(setup.band, setup.first_rung, true),
                               .payload_bytes = setup.payload_bytes,
                               .full_rate = callLadder(setup)}),
               std::move(command.scripted)),
@@ -150,7 +149,8 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
 }
 
 // A member's block into ARQ, if it decoded and parses. A descriptor, or a block of no data rung's
-// size, reads as Failed (no data); a decoded block wire will not parse, as Refused.
+// size, reads as Failed (no data); a decoded block wire will not parse or that contradicts the
+// stream held, as Refused.
 MemberRead DataReceiver::readMember(const rx::RxEvent& event) {
     MemberRead read;
     const std::optional<RungCode> shape = rx::rungOfShape(event.modulation, event.code);
@@ -161,7 +161,8 @@ MemberRead DataReceiver::readMember(const rx::RxEvent& event) {
     std::vector<std::uint8_t> content(wire::contentBytes(block_bytes));
     wire::openInfoBlock(event.info, content);
     const std::optional<wire::DataFrame> frame = wire::parseData(content);
-    if (!frame) {
+    if (!frame ||
+        !arq_.belongs(frame->header.move_epoch, frame->header.seq, frame->header.from_origin)) {
         read.reading = MemberReading::Refused;
         return read;
     }
@@ -169,9 +170,8 @@ MemberRead DataReceiver::readMember(const rx::RxEvent& event) {
     read = {.slot = 0,
             .reading = MemberReading::Decoded,
             .epoch = header.move_epoch,
-            .seq = header.seq};
-    // A robust frame marked epoch_rebase starts its epoch at its own seq.
-    if (header.epoch_rebase) (void)arq_.adopt(header.move_epoch, header.seq, 16);
+            .seq = header.seq,
+            .copies = event.copies};
     // A frame of an epoch not yet adopted is staged; a duplicate is still this call's DATA.
     const bool kept = arq_.receiveIn(
         header.move_epoch, header.seq,
@@ -365,14 +365,14 @@ rx::Expectation DataReceiver::expectation() const {
         std::optional<rx::BurstExpectation>& across =
             expected.ofdm_burst->order == sync::ChirpOrder::DownUp ? expected.burst
                                                                    : expected.down_up_burst;
-        if (!across) across = burstExpectation(band_, entryRung(false));
+        if (!across) across = burstExpectation(band_, entryRung(band_, false));
         std::optional<rx::BurstExpectation>& same =
             expected.ofdm_burst->order == sync::ChirpOrder::DownUp ? expected.down_up_burst
                                                                    : expected.burst;
-        if (const std::optional<RungCode> two_flips = sameOrderStepDown(); !same && two_flips)
+        if (const std::optional<RungCode> two_flips = sameOrderStepDown(band_); !same && two_flips)
             same = burstExpectation(band_, *two_flips);
     }
-    for (const RungCode rung : kRobustRungCodes)
+    for (const RungCode rung : robustRungsOf(band_))
         expected.other_bursts.push_back(burstExpectation(band_, rung));
     return expected;
 }

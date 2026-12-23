@@ -127,7 +127,7 @@ std::vector<float> perturbed(std::span<const float> audio, std::uint64_t seed) {
 Golden eventsOf(const Transmission& sent, std::span<const float> audio,
                 const std::vector<KnownBlock>& known) {
     const std::vector<RobustShape> shapes = stationShapes();
-    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
     receiver.setExpectation({.accepts = test::sentBlocks(sent.infos), .known = known}, 0);
     std::vector<RxEvent> events;
     receiver.push(audio, events);

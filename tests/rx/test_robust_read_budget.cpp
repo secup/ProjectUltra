@@ -31,7 +31,7 @@ constexpr double kHopelessSnrDb = -18.5;
 
 std::vector<RxEvent> receive(const Heard& heard, std::span<const RobustShape> shapes,
                              const Expectation& expected, DecodeWork* work = nullptr) {
-    RobustReceiver receiver(sync::kWideChirp, shapes, expected.accepts);
+    RobustReceiver receiver(Band::Wide, shapes, expected.accepts);
     receiver.setExpectation(expected, 0);
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);
@@ -161,7 +161,7 @@ ULTRA_TEST(aBurstMemberMaySpendTheAirOfTheMembersAfterIt) {
     // test charges all three members. A missed chirp would spend no reads at all.
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -16.0, .seed = 71});
     constexpr SampleTime kRead = 1000;
-    const SampleTime pass = (frameSamples(test::kHalfSlot) - 2 * kRead) / 22;
+    const SampleTime pass = (frameSamples(Band::Wide, test::kHalfSlot) - 2 * kRead) / 22;
     Expectation expected{.accepts = test::sentBlocks(sent.infos),
                          .known = {},
                          .burst = BurstExpectation{.member = test::kHalfSlot, .members = kMembers}};

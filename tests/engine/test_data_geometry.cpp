@@ -1,5 +1,6 @@
 // The call's data geometry (docs/design/engine.md, One length function, one window rule).
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -20,6 +21,7 @@
 #include "link/file_stream.hpp"
 #include "link/turn_timing.hpp"
 #include "link/turns.hpp"
+#include "phy/robust.hpp"
 #include "rx/data_shape.hpp"
 #include "session/call_control.hpp"
 #include "sync/chirp.hpp"
@@ -92,9 +94,12 @@ ULTRA_TEST(eachRungsWindowIsTheLargestWithin19Seconds) {
     CHECK(engine::fullBurstSamples(Band::Wide, kRung1) == 550144);
     CHECK(engine::fullBurstSamples(Band::Wide, kRung2) == 795904);
     CHECK(engine::fullBurstSamples(Band::Wide, kRung3) == 802048);
+    // At 500 Hz a rung's frame lasts 4/3 of the wideband one, behind the longer chirp.
+    CHECK(engine::fullBurstSamples(Band::Narrow, kRung1) == 105'600 + 655'360 + 1'024);
+    CHECK(engine::fullBurstSamples(Band::Narrow, kRung2) == 105'600 + 2 * 327'680 + 1'024);
     for (const Band band : kBands)
         for (const Rung& rung : kRungs) {
-            if (!engine::bandCarries(band, rung.code)) continue;
+            if (!carries(band, rung)) continue;
             const auto w = engine::dataWindow(band, rung.code);
             CHECK(w >= 1 && w <= link::kMaxWindow);
             if (w == 0 || w > link::kMaxWindow) continue;
@@ -151,17 +156,28 @@ ULTRA_TEST(aShortChirpShortensAWidebandBurstByTheChirpsAlone) {
     }
 }
 
+// The catalog's word on a band is phy's: a robust rung is carried where its modem exists.
+ULTRA_TEST(aBandCarriesTheRobustRungsItHasModemsFor) {
+    for (const Band band : kBands)
+        for (const RungCode code : kRobustRungCodes) {
+            const auto modems = phy::robustModems(band);
+            const bool held = std::ranges::any_of(modems, [&](const phy::RobustModem& modem) {
+                return modem.modulation == rungOfCode(code)->modulation;
+            });
+            CHECK(carries(band, code) == held);
+        }
+}
+
 // Every rung a band carries keys one member within the longest burst, so its window is at least
-// 1: every rung wideband, the OFDM rungs at 500 Hz, whose windows are 2 (link.md, Window).
+// 1: at 500 Hz 1 on rung 1 and 2 on every other (link.md, Window).
 ULTRA_TEST(everyRungABandCarriesFitsOneMember) {
     for (const Band band : kBands)
         for (const Rung& rung : kRungs) {
-            CHECK(engine::bandCarries(band, rung.code) == (band == Band::Wide || isOfdm(rung)));
-            if (!engine::bandCarries(band, rung.code)) continue;
+            if (!carries(band, rung)) continue;
             CHECK(engine::dataBurstSamples(band, rung.code, 1) <= engine::kMaxBurstSamples);
             const auto window = engine::dataWindow(band, rung.code);
             CHECK(window >= 1);
-            if (band == Band::Narrow) CHECK(window == 2);
+            if (band == Band::Narrow) CHECK(window == (rung.code == kRung1 ? 1U : 2U));
             // Only wideband OFDM may send fewer slots than the window.
             const auto floor = engine::senderRungs(band, rung.code).tail.floor;
             const bool shortens = band == Band::Wide && isOfdm(rung);

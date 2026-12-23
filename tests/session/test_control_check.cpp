@@ -161,7 +161,7 @@ ULTRA_TEST(bothShortFramesDecodeOnEitherSelectedCode) {
                                                        const fec::CodeSpec& read) {
                 return code == read && wire::infoBlockAccepts(info, &key);
             };
-            rx::RobustReceiver receiver(sync::kWideChirp, shapes, check);
+            rx::RobustReceiver receiver(Band::Wide, shapes, check);
             std::vector<rx::RxEvent> events;
             receiver.push(heard.audio, events);
             CHECK(events.size() == 1);
@@ -188,7 +188,7 @@ ULTRA_TEST(aStrongDisconnectWaitsForItsWholeCode) {
                 if (shapes[i].code == read) tried[i] = true;
             return peer(info, read);
         };
-        rx::RobustReceiver receiver(sync::kWideChirp, shapes, check);
+        rx::RobustReceiver receiver(Band::Wide, shapes, check);
         std::vector<rx::RxEvent> events;
         receiver.push(heard.audio, events);
         CHECK(tried[0] && tried[1] && tried[2]);
@@ -211,7 +211,7 @@ ULTRA_TEST(knownBitsApplyOnlyToTheirCode) {
                              .mask = std::vector<std::uint8_t>(sent.infos[0].size())};
         known.mask[0] = 0xFF;
         known.values[0] = sent.infos[0][0] ^ 1U;
-        rx::RobustReceiver receiver(sync::kWideChirp, std::span(&shape, 1), peer);
+        rx::RobustReceiver receiver(Band::Wide, std::span(&shape, 1), peer);
         receiver.setExpectation({.accepts = peer, .known = {known}}, 0);
         std::vector<rx::RxEvent> events;
         receiver.push(heard.audio, events);
@@ -231,7 +231,7 @@ ULTRA_TEST(twoRefusedShortFramesLeaveTheNextFullCallIntact) {
     rx::test::appendBlock(sent, kControl, full, 1.0, sealed(call()));
     const auto heard = rx::test::overTheAir(sent.audio, {.snr_db = 30.0});
     const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer, std::nullopt, meKeys());
-    rx::RobustReceiver receiver(sync::kWideChirp, shapes, peer);
+    rx::RobustReceiver receiver(Band::Wide, shapes, peer);
     std::vector<rx::RxEvent> events;
     receiver.push(heard.audio, events);
     const auto score = rx::test::score(sent, heard.delay, events);

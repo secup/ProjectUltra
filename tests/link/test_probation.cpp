@@ -1,6 +1,6 @@
 // An up-crossing is on probation (docs/design/link.md, The crossing): the first burst at the new
-// waveform, unanswered, steps the sender back to the rung it left after one window; the first
-// usable word there ends it; nothing else is on probation.
+// waveform, unanswered twice, steps the sender back to the rung it left, however far below; the
+// first usable word there ends it; nothing else is on probation.
 
 #include <cstdint>
 #include <optional>
@@ -57,15 +57,18 @@ void answerNext(Crossed& c, RungCode command, SampleTime at) {
 }  // namespace
 
 // An up-crossing is on probation (link.md, The crossing): the first burst at the new waveform,
-// unanswered, steps the sender back to the rung it left after one window, not two, re-cut at its
-// block, its mark flipped back.
-ULTRA_TEST(anUnansweredUpCrossingStepsBackAfterOneWindow) {
+// unanswered, goes again (its copies join); unanswered twice, the sender steps back to the rung it
+// left, re-cut at its block, its mark flipped back.
+ULTRA_TEST(anUnansweredUpCrossingStepsBackAfterTwoWindows) {
     Crossed c;
     commandFromRung3(c, RungCode{4});
     CHECK(c.arq.epoch() == 1);  // the crossing re-cut at rung 4's block
     std::optional<link::BurstPlan> plan = unheardTurn(c.turns);
     CHECK(plan && plan->rung == RungCode{4} && plan->mark);
-    CHECK(c.arq.epoch() == 2);  // its one unanswered window stepped back, re-cut again
+    CHECK(c.arq.epoch() == 1);  // the same frames again: their copies join
+    plan = unheardTurn(c.turns);
+    CHECK(plan && plan->rung == RungCode{4} && plan->mark);
+    CHECK(c.arq.epoch() == 2);  // two unanswered windows stepped back, re-cut again
     plan = unheardTurn(c.turns);
     CHECK(plan && plan->rung == kRung3 && !plan->mark);
     CHECK(c.arq.epoch() == 2);

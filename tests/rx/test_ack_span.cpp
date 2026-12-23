@@ -23,7 +23,7 @@ namespace {
 // The same chirp, with the ACK verdict already in or with the chirp found first.
 std::vector<RxEvent> readFrames(const test::Transmission& sent, const test::Heard& heard,
                                 const AckEvent& ack, bool pending) {
-    RobustReceiver receiver(sync::kWideChirp, test::kControlShapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, test::kControlShapes, test::sentBlocks(sent.infos));
     std::vector<RxEvent> events;
     std::span<const float> audio(heard.audio);
     if (pending) {

@@ -18,14 +18,24 @@ inline constexpr std::size_t kDataHeaderBytes = 6;
 // no frame's interval reaches past it, which bounds a transfer at 16 MiB.
 inline constexpr std::uint32_t kStreamLimit = std::uint32_t{1} << 24;
 
+// The header's distance from its epoch's first seq: 0 to 30 as it is, this for any further. Two
+// full windows of the longest burst fit, so the frames that open an epoch all name its start.
+inline constexpr std::uint8_t kFarFromOrigin = 31;
+
 // Nothing in it depends on the frame's slot in its burst: a frame repeated in a later slot or
 // burst is bit-identical, so its copies soft-combine (docs/design/link.md, W slots).
 struct DataHeader {
     std::uint16_t seq;
-    std::uint32_t offset;     // the payload's first byte in the stream, < kStreamLimit
-    bool epoch_rebase;        // the sender restarted its sequence window
-    std::uint8_t move_epoch;  // 0..3
+    std::uint32_t offset;      // the payload's first byte in the stream, < kStreamLimit
+    std::uint8_t from_origin;  // seq less its epoch's first seq, or kFarFromOrigin
+    std::uint8_t move_epoch;   // 0..3
 };
+
+// The distance field of frame `seq` in an epoch whose first seq is `origin` (across the wrap).
+constexpr std::uint8_t fromOrigin(std::uint16_t seq, std::uint16_t origin) {
+    const auto distance = static_cast<std::uint16_t>(seq - origin);
+    return distance < kFarFromOrigin ? static_cast<std::uint8_t>(distance) : kFarFromOrigin;
+}
 
 // The key that seals a call's data frames: callKey(pairKey(the frame's sender, its receiver), the
 // call's seq, "DK").

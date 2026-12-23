@@ -37,12 +37,8 @@ inline constexpr SampleTime kMaxBurstSamples = 912'000;
 inline constexpr SampleTime kMaxKeyDownSpanSamples = wire::kMaxAnswerLateness + kMaxBurstSamples;
 
 // Every function below reads a rung on the call's band (session::DataSetup::band): an OFDM rung
-// on phy::ofdmOf(band), a robust one after its band's chirp. The robust modems are wideband only
-// so far: a robust rung is read on Band::Wide only (engine.md, The 500 Hz call).
-
-// Whether a call on `band` carries data at `rung`: every rung wideband; at 500 Hz the OFDM rungs
-// (the narrow robust family is not built).
-bool bandCarries(Band band, RungCode rung);
+// on phy::ofdmOf(band), a robust one on its band's modem after its band's chirp. The band must
+// carry it (base's carries; engine.md, The 500 Hz call).
 
 // A data block's bytes at `rung` (wire's sealed block, header and CRC included): rx::kDataInfoBits
 // on every robust rung, rx::ofdmDataShape's code on an OFDM rung. A frame cut for one rung goes as

@@ -48,7 +48,7 @@ Transmission everyModulation() {
 
 std::vector<RxEvent> receive(const Transmission& sent, const Heard& heard, std::size_t chunk,
                              std::span<const RobustShape> shapes = kShapes) {
-    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
     std::vector<RxEvent> events;
     for (std::size_t at = 0; at < heard.audio.size(); at += chunk) {
         const std::size_t size = std::min(chunk, heard.audio.size() - at);
@@ -235,7 +235,7 @@ ULTRA_TEST(aFailedFrameCarriesEveryShapesReading) {
     test::appendFrame(sent, Modulation::Spread, kShort, 1.0, 42);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 3});
     const std::vector<std::vector<std::uint8_t>> accepted{sent.infos[1]};
-    RobustReceiver receiver(sync::kWideChirp, kShapes, test::sentBlocks(accepted));
+    RobustReceiver receiver(Band::Wide, kShapes, test::sentBlocks(accepted));
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);
     receiver.finish(events);
@@ -281,7 +281,7 @@ ULTRA_TEST(aDecodedFrameHoldsNoMisreadings) {
     heard.audio.insert(heard.audio.begin() + static_cast<std::ptrdiff_t>(gap), strong.audio.begin(),
                        strong.audio.end());
     sent.infos.insert(sent.infos.end(), middle.infos.begin(), middle.infos.end());
-    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);
     receiver.finish(events);
@@ -348,7 +348,7 @@ ULTRA_TEST(memoryStaysBounded) {
     Transmission sent = everyModulation();
     sent.audio.resize(samples(40.0));
     const Heard heard = test::overTheAir(sent.audio, Air{});
-    RobustReceiver receiver(sync::kWideChirp, kShapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, kShapes, test::sentBlocks(sent.infos));
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);
     CHECK(events.size() == kShapes.size());

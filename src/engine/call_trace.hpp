@@ -41,7 +41,7 @@ enum class TraceKind : std::uint8_t {
     // ACK keyed. A staged frame (an epoch not yet adopted) is accepted at its adoption.
     Accepted,
     // One DATA member as the receiver read it, before the event's Accepted: rx_burst, slot (among
-    // the burst's members), read; epoch and seq (wire) when decoded.
+    // the burst's members), read; epoch, seq (wire) and count (copies joined) when decoded.
     MemberRead,
     // Either end. Every key-down this station's radio sent, at its report, before the other
     // records the report makes: key (control, DATA or ACK), begin and at, its frames' span on
@@ -56,7 +56,7 @@ enum class TraceRead : std::uint8_t {
     None,
     Failed,   // nothing decoded
     Decoded,  // decoded and parsed: ARQ held it, or already had it
-    Refused,  // FEC-decoded, wire would not parse it: a stale or foreign frame, or a bug
+    Refused,  // FEC-decoded, refused by wire or ARQ: a stale or foreign frame, or a bug
 };
 
 enum class TraceDisposition : std::uint8_t {
@@ -102,7 +102,7 @@ struct CallTrace {
     std::uint8_t epoch = kTraceUnsetEpoch;
     bool flag = false;  // Member: a repeat; DataKeyDown: a descriptor; Recut: accepted
     std::uint16_t slot = 0;
-    std::uint16_t count = 0;   // DataKeyDown: slots; Settled: members decoded
+    std::uint16_t count = 0;   // DataKeyDown: slots; Settled: members decoded; MemberRead: copies
     std::uint16_t failed = 0;  // Settled: members not decoded
     // Member: unwrapped from the transfer's first frame; Accepted: wire; DataKeyDown: the call's,
     // which a first burst's has before any Connected event.

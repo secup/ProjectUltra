@@ -52,7 +52,7 @@ std::vector<RxEvent> receive(const Heard& heard, const Transmission& sent, bool 
     const std::vector<RobustShape> shapes{kUpDownMember, kDownUpMember};
     const std::vector<std::vector<std::uint8_t>> none;  // outlives the receiver, as sent's does
     const Acceptance accepts = test::sentBlocks(accepts_nothing ? none : sent.infos);
-    RobustReceiver receiver(sync::kWideChirp, shapes, accepts);
+    RobustReceiver receiver(Band::Wide, shapes, accepts);
     Expectation expected{.accepts = accepts,
                          .known = {},
                          .burst = BurstExpectation{.member = kUpDownMember, .members = 3}};
@@ -152,7 +152,7 @@ ULTRA_TEST(aDownUpBurstsLostFirstMemberStaysUnderItsChirp) {
     Transmission sent = bothMarks();
     const auto chirp = static_cast<std::size_t>(2 * sync::sweepSpacingSamples(sync::kWideChirp));
     std::fill_n(sent.audio.begin() + static_cast<std::ptrdiff_t>(sent.frame_starts[3] + chirp),
-                static_cast<std::size_t>(frameSamples(kDownUpMember)), 0.0F);
+                static_cast<std::size_t>(frameSamples(Band::Wide, kDownUpMember)), 0.0F);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 8});
     const std::vector<RxEvent> events = receive(heard, sent, true);
     CHECK(events.size() == 5);

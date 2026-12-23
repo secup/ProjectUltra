@@ -63,6 +63,7 @@ struct FrameSetup {
     double snr_db = 0.0;     // the sender's PEP over the receiver's noise in 3 kHz
     double dial_hz = 0.0;    // the dials' difference
     double clock_ppm = 0.0;  // the cards' difference
+    Band band = Band::Wide;  // --band: its chirp, its robust modems, its stations' shapes
     // The station's read budget (rx.md, Read budget) on every shape rx tries on the frame's
     // chirp; none: every read and pass runs.
     std::optional<rx::ReadBudget> read_budget{};

@@ -85,15 +85,16 @@ struct TailCosts {
 inline constexpr std::size_t kOpeningSlots = 2;
 
 // A call's data rungs as the sender may run them: `first`, its first burst's. A call has no type:
-// any catalog rung may be commanded, and unheard turns step down to the slowest rung, crossing
-// from the lowest OFDM rung to rung 3 on the way. `capacity`, if set, re-cuts the unacknowledged
-// bytes at a change between rungs of different capacities (ArqSender::recut); unset, every rung
-// carries the same frames.
+// any rung its band carries may be commanded, and unheard turns step down to the slowest rung,
+// crossing from the lowest OFDM rung to the band's fastest robust one on the way. `capacity`, if
+// set, re-cuts the unacknowledged bytes at a change between rungs of different capacities
+// (ArqSender::recut); unset, every rung carries the same frames.
 struct SenderRungs {
     RungCode first;
     CapacityRule capacity{};
     TailCosts tail{};
     std::size_t opening = kMaxWindow;  // kOpeningSlots on the air; as it is, no opening is short
+    Band band = Band::Wide;            // the call's: the rungs a step down goes through
 };
 
 // The receiver's estimate at one rung (link.md, The first rung). A full turn runs from one
@@ -126,7 +127,7 @@ enum class AckFate : std::uint8_t {
 // Why a sender tried a rung change.
 enum class MoveCause : std::uint8_t {
     Command,     // the word's command, obeyed
-    Unheard,     // its own: unheard turns, or one on probation
+    Unheard,     // its own: unheard turns
     SendsSpent,  // its own: a frame had kMaxSends sends at the rung, heard or not
 };
 
@@ -201,8 +202,8 @@ class SenderTurns {
     // on its own, to the slowest rung at the lowest (kUnheardTurnsToStepDown): only a fault no
     // command can reach. Two more at an OFDM rung step it to rung 3, and so do the first two when
     // the epoch bound allows one change only. An up-crossing is on probation (link.md, The
-    // crossing): until a usable word answers a burst at the new waveform, one window with none
-    // steps the sender back to the rung it left. A frame's sends spent at the rung, whatever the
+    // crossing): until a usable word answers a burst at the new waveform, two windows with none
+    // step the sender back to the rung it left. A frame's sends spent at the rung, whatever the
     // answers, step it down too, and fail the transfer only at the slowest. `missed`: none decoded
     // (`ack_samples`: an ACK's length, which one sent at the window's latest start would have).
     // `acked` returns whether the word answered the burst (ArqSender took it): the only ACK that
@@ -235,6 +236,7 @@ class SenderTurns {
 
     ArqSender& arq_;
     PeerTiming timing_;
+    Band band_;
     RungCode rung_;
     // The robust rung an up-crossing left, while no usable word has answered at the new waveform.
     bool answered_ = false;  // a word was applied: the opening is over (kOpeningSlots)
