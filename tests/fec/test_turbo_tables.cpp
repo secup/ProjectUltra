@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
+#include <numeric>
 #include <vector>
 
 #include "check.hpp"
@@ -43,8 +45,8 @@ bool holdsSpread(const std::vector<std::uint32_t>& pi, std::size_t spread) {
     return true;
 }
 
-// Whether two places a multiple of 7 apart have values that step to two other places a multiple of
-// 7 apart, the four distances together up to `steps` sevens.
+// Whether two places a multiple of 7 apart have values that step a multiple of 7 to the values of
+// two OTHER places a multiple of 7 apart, the four distances together up to `steps` sevens.
 bool holdsChain(const std::vector<std::uint32_t>& pi, int steps) {
     const int k = static_cast<int>(pi.size());
     const auto at = [](const std::vector<int>& v, int i) { return v[static_cast<std::size_t>(i)]; };
@@ -58,7 +60,10 @@ bool holdsChain(const std::vector<std::uint32_t>& pi, int steps) {
                 const int v = at(value, i) + 7 * b;
                 const int w = at(value, j) + 7 * d;
                 if (b == 0 || d == 0 || std::min(v, w) < 0 || std::max(v, w) >= k) continue;
-                const int gap = std::abs(at(place, v) - at(place, w));
+                const int p = at(place, v);
+                const int q = at(place, w);
+                if (p == j || q == i) continue;  // the first pair again, not a second one
+                const int gap = std::abs(p - q);
                 const int c = left - std::abs(b) - std::abs(d);
                 if (gap > 0 && gap % 7 == 0 && gap / 7 <= c) return true;
             }
@@ -129,6 +134,31 @@ ULTRA_TEST(interleaverRefusesShortWords) {
         for (std::size_t back = 1; back < ends; ++back)
             CHECK(pi[k - back] < k - (ends - back));
     }
+}
+
+// The search itself: four places of a small block that make one chain, and blocks without any.
+ULTRA_TEST(theChainSearchNeedsFourPlaces) {
+    std::vector<std::uint32_t> pi(32);
+    std::iota(pi.begin(), pi.end(), 0U);
+    CHECK(!holdsChain(pi, 4));  // pairs of neighbours seven apart step onto each other alone
+    // Places 0 and 7, 3 and 10: values 0 and 10, 7 and 17.
+    std::swap(pi[3], pi[7]);
+    std::swap(pi[7], pi[10]);
+    CHECK(pi[0] == 0 && pi[3] == 7 && pi[7] == 10);
+    std::swap(pi[10], pi[17]);
+    CHECK(pi[10] == 17);
+    CHECK(holdsChain(pi, 4));
+    CHECK(!holdsChain(pi, 3));
+}
+
+// The tables' range, whole bytes or not.
+ULTRA_TEST(tablesExistInTheRateMatchingRange) {
+    constexpr std::size_t kMost = std::numeric_limits<std::size_t>::max();
+    CHECK(!hasTurboTables(0, 12) && hasTurboTables(1, 13));
+    CHECK(!hasTurboTables(161, 172) && hasTurboTables(161, 173));
+    CHECK(hasTurboTables(161, 978) && !hasTurboTables(161, 979));
+    CHECK(hasTurboTables(65'536, 65'548) && !hasTurboTables(65'537, 131'088));
+    CHECK(!hasTurboTables(65'544, 131'104) && !hasTurboTables(kMost, kMost));
 }
 
 // No chain within the block's steps: a pair of places a multiple of 7 apart, both values stepped a

@@ -270,7 +270,7 @@ Slots codedSlots(std::size_t k, std::size_t n) {
 }  // namespace
 
 TurboTables buildTurboTables(std::size_t info_bits, std::size_t air_bits) {
-    assert(info_bits + kTailBits <= air_bits && air_bits <= 6 * info_bits + kTailBits);
+    assert(hasTurboTables(info_bits, air_bits));
     TurboTables tables{info_bits, air_bits, 0, {}, {}, 0};
     tables.interleaver = buildInterleaver(info_bits, tables.spread);
     const Slots coded = codedSlots(info_bits, air_bits);
