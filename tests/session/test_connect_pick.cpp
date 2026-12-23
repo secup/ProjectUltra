@@ -293,8 +293,8 @@ ULTRA_TEST(aConnectOfferingNoRungIsNotAnswered) {
     CHECK(pair.b.control.state() == CallState::Idle && !pair.b.control.takeSetup());
 }
 
-// A frame 3 with an empty offer leaves B waiting for a usable request. B still owes
-// identification to everyone and A can still fall back on its selected rung.
+// A frame 3 with an empty offer leaves B waiting for a usable request: it still listens when A
+// falls back on its selected rung, and its answer there identifies it.
 ULTRA_TEST(aShortConnectOfferingNoRungPreservesIdentificationAndFallback) {
     constexpr RungCode kCaller = kOfdmRungCodes.front();
     Pair pair(kCaller, kFirstDataRung, 1);
@@ -308,15 +308,12 @@ ULTRA_TEST(aShortConnectOfferingNoRungPreservesIdentificationAndFallback) {
     CHECK(!pair.b.control.nextJob() && !pair.b.control.takeSetup());
     CHECK(pair.b.control.acceptanceCode() == kFrame3 && pair.b.control.peer() == wire::kNoStation);
     pair.b.control.advance(sent.end);
-    CHECK(pair.b.control.takesSignatureCalls() && eventsOf(pair.b.control).empty());
-    const OnAir ident = pair.b.transmit(sent.end, wire::kEveryStation).value_or(OnAir{});
-    const auto* name = std::get_if<wire::Ident>(&ident.frame.body);
-    CHECK(ident.decoded && ident.frame.to == wire::kEveryStation);
-    CHECK(name && name->station == callsignOf("W1AW") && !name->peer);
-
     const auto fallback = nextFrame(pair.a, sent.end, pair.b.hash);
-    CHECK(fallback && fallback->decoded && fallback->start >= ident.end + kDeafAfter + kReplyGuard);
+    CHECK(fallback && fallback->decoded);
     if (!fallback) return;
+    pair.b.control.advance(fallback->start);
+    CHECK(pair.b.control.acceptanceCode() == kFrame3 && !pair.b.control.nextJob());
+    CHECK(eventsOf(pair.b.control).empty());
     const auto* connect = std::get_if<wire::Connect>(&fallback->frame.body);
     CHECK(connect && connect->forced_rung == kCaller && fallback->frame.seq != sent.frame.seq);
     pair.b.control.heard(heardOf(*fallback));

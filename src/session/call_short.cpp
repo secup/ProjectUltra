@@ -33,7 +33,7 @@ std::uint8_t CallControl::deafClass() const {
 }
 
 // A named frame missed costs the call its sender's wait for the reply that never comes (the
-// latest start past its deaf-after, then a missed reply's longest frame: missedAnswerOver), then
+// latest start past its deaf-after, then that reply and its sender's deaf-after), then
 // the full Connect series' first exchange, which gets the call where that frame would have
 // (session.md, A short call: every failed step goes to the full Connect).
 sync::ChirpLength CallControl::nameChirp(wire::ControlCode code, PeerReading reading) const {
@@ -42,7 +42,8 @@ sync::ChirpLength CallControl::nameChirp(wire::ControlCode code, PeerReading rea
     if (!spec) return sync::ChirpLength::Full;
     const SampleTime latest = link::replyWindow(0, peer_deaf_after_, settings_.reply_slack).latest;
     const SampleTime retry =
-        missedAnswerOver(latest) + exchangeSamples(std::max(announced_, peer_deaf_after_));
+        link::replyNotBefore(latest + shortFrameSamples(settings_.band), announced_) +
+        exchangeSamples(std::max(announced_, peer_deaf_after_));
     // Frames 3 and 4 are control frames at their named code: the shape the chirp heads.
     return chirpFor(settings_.band, {tx::kControlModulation, *spec}, reading, retry);
 }
@@ -134,6 +135,8 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
     last_peer_snr_db_ = heard.channel_snr_db;
     peer_deaf_after_ = classSamples(heard.signature.deaf_after_class);
     peer_free_at_ = peerFreeAfter(heard.start + heard.samples);
+    callee_ident_until_ = calleeIdentOver(heard.start + heard.samples, peer_deaf_after_,
+                                          heard.signature.first_burst_cap);
     if (!heard.signature.first_burst_cap || !startFirstBurst(heard)) requestShort(heard);
 }
 
@@ -142,7 +145,6 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
 // order, where the callee reads no OFDM burst.
 void CallControl::requestShort(const HeardSignature& heard) {
     short_ = ShortStep::Requesting;
-    callee_ident_until_ = calleeIdentOver(heard.start + heard.samples, peer_deaf_after_);
     short_code_ = heard.named;  // frame 4's
     // Frame 4's chirp.
     awaited_chirp_ = nameChirp(heard.named, {heard.channel_snr_db, heard.prior_bound_hz});
@@ -222,7 +224,6 @@ void CallControl::onShortConnectAck(const Heard& heard) {
 }
 
 void CallControl::endShort() {
-    callee_ident_until_ = 0;
     short_ = ShortStep::None;
     short_code_.reset();
     awaited_chirp_ = sync::ChirpLength::Full;
@@ -251,7 +252,7 @@ void CallControl::shortSent(const Taken& taken, const Sent& sent) {
         kind == ControlJob::CallSignature
             ? calleeIdentOver(
                   deadline + tx::signatureSamples(settings_.band, wire::SignatureKind::Answer),
-                  kMaxDeafAfter)
+                  kMaxDeafAfter, std::nullopt)  // its offer, if any, is unknown
             : 0;
     if (taken.exchange != exchange_) {
         if (signature || kind == ControlJob::ShortConnect)
@@ -264,7 +265,8 @@ void CallControl::shortSent(const Taken& taken, const Sent& sent) {
         deadline_ = deadline;
     }
     if (kind == ControlJob::AnswerSignature && short_ == ShortStep::Answering)
-        deadline_ = deadline + firstBurstPatience();
+        deadline_ = deadline + std::max(firstBurstPatience(offered_burst_),
+                                        connectPatience(peer_deaf_after_, announced));
     if (kind == ControlJob::ShortConnect && short_ == ShortStep::Requesting) deadline_ = deadline;
     if (kind == ControlJob::ShortConnectAck && state_ == CallState::Answered) {
         state_ = CallState::Connected;
@@ -274,9 +276,13 @@ void CallControl::shortSent(const Taken& taken, const Sent& sent) {
 
 // A short step's deadline ran out. The callee identifies; the caller tries again while its
 // short attempts allow, then the full Connect series - never before a reply it missed could have
-// ended and its sender heard again (the wire's longest frame and deaf-after stand in for them).
+// ended and its sender heard again. The first full Connect waits only for the reply it missed: a
+// callee still in the attempt listens for it (connectPatience). Another short call, or a Connect
+// after that one, also waits out the callee's Ident.
 void CallControl::shortTimeOut(SampleTime deadline, SampleTime decided_through) {
-    leaveReplyTurn();
+    const bool unanswered = short_ == ShortStep::Calling;
+    if (short_ == ShortStep::Answering || (unanswered && short_attempt_ < settings_.short_attempts))
+        leaveReplyTurn();
     deadline_.reset();
     answer_window_.reset();
     if (short_ == ShortStep::Answering) {
@@ -285,17 +291,21 @@ void CallControl::shortTimeOut(SampleTime deadline, SampleTime decided_through) 
         identifyAtEnd(std::max(decided_through, missedAnswerOver(deadline)));
         return;
     }
-    const SampleTime after = std::max(decided_through, missedAnswerOver(deadline));
-    if (short_ == ShortStep::Calling && short_attempt_ < settings_.short_attempts) {
-        sendCallSignature(after);
+    if (unanswered && short_attempt_ < settings_.short_attempts) {
+        sendCallSignature(std::max(decided_through, missedAnswerOver(deadline)));
         return;
     }
+    const SampleTime missed =
+        unanswered ? tx::signatureSamples(settings_.band, wire::SignatureKind::Answer)
+                   : shortFrameSamples(settings_.band);
+    const SampleTime hears_again =
+        link::replyNotBefore(deadline + missed, unanswered ? kMaxDeafAfter : peer_deaf_after_);
     // The full series is a new exchange under a new seq: a callee that sent frame 4 (lost here)
     // takes it as a renewed call, identifying this station and publishing the full setup, never
     // as a retry of the short one; and a late frame 4 opens nothing.
     endShort();
     drawSeq();
-    sendConnect(after);
+    sendConnect(std::max(decided_through, hears_again));
 }
 
 }  // namespace ultra::session

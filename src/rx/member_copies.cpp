@@ -40,7 +40,8 @@ std::optional<JoinedMember> BurstCopies::join(std::span<const float> llrs) const
     };
     if (cleared_ == call_->cleared_)
         for (const MemberCopies::Held& held : call_->held_)
-            if (sameCut(held.cut, cut_)) add(held.member);
+            if (sameCut(held.cut, cut_) && MemberCopies::standsBefore(held, start_))
+                add(held.member);
     for (const HeldMember& held : failed_)
         add(held);
     return joined;
@@ -64,8 +65,37 @@ void BurstCopies::decoded(std::span<const float> codeword, double related) {
     decoded_.push_back(frame);
 }
 
-BurstCopies::BurstCopies(const MemberCopies& call, FrameCut cut)
-    : call_(&call), cut_(cut), cleared_(call.cleared_) {}
+BurstCopies::BurstCopies(const MemberCopies& call, FrameCut cut, SampleTime start)
+    : call_(&call), cut_(cut), start_(start), cleared_(call.cleared_) {}
+
+bool MemberCopies::standsBefore(const Held& held, SampleTime start) {
+    return !held.provisional ||
+           (!held.provisional->reading.expired() && held.provisional->end <= start);
+}
+
+bool MemberCopies::withdrawn(const Held& held) {
+    return held.provisional && held.provisional->reading.expired();
+}
+
+std::size_t MemberCopies::size() const {
+    return held_.size() - static_cast<std::size_t>(std::ranges::count_if(held_, withdrawn));
+}
+
+void MemberCopies::hold(BurstCopies& burst, const std::optional<Provisional>& provisional) {
+    for (HeldMember& member : burst.failed_)
+        held_.push_back({.id = next_id_++,
+                         .cut = burst.cut_,
+                         .member = std::move(member),
+                         .bursts_then = bursts_,
+                         .decoded_then = decoded_,
+                         .provisional = provisional});
+    burst.failed_.clear();
+}
+
+void MemberCopies::offer(BurstCopies& burst, SampleTime end) {
+    std::erase_if(held_, withdrawn);
+    if (burst.cleared_ == cleared_) hold(burst, Provisional{.reading = burst.reading_, .end = end});
+}
 
 void MemberCopies::clear() {
     held_.clear();
@@ -75,23 +105,22 @@ void MemberCopies::clear() {
 void MemberCopies::close(bool proven, BurstCopies burst) {
     if (burst.cleared_ != cleared_) return;  // of frames re-cut since: it says nothing of the held
     std::erase_if(held_, [&](const Held& held) {
-        return (proven && ended(held.cut, burst.cut_)) ||
+        return withdrawn(held) || (proven && ended(held.cut, burst.cut_)) ||
                std::ranges::find(burst.done_, held.id) != burst.done_.end();
     });
-    for (HeldMember& member : burst.failed_)
-        held_.push_back({.id = next_id_++,
-                         .cut = burst.cut_,
-                         .member = std::move(member),
-                         .bursts_then = bursts_,
-                         .decoded_then = decoded_});
+    for (Held& held : held_)
+        if (held.provisional && held.provisional->reading.lock() == burst.reading_)
+            held.provisional.reset();
+    hold(burst, std::nullopt);
     bursts_ += proven ? 1 : 0;
     decoded_ += burst.decoded_.size();
     std::erase_if(held_, [this](const Held& held) {
         return bursts_ - held.bursts_then >= static_cast<std::size_t>(kMaxSends) ||
                decoded_ - held.decoded_then >= CopyCombiner::kHoldDecodes;
     });
-    while (held_.size() > kCapacity)
-        held_.pop_front();
+    // A reading not yet proven never pushes a confirmed copy out.
+    while (std::cmp_greater(std::ranges::count_if(held_, confirmed), kCapacity))
+        held_.erase(std::ranges::find_if(held_, confirmed));
 }
 
 }  // namespace ultra::rx

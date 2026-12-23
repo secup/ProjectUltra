@@ -303,11 +303,12 @@ SampleTime firstLayoutStart(Station& a, Station& b, Air& air, SampleTime meter_w
     return start;
 }
 
-// A short call's file of `frames` data frames at the settled rung, the last one part full.
+// A short call's file of `frames` data frames at the settled rung, the last one part full. At the
+// lowest rung it needs more slots than its tail takes, so the tail stays shorter than W.
 std::vector<std::uint8_t> fileOfFrames(std::size_t frames, std::uint64_t seed) {
     const std::size_t payload =
         wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kSettled)));
-    return fileOf(67 + (frames - 1) * payload, seed);
+    return fileOf(400 + (frames - 1) * payload, seed);
 }
 
 // The file is delivered once, and every key-down and decode reported its rung.
@@ -334,7 +335,8 @@ void checkShortBurst(FirstBurst loss, Seeds seeds = kSeeds, std::size_t frames =
     const auto shape = rx::ofdmDataShape(phy::kWideOfdm, kSettled);
     CHECK(shape.has_value());
     if (!shape) return;
-    const std::size_t w = dataWindow(Band::Wide, kSettled);
+    const std::size_t w =
+        streamWindow(Band::Wide, kSettled, link_fixture::encodedFile(file).bytes.size());
     const auto layout = tx::ofdmBurstLayout(shape->shape, slots, true);
     const auto full = tx::ofdmBurstLayout(shape->shape, w, true);
     const bool foreign = loss == FirstBurst::OtherEpoch;

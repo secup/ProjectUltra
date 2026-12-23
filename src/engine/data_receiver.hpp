@@ -185,7 +185,8 @@ class DataReceiver {
 
     wire::StationHash me_;
     wire::StationHash peer_;
-    Band band_;  // the call's (session::DataSetup::band)
+    Band band_;                    // the call's (session::DataSetup::band)
+    std::uint16_t payload_bytes_;  // the call's announced stream (streamWindow)
     session::ControlCheck control_;
     std::uint32_t data_key_;
     std::uint32_t ack_key_;

@@ -33,11 +33,19 @@ void CallControl::offerBurst(const HeardSignature& heard) {
 }
 
 // How much longer the callee waits for its caller when it named a cap: past the full Connect that
-// follows kFirstBurstSends lost bursts, each the wait for its answer and a full burst.
-SampleTime CallControl::firstBurstPatience() const {
-    if (!offered_burst_ || !settings_.first_burst_retry) return 0;
-    return kFirstBurstSends *
-           (settings_.first_burst_retry(*offered_burst_, peer_deaf_after_) + settings_.reply_slack);
+// follows kFirstBurstSends lost bursts, each the wait for its answer and a full burst. The caller
+// may send at any OFDM rung up to the cap, and a slower one's ACK can be the longer. It knows this
+// station's deaf-after only as the signature's class, so each of its waits is longer by that
+// rounding. The caller that heard the `cap` counts the same: a retry adds both deaf-afters
+// whichever station's they are.
+SampleTime CallControl::firstBurstPatience(std::optional<RungCode> cap) const {
+    if (!cap || !settings_.first_burst_retry) return 0;
+    SampleTime retry = 0;
+    for (const RungCode rung : kOfdmRungCodes)
+        if (rung.value <= cap->value)
+            retry = std::max(retry, settings_.first_burst_retry(rung, peer_deaf_after_));
+    const SampleTime rounding = samplesFromMs(wire::deafAfterClassMs(deafClass())) - announced_;
+    return kFirstBurstSends * (retry + rounding + settings_.reply_slack);
 }
 
 // False where this station sends none: no content of a known size, a rung the operator chose, or a
@@ -85,6 +93,7 @@ void CallControl::heardFirstBurst(const HeardFirstBurst& heard) {
 void CallControl::dataAnswered() {
     ident_unconfirmed_ = false;
     if (short_ != ShortStep::Bursting) return;
+    callee_ident_until_ = 0;  // the callee is in the call: it owes no Ident of a failed attempt
     short_ = ShortStep::None;
     state_ = CallState::Connected;
     emit(CallEventKind::Connected);

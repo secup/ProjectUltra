@@ -84,7 +84,7 @@ ULTRA_TEST(aSignatureHangUpIdentifiesAfterThePossibleAnswer) {
         CHECK(reported ? a.sent == 1 : a.core.transmitting());
         CHECK(a.core.hangUp());
         bool premature = false;
-        while (air.at < 50 * kSecond) {
+        while (air.at < 70 * kSecond) {
             step(a, b, air, kQuiet);
             premature = premature || (a.core.settled() && a.controls_sent.size() < 2);
         }

@@ -69,13 +69,16 @@ A ConnectAck carries its Connect's seq: A accepts only the answer to its current
 - **A retry is the identical frame:** the same seq, the same fields, so the same codeword. A new
   call (after the last retry, or the operator's next attempt) takes a new seq, the next in a
   count from a random start, past the last exchange's own: a running station draws at least 32,768
-  before one comes back, far more than fit in the 180 s a peer may still hold an earlier call. A
+  before one comes back. A peer may hold an earlier call for 180 s, so a repeat it could meet takes
+  over 180 dials a second, each cancelled before it is sent. A
   receiver can then add the LLRs of failed copies. In v1, joint combining of 16-FSK copies moved
   the CONNECT floor from -11 to -16 dB. Anything that would change between attempts stays out of
   the Connect.
 - **Back-off:** two stations that call at the same moment key together and hear nothing
   (half-duplex). Draw the retry's start among N slots of one exchange each: two colliders meet
-  again with probability 1/N.
+  again with probability 1/N. The slots count from the end of every hold on this station's air
+  (Air time still owed to the previous call), never through it: two callers that failed the same
+  short call hold for the same Ident, and their slots stay a whole exchange apart.
 - **Never into a missed answer's hang:** an answer the caller found but failed to decode (or never
   found) may have just ended, and its sender is deaf for a deaf-after the caller never heard. The
   retry keys no earlier than `D + L_long + 2550 ms + G`: the latest such an answer can end (it
@@ -393,9 +396,19 @@ request. Its report still accounts for identification. The answer supplies the
 peer's actual recovery time, so the report adds no wait for a missed answer.
 An abandoned request with no answer retains the ordinary guard for a late report.
 
-The callee waits for frame 3 from any caller and still takes a full Connect. A callee that never
-receives frame 3 returns to Idle and identifies to every station. Before retry or fallback the
-caller leaves room for both a missed reply and that possible Ident.
+**The full Connect after a failed short call** starts as soon as the reply the caller missed must be
+over: after an unheard answer, that signature at its latest and the longest deaf-after; after a lost
+frame 3 or 4, the longer short frame at its latest and the callee's announced deaf-after. It does
+not wait for the callee's Ident, because the callee still listens for it.
+
+The callee waits for frame 3 from any caller and still takes a full Connect. Past frame 3's latest
+start it listens on until that Connect could have started (`CallControl::connectPatience`). On the
+wide band that is two short frames (2.76 s each), two reply slacks and round trips, three guards and
+both deaf-afters: 9.3 s at 100 ms deaf-afters and the protocol's 1.5 s slack, 14.2 s at the longest
+ones, 2 s more on the narrow band. Meanwhile it takes no other call signature, so a second caller
+gets through on its full Connect, which the callee does take. A callee that receives neither
+returns to Idle and identifies to every station. Another short attempt, and every Connect after the
+first, leaves room for a missed reply and for that Ident.
 
 ### A first burst
 
@@ -421,15 +434,13 @@ signature. Wideband only.
   the ordinary tone ACK. A header it cannot read gets no answer.
 - **The wait for the answer.** After each send the caller waits only for an answer timed from that
   burst's own length. A callee that read the header knows the length; one that read neither has no
-  call and answers nothing. One already in the call that loses the second header would answer from
-  where a full burst would have ended. After a second send short enough, the Connect is read before
-  that and ends the burst's turn: an answer to a burst is dropped once the peer has sent a control
-  frame since. If the Connect is lost too, that answer still goes out, and the Connect's retry
-  starts after it. "Short enough" is worked out for the burst's length and both deaf-afters, with
-  both stations as late as the protocol allows (`connectBeatsLateAnswer`): two frames between
-  stations that hear again within about 0.2 s. After any other second send the caller waits for the
+  call and answers nothing. One already in the call has the
+  stream's bytes from the first header, so where it loses the second it answers from where that
+  stream's longest burst would have ended (link.md, A short stream's W): at once for a stream of
+  one frame at the lowest rung. After a second send shorter than that the caller waits for the
   late answer too, as for any burst shorter than its window, and that answer can still connect the
-  call.
+  call. If it is missed, the Connect ends the burst's turn: an answer to a burst is dropped once
+  the peer has sent a control frame since.
 - **Unanswered,** the burst goes once more under the same seq (`kFirstBurstSends` = 2), then the
   full Connect, still under that seq. A callee that had read the burst takes this Connect as a
   repeat of its own call and keeps what it received; one that never heard it starts the call from
@@ -501,9 +512,13 @@ an Ident with a full Connect, changing peers and starting another signature all 
   clears the debt, while an unreported signature can still require an Ident.
 - A short caller uses the answer signature's end and deaf-after class to find the last possible
   start of frame 3. For an unheard answer it uses the latest answer start plus the signature
-  length and the largest class. The callee waits through `missedAnswerOver` of the frame 3
-  deadline. From there allow a reply window for keying its Ident, one long frame, its recovery
-  and the guard. Apply this only when leaving the attempt so frame 3 can go on time.
+  length and the largest class. The callee listens `connectPatience` longer, then waits through
+  `missedAnswerOver` of that deadline. A callee that offered a first burst listens for the
+  bursts too (A first burst), and a caller that heard the offer counts that, taken or declined. An offer in an answer it
+  never heard it cannot count: allowing for the longest would hold every second Connect tens of
+  seconds, so there an Ident can meet a later Connect. From there allow a reply window for keying its Ident, one
+  long frame, its recovery and the guard. Frame 3 and the first full Connect after the attempt go
+  before that; everything later waits for it.
 
 This bound assumes a station meeting the reply envelope. Before setup, a candidate at the
 deadline can need at most one long frame to read. The short-call detector's `maxReportLag`

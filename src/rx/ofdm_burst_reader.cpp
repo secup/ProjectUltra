@@ -174,8 +174,8 @@ SampleTime OfdmBurstReader::heardBy(std::size_t samples) const {
 void OfdmBurstReader::startFrame() {
     const auto& g = decoder_->front.geometry();
     if (rung_ && pool_ && !copies_)
-        copies_ = std::make_unique<BurstCopies>(pool_->copies(),
-                                                FrameCut{.rung = *rung_, .epoch = epoch_});
+        copies_ = std::make_unique<BurstCopies>(
+            pool_->copies(), FrameCut{.rung = *rung_, .epoch = epoch_}, burstStart());
     const double ratio = ratio_ + (line_ ? line_->slope() : 0.0);
     const OfdmOrigin origin{.first = heardFirst(),
                             .stride = ratio * static_cast<double>(phy::symbolSamples(g)),
@@ -334,6 +334,7 @@ void OfdmBurstReader::keepCopy(OfdmDecision& decision, std::span<const std::uint
     } else if (!decision.member_llrs.empty() && (sent_ == 0 || member_ < sent_)) {
         copies_->failed(std::move(decision.member_llrs));
     }
+    if (member_ + 1 == members_) pool_->copies().offer(*copies_, burstEnd());
 }
 
 void OfdmBurstReader::close() {

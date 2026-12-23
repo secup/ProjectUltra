@@ -10,12 +10,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <optional>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include "base/rung.hpp"
+#include "base/sample_time.hpp"
 #include "rx/copy_combiner.hpp"
 
 namespace ultra::rx {
@@ -46,12 +48,13 @@ class MemberCopies;
 // One reading of one burst: joins on the call's held copies and on its own failed members (a tail
 // repeats its frames within a burst), and keeps what it read to itself. A burst can be read under
 // two hypotheses at once, and the same samples held twice would later count as two receptions: only
-// the reading that won is handed to MemberCopies::close. Every comparison is made as its member is
-// decided, at most one a held copy, so closing compares nothing.
+// the reading that won is handed to MemberCopies::close, and one read to its end that still waits
+// for its verdict offers its copies to later bursts alone (MemberCopies::offer). Every comparison
+// is made as its member is decided, at most one a held copy, so closing compares nothing.
 class BurstCopies {
    public:
-    // Borrowed: the call's, which outlives the burst.
-    BurstCopies(const MemberCopies& call, FrameCut cut);
+    // Borrowed: the call's, which outlives the burst. `start`: the burst's first sample.
+    BurstCopies(const MemberCopies& call, FrameCut cut, SampleTime start);
 
     // `llrs`, a member, plus every copy that reads as its codeword; nullopt when none does.
     std::optional<JoinedMember> join(std::span<const float> llrs) const;
@@ -63,6 +66,7 @@ class BurstCopies {
 
    private:
     friend class MemberCopies;
+    struct Reading {};
     struct Codeword {
         SoftSigns signs;
         double related;
@@ -70,7 +74,10 @@ class BurstCopies {
 
     const MemberCopies* call_;
     FrameCut cut_;
+    SampleTime start_;
     std::size_t cleared_;  // the call's clears when the reading began
+    // This reading, for as long as it stands: what it offered goes with it.
+    std::shared_ptr<const Reading> reading_ = std::make_shared<const Reading>();
     std::vector<HeldMember> failed_;
     std::vector<Codeword> decoded_;
     std::vector<std::size_t> done_;  // the call's copies a decoded member was
@@ -89,21 +96,36 @@ class MemberCopies {
     // from its own, inclusive (CopyCombiner::noteBurst's rule), or
     // CopyCombiner::kHoldDecodes decoded frames later, before its seq can come round again.
     void close(bool proven, BurstCopies burst);
+    // A burst is read to `end` with its verdict open: until a robust burst as long as the chirp
+    // allows is ruled out, longer than a sender waits to send again. Holds its failed members
+    // provisionally: only a burst that starts at or after `end` joins them, so no sample counts
+    // twice, close() confirms them, and they go if the reading is dropped instead.
+    void offer(BurstCopies& burst, SampleTime end);
     // The sender's DATA came on another waveform: every frame in flight was re-cut, an open
     // reading's among them. A monitor hears two senders and drops both ends' copies on purpose:
     // that only costs it join attempts.
     void clear();
-    std::size_t size() const { return held_.size(); }
+    std::size_t size() const;
 
    private:
     friend class BurstCopies;
+    struct Provisional {
+        std::weak_ptr<const BurstCopies::Reading> reading;
+        SampleTime end;
+    };
     struct Held {
         std::size_t id;
         FrameCut cut;
         HeldMember member;
-        std::size_t bursts_then;   // bursts_ when held
-        std::size_t decoded_then;  // decoded_ when held
+        std::size_t bursts_then;                 // bursts_ when held
+        std::size_t decoded_then;                // decoded_ when held
+        std::optional<Provisional> provisional;  // none once confirmed
     };
+    static bool confirmed(const Held& held) { return !held.provisional; }
+    static bool withdrawn(const Held& held);  // its reading was dropped
+    // Whether a burst from `start` may join it.
+    static bool standsBefore(const Held& held, SampleTime start);
+    void hold(BurstCopies& burst, const std::optional<Provisional>& provisional);
 
     std::deque<Held> held_;  // oldest first
     std::size_t next_id_ = 0;

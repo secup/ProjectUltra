@@ -72,8 +72,8 @@ ULTRA_TEST(aFirstBurstIsExpectedAgainUntilTheCallsOwnDescriptor) {
 }
 
 // Once behind the Short chirp the call named, twice behind a Full one: a resend's, or the first's
-// where this station cannot render the Short one in time. A burst that opens a call waits for no
-// answer from a full burst's end, first send or second.
+// where this station cannot render the Short one in time. The two copies are the stream's longest
+// burst, so a burst that opens a call with them waits for no later answer, first send or second.
 ULTRA_TEST(oneFrameGoesAloneOnlyBehindAShortChirp) {
     using enum sync::ChirpLength;
     session::DataSetup setup = setupAt(session::CallRole::Caller, kFirst);
@@ -87,6 +87,7 @@ ULTRA_TEST(oneFrameGoesAloneOnlyBehindAShortChirp) {
     CHECK(again && again->chirp == Full && again->frames.size() == 2);
 
     setup.by_burst = true;
+    setup.payload_bytes = 20;
     engine::DataSender opener(setup, kA, streamOf(20));
     CHECK(opener.nextJob(0).has_value());
     CHECK(!opener.sent(1'200'000, 0, 0.0).late.has_value());

@@ -12,6 +12,7 @@
 #include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
+#include "link/file_fixture.hpp"
 #include "link/turn_timing.hpp"
 #include "session/call_control.hpp"
 #include "tx/ack_tx.hpp"
@@ -36,7 +37,8 @@ void checkHeldDisconnect(RungCode rung) {
     settings.data_rung = rung;
     Station peer(settings);
     Air air{0, 71, 72};
-    CHECK(caller.core.sendFile(fileOf(400, 3)));
+    const auto file = fileOf(1000, 3);
+    CHECK(caller.core.sendFile(file));
     CHECK(caller.core.call(settings.callsign));
     const SampleTime start = firstBurstStart(caller, peer, air);
     CHECK(start > 0 && caller.sent == 1);
@@ -58,7 +60,8 @@ void checkHeldDisconnect(RungCode rung) {
     // firstBurstStart finds the first nonzero sample. The burst may start in silence.
     CHECK(start >= end - fullBurstSamples(Band::Wide, rung) && start < hung && hung < end);
     const std::size_t slots = caller.data_frames_sent[1];
-    const std::size_t w = dataWindow(Band::Wide, rung);
+    const std::size_t w =
+        streamWindow(Band::Wide, rung, link_fixture::encodedFile(file).bytes.size());
     CHECK(slots >= kWideOfdmLastFrameFloor && slots < w);
     const SampleTime w_end =
         end + dataBurstSamples(Band::Wide, rung, w) - dataBurstSamples(Band::Wide, rung, slots);

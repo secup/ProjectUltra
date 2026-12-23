@@ -86,6 +86,8 @@ class CallControl {
     std::optional<SampleTime> nextJobAt() const;
     // The wire's longest control frame on `band`'s air: a long frame (Connect, ConnectAck, Ident).
     static SampleTime longFrameSamples(Band band);
+    // Frame 3's or 4's, at the longer code behind the Full chirp.
+    static SampleTime shortFrameSamples(Band band);
     // When the key-down of a Disconnect heard ending at `end` ends: its sender's Ident follows it,
     // on the call's band.
     SampleTime disconnectKeyDownEnd(SampleTime end) const {
@@ -226,7 +228,7 @@ class CallControl {
     bool startFirstBurst(const HeardSignature& heard);
     void replaceFirstBurst(SampleTime not_before);
     void requestShort(const HeardSignature& heard);
-    SampleTime firstBurstPatience() const;
+    SampleTime firstBurstPatience(std::optional<RungCode> cap) const;
     void onShortConnect(const Heard& heard);
     void onShortConnectAck(const Heard& heard);
     void endShort();
@@ -235,7 +237,9 @@ class CallControl {
     wire::Ident ident() const { return wire::Ident{settings_.me, peer_callsign_}; }
     void drawSeq();
     void shortSent(const Taken& taken, const Sent& sent);
-    SampleTime calleeIdentOver(SampleTime answer_end, SampleTime deaf_after) const;
+    SampleTime connectPatience(SampleTime caller_deaf, SampleTime callee_deaf) const;
+    SampleTime calleeIdentOver(SampleTime answer_end, SampleTime deaf_after,
+                               std::optional<RungCode> cap) const;
     void leaveReplyTurn();
     // The latest start of the peer's reply to a frame this station sent (link::replyWindow): past
     // the later of when it hears again and the deaf-after it announced, at this call's slack.

@@ -347,7 +347,7 @@ Redial redialThroughTheRelease(bool cancel) {
     std::uint64_t noise = 7;
     Redial r;
     bool was = false;
-    for (std::size_t p = 0; p < 5000 && r.rises < 3; ++p) {
+    for (std::size_t p = 0; p < 8000 && r.rises < 3; ++p) {
         const auto at = static_cast<SampleTime>(p) * static_cast<SampleTime>(kPeriod);
         capture(a, b, at, noise);
         capture(b, a, at, noise);

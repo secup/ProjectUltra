@@ -1501,8 +1501,9 @@ signature, the test supplies no third frame. Keep listening through the separate
 closing Ident it owes on timeout. Bound this wait by the latest third frame and
 the latest Ident, using the longest control and maximum deaf time for both. A
 missing closing report invalidates the trial. Count the Ident even after a wanted
-signature. Only its answer is invited. A timed caller keeps the original cutoff
-so that its own full redial cannot enter the count.
+signature. Only its answer is invited. A timed caller's
+trial ends sooner if its own full redial does: it is deaf from that key-down's start, and
+the redial answers no signal, so it is not counted.
 
 A valid signature and an unrelated station with the same hash must each provoke a reply.
 An unrelated hash and the opposite role at the expected hash must each reach the receiver

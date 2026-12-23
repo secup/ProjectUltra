@@ -59,6 +59,7 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
       me_(me),
       peer_(setup.peer),
       band_(setup.band),
+      payload_bytes_(setup.payload_bytes),
       chirpless_floor_db_(chirpless_floor_db),
       callee_key_(setup.keys.callee) {
     assert(setup.role == session::CallRole::Caller);
@@ -76,7 +77,10 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
         rungs.opening = openingSlots(band_, setup.first_rung, setup.peer_snr_db, timing);
     turns_ = std::make_unique<link::SenderTurns>(
         arq_, timing, std::move(rungs),
-        [band = band_](RungCode rung) { return dataWindow(band, rung); }, setup.peer_free_at);
+        [band = band_, bytes = payload_bytes_](RungCode rung) {
+            return streamWindow(band, rung, bytes);
+        },
+        setup.peer_free_at);
     turns_->nameFirstChirp(setup.first_chirp == sync::ChirpLength::Short);
     last_burst_.call_seq = setup.seq;
     if (setup.by_burst)
@@ -232,15 +236,15 @@ std::optional<DataSender::Ahead> DataSender::ahead(std::size_t limit) const {
     if (!isOfdm(rung) || !arq_.awaitingAck()) return std::nullopt;
     const fec::CodeSpec code = rx::ofdmDataCode(rung);
     const fec::Codec codec(code);
-    // The descriptor names W frames, a full burst's (repeats pad it), which
+    // The descriptor names the stream's window, a full burst's (repeats pad it), which
     // theNextBurstIsTheOneRenderedAhead pins; a tail burst names fewer (link.md, The tail), so its
     // head renders when keyed. Its anchor waits on the answer, so the head is rendered with one: a
     // burst that then goes without it renders its descriptor frame when keyed (its members are the
     // ones kept).
     Ahead out{.rung = rung.code,
               .order = orderOf(turns_->mark()),
-              .descriptor_air = tx::ofdmDescriptorAir(
-                  descriptorOf(rung.code, dataWindow(band_, rung.code), code, true)),
+              .descriptor_air = tx::ofdmDescriptorAir(descriptorOf(
+                  rung.code, streamWindow(band_, rung.code, payload_bytes_), code, true)),
               .frames = {}};
     for (const std::uint16_t seq : turns_->ahead()) {
         if (out.frames.size() == limit) break;
@@ -277,21 +281,19 @@ tx::TxFrame DataSender::frameOf(std::uint16_t seq, const Rung& rung,
 
 SampleTime DataSender::lateBy() const {
     const std::size_t slots = last_burst_.slots.size();
-    const std::size_t window = dataWindow(band_, last_burst_.rung);
+    const std::size_t window = streamWindow(band_, last_burst_.rung, payload_bytes_);
     if (!last_burst_.descriptor || slots >= window) return 0;
     const int opening = last_burst_.opening;
     if (opening > 0 && opening < session::kFirstBurstSends) return 0;
     const bool anchored = last_burst_.anchor != TraceAnchor::Omitted;
     const sync::ChirpLength chirp = last_burst_.chirp;
-    const SampleTime late_by = dataBurstSamples(band_, last_burst_.rung, window, anchored, chirp) -
-                               dataBurstSamples(band_, last_burst_.rung, slots, anchored, chirp);
-    if (opening > 0 && connectBeatsLateAnswer(band_, last_burst_.rung, timing(), late_by)) return 0;
-    return late_by;
+    return dataBurstSamples(band_, last_burst_.rung, window, anchored, chirp) -
+           dataBurstSamples(band_, last_burst_.rung, slots, anchored, chirp);
 }
 
 rx::AckWindow DataSender::sent(SampleTime frame_end, SampleTime input_latency, double cfo_hz) {
-    // A tail burst shorter than W: a receiver that lost its descriptor reads all W places and
-    // answers from where W would have ended (link.md, The tail).
+    // A burst shorter than the stream's window: a receiver that lost its descriptor reads all the
+    // window's places and answers from where that would have ended (link.md, The tail).
     const SampleTime late_by = lateBy();
     const link::ReplyWindow early = turns_->sent(
         frame_end, late_by > 0 ? std::optional<SampleTime>(frame_end + late_by) : std::nullopt);

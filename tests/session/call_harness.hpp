@@ -258,4 +258,12 @@ inline std::optional<OnAir> nextFrame(Station& station, SampleTime from, wire::S
     return std::nullopt;
 }
 
+// Advances a callee's decisions from `from` in the same steps until it gives up its exchange.
+inline void giveUp(Station& station, SampleTime from) {
+    for (SampleTime t = from; t < from + 400 * kReplySlack; t += kReplySlack / 4) {
+        if (station.control.state() == CallState::Idle) return;
+        station.control.advance(t);
+    }
+}
+
 }  // namespace ultra::session::harness

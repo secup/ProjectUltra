@@ -16,6 +16,14 @@ SampleTime CallControl::longFrameSamples(Band band) {
                                   tx::controlCode(kModulation, wire::kLongContentBytes).air_bits);
 }
 
+SampleTime CallControl::shortFrameSamples(Band band) {
+    SampleTime longest = 0;
+    for (const tx::ShortCallCode& code : tx::kShortCallCodes)
+        longest = std::max(
+            longest, tx::robustFrameSamples(band, tx::kControlModulation, code.spec.air_bits));
+    return longest;
+}
+
 SampleTime CallControl::peerFreeAfter(SampleTime heard_end) const {
     return link::replyNotBefore(heard_end, peer_deaf_after_);
 }
@@ -30,12 +38,30 @@ SampleTime CallControl::replyLatest(const Sent& sent, SampleTime announced) cons
     return link::replyWindow(end, deaf_after, settings_.reply_slack).latest;
 }
 
-// A callee that answered but missed frame 3 waits out that frame, then identifies. Allow the
-// same bounded keying delay as a reply. Only a caller leaving the short attempt waits for this.
-SampleTime CallControl::calleeIdentOver(SampleTime answer_end, SampleTime deaf_after) const {
+// How much longer than frame 3's latest start a callee listens: the full Connect that follows a
+// failed short attempt (shortTimeOut) starts within it. After a lost frame 3 or 4 its caller waits
+// out frame 4, after an answer signature it never heard only that signature, both as late as the
+// protocol allows; the caller then bounds the unheard callee's deaf-after by the wire's longest.
+SampleTime CallControl::connectPatience(SampleTime caller_deaf, SampleTime callee_deaf) const {
+    const SampleTime frame = shortFrameSamples(settings_.band);
+    const auto fourth = link::replyWindow(frame, caller_deaf, settings_.reply_slack);
+    const SampleTime keyed = settings_.reply_slack + link::kRoundTrip;
+    return keyed + std::max(link::afterLatestAnswer(fourth, frame, callee_deaf),
+                            link::replyNotBefore(0, kMaxDeafAfter - callee_deaf));
+}
+
+// A callee that answered but missed frame 3 waits for its caller's full Connect, then identifies.
+// Allow the same bounded keying delay as a reply. Only a caller that keys again after a failed
+// short attempt waits for this, and its first full Connect does not: the callee listens for it.
+// `cap` is the first burst the answer offered: that callee may listen longer still.
+SampleTime CallControl::calleeIdentOver(SampleTime answer_end, SampleTime deaf_after,
+                                        std::optional<RungCode> cap) const {
     const auto third = link::replyWindow(answer_end, deaf_after, settings_.reply_slack);
-    const auto closing =
-        link::replyWindow(missedAnswerOver(third.latest), 0, settings_.reply_slack);
+    const SampleTime listens =
+        third.latest +
+        std::max(firstBurstPatience(cap),
+                 connectPatience(samplesFromMs(wire::deafAfterClassMs(deafClass())), deaf_after));
+    const auto closing = link::replyWindow(missedAnswerOver(listens), 0, settings_.reply_slack);
     return link::afterLatestAnswer(closing, longFrameSamples(settings_.band), deaf_after);
 }
 

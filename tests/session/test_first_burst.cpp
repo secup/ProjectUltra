@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <variant>
 
@@ -22,6 +23,7 @@ using namespace harness;
 namespace {
 
 constexpr RungCode kCap{4};
+constexpr RungCode kFastCap{8};
 constexpr std::uint16_t kBytes = 40;
 
 Station burstStation(const char* callsign, std::uint64_t seed) {
@@ -88,6 +90,60 @@ ULTRA_TEST(aFirstBurstOutsideTheOfferMakesNoCall) {
         b.control.heardFirstBurst(burstAt(a, answer.end + 10'000, refusing ? kCap : RungCode{5}));
         CHECK(b.control.state() != CallState::Connected && !b.control.takeSetup());
     }
+}
+
+namespace {
+
+// How long B, deaf for `deaf_after`, holds its offer when a lost burst at `rung` costs `retry`.
+SampleTime offerHeld(const std::function<SampleTime(RungCode, SampleTime)>& retry,
+                     SampleTime deaf_after = samplesFromMs(170)) {
+    CallSettings settings = settingsFor("W1AW", 2);
+    settings.deaf_after = deaf_after;
+    settings.short_attempts = 1;
+    settings.data_rung = kNoRung;
+    settings.first_burst_cap = [](double, SampleTime) { return std::optional(kFastCap); };
+    settings.first_burst_retry = retry;
+    Station a = burstStation("VE2ABC", 1);
+    Station b{CallControl(settings), wire::hashCallsign(settings.me)};
+    b.control.takeCalls(true);
+    CHECK(a.control.call(callsignOf("W1AW"), kBytes));
+    const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
+    CHECK(hearSignatureAt(
+        b.control, signatureOf(call, wire::SignatureKind::Call, b.hash, wire::kDecliningCode), 20));
+    const OnAir answer = b.transmit(call.end, wire::kNoStation).value_or(OnAir{});
+    CHECK(b.control.offeredBurst() == kFastCap);
+    SampleTime at = answer.end;
+    while (b.control.offeredBurst() && at < answer.end + samplesFromMs(120'000))
+        b.control.advance(at += 480);
+    return at - answer.end;
+}
+
+}  // namespace
+
+// The caller picks its rung under the cap, and a slower one can take the longer ACK: B's offer
+// outlasts the costliest retry it allows, not the cap's own.
+ULTRA_TEST(anOfferOutlastsTheSlowestBurstItAllows) {
+    const auto all = [](SampleTime cost) {
+        return offerHeld([cost](RungCode, SampleTime) { return cost; });
+    };
+    const SampleTime slow = all(480'000);
+    CHECK(slow > all(240'000));
+    CHECK(offerHeld([](RungCode rung, SampleTime) {
+              return rung == kOfdmRungCodes.front() ? SampleTime{480'000} : SampleTime{240'000};
+          }) == slow);
+}
+
+// The caller waits by the class B's signature gave: two deaf-afters of one class hold the offer
+// alike, though B prices a retry with its own finer value.
+ULTRA_TEST(anOfferCountsTheDeafAfterItsSignatureGave) {
+    const auto held = [](std::uint16_t deaf_ms) {
+        const SampleTime deaf_after = samplesFromMs(deaf_ms);
+        return offerHeld([deaf_after](RungCode, SampleTime) { return 240'000 + deaf_after; },
+                         deaf_after);
+    };
+    CHECK(wire::deafAfterClass(18) == wire::deafAfterClass(34));
+    CHECK(held(180) == held(340));
+    CHECK(held(170) < held(180));
 }
 
 // Two unanswered: the full Connect at the same seq, whose stream still begins with the callsign.

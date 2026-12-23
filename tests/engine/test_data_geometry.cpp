@@ -27,6 +27,7 @@
 #include "tx/robust_frame.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
+#include "wire/reply_timing.hpp"
 
 using namespace ultra;
 
@@ -40,6 +41,44 @@ constexpr RungCode kRung3{3};
 
 ULTRA_TEST(theRobustDataRungsAreTheCatalogsThree) {
     CHECK((kRobustRungCodes == std::array{kRung1, kRung2, kRung3}));
+}
+
+ULTRA_TEST(aShortStreamsWindowIsWhatItNeedsAtTheLowestOfdmRung) {
+    const RungCode lowest = kOfdmRungCodes.front();
+    const std::size_t each = engine::senderRungs(Band::Wide, lowest).capacity(lowest);
+    const std::size_t full = engine::dataWindow(Band::Wide, lowest);
+    for (const RungCode rung : kOfdmRungCodes) {
+        CHECK(engine::streamWindow(Band::Wide, rung, 1) == engine::kWideOfdmLastFrameFloor);
+        CHECK(engine::streamWindow(Band::Wide, rung, each) == engine::kWideOfdmLastFrameFloor);
+        CHECK(engine::streamWindow(Band::Wide, rung, each + 1) == engine::kWideOfdmTailFloor);
+        CHECK(engine::streamWindow(Band::Wide, rung, 7 * each) == 7);
+        CHECK(engine::streamWindow(Band::Wide, rung, 7 * each + 1) == 8);
+        for (const std::size_t bytes : {std::size_t{0}, full * each, std::size_t{65535}})
+            CHECK(engine::streamWindow(Band::Wide, rung, bytes) == full);
+    }
+    for (const RungCode rung : kRobustRungCodes)
+        CHECK(engine::streamWindow(Band::Wide, rung, 1) == engine::dataWindow(Band::Wide, rung));
+    CHECK(engine::streamWindow(Band::Narrow, lowest, 1) ==
+          engine::dataWindow(Band::Narrow, lowest));
+}
+
+// A lone frame sent twice waits for a late answer as any short burst does (DataSender::lateBy). A
+// Connect at once would be read before that answer, and save the wait, only past what the largest
+// such stream takes: between stations that hear again at once, both as late as they may be.
+ULTRA_TEST(aConnectNeverBeatsALoneFramesLateAnswer) {
+    const auto burst = [](RungCode rung, std::size_t slots) {
+        return engine::dataBurstSamples(Band::Wide, rung, slots);
+    };
+    for (const RungCode rung : kOfdmRungCodes) {
+        const std::size_t lone = engine::senderRungs(Band::Wide, rung).capacity(rung);
+        const std::size_t w = engine::streamWindow(Band::Wide, rung, lone);
+        const SampleTime late = burst(rung, w) - burst(rung, engine::kWideOfdmLastFrameFloor);
+        const SampleTime keyed = link::afterLatestAnswer(link::replyWindow(0, 0),
+                                                         tx::ackShapeFor(rung).rendered_samples, 0);
+        const SampleTime read = keyed + session::CallControl::longFrameSamples(Band::Wide) +
+                                2 * wire::kMaxAnswerLateness;
+        CHECK(read > link::replyNotBefore(late, 0));
+    }
 }
 
 ULTRA_TEST(eachRungsWindowIsTheLargestWithin19Seconds) {

@@ -63,6 +63,7 @@ void CallControl::endExchange() {
     stream_bytes_ = 0;
     accepted_bytes_ = 0;
     by_burst_ = false;
+    callee_ident_until_ = 0;  // the call's fallback, no new exchange, keeps it (endShort)
     endShort();
     last_peer_start_ = -1;
     last_peer_snr_db_ = -std::numeric_limits<double>::infinity();
@@ -358,10 +359,10 @@ void CallControl::timeOut(SampleTime deadline, SampleTime decided_through) {
     // heard again. That answer started by the deadline and lasts a long frame at most; its
     // sender's deaf-after is unknown here (unheard), so the wire's bound stands in for it. Air
     // time, not decision progress, which jumps as the receiver's pending chirps resolve. The
-    // slots stay a whole exchange apart, so two callers on different slots never overlap.
+    // slots count from the end of every hold on the air (leaveReplyTurn), the callee's Ident after
+    // a short attempt included: a hold past them would close up two callers' slots.
     const auto slot = static_cast<SampleTime>(splitmix64Next(rng_) % kBackoffSlots);
-    retry_at_ =
-        std::max(decided_through, missedAnswerOver(deadline)) + slot * exchangeSamples(announced_);
+    retry_at_ = std::max(decided_through, air_free_at_) + slot * exchangeSamples(announced_);
 }
 
 void CallControl::retimeDisconnect(SampleTime not_before) {
