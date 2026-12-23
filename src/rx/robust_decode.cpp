@@ -217,6 +217,11 @@ fec::DecodeOutcome RobustReceiver::decodeBlock(std::size_t shape, phy::Rereader&
                            .posterior = posterior_};
     ++work_.reads;
     if (accepted(free.first) || passes == 1) return free.first;
+    // Where earlier copies wait, the later passes leave time for their sum (tryShape's join).
+    if (copies_epoch_) {
+        no_copies_ = !combiner_.holdsCopyOf(shape, *copies_epoch_, llrs_);
+        pass_reserve_ = no_copies_ ? 0 : costs_.pass;
+    }
     if (known_ != nullptr) {
         const fec::DecodeOutcome again = decodeAgain(shape, rereader, pinned, passes, info);
         if (accepted(again)) return again;
@@ -237,7 +242,7 @@ fec::DecodeOutcome RobustReceiver::decodeAgain(std::size_t shape, phy::Rereader&
     const CheckedDecoder decoder{codecs_[shape], *accepts_};
     fec::DecodeOutcome outcome = chain.first;
     for (std::size_t pass = 1; pass < passes && outcome.stop != fec::DecodeStop::NoEnergy; ++pass) {
-        if (!allowance_.affords(costs_.pass + join_reserve_)) break;
+        if (!allowance_.affords(costs_.pass + pass_reserve_)) break;
         allowance_.charge(costs_.pass);
         next_input_.assign(input_.begin(), input_.end());
         if (!rereader.reread(chain.posterior, next_input_)) break;

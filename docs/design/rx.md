@@ -2053,7 +2053,14 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   place's end plus decode_bound, `OfdmBurstReader::pending`); a further read (an alternate, a
   re-read, the other CFO's reading, a join, a pass) runs only if it fits its own frame's budget
   and the reserved primaries after it still end by the deadline, or no later than without it (a
-  read in the slack before the next primary's frame arrives delays nothing). While the chirp may
+  read in the slack before the next primary's frame arrives delays nothing). A robust frame's
+  copies are sought once, after its first refusal. Where one matches, the frame's later passes leave
+  a pass for the sum, and the sum's later passes leave the frame's other CFO reading its time. The
+  sum goes first: of 3,600 rung 3 pairs on the slowest station's costs (AWGN, also with a chirp 3 or
+  5 Hz off, and the ITU channels; 12 cases of 300), the other reading first lost 484 pairs this
+  order decodes and gained 11. Leaving the other reading's time gained 24 (23 with the chirp 5 Hz
+  off) and lost 5. Only a frame's first reading is held, never a sum or the other reading; a spread
+  copy's symbols are as its last reread left them. While the chirp may
   still head a control frame, the first read of each control shape not yet tried is reserved
   against every further read but the descriptor's the same way, due decode_bound after its own frame's end
   (`RobustReceiver::controlReads`): the peer's reply window is planned on that bound, and without it

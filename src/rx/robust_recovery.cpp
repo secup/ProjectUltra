@@ -55,7 +55,7 @@ void RobustReceiver::releaseCopies(std::size_t epoch, std::size_t shape,
 // measured win rates):
 // 1. A refused frame is joined with the earlier refused receptions of the same shape it matches
 //    (a retried Connect, a resent burst). The frame's own later passes left time for it
-//    (join_reserve_): the last frame of a burst has none for all of them and a join.
+//    (pass_reserve_): the last frame of a burst has none for all of them and a join.
 // 2. A refused DPSK frame is read once more at the other CFO (otherReading): DPSK removes the
 //    residual its symbols show only when it stands out of its noise, which is right on a clean
 //    channel and wrong on multipath at a low SNR, where the chirp's phantom is real but its
@@ -72,10 +72,13 @@ RxEvent RobustReceiver::tryShape(Candidate& candidate, std::size_t shape, std::s
     if (event.kind == RxEventKind::FrameDecoded) return event;
     phy::SoftSymbols symbols = readers_[shape]->symbols();
     std::vector<float> llrs = llrs_;
-    if (std::optional<RxEvent> joined = join(candidate, shape, symbols, llrs, event))
-        return *joined;
     const phy::RobustDecodeShape& decode = phy::robustModem(shapes_[shape].modulation).decode;
     const std::optional<phy::ResidualCfo> other = otherReading(decode, quality_);
+    // The sum's later passes leave the other reading its time where its first decode does.
+    pass_reserve_ = other ? costs_.read : 0;
+    std::optional<RxEvent> joined = join(candidate, shape, symbols, llrs, event);
+    pass_reserve_ = 0;
+    if (joined) return *joined;
     if (other && allowance_.trySpend(costs_.read)) {
         RxEvent again = decodeAt(candidate, shape, *other, member);
         if (again.kind == RxEventKind::FrameDecoded) return again;
@@ -88,6 +91,7 @@ RxEvent RobustReceiver::tryShape(Candidate& candidate, std::size_t shape, std::s
 std::optional<RxEvent> RobustReceiver::join(const Candidate& candidate, std::size_t shape,
                                             const phy::SoftSymbols& symbols,
                                             std::span<const float> llrs, const RxEvent& refused) {
+    if (no_copies_ || !allowance_.affords(costs_.pass)) return std::nullopt;
     const std::optional<JoinedCopies> joined =
         combiner_.join(shape, candidate.epoch, symbols, llrs);
     if (!joined || !allowance_.trySpend(costs_.pass)) return std::nullopt;

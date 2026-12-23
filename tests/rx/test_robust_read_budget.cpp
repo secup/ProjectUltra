@@ -40,11 +40,27 @@ std::vector<RxEvent> receive(const Heard& heard, std::span<const RobustShape> sh
     return events;
 }
 
+constexpr ReadBudget kSlowest{
+    .decode_bound = 18'144,
+    .robust = {{{.read = 2'816, .pass = 963}, {.read = 13'838, .pass = 785}}}};
+
+// Two frames of `rung` on the slowest station, the second a copy of the first or another block.
+DecodeWork pairsWork(RungCode rung, double snr_db, bool copy) {
+    const RobustShape shape = robustDataShape(*rungOfCode(rung));
+    Transmission sent;
+    test::appendFrame(sent, shape.modulation, shape.code, 1.0, 901);
+    test::appendFrame(sent, shape.modulation, shape.code, 1.0, copy ? 901 : 902);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = snr_db, .seed = 1});
+    DecodeWork work;
+    const std::vector<RxEvent> events = receive(
+        heard, std::span(&shape, 1),
+        {.accepts = test::sentBlocks(sent.infos), .known = {}, .read_budget = kSlowest}, &work);
+    CHECK(events.size() == 2);
+    return work;
+}
+
 // Of six frames of `rung` sent twice, how many the slowest station decodes; from both copies only.
 std::size_t pairsJoined(RungCode rung, double snr_db) {
-    constexpr ReadBudget kSlowest{
-        .decode_bound = 18'144,
-        .robust = {{{.read = 2'816, .pass = 963}, {.read = 13'838, .pass = 785}}}};
     const RobustShape shape = robustDataShape(*rungOfCode(rung));
     std::size_t joined = 0;
     for (std::uint64_t seed = 1; seed <= 6; ++seed) {
@@ -209,6 +225,23 @@ ULTRA_TEST(theOtherReadingAndAJoinRunOnlyWithinTheBudget) {
 ULTRA_TEST(theSlowestStationSpendsAResendsPassesOnTheSum) {
     CHECK(pairsJoined({1}, -17.0) >= 5);
     CHECK(pairsJoined({3}, -5.0) >= 5);
+}
+
+// A copy held of another frame costs a refused frame no pass; one of the same frame costs it the
+// sum's.
+ULTRA_TEST(onlyAMatchingCopyTakesAPass) {
+    const DecodeWork others = pairsWork({1}, -17.0, false);
+    CHECK(others.reads == 2);
+    CHECK(others.rereads == 10);
+    const DecodeWork copies = pairsWork({1}, -17.0, true);
+    CHECK(copies.reads == 3);
+    CHECK(copies.rereads == 9);
+}
+
+// A sum that is refused leaves the frame's other CFO reading its time: here each frame is read at
+// both, and the second as the sum between them.
+ULTRA_TEST(aRefusedSumLeavesTheOtherReadingItsTime) {
+    CHECK(pairsWork({3}, -7.5, true).reads == 5);
 }
 
 }  // namespace ultra::rx
