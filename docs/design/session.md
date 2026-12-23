@@ -421,7 +421,7 @@ first, leaves room for a missed reply and for that Ident.
 ### A first burst
 
 A caller with content can skip frames 3 and 4: its DATA opens the call, right after the answer
-signature. Wideband only.
+signature. On both bands, each at its own burst lengths and `rate`'s rows for it.
 
 - **The offer.** The callee's answer signature names a cap, the fastest OFDM rung the first burst
   may take (`rate::firstBurstCap` on the call signature's chirp reading, at this call's own times:
@@ -429,7 +429,7 @@ signature. Wideband only.
   a caller it cannot name yet (rx.md, A burst from a new caller).
 - **The caller's choice.** It takes the slowest rung up to the cap that needs no more members than
   the cap does (`engine::firstBurstRung`). The cap is priced for a lone frame, two members when it
-  goes again. A caller whose burst is longer runs the same rule at its own length and its own
+  goes again (`engine::loneFrameSlots`; at 500 Hz every OFDM burst has two). A caller whose burst is longer runs the same rule at its own length and its own
   reading of the answer's chirp (`engine::chosenFirstBurst`): a lower rung than the cap wins, and
   with none it declines. A lower rung can need more slots, so each is checked at its own length.
   With no content, or a rung its operator chose, it declines: frame 3 goes behind the full chirp

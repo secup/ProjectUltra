@@ -252,7 +252,8 @@ configuration of the same code; the narrow chirp is 2.2 s (session.md, Open).
   1250-1750 Hz filter, in quiet and in heavy noise (tests/engine/test_narrow_station.cpp).
 - Built: a call takes its caller's band (session.md, The call's band), and a station can answer on
   both (`answers_both_bands`, off: its idle cost on a Pi is not timed).
-- Left: that timing; a first burst at 500 Hz (off); the connect pick's and rate's curves there; the app's band setting; the matrix.
+- Built: a first burst at 500 Hz, on rate's 500 Hz rows (session.md, A first burst).
+- Left: that timing; the first burst's worth at 500 Hz, not measured in whole calls; the app's band setting; the matrix.
 - Gate test: a whole 500 Hz contact through the filter, both ways, with a deep fade at the lowest
   rung, the identification and the close.
 

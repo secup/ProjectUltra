@@ -50,6 +50,10 @@ rate::FirstBurstTimes firstBurstTimes(Band band, SampleTime caller_deaf_after,
             .failed = wait + dataBurstSamples(band, rung, members)};
 }
 
+std::size_t loneFrameSlots(Band band) {
+    return tailFloor(band, kOfdmRungCodes.front(), 1, sync::ChirpLength::Full);
+}
+
 namespace {
 
 // The slots a first burst of `bytes` puts on the air at `rung`.
@@ -72,7 +76,7 @@ std::optional<RungCode> chosenFirstBurst(Band band, const session::FirstBurstOff
     while (cap) {
         const RungCode rung = firstBurstRung(band, *cap, offer.bytes);
         const std::size_t slots = firstBurstSlots(band, rung, offer, caller_deaf_after);
-        if (slots <= kWideOfdmLastFrameFloor) return rung;
+        if (slots <= loneFrameSlots(band)) return rung;
         cap = rate::firstBurstCap(
             band, offer.channel_snr_db,
             firstBurstTimes(band, caller_deaf_after, offer.callee_deaf_after, slots));

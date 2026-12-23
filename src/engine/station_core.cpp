@@ -134,16 +134,14 @@ void StationCore::Impl::startSession(SampleTime period) {
     call.first_burst_retry = [acker](Band band, RungCode rung, SampleTime caller_deaf_after) {
         return missedTurnSamples(band, rung, caller_deaf_after, acker);
     };
-    // At 500 Hz the first burst is not measured: none is offered, none sent.
     call.first_burst_cap = [acker](Band band, double channel_snr_db,
                                    SampleTime caller_deaf_after) -> std::optional<RungCode> {
-        if (band != Band::Wide) return std::nullopt;
-        return rate::firstBurstCap(band, channel_snr_db,
-                                   firstBurstTimes(band, caller_deaf_after, acker));
+        return rate::firstBurstCap(
+            band, channel_snr_db,
+            firstBurstTimes(band, caller_deaf_after, acker, loneFrameSlots(band)));
     };
     call.first_burst_rung =
         [acker](Band band, const session::FirstBurstOffer& offer) -> std::optional<RungCode> {
-        if (band != Band::Wide) return std::nullopt;
         return chosenFirstBurst(band, offer, acker);
     };
     calls = std::make_unique<session::CallControl>(call);

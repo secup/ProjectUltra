@@ -31,10 +31,11 @@ namespace {
 
 constexpr RungCode kLowestOfdm = kOfdmRungCodes.front();
 
-// How many short calls each station tries, and takes when it is above zero.
+// How many short calls each station tries, and takes when it is above zero; the caller's rung.
 struct ShortAttempts {
     int caller;
     int answerer;
+    RungCode rung = kNoRung;  // the pick's
 };
 
 // A station of a 500 Hz call: it picks its rungs, and its radio passes 1250-1750 Hz.
@@ -42,27 +43,29 @@ struct NarrowPair {
     Station a;
     Station b;
     explicit NarrowPair(ShortAttempts tries)
-        : a(narrow("VE2ABC", 1, tries.caller)), b(narrow("W1AW", 2, tries.answerer)) {
+        : a(narrow("VE2ABC", 1, tries.caller, tries.rung)), b(narrow("W1AW", 2, tries.answerer)) {
         const auto filter = sim::IfFilter::design({.low_hz = 1250.0, .high_hz = 1750.0});
         CHECK(filter.has_value());
         a.radio.emplace(sim::ReceiverConfig{.if_filter = filter}, sim::Random(1));
         b.radio.emplace(sim::ReceiverConfig{.if_filter = filter}, sim::Random(2));
     }
-    static StationSettings narrow(const char* callsign, std::uint64_t seed, int short_attempts) {
+    static StationSettings narrow(const char* callsign, std::uint64_t seed, int short_attempts,
+                                  RungCode rung = kNoRung) {
         StationSettings settings = settingsFor(callsign, seed);
         settings.band = Band::Narrow;
-        settings.data_rung = kNoRung;
+        settings.data_rung = rung;
         settings.short_attempts = short_attempts;
         return settings;
     }
 };
 
 // What a contact went through: the control frames each station sent, whether it connected as a
-// short call, and the rungs its data went on, in order.
+// short call, whether its data opened it, and the rungs its data went on, in order.
 struct Contact {
     std::vector<ControlJob> caller;
     std::vector<ControlJob> answerer;
     bool short_call = false;
+    bool by_burst = false;
     std::vector<RungCode> rungs;
 };
 
@@ -85,16 +88,37 @@ bool setUpBy(const std::vector<ControlJob>& sent, const std::vector<ControlJob>&
            std::all_of(end, sent.end(), closes);
 }
 
+std::ptrdiff_t dataKeyed(const Station& station) {
+    return std::ranges::count_if(station.data_frames_sent, [](auto n) { return n > 0; });
+}
+
 bool allOfdm(const std::vector<RungCode>& rungs) {
     return std::ranges::all_of(rungs, [](RungCode rung) { return isOfdm(rung); });
 }
 
-// One 400-byte file across the call, delivered whole, both stations connected once.
-Contact contact(ShortAttempts tries, double level) {
+// One 400-byte file across the call, delivered whole, both stations connected once. With
+// `first_lost` the answerer hears nothing of the caller's first data burst.
+Contact contact(ShortAttempts tries, double level, bool first_lost = false) {
     NarrowPair pair(tries);
     const std::vector<std::uint8_t> file = fileOf(400, 7);
     CHECK(pair.a.core.sendFile(file) && pair.a.core.call(callsignOf("W1AW")));
-    CHECK(run(pair.a, pair.b, 900.0, level) > 0.0);
+    if (first_lost) {
+        Air air{0, 11, 22, level};
+        const auto until = [&](const auto& done) {
+            CHECK(runUntil(pair.a, pair.b, air, 120.0, done) >= 0.0);
+        };
+        until([&] { return pair.b.controls_sent.size() == 1; });
+        pair.b.deaf_to_peer = true;
+        until([&] { return dataKeyed(pair.a) == 1; });
+        pair.b.deaf_to_peer = false;
+        CHECK(pair.b.connected.empty());
+        CHECK(runUntil(pair.a, pair.b, air, 900.0, [&] {
+                  return pair.a.saw(StationEventKind::Disconnected) &&
+                         pair.b.saw(StationEventKind::Disconnected);
+              }) >= 0.0);
+    } else {
+        CHECK(run(pair.a, pair.b, 900.0, level) > 0.0);
+    }
     CHECK(pair.a.count(StationEventKind::FileSent) == 1);
     CHECK(pair.b.count(StationEventKind::FileReceived) == 1);
     CHECK(pair.a.saw(StationEventKind::Disconnected) && pair.b.saw(StationEventKind::Disconnected));
@@ -110,8 +134,10 @@ Contact contact(ShortAttempts tries, double level) {
         CHECK(caller.seq == answerer.seq && caller.seq != 0);
         CHECK(caller.short_call == answerer.short_call);
         CHECK(caller.short_code == answerer.short_code);
-        CHECK(caller.short_code.has_value() == caller.short_call);
         made.short_call = caller.short_call;
+        // Frame 4's code: none where the first burst took its place.
+        made.by_burst = caller.short_call && !caller.short_code;
+        CHECK(caller.short_call || !caller.short_code);
     }
     std::ranges::copy_if(pair.a.rungs_sent, std::back_inserter(made.rungs),
                          [](RungCode rung) { return rung != kNoRung; });
@@ -154,12 +180,31 @@ ULTRA_TEST(aFileCrossesA500HzCallAfterTheFullExchange) {
     CHECK(allOfdm(made.rungs));
 }
 
-ULTRA_TEST(aFileCrossesA500HzCallAfterAShortCall) {
+// On a strong link the data opens the call, right after the signatures.
+ULTRA_TEST(aFileCrossesA500HzCallOpenedByItsData) {
     const Contact made = contact({.caller = 1, .answerer = 1}, kQuiet);
-    CHECK(made.short_call);
+    CHECK(made.short_call && made.by_burst);
+    CHECK(setUpBy(made.caller, {ControlJob::CallSignature}));
+    CHECK(setUpBy(made.answerer, {ControlJob::AnswerSignature}));
+    CHECK(allOfdm(made.rungs));
+}
+
+// A caller on its operator's rung declines the first burst: frames 3 and 4 set the call up.
+ULTRA_TEST(aCallerOnAChosenRungAt500HzSetsTheCallUpFirst) {
+    const Contact made = contact({.caller = 1, .answerer = 1, .rung = kLowestOfdm}, kQuiet);
+    CHECK(made.short_call && !made.by_burst);
     CHECK(setUpBy(made.caller, {ControlJob::CallSignature, ControlJob::ShortConnect}));
     CHECK(setUpBy(made.answerer, {ControlJob::AnswerSignature, ControlJob::ShortConnectAck}));
     CHECK(allOfdm(made.rungs));
+}
+
+// A first burst nobody heard: frame 3 asks after it and sets the call up, and the file arrives
+// once.
+ULTRA_TEST(aLostFirstBurstAt500HzIsAskedAfter) {
+    const Contact made = contact({.caller = 1, .answerer = 1}, kQuiet, true);
+    CHECK(made.short_call && !made.by_burst);
+    CHECK(setUpBy(made.caller, {ControlJob::CallSignature, ControlJob::ShortConnect}));
+    CHECK(setUpBy(made.answerer, {ControlJob::AnswerSignature, ControlJob::ShortConnectAck}));
 }
 
 // An answerer that takes no short calls leaves the signature unanswered: the full exchange follows.

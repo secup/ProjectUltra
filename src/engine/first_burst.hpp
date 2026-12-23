@@ -25,10 +25,11 @@ RungCode firstBurstRung(Band band, RungCode cap, std::size_t bytes);
 // deaf-afters: frames 3 and 4 with their turns saved, a member, and what one unanswered costs: the
 // wait for its answer and its resend of `members` behind the Full chirp (at the slowest OFDM rung:
 // every rung's members last the same). The callee, who names the cap before it knows the length,
-// prices a lone frame's.
+// prices a lone frame's, loneFrameSlots.
 rate::FirstBurstTimes firstBurstTimes(Band band, SampleTime caller_deaf_after,
-                                      SampleTime callee_deaf_after,
-                                      std::size_t members = kWideOfdmLastFrameFloor);
+                                      SampleTime callee_deaf_after, std::size_t members);
+// The slots one frame's resend takes on the band, behind the Full chirp (tailFloor).
+std::size_t loneFrameSlots(Band band);
 // The caller's choice under the offer: firstBurstRung's, or none. A lone frame's price is the
 // cap's own. A longer burst costs more unanswered, so the caller checks it at its own length and
 // its own reading, which can only lower the rung or decline.
