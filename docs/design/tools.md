@@ -913,7 +913,7 @@ transfer_sweep --snr-db -6,-8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 
   sent an ACK that A lost. Which of these dominates needs a matched comparison (the same seeds
   with a clean reverse path, then a clean forward one); none is claimed here.
 
-### Whole wideband calls
+### Whole calls
 
 For the S5 comparison add `--arm hold|commands --rung N|auto --out DIRECTORY` to
 `transfer_sweep`. Use a fresh directory for each arm, built separately. A numeric `--rung`
@@ -944,7 +944,9 @@ With no script, `hold` sends no receiver commands. The sender still steps
 down after two unheard turns. `commands` runs the receiver's controller on S5a's provisional
 policy (`provisionalOfdmPolicy`, calls.hpp; rate.md, S5a before the calibration), and
 `summary.csv`'s policy column says `provisional`. Rung 4 is the OFDM floor, so the A/A check
-starts there. Only `--geometry wide` is supported by the station. Use at
+starts there. `--geometry narrow` runs the
+call at 500 Hz, both stations on that band; add `--if-filter 1250,1750`, the filter a 500 Hz
+station receives through (both receivers'). The records' `geometry` names the band, then the filter. Use at
 least five seeds, default 1001–1005. Keep tuning and acceptance runs
 disjoint. The tool records the first seed and count and refuses any
 overlap with the reserved 54201–55400 or wrap past the last 64-bit seed.

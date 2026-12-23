@@ -28,6 +28,7 @@ struct AuditCall {
     StreamLayout stream;
     double elapsed_s;
     std::optional<CallerProof> identified{};
+    Band band = Band::Wide;
 };
 
 // Each end must account for the whole encoded stream by the delivery verdict.

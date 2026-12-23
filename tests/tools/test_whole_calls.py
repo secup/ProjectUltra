@@ -45,7 +45,8 @@ class SweepPlan(SweepCase):
         self.assertEqual(sizes, {("0", "0", "8", "65544", "")})
 
     def test_rejects_an_unsupported_or_ambiguous_plan(self):
-        for case in ({"geometry": "narrow"}, {"rung": "14"}, {"rung": None},
+        for case in ({"geometry": "mid"}, {"if-filter": "1250"},
+                     {"geometry": "narrow", "rung": "3"}, {"rung": "14"}, {"rung": None},
                      {"rung": "260"}, {"seeds": "4"}, {"seed": "54197"},
                      {"seed": "55400"}, {"seeds": str(2**64 - 1)}, {"arm": "auto"},
                      {"arm": None}, {"snr-db": "3,3"}, {"out": None},
@@ -120,6 +121,16 @@ class SweepPlan(SweepCase):
                 with (root / "summary.csv").open(newline="") as stream:
                     self.assertEqual({row["ofdm_window"] for row in csv.DictReader(stream)},
                                      {"13"})
+
+    def test_a_narrow_call_names_its_band_and_filter(self):
+        run_arm(self.folder, geometry="narrow", **{"snr-db": "3", "if-filter": "1250,1750"})
+        for name in ("summary.csv", "calls.csv"):
+            with (self.folder / name).open(newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual({row["geometry"] for row in rows}, {"narrow 1250-1750 Hz"})
+        with (self.folder / "summary.csv").open(newline="") as stream:
+            row, = csv.DictReader(stream)
+        self.assertEqual((row["ofdm_window"], row["occupied_hz"]), ("2", "492.1875"))
 
 
 class SweepPaths(SweepCase):

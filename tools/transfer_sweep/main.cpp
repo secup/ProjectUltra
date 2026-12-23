@@ -1,4 +1,4 @@
-// transfer_sweep: the robust gate and whole wideband calls. Two stations over simulated air,
+// transfer_sweep: the robust gate and whole calls. Two stations over simulated air,
 // one file for each SNR and seed. A run counts only when the receiver took the whole file
 // and the sender had it acknowledged by the timeout, with no TransferFailed on either side.
 //
@@ -12,7 +12,8 @@
 //   [--frame3-chirp full|short] [--frame4-chirp full|short] (that frame behind that chirp: the
 //   callee names frame 3's, the caller frame 4's; a paired measurement's arm, --contention none
 //   only; default: rate names it).
-//   For whole calls add --arm hold|commands --rung N|auto --out DIRECTORY [--geometry wide].
+//   For whole calls add --arm hold|commands --rung N|auto --out DIRECTORY
+//   [--geometry wide|narrow] [--if-filter LOW,HIGH[,SKIRT[,TILT]]] (both receivers').
 //   Whole calls accept --short-attempts C,R and require --contention none.
 //   [--slow-fade SIGMA_DB:TAU_S] instead of level scripts, [--wish BURST:RUNG[,...]] at
 //   the receiver (hold only), [--timeline 1] (each call's records too, <row>-<seed>.csv; by
@@ -337,11 +338,11 @@ int sweep(const Plan& plan) {
 
 int run(const std::vector<std::string>& args) {
     static const std::set<std::string> known{
-        "snr-db",   "fading",         "dial-hz",      "clock-ppm",   "vox",       "file-bytes",
-        "seeds",    "seed",           "jobs",         "timeout-s",   "require",   "arm",
-        "rung",     "geometry",       "out",          "snr-ba-db",   "direction", "level",
-        "level-ba", "short-attempts", "contention",   "cell",        "outcomes",  "slow-fade",
-        "wish",     "timeline",       "frame3-chirp", "frame4-chirp"};
+        "snr-db",   "fading",         "dial-hz",    "clock-ppm",    "vox",         "file-bytes",
+        "seeds",    "seed",           "jobs",       "timeout-s",    "require",     "arm",
+        "rung",     "geometry",       "out",        "snr-ba-db",    "direction",   "level",
+        "level-ba", "short-attempts", "contention", "cell",         "outcomes",    "slow-fade",
+        "wish",     "timeline",       "if-filter",  "frame3-chirp", "frame4-chirp"};
     const std::optional<Options> options = parseOptions(args, known);
     const std::variant<Plan, Refusal> plan =
         options ? planOf(*options)
