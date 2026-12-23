@@ -362,22 +362,25 @@ seed (mean and its 95 % t interval over the 10 seeds): it pairs the seeds the me
 ## The controller
 
 - **Up one rung, down as far as the readings say.** The receiver wants the rung with the most
-  expected goodput (full rate over the sends a frame takes, below) among its own rung,
+  expected goodput (full rate times the mean decode odds over the window) among its own rung,
   every rung below, and the one above. Up never skips, so each climb is checked by the frames it
   brings before the next. Down goes straight to the best rung below (Codex on this branch): a fade
   that leaves only the bottom rung usable would otherwise cost a dead burst per rung on the way.
 - **Up only on a burst that carried.** A step up needs a decoded frame at the burst's own rung.
   Readings from a burst that carried nothing may be misreadings: a lost chirp, or a frame read as
   the wrong shape.
-- **A failed copy counts here too.** rx joins a robust frame's failed copies as it does an OFDM
-  member's, so this side weighs rungs by the same sends a frame takes (The OFDM controller, Sends a
-  frame takes; `rate/frame_sends.hpp`), over the window's frames and their pairs. A pair's reading
-  is the power sum of its two on the target's carrier curve, and never less than two tries apart,
-  all that is known where a frame has no such reading (`joinedOdds`). The rule it replaces, the full
-  rate times the mean odds, held the crossing back: at odds of 0.12 rung 4 looked worth 11 bytes a
-  second against rung 3's 15, joined it is worth 34. At 0 dB on Poor eight of twelve calls of 16,000
-  bytes stayed on rung 3 for 1,120 to 1,165 s with it, and took 647 to 819 s with this one (seeds
-  20250001-012, where the fault was found; a fresh test is due).
+- **The crossing up counts a failed copy.** rx joins a frame's failed copies, and the OFDM side and
+  the connect pick weigh a rung by the sends a frame then takes (The OFDM controller, Sends a frame
+  takes; `rate/frame_sends.hpp`). The step from rung 3 to rung 4 is weighed the same way, both rungs
+  alike, over the window's frames and their pairs (`joinedGoodput`). A pair is the power sum of the
+  two readings the odds are taken from, and never less than two tries apart (`joinedOdds`). By the
+  full rate times the mean odds the crossing was held back: at odds of 0.12 rung 4 looked worth 11
+  bytes a second against rung 3's 15, joined it is worth 34. At 0 dB on Poor eight of twelve calls
+  of 16,000 bytes stayed on rung 3 for 1,120 to 1,165 s, and took 647 to 819 s once it counted
+  (seeds 20250001-012, where the fault was found).
+- **The steps among rungs 1 to 3 do not.** Weighed so too, files of 1,000 bytes at -6 dB took 6 %
+  longer on Good, 12 % on Moderate and 14 % on Poor (8 calls each, seeds 23000911-918): rung 3
+  came too early.
 - **A failed up step waits longer each time.** An up step whose burst carried nothing makes that
   rung wait 1, 2, 4 .. 16 bursts (`kMaxHoldBursts`) before the next try. A burst that carries at
   the rung clears its wait.
@@ -572,7 +575,7 @@ chirp's cost less in expected retries than the airtime it saves:
     curves. No x50 is held to its code's rate: the information is the reported read's, and a
     station's passes decode on more (The curves).
 - `tests/rate/test_robust_rate.cpp`:
-  - Goodput is the full rate over the sends a frame takes: spread frames at AWGN -5 dB (12.28 dB carrier,
+  - Goodput is the full rate times the mean odds: spread frames at AWGN -5 dB (12.28 dB carrier,
     0.977 bits, measured) give spread R3/7 its full rate.
   - Frames that read the rung above six widths over its x50 give it 1 / (1 + e^-6) of its full
     rate: rung 2 from rung-1 frames by bit information with no carrier reading, rung 3 from

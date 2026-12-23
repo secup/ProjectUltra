@@ -41,9 +41,11 @@ class RobustRate {
     RungCode burst(RungCode rung, std::span<const FrameReading> frames);
 
     // The expected goodput of `rung` on the frames weighed, file bytes per second: its full rate
-    // over the sends a frame takes, a failed copy joined with the next (rate.md, Sends a frame
-    // takes).
+    // times their mean odds, what the robust rungs are weighed by; and over the sends a frame
+    // takes, a failed copy joined with the next (rate.md, Sends a frame takes), what the crossing
+    // up is.
     double goodput(RungCode rung) const;
+    double joinedGoodput(RungCode rung) const;
 
     // Active again after the OFDM side (rate.md, The crossing and the connect pick): `rung`, a
     // robust rung, settled, the window empty (the other side's readings are of another

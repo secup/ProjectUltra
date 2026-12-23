@@ -32,6 +32,21 @@ RobustRate::RobustRate(RungCode first, const LadderRate& full_rate)
 }
 
 double RobustRate::goodput(RungCode rung) const {
+    double odds = 0.0;
+    std::size_t frames = 0;
+    for (const std::vector<FrameReading>& burst : window_) {
+        for (const FrameReading& frame : burst) {
+            odds += decodeOdds(frame, rung);
+            ++frames;
+        }
+    }
+    const std::size_t index = ladderIndex(rung);
+    assert(index < kLadderRungs);
+    if (frames == 0 || index == kLadderRungs) return 0.0;
+    return full_rate_[index] * odds / static_cast<double>(frames);
+}
+
+double RobustRate::joinedGoodput(RungCode rung) const {
     std::vector<FrameReading> frames;
     for (const std::vector<FrameReading>& burst : window_)
         frames.insert(frames.end(), burst.begin(), burst.end());
@@ -114,7 +129,11 @@ RungCode RobustRate::burst(RungCode rung, std::span<const FrameReading> frames) 
         }
     }
     const std::optional<RungCode> up = neighbour(current_, +1);
-    if (up && carried && mayStepUpTo(*up) && goodput(*up) > best_goodput) best = *up;
+    if (!up || !carried || !mayStepUpTo(*up)) return best;
+    // Across to OFDM a frame's failed copies are weighed as that side weighs them, joined, on both
+    // sides of the comparison (rate.md, The controller).
+    if (robustCurves(*up)) return goodput(*up) > best_goodput ? *up : best;
+    if (best == current_ && joinedGoodput(*up) > joinedGoodput(current_)) return *up;
     return best;
 }
 

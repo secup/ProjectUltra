@@ -46,21 +46,22 @@ std::vector<FrameReading> burstAt(std::uint8_t rung, double information, double 
 
 }  // namespace
 
-// The expected goodput is a rung's full rate over the sends a frame takes there.
+// The expected goodput is a rung's full rate times the mean of every weighed frame's odds there.
 // Spread frames at AWGN -5 dB read 12.28 dB carrier and 0.977 bits per coded bit (the mean of 90
 // held-out frames, rate.md, Validation); through that information, their own modulation's, they
 // read spread R3/7 15 widths over its x50: rung 2 at its full rate.
-ULTRA_TEST(aRungFarOverItsThresholdIsWorthItsFullRate) {
+ULTRA_TEST(goodputIsTheFullRateTimesTheMeanOdds) {
     RobustRate rate(RungCode{1}, kFullRate);
     const std::vector<FrameReading> frames = burstAt(1, 0.977, 12.28, true);
     rate.burst(RungCode{1}, frames);
+    CHECK_NEAR(rate.goodput(RungCode{2}), 2.0 * decodeOdds(frames[0], RungCode{2}), 1e-12);
     CHECK(rate.goodput(RungCode{2}) > 1.99);
 }
 
 // Frames that read the rung above six widths over its x50 give it 1 / (1 + e^-6) of its full rate
 // (99.75 %): rung 2 from spread R3/14 frames through their bit information alone (one modulation:
 // no carrier SNR heard), rung 3 from spread R3/7 frames through their carrier SNR and the pair's
-// shift (its second copy lies 3 dB higher, so a failed first one costs a little less).
+// shift.
 ULTRA_TEST(sixWidthsOverTheRungAbovesX50GiveItNearlyItsFullRate) {
     const double nearly = 1.0 / (1.0 + std::exp(-6.0));
     const std::optional<RobustCurves> curves_two = robustCurves(RungCode{2});
@@ -75,7 +76,7 @@ ULTRA_TEST(sixWidthsOverTheRungAbovesX50GiveItNearlyItsFullRate) {
     const DecodeCurve three = curves_three->carrier_snr_db;
     RobustRate upper(RungCode{2}, kFullRate);
     upper.burst(RungCode{2}, burstAt(2, 0.9, three.x50 + 6.0 * three.width - *shift, true));
-    CHECK_NEAR(upper.goodput(RungCode{3}), fullRate(RungCode{3}) * nearly, 1e-4);
+    CHECK_NEAR(upper.goodput(RungCode{3}), fullRate(RungCode{3}) * nearly, 1e-9);
 }
 
 // On a channel that carries everything the receiver climbs one rung a burst, and from the top
@@ -108,8 +109,8 @@ ULTRA_TEST(atTheEnginesRatesOneStrongDqpskBurstCrossesBesideASpreadBurst) {
                                                           .carrier_snr_db = 16.34,
                                                           .decoded = true});
     CHECK(rate.burst(RungCode{3}, dqpsk) == four);
-    CHECK_NEAR(rate.goodput(four), 59.8, 0.1);
-    CHECK(rate.goodput(four) > 3.5 * rate.goodput(RungCode{3}));
+    CHECK_NEAR(rate.joinedGoodput(four), 59.8, 0.1);
+    CHECK(rate.joinedGoodput(four) > 3.5 * rate.joinedGoodput(RungCode{3}));
 }
 
 // A spread frame reads rung 4 by its chirp (decodeOdds): a strong spread burst left in the window
@@ -126,7 +127,7 @@ ULTRA_TEST(aSpreadBurstInTheWindowReadsRungFourByItsChirp) {
     CHECK(rate.burst(RungCode{3}, dqpsk) == four);
     const double chirp = decodeOdds(spread.front(), four);
     CHECK(chirp > 0.99);
-    CHECK_NEAR(rate.goodput(four),
+    CHECK_NEAR(rate.joinedGoodput(four),
                kEngineRate[ladderIndex(four)] * (chirp + decodeOdds(dqpsk.front(), four)) / 2.0,
                1e-4);
 }
@@ -145,7 +146,7 @@ ULTRA_TEST(aJoinedSecondCopyIsWorthTheCrossing) {
     const double at = curve->x50 + curve->width * std::log(0.12 / 0.88);
     RobustRate rate(RungCode{3}, kEngineRate);
     CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, at - *shift, true)) == four);
-    CHECK_NEAR(rate.goodput(four), 33.9, 0.5);
+    CHECK_NEAR(rate.joinedGoodput(four), 33.9, 0.5);
 }
 
 // A long clean run on AWGN at -11 dB, where rung 2 decodes all its frames, at the readings measured
@@ -274,7 +275,7 @@ ULTRA_TEST(rungFourIsTheUpNeighbourOfRungThree) {
     RobustRate rate(RungCode{3}, kFullRate);
     const std::vector<FrameReading> frames = burstAt(3, 0.95, carrier, true);
     CHECK(rate.burst(RungCode{3}, frames) == four);
-    CHECK_NEAR(rate.goodput(four), fullRate(four) * curve->at(carrier + *shift), 1e-9);
+    CHECK_NEAR(rate.joinedGoodput(four), fullRate(four) * curve->at(carrier + *shift), 1e-9);
     RobustRate two(RungCode{2}, kFullRate);
     CHECK(two.burst(RungCode{2}, burstAt(2, 0.95, 40.0, true)) == RungCode{3});
 }

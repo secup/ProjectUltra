@@ -65,24 +65,30 @@ std::optional<double> chirpShiftDb(CarrierScale target) {
 
 namespace {
 
-// Where the frame lies on the target's carrier curve, dB; none: it says nothing there. One robust
-// modulation is one scale; two OFDM rungs, or one with itself, are the OFDM reducer's. A pair of
-// scales with a carrier shift reads the carrier SNR (-inf, no payload symbol heard: nothing). Any
-// other reads the frame's chirp, the one every robust frame is found by and the connect pick reads
-// (spread's carrier SNR saturates with the channel's; S6 checked spread's chirps against every rung
-// held out). Any robust frame's chirp is that one measurement (DQPSK's and spread's agree to
-// 0.0001 dB on paired frames); only spread's is asked for, the robust controller climbing no higher
-// than rung 4. An OFDM member has no chirp.
-std::optional<double> onTargetDb(const FrameReading& frame, CarrierScale source,
-                                 CarrierScale target) {
-    const std::optional<double> shift = source == target && source.ofdm == kNoRung
-                                            ? std::optional(0.0)
-                                            : carrierShiftDb(source, target);
-    if (shift)
+// Where the frame lies on the target's carrier curve, dB; none: it says nothing there. A rung of
+// its own robust modulation reads its bit information, as its odds do, at the point of the carrier
+// curve with the same odds. A pair of scales with a carrier shift reads the carrier SNR (-inf, no
+// payload symbol heard: nothing). Any other reads the frame's chirp, the one every robust frame is
+// found by and the connect pick reads (spread's carrier SNR saturates with the channel's; S6
+// checked spread's chirps against every rung held out). Any robust frame's chirp is that one
+// measurement (DQPSK's and spread's agree to 0.0001 dB on paired frames); only spread's is asked
+// for, the robust controller climbing no higher than rung 4. An OFDM member has no chirp.
+std::optional<double> onTargetDb(const FrameReading& frame, RungCode target) {
+    const std::optional<CarrierScale> source = carrierScale(frame.rung);
+    const std::optional<CarrierScale> aim = carrierScale(target);
+    if (!source || !aim) return std::nullopt;
+    const std::optional<RobustCurves> robust = robustCurves(target);
+    if (robust && source == aim) {
+        const double widths =
+            (frame.bit_information - robust->information.x50) / robust->information.width;
+        return robust->carrier_snr_db.x50 + widths * robust->carrier_snr_db.width;
+    }
+    if (const std::optional<double> shift = carrierShiftDb(*source, *aim))
         return std::isfinite(frame.carrier_snr_db) ? std::optional(frame.carrier_snr_db + *shift)
                                                    : std::nullopt;
-    const std::optional<double> chirp = chirpShiftDb(target);
-    if (source.ofdm != kNoRung || !chirp || !std::isfinite(frame.chirp_snr_db)) return std::nullopt;
+    const std::optional<double> chirp = chirpShiftDb(*aim);
+    if (source->ofdm != kNoRung || !chirp || !std::isfinite(frame.chirp_snr_db))
+        return std::nullopt;
     return frame.chirp_snr_db + *chirp;
 }
 
@@ -93,27 +99,17 @@ double powerSumDb(double a_db, double b_db) {
 }  // namespace
 
 double decodeOdds(const FrameReading& frame, RungCode target) {
-    const std::optional<CarrierScale> source = carrierScale(frame.rung);
-    const std::optional<CarrierScale> aim = carrierScale(target);
-    if (!source || !aim) return 0.0;
-    // One robust modulation: its bit information reads every rung of it.
-    const std::optional<RobustCurves> robust = robustCurves(target);
-    if (robust && source == aim) return robust->information.at(frame.bit_information);
     const std::optional<DecodeCurve> curve = carrierCurve(target);
-    const std::optional<double> at = onTargetDb(frame, *source, *aim);
+    const std::optional<double> at = onTargetDb(frame, target);
     return curve && at ? curve->at(*at) : 0.0;
 }
 
 double joinedOdds(const FrameReading& a, const FrameReading& b, RungCode target) {
     const double either = 1.0 - (1.0 - decodeOdds(a, target)) * (1.0 - decodeOdds(b, target));
-    const std::optional<CarrierScale> from_a = carrierScale(a.rung);
-    const std::optional<CarrierScale> from_b = carrierScale(b.rung);
-    const std::optional<CarrierScale> aim = carrierScale(target);
     const std::optional<DecodeCurve> curve = carrierCurve(target);
-    if (!from_a || !from_b || !aim || !curve) return either;
-    const std::optional<double> at_a = onTargetDb(a, *from_a, *aim);
-    const std::optional<double> at_b = onTargetDb(b, *from_b, *aim);
-    if (!at_a || !at_b) return either;
+    const std::optional<double> at_a = onTargetDb(a, target);
+    const std::optional<double> at_b = onTargetDb(b, target);
+    if (!curve || !at_a || !at_b) return either;
     return std::max(either, curve->at(powerSumDb(*at_a, *at_b)));
 }
 

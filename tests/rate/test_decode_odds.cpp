@@ -238,4 +238,18 @@ ULTRA_TEST(theCurvesRiseFromNothingToCertain) {
     }
 }
 
+// A frame of the rung's own modulation is read by its bit information, alone and joined alike: on
+// spread R3/7 at 0.30 bits, 4.97 widths under x50, 3 dB more are 3.24 widths of its carrier curve
+// and leave it at 0.15, whatever carrier SNR the frame claims. Two copies without any reading at
+// the target are two frames that fail.
+ULTRA_TEST(twoCopiesReadAsTheOneDoesWithTwiceThePower) {
+    FrameReading frame{
+        .rung = RungCode{2}, .bit_information = 0.30, .carrier_snr_db = 3.0, .decoded = false};
+    CHECK_NEAR(decodeOdds(frame, RungCode{2}), 0.007, 0.001);
+    CHECK_NEAR(joinedOdds(frame, frame, RungCode{2}), 0.150, 0.005);
+    frame.carrier_snr_db = -std::numeric_limits<double>::infinity();
+    CHECK_NEAR(joinedOdds(frame, frame, RungCode{2}), 0.150, 0.005);
+    CHECK(joinedOdds(frame, frame, RungCode{3}) == 0.0);
+}
+
 }  // namespace ultra::rate
