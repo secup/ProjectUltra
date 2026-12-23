@@ -1160,6 +1160,12 @@ burst. Delivery ends at the final burst, so the estimate charges that wait only 
 
 `f × (T + P(W, W) × R(W)) + burst(n) + P(d, n) × R(d)`, R(d) at the floor for d frames due.
 
+The one certain resend is an approximation: at rung 4 a 40-byte message at 0 dB took one to 1.3 more
+bursts (forced rung, 40 seeds a channel). Multiplying each retry by the sends connectPick counts for
+a lost frame, its copies joined, was measured and not taken (#368, 4,032 calls): 40 bytes at -3 to 3
+dB -0.10 s a call (standard error 0.15), 200 bytes at -1 to 8 dB +0.59 s (0.14), AWGN at -1 and 0 dB
+3.4 s slower. It counts copies, and a lone frame's burst carries two.
+
 With each frame sent once, every member must survive and `P(W, W) = 1 - (1 - p)^W`.
 The loss calculation follows that single path without allocating a table of received subsets.
 

@@ -1902,14 +1902,18 @@ every held copy added.
   it gives the tracker no reading, and a burst decoded by joins alone teaches it no chirp either.
 - **What is held.** Failed members of an announced burst, and of one whose descriptor was lost, at
   most three windows, the oldest dropped first. A burst can be read under two hypotheses at once, so
-  each reading keeps its own (`rx::BurstCopies`) and only the one that won hands them to the call,
-  when it closes: the same samples never count as two receptions.
+  each reading keeps its own (`rx::BurstCopies`), and the one that won hands them to the call when it
+  closes.
+- **One reception a stretch of air.** Every copy keeps where its member was heard, and a join takes
+  one from each stretch, its own member's included, whoever read it: the same samples never count as
+  two receptions. Two readings place one member a few samples apart, and two members stand a whole
+  member apart, so more than half shared is the same air. Both readings' copies stay held: when one
+  is withdrawn the other still serves.
 - **A burst whose verdict is open.** A burst nothing decoded from closes only once the longest robust
   burst its chirp could head is ruled out, 16.7 s after its start, and a short stream's resend comes
   sooner (link.md, The tail). So a reading done with its last member offers its failed ones at once
-  (`MemberCopies::offer`), held provisionally: only a burst that starts at or after its end joins
-  them, closing confirms them, a reading dropped for another takes them back, and they push no
-  confirmed copy out. Without it one frame at rung 4 and 0 dB AWGN needed a third burst in 31 of 40
+  (`MemberCopies::offer`), held provisionally: closing confirms them, a reading dropped for another
+  takes them back, and they push no confirmed copy out. Without it one frame at rung 4 and 0 dB AWGN needed a third burst in 31 of 40
   calls, with it in none: 38.2 s a call against 25.2 (transfer_sweep `--rung 4`, 40 bytes, seeds from
   12199301).
 - **What drops a copy.** A decoded frame, for the copies proven to be its codeword (re-encoded, the

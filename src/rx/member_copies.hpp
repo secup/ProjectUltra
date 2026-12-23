@@ -17,8 +17,8 @@
 #include <vector>
 
 #include "base/rung.hpp"
-#include "base/sample_time.hpp"
 #include "rx/copy_combiner.hpp"
+#include "rx/stream_span.hpp"
 
 namespace ultra::rx {
 
@@ -37,28 +37,38 @@ struct FrameCut {
 
 // A failed member kept: its soft bits, and their signs for the codeword tests.
 struct HeldMember {
-    explicit HeldMember(std::vector<float> soft_bits) : llrs(std::move(soft_bits)), signs(llrs) {}
+    HeldMember(std::vector<float> soft_bits, StreamSpan heard)
+        : llrs(std::move(soft_bits)), signs(llrs), air(heard) {}
 
     std::vector<float> llrs;
     SoftSigns signs;
+    StreamSpan air;  // where it was heard: one stretch of air is one reception, however often read
 };
 
 class MemberCopies;
 
 // One reading of one burst: joins on the call's held copies and on its own failed members (a tail
 // repeats its frames within a burst), and keeps what it read to itself. A burst can be read under
-// two hypotheses at once, and the same samples held twice would later count as two receptions: only
-// the reading that won is handed to MemberCopies::close, and one read to its end that still waits
-// for its verdict offers its copies to later bursts alone (MemberCopies::offer). Every comparison
+// two hypotheses at once, so a join takes one reception from a stretch of air, whoever read it. The
+// reading that won is handed to MemberCopies::close, and one read to its end that still waits for
+// its verdict offers its copies meanwhile (MemberCopies::offer). Every comparison
 // is made as its member is decided, at most one a held copy, so closing compares nothing.
 class BurstCopies {
    public:
-    // Borrowed: the call's, which outlives the burst. `start`: the burst's first sample.
-    BurstCopies(const MemberCopies& call, FrameCut cut, SampleTime start);
+    // Borrowed: the call's, which outlives the burst.
+    BurstCopies(const MemberCopies& call, FrameCut cut);
+    // One reading, one object: what it offered lasts as long as it does.
+    BurstCopies(BurstCopies&&) = default;
+    BurstCopies& operator=(BurstCopies&&) = default;
+    BurstCopies(const BurstCopies&) = delete;
+    BurstCopies& operator=(const BurstCopies&) = delete;
+    ~BurstCopies() = default;
 
-    // `llrs`, a member, plus every copy that reads as its codeword; nullopt when none does.
+    // The next member read, and where it stands.
+    void begin(StreamSpan air) { air_ = air; }
+    // `llrs`, the member, plus every copy that reads as its codeword; nullopt when none does.
     std::optional<JoinedMember> join(std::span<const float> llrs) const;
-    // A member's soft bits, refused.
+    // The member's soft bits, refused.
     void failed(std::vector<float> llrs);
     // A member decoded as `codeword` (codewordLlrs), its code's frames alike as `related` says
     // (relatedAgreement): the copies proven to be it (provenSameCodeword) are done.
@@ -74,7 +84,7 @@ class BurstCopies {
 
     const MemberCopies* call_;
     FrameCut cut_;
-    SampleTime start_;
+    StreamSpan air_{};
     std::size_t cleared_;  // the call's clears when the reading began
     // This reading, for as long as it stands: what it offered goes with it.
     std::shared_ptr<const Reading> reading_ = std::make_shared<const Reading>();
@@ -96,11 +106,10 @@ class MemberCopies {
     // from its own, inclusive (CopyCombiner::noteBurst's rule), or
     // CopyCombiner::kHoldDecodes decoded frames later, before its seq can come round again.
     void close(bool proven, BurstCopies burst);
-    // A burst is read to `end` with its verdict open: until a robust burst as long as the chirp
+    // A burst is read to its end with its verdict open: until a robust burst as long as the chirp
     // allows is ruled out, longer than a sender waits to send again. Holds its failed members
-    // provisionally: only a burst that starts at or after `end` joins them, so no sample counts
-    // twice, close() confirms them, and they go if the reading is dropped instead.
-    void offer(BurstCopies& burst, SampleTime end);
+    // provisionally: close() confirms them, and they go if the reading is dropped instead.
+    void offer(BurstCopies& burst);
     // The sender's DATA came on another waveform: every frame in flight was re-cut, an open
     // reading's among them. A monitor hears two senders and drops both ends' copies on purpose:
     // that only costs it join attempts.
@@ -109,10 +118,7 @@ class MemberCopies {
 
    private:
     friend class BurstCopies;
-    struct Provisional {
-        std::weak_ptr<const BurstCopies::Reading> reading;
-        SampleTime end;
-    };
+    using Provisional = std::weak_ptr<const BurstCopies::Reading>;
     struct Held {
         std::size_t id;
         FrameCut cut;
@@ -123,8 +129,6 @@ class MemberCopies {
     };
     static bool confirmed(const Held& held) { return !held.provisional; }
     static bool withdrawn(const Held& held);  // its reading was dropped
-    // Whether a burst from `start` may join it.
-    static bool standsBefore(const Held& held, SampleTime start);
     void hold(BurstCopies& burst, const std::optional<Provisional>& provisional);
 
     std::deque<Held> held_;  // oldest first

@@ -22,17 +22,12 @@
 #include "rx/ofdm_burst_reader.hpp"
 #include "rx/read_budget.hpp"
 #include "rx/rx_event.hpp"
+#include "rx/stream_span.hpp"
 #include "sync/cfo_tracker.hpp"
 #include "sync/lts_search.hpp"
 #include "sync/lts_window_scan.hpp"
 
 namespace ultra::rx {
-
-// A stretch of the input stream, [start, end).
-struct StreamSpan {
-    SampleTime start;
-    SampleTime end;
-};
 
 // What the step's chirps say to a window: every chirp that starts before `through` has been
 // reported, and `held` are the spans of the bursts chirps armed that nothing has proven or
@@ -114,6 +109,7 @@ class ChirplessBurst {
                    SampleTime history_start, bool ended, std::vector<RxEvent>& events);
     OfdmBurstReader& place(OfdmBurstReader&& burst);  // the burst, now the window's
     void emit(RxEvent event, std::vector<RxEvent>& events);
+    void dropLost();
 
     ChirplessPlan plan_;
     sync::CfoPrior prior_;
