@@ -490,8 +490,13 @@ slowest station's times.
 that declines. A callee may still be reading the places of a burst whose header it lost: that read
 must not hold frame 3 back or delay frame 4. Inside a call the receiver refuses frame 3
 (`ControlCheck`). A callee whose call came by burst accepts it, at that one code and from its
-caller, until a second burst shows the caller had its answer; session takes it once, at the call's
-seq and byte count, and ignores any other.
+caller, until DATA of a second burst shows the caller had its answer (a burst that proves nothing
+does not); session takes it once, at the call's seq and byte count, and ignores any other. A callee
+still Answering takes frame 3 only while it takes calls.
+
+**A crossed call.** The peer's own full Connect may come while this station asks. The short attempt
+ends as any does, and this station's Connect goes under a new seq with no bytes announced: what the
+burst carried may have arrived, so the engine reports it failed and it goes in no other call.
 
 **The rung afterwards.** After frame 4 it is the four-frame call's pick on frame 3's own chirp
 reading, a second reading of the channel. That one burst was lost is not used. After the repeated

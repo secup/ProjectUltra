@@ -170,6 +170,7 @@ void CallControl::onShortConnect(const Heard& heard) {
         askedAfterBurst(heard);
         return;
     }
+    if (!taking_calls_) return;  // switched off since the answer: no new call
     const wire::ControlFrame& frame = heard.frame;
     const auto& request = std::get<wire::ShortConnect>(frame.body);
     if (!mostRobustHeld(request.waveform_mask)) return;   // no rung offered: as the Connect

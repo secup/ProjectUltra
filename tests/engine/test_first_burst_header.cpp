@@ -66,10 +66,16 @@ ULTRA_TEST(aFirstBurstsCalleeReadsFrame3UntilASecondBurst) {
     const auto first = receiver.event(
         headOf({kSeq, kA, kB, wire::CallBurst{1, kFirst, 100, 40}}, call_key, 100'000), 0);
     CHECK(!first.expectation_changed && mayBeAsked(receiver));
+    rx::RxEvent lost = headOf({0, kA, kB, wire::Descriptor{1, 8, kFirst, true, 0, 0}},
+                              wire::pairKey(kA, kB), 500'000);
+    lost.kind = rx::RxEventKind::DescriptorLost;
+    lost.descriptor.reset();
+    CHECK(!receiver.event(lost, 0).expectation_changed && !receiver.callerWentOn());
+    CHECK(mayBeAsked(receiver));  // a burst that proved nothing: the caller may still ask
     const auto own = receiver.event(headOf({0, kA, kB, wire::Descriptor{1, 8, kFirst, true, 0, 0}},
                                            wire::pairKey(kA, kB), 1'000'000),
                                     0);
-    CHECK(own.expectation_changed && !mayBeAsked(receiver));
+    CHECK(own.expectation_changed && receiver.callerWentOn() && !mayBeAsked(receiver));
 }
 
 // Once behind the Short chirp the call named, twice behind a Full one: a resend's, or the first's

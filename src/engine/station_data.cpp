@@ -86,7 +86,7 @@ void StationCore::Impl::installSetups(SampleTime from, rx::FirstBurstId first) {
         data_tx.reset();
         data_rx.reset();
         acks_due.clear();
-        last_ack.reset();
+        first_burst_ack.reset();
         open_turn.reset();
         data_generation = setup->generation;
         data_peer = setup->peer;

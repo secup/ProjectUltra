@@ -120,6 +120,8 @@ class CallControl {
     // The caller asked with frame 3 for this callee's last ACK: true once, for the engine to key it
     // again from peerFreeAt().
     bool takeAckRequest();
+    // This callee read more DATA after its caller's first burst: the caller had its answer.
+    void callerWentOn() { may_be_asked_ = false; }
     // This call sends anew the stream of the first burst of `generation`, whose callee held none of
     // it: that setup was replaced, not ended.
     bool resumes(std::uint32_t generation) const { return resumes_ == generation; }

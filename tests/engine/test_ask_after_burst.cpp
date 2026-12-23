@@ -12,7 +12,10 @@
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
 #include "link/item_metadata.hpp"
+#include "phy/ofdm.hpp"
 #include "session/call_types.hpp"
+#include "sync/chirp.hpp"
+#include "tx/ofdm_burst.hpp"
 
 namespace ultra::engine {
 
@@ -174,6 +177,79 @@ ULTRA_TEST(aHangUpWhileFrame3AsksDisconnectsThePeer) {
     CHECK(controlsOf(pair.a).back() == Job::Disconnect);
     CHECK((pair.a.failed_why == std::vector{TransferEnd::LinkLost}));
     CHECK(pair.b.count(StationEventKind::FileReceived) == 1);
+}
+
+namespace {
+
+// The caller's next key-down, period by period, B deaf over its header alone: the chirp and the
+// DATA members still arrive.
+void loseHeader(Pair& pair) {
+    const std::size_t from = pair.a.air.size();
+    SampleTime start = -1;
+    const SampleTime limit = pair.air.at + samplesFromMs(30'000);
+    while (start < 0 && pair.air.at < limit) {
+        step(pair.a, pair.b, pair.air, pair.air.level);
+        for (std::size_t i = from; i < pair.a.air.size() && start < 0; ++i)
+            if (pair.a.air[i] != 0.0F) start = static_cast<SampleTime>(i);
+    }
+    CHECK(start >= 0);
+    const auto head = tx::ofdmDescriptorShape(phy::kWideOfdm).shape;
+    const auto places = tx::ofdmBurstLayout(head, 1, true, true, sync::ChirpLength::Short).places;
+    const auto header = start + static_cast<SampleTime>(places.anchor_samples);
+    const auto members = start + static_cast<SampleTime>(places.memberStart(0));
+    while (pair.air.at < members) {
+        pair.b.deaf_to_peer = pair.air.at >= header;
+        step(pair.a, pair.b, pair.air, pair.air.level);
+    }
+    pair.b.deaf_to_peer = false;
+}
+
+}  // namespace
+
+// The header alone lost, its members audible: they make no call, and hold back no frame 4.
+ULTRA_TEST(aFirstBurstWhoseHeaderAloneWasLostGetsFrame4) {
+    Pair pair;
+    const Files files{fileOf(60, 7)};
+    CHECK(pair.a.core.queueItem(callsignOf("W1AW"), named(), files.front()));
+    CHECK(pair.a.core.call(callsignOf("W1AW")));
+    pair.until(60, [&] { return !pair.b.controls_sent.empty() && !pair.b.core.transmitting(); });
+    CHECK(dataSent(pair.a) == 0);
+    loseHeader(pair);
+    CHECK(!pair.b.saw(StationEventKind::Connected));
+    pair.delivered(files);
+    CHECK((controlsOf(pair.b) ==
+           std::vector{Job::AnswerSignature, Job::ShortConnectAck, Job::Ident}));
+}
+
+// The peer dials this station while it asks: the crossed call goes on without the burst's items,
+// which are reported once and never sent again.
+ULTRA_TEST(aCrossedCallAfterAFirstBurstReportsItsItemsOnce) {
+    Station a{autoSettings("VE2DDD", 1)};
+    Pair pair;
+    Air& air = pair.air;
+    Station& gone = pair.b;
+    CHECK(a.core.queueItem(callsignOf("W1AW"), named(), fileOf(60, 7)));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    CHECK(runUntil(a, gone, air, 60,
+                   [&] { return !gone.controls_sent.empty() && !gone.core.transmitting(); }) >= 0);
+    gone.deaf_to_peer = true;
+    CHECK(runUntil(a, gone, air, 60, [&] { return controlsOf(a).back() == Job::ShortConnect; }) >=
+          0);
+    CHECK(a.core.queueItem(callsignOf("W1AW"), named(), fileOf(50, 9)));
+    auto settings = autoSettings("W1AW", 5);
+    settings.short_attempts = 0;
+    Station b{settings};
+    // The same radio restarted: its clock brought to the air's beside an idle station.
+    Station idle{autoSettings("K1TTT", 6)};
+    Air quiet{0, 33, 44, kQuiet};
+    while (quiet.at < air.at)
+        step(idle, b, quiet, kQuiet);
+    CHECK(b.core.call(callsignOf("VE2DDD")));
+    CHECK(runUntil(a, b, air, 200, [&] { return a.saw(StationEventKind::Connected); }) >= 0);
+    CHECK((a.failed_why == std::vector{TransferEnd::PeerClosed}));
+    CHECK(runUntil(a, b, air, 30, [&] { return false; }) < 0);
+    CHECK(!a.saw(StationEventKind::FileSent) && !b.saw(StationEventKind::FileReceived));
+    CHECK(a.failed_why.size() == 1 && b.failed_why.empty());
 }
 
 }  // namespace ultra::engine

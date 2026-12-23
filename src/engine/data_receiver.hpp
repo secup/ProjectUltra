@@ -142,6 +142,8 @@ class DataReceiver {
     // The assembler's terminal verdict is available before this burst's ACK is planned,
     // including a file whose last missing piece arrives before the last slot.
     bool mustClose() const { return closing_ || status() == link::FileAssembler::Status::Corrupt; }
+    // DATA of a burst after the first: the caller had an answer.
+    bool callerWentOn() const { return caller_went_on_; }
     const link::PeerTiming& timing() const { return timing_; }
 
     // The ACK this station sent ended at `ack_end` (its announced end, air): the next OFDM burst's
@@ -187,9 +189,10 @@ class DataReceiver {
     wire::StationHash peer_;
     Band band_;                    // the call's (session::DataSetup::band)
     std::uint16_t payload_bytes_;  // the call's announced stream (streamWindow)
-    // A call its caller's first burst made: frame 3's code, until a second burst shows the caller
-    // had its answer.
+    // A call its caller's first burst made: frame 3's code, until DATA of a second burst shows
+    // the caller had its answer.
     std::optional<wire::ControlCode> asked_code_;
+    bool caller_went_on_ = false;
     session::ControlCheck control_;
     std::uint32_t data_key_;
     std::uint32_t ack_key_;

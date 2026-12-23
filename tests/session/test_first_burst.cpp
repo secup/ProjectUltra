@@ -246,4 +246,52 @@ ULTRA_TEST(anUnansweredFrame3GivesWayToAConnectAtItsSeq) {
     CHECK(again && again->restarts && !again->by_burst && again->callsign_item);
 }
 
+// A callee that read more DATA since keys no old word again.
+ULTRA_TEST(aCalleeItsCallerWentOnWithIsNotAsked) {
+    Station a = burstStation("VE2ABC", 1);
+    Station b = burstStation("W1AW", 2);
+    SampleTime free_at = 0;
+    const OnAir ask = askedAt(a, b, true, free_at);
+    b.control.callerWentOn();
+    const SampleTime heard = b.control.lastPeerStart();
+    b.control.heard(heardOf(ask));
+    CHECK(!b.control.takeAckRequest() && b.control.lastPeerStart() == heard);
+}
+
+// Calls switched off while frame 3 was on the air: no call from it, but one already up still
+// answers its caller.
+ULTRA_TEST(frame3MakesNoCallOnceCallsAreOff) {
+    for (const bool read : {false, true}) {
+        Station a = burstStation("VE2ABC", 1);
+        Station b = burstStation("W1AW", 2);
+        SampleTime free_at = 0;
+        const OnAir ask = askedAt(a, b, read, free_at);
+        b.control.takeCalls(false);
+        b.control.heard(heardOf(ask));
+        CHECK(b.control.takeAckRequest() == read);
+        CHECK(!b.control.nextJob() && !b.control.takeSetup());
+    }
+}
+
+// The peer's own full Connect crosses frame 3: this station's comes back at a new seq, and what the
+// first burst carried is not promised again.
+ULTRA_TEST(aCrossedCallAfterAFirstBurstPromisesNoBytes) {
+    Station a = burstStation("VE2DDD", 1);
+    Station b = burstStation("W1AW", 2);
+    CHECK(a.hash.value > b.hash.value);
+    SampleTime free_at = 0;
+    const OnAir ask = askedAt(a, b, false, free_at);
+    Station redialled = stationOf("W1AW", 4);
+    CHECK(redialled.control.call(callsignOf("VE2DDD"), 0x5678));
+    const OnAir crossing = redialled.transmit(ask.end + kReplySlack / 2, a.hash).value_or(OnAir{});
+    CHECK(crossing.decoded && std::holds_alternative<wire::Connect>(crossing.frame.body));
+    a.control.advance(crossing.start);
+    a.control.heard(heardOf(crossing));
+    CHECK(a.control.state() == CallState::Calling && !a.control.askingAfterBurst());
+    const auto next = nextFrame(a, crossing.end, b.hash);
+    CHECK(next && next->decoded && next->frame.seq != ask.frame.seq);
+    const auto* connect = next ? std::get_if<wire::Connect>(&next->frame.body) : nullptr;
+    CHECK(connect && connect->payload_bytes == 0 && !connect->callsign_item);
+}
+
 }  // namespace ultra::session

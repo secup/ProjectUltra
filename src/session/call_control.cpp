@@ -235,6 +235,7 @@ void CallControl::answerAgain(const Heard& heard) {
     // The caller's retry: our ConnectAck was missed. One reception of one chirp is answered once,
     // and an answer still waiting to be taken covers it.
     if (heard.start <= last_peer_start_ || ackWaiting()) return;
+    may_be_asked_ = false;
     notePeer(heard, std::get<wire::Connect>(heard.frame.body).deaf_after_ms);
     queueAck();
 }

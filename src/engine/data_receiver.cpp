@@ -145,6 +145,7 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
     const bool refused = read.reading == MemberReading::Refused;
     outcome.evidence =
         read.reading == MemberReading::Decoded || event.kind == rx::RxEventKind::DescriptorDecoded;
+    if (outcome.evidence && bursts_closed_ > 0) caller_went_on_ = true;
     outcome.accepted = arq_.takeAccepted();
     for (const link::StreamPiece& piece : arq_.takeDelivered()) {
         file_.add(piece.offset, piece.bytes);
@@ -218,7 +219,7 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     const ClosedBurst closed{
         .events = &events, .refused = &refused, .input_latency = input_latency};
     outcome.settled = settlementOf(closed, ++bursts_closed_);
-    if (bursts_closed_ > 1) asked_code_.reset();  // the caller has gone on: it had an answer
+    if (caller_went_on_) asked_code_.reset();
     // An OFDM burst opens with its descriptor's verdict; the rung is its members' (M5 S3).
     const auto first_member = std::find_if(events.begin(), events.end(),
                                            [](const rx::RxEvent& e) { return !isDescriptor(e); });

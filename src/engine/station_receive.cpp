@@ -130,8 +130,8 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
 // changed. What the first one said of the next burst's chirp has expired: it comes behind the Full
 // one. A callee with no ACK of that burst stays silent, and the full Connect follows.
 void StationCore::Impl::repeatAck() {
-    if (!last_ack) return;
-    AckJob again = *last_ack;
+    if (!first_burst_ack) return;
+    AckJob again = *first_burst_ack;
     again.word.anchor_optional = false;
     again.word.next_short = false;
     again.named_from.reset();
@@ -230,6 +230,10 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     const SampleTime air = airOf(event.evidence.start);
     if (closing ? air > closing_until : pastLinkLost(air)) return;
     DataOutcome outcome = data_rx->event(event, settings.keying.input_latency);
+    if (data_rx->callerWentOn()) {
+        calls->callerWentOn();
+        first_burst_ack.reset();
+    }
     identifyPrefix(outcome, at);
     // Timed when control decided it, as FrameHeard and FileReceived are: `air` is the burst's
     // anchor, which Settled carries apart as chirp_at.
@@ -248,7 +252,7 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     if (outcome.ack && awaited && (close || calls->peerIdentified() || data_rx->namesCaller())) {
         outcome.ack->burst_at = air;
         acks_due.push_back(*outcome.ack);
-        last_ack = *outcome.ack;
+        if (!data_rx->callerWentOn()) first_burst_ack = *outcome.ack;
         peer_ready = std::max(peer_ready, outcome.ack->not_before);
     }
     if (outcome.expectation_changed) {

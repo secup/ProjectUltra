@@ -272,7 +272,8 @@ struct StationCore::Impl {
     };
     std::optional<Dialled> dialled;
     std::deque<AckJob> acks_due;
-    std::optional<AckJob> last_ack;  // the call's latest, for a caller that asks for it again
+    // The answer to the call's first burst, until the caller goes on: it may ask for it again.
+    std::optional<AckJob> first_burst_ack;
     SampleTime last_evidence = 0;
     wire::StationHash data_peer = wire::kNoStation;  // the transfer's, whatever session says now
     bool file_received = false;  // all announced bytes through a complete record
