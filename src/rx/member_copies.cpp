@@ -30,7 +30,8 @@ bool isFrame(const HeldMember& held, const SoftSigns& codeword, double related) 
 // Whether two readings placed their member on the same air. Two readings of one burst place it a
 // few samples apart, two members of one burst a whole member.
 bool sameAir(StreamSpan a, StreamSpan b) {
-    return 2 * (std::min(a.end, b.end) - std::max(a.start, b.start)) > a.end - a.start;
+    const SampleTime shared = std::min(a.end, b.end) - std::max(a.start, b.start);
+    return 2 * shared > std::min(a.end - a.start, b.end - b.start);
 }
 
 }  // namespace

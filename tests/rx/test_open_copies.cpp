@@ -59,6 +59,19 @@ ULTRA_TEST(theOtherReadingStandsInForADroppedOne) {
     CHECK(held() == 0.75F);
 }
 
+// Which of two readings of different lengths is asked first does not decide whether they share air.
+ULTRA_TEST(theSameAirIsSymmetric) {
+    constexpr FrameCut kCut{kRung, {}};
+    constexpr StreamSpan kShort{0, 4800};
+    constexpr StreamSpan kLong{2390, 7210};  // 2,410 shared: over half the short, half the long
+    const auto word = softWord(1, 0.5F, 3);
+    for (const auto& [held, now] : {std::pair{kShort, kLong}, std::pair{kLong, kShort}}) {
+        MemberCopies copies;
+        copies.close(false, failing(copies, word, kCut, held));
+        CHECK(copiesJoined(copies, kCut, softWord(1, 1.0F, 4), now) == 1);
+    }
+}
+
 // Two bursts lost in a row, or two slots side by side, count once each, and either goes alone.
 ULTRA_TEST(twoOpenBurstsCountOnceEach) {
     MemberCopies copies;
