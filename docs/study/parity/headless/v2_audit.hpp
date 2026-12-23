@@ -8,6 +8,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "engine/data_geometry.hpp"
@@ -63,6 +64,10 @@ struct StationAudit {
     SampleTime last_end = -1;
     std::uint32_t generation = 0;
     std::uint32_t turn = 0;
+    // After a first burst that did not make the call: its generation, and when the stream sent
+    // again began.
+    std::uint32_t missed_generation = 0;
+    SampleTime resumed = -1;
 
     // One outgoing dial. A sender can retry a full request without ever
     // attempting a short call, for instance when the prefix would not fit. Frame 3
@@ -92,7 +97,7 @@ struct StationAudit {
             (burst_seq && seq != *burst_seq))
             throw std::runtime_error("unbacked v2 caller connection");
         connected = at;
-        if (burst_seq && !by_burst) generation = 0;  // the ConnectAck's setup is a new one
+        if (burst_seq && !by_burst) missed_generation = std::exchange(generation, 0);
         evidence.setup = setupName();
         evidence.picked_rung = rung;
         evidence.stream_bytes = expected_end;
@@ -167,10 +172,12 @@ struct StationAudit {
         const bool opening = connected < 0 && signature && !short_request && !full_request;
         if (!sender || !(opening || by(connected, begin)) || begin < last_end || row.call == 0 ||
             (opening && begin < last_request) || (generation != 0 && generation != row.call) ||
-            row.turn != turn + 1 || row.seq != (opening ? burst_seq.value_or(row.seq) : seq))
+            row.call == missed_generation || row.turn != turn + 1 ||
+            row.seq != (opening ? burst_seq.value_or(row.seq) : seq))
             throw std::runtime_error("stale or missing v2 DATA turn");
         if (opening) burst_seq = static_cast<std::uint16_t>(row.seq);
         if (evidence.first_data < 0) evidence.first_data = begin;
+        if (missed_generation != 0 && resumed < 0) resumed = begin;
         generation = row.call;
         turn = row.turn;
         last_end = row.at;
@@ -259,6 +266,9 @@ inline void checkReceipts(const StationAudit& caller, const StationAudit& peer,
     const bool opened = connected || (caller.burst_seq && by(result.receiver.connected, received));
     if (!opened || !result.matches || caller.turn == 0)
         throw std::runtime_error("unbacked v2 content");
+    // Frame 4 says that the answerer read nothing of a first burst: what it has came later.
+    if (peer.code && caller.burst_seq && !by(caller.resumed, received))
+        throw std::runtime_error("v2 content from a missed first burst");
     // The short reply omits the answerer's name. The answerer must have verified the caller's
     // in-band name before it hands over content; an ACK before that asks for the name again.
     if (!peer.identifiedBy(received) ||

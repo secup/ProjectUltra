@@ -103,6 +103,8 @@ def check_stream(rows, received, case):
     # members the largest possible capacity when checking this lower bound.
     sent = row["first_sent_rung"]
     require(sent, "receipt without completed DATA")
+    require(row["setup"] != "burst-short" or row["bursts"] > 1,
+            "delivered by a missed first burst")
     needed = prefix + sum(r["encoded"] for r, at in zip(rows, received) if at)
     capacity = CAPACITY[sent - 1]
     raw = RAW[sent - 1]
