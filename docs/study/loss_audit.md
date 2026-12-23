@@ -57,9 +57,16 @@ which already holds it: **the clip table is never added to that reading in the c
    channel comes from the taps, delays, offset and filters alone. Its test: with other payloads
    around a fixed symbol, it does not move.
 2. **The receiver's rails.** The simulated receiver clamps at ±1. At the tool's level and 0 dB,
-   noise alone passes the rail on about 1.2 % of samples. Every arm also runs at a tenth of the
+   noise alone passes the rail on about 1.2 % of samples. Rungs 4 and 13 also run at a tenth of the
    level: no sample may reach the rail there, and the decisions of the two are compared.
-3. **The level.** T5's formula gives 0.084 dB. The burst's reference stays the nominal PEP in every
+3. **Equal mean power for T4b.** The tool's plain and limited renders are each scaled to their own
+   peak, so the limited one carries more mean power and T4a would leak into T4b. For T4b the linear
+   reference gets its limited partner's measured mean power over the same samples, above PEP where
+   it must, on a linear path. The peak-matched pair stays, for the real choice of a limiter.
+4. **The station's frames.** The tool sends random information bytes, which a station's receiver
+   refuses. The real-modem run uses sealed DATA blocks, one full and one partial, and both
+   noiseless paths must deliver the exact bytes once before any noise. Missed frames count as lost.
+5. **The level.** T5's formula gives 0.084 dB. The burst's reference stays the nominal PEP in every
    arm: scaling each burst to its own peak would erase the step.
 
 ## Three ways to each number
