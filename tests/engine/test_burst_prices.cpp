@@ -21,11 +21,13 @@ namespace ultra::engine {
 
 namespace {
 
-constexpr SampleTime kDeafAfter = 14'400;
+// Unequal, so that a swap of the two shows in a turn's fixed time.
+constexpr SampleTime kSenderDeaf = 14'400;
+constexpr SampleTime kAckerDeaf = 28'800;
 
 rate::LadderRate fullRates() {
     return rate::ladderOf(
-        [](RungCode rung) { return fullRate(Band::Wide, rung, kDeafAfter, kDeafAfter); });
+        [](RungCode rung) { return fullRate(Band::Wide, rung, kSenderDeaf, kAckerDeaf); });
 }
 
 session::DataSetup setupFor(RungCode rung, std::size_t stream_bytes) {
@@ -35,8 +37,8 @@ session::DataSetup setupFor(RungCode rung, std::size_t stream_bytes) {
     setup.keys = {.own = 1, .callee = 2};
     setup.seq = 7;
     setup.first_rung = rung;
-    setup.deaf_after = kDeafAfter;
-    setup.peer_deaf_after = kDeafAfter;
+    setup.deaf_after = kSenderDeaf;
+    setup.peer_deaf_after = kAckerDeaf;
     setup.payload_bytes = static_cast<std::uint16_t>(stream_bytes);
     return setup;
 }
@@ -59,26 +61,34 @@ rate::RungBursts pricedFor(RungCode rung, std::size_t stream_bytes) {
                       rung);
 }
 
-// The turn's fixed time and a member's give the air of every length up to `members`.
-void checkAir(RungCode rung, const rate::RungBursts& priced, std::size_t members) {
-    const SampleTime one = dataBurstSamples(Band::Wide, rung, 1);
-    for (std::size_t n = 2; n <= members; ++n) {
-        const double longer = secondsFromSamples(dataBurstSamples(Band::Wide, rung, n) - one);
-        CHECK(std::abs(longer - static_cast<double>(n - 1) * priced.member_s) < 1e-9);
+// The turn's fixed time and a member's give the turn of every length up to the full window.
+void checkTurns(RungCode rung, const rate::RungBursts& priced) {
+    const SampleTime fixed =
+        turnSamples(Band::Wide, rung, kSenderDeaf, kAckerDeaf) - fullBurstSamples(Band::Wide, rung);
+    for (std::size_t n = 1; n <= dataWindow(Band::Wide, rung); ++n) {
+        const double turn = secondsFromSamples(fixed + dataBurstSamples(Band::Wide, rung, n));
+        CHECK(std::abs(turn - priced.overhead_s - static_cast<double>(n) * priced.member_s) < 1e-9);
     }
+}
+
+// The most members priced for a stream and for one a byte shorter or longer are the sender's.
+void checkWindows(RungCode rung, std::size_t stream_bytes) {
+    for (const std::size_t bytes : {stream_bytes - 1, stream_bytes, stream_bytes + 1})
+        CHECK(pricedFor(rung, bytes).window() == streamWindow(Band::Wide, rung, bytes));
 }
 
 }  // namespace
 
 // Every number of frames up to the window, at every rung: with no loss measured yet the sender
-// plans the fewest members the price allows, and the price allows none past the sender's window.
+// plans the fewest members the price allows, and the price's most and its times are the sender's.
 ULTRA_TEST(theSendersBurstIsTheFewestPriced) {
     for (const Rung& rung : kRungs) {
         const std::size_t capacity = senderRungs(Band::Wide, rung.code).capacity(rung.code);
         const std::size_t full = dataWindow(Band::Wide, rung.code);
         CHECK(pricedFor(rung.code, 0).window() == full);
-        checkAir(rung.code, pricedFor(rung.code, 0), full);
+        checkTurns(rung.code, pricedFor(rung.code, 0));
         for (std::size_t due = 1; due <= full; ++due) {
+            checkWindows(rung.code, due * capacity);
             const rate::RungBursts priced = pricedFor(rung.code, due * capacity);
             CHECK(due <= priced.window());
             if (due > priced.window()) continue;
