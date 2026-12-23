@@ -1,8 +1,11 @@
 #include "rate/reading_law.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
+#include <cstddef>
 #include <numeric>
+#include <vector>
 
 namespace ultra::rate {
 namespace {
@@ -26,6 +29,54 @@ double widened(double logit, double logit_variance) {
     return logit / std::sqrt(1.0 + logit_variance / kProbit2);
 }
 
+double decibels(double ratio) {
+    return 10.0 * std::log10(ratio);
+}
+
+double onMemberCurve(const ReadingLaw& law, std::span<const double> readings_db) {
+    double sum = 0.0;
+    for (const double x : readings_db)
+        sum += odds(decodeLogit(law.member, x));
+    return readings_db.empty() ? 0.0 : sum / static_cast<double>(readings_db.size());
+}
+
+// How much of the readings' spread is the channel's, 0 (steady) to 1. Few readings say little: a
+// weak prior holds the channel to fade.
+double fadingShare(const ReadingLaw& law, std::span<const double> readings_db) {
+    if (readings_db.empty()) return 1.0;
+    const double mean = meanOf(readings_db);
+    double squares = kPriorWeight * kPriorSpreadDb2;
+    for (const double x : readings_db)
+        squares += (x - mean) * (x - mean);
+    const double spread = squares / (kPriorWeight + static_cast<double>(readings_db.size()) - 1.0);
+    return std::clamp(1.0 - law.noise_db2 / spread, 0.0, 1.0);
+}
+
+// The share decoded of the sends with these readings, members or pairs of them: `fading` is their
+// window's share, of `members` readings.
+double decodedShare(const ReadingLaw& law, std::span<const double> readings_db, double fading,
+                    std::size_t members) {
+    if (readings_db.empty()) return 0.0;
+    const double slope = decodeLogit(law.steady, law.steady.fifty_db + 1.0);
+    const double steady =
+        odds(widened(decodeLogit(law.steady, meanOf(readings_db)),
+                     slope * slope * law.noise_db2 / static_cast<double>(members)));
+    return fading * onMemberCurve(law, readings_db) + (1.0 - fading) * steady;
+}
+
+// The reading furthest from the median: one member in a short fade, or one bad reading. It would
+// pass for a fading channel, so it is read by itself. Too few readings have no outlier.
+std::size_t furthest(std::span<const double> readings_db) {
+    constexpr std::size_t kFewest = 4;
+    if (readings_db.size() < kFewest) return readings_db.size();
+    std::vector<double> sorted(readings_db.begin(), readings_db.end());
+    const auto middle = sorted.begin() + static_cast<std::ptrdiff_t>(sorted.size() / 2);
+    std::ranges::nth_element(sorted, middle);
+    const auto away = [median = *middle](double x) { return std::abs(x - median); };
+    return static_cast<std::size_t>(std::ranges::max_element(readings_db, {}, away) -
+                                    readings_db.begin());
+}
+
 }  // namespace
 
 std::optional<OfdmReadingLaws> ofdmReadingLaws(const phy::OfdmGeometry& geometry) {
@@ -40,28 +91,48 @@ std::optional<OfdmReadingLaws> ofdmReadingLaws(const phy::OfdmGeometry& geometry
     return laws;
 }
 
-double fadingShare(const ReadingLaw& law, std::span<const double> readings_db) {
-    if (readings_db.empty()) return 1.0;
-    const double mean = meanOf(readings_db);
-    double squares = kPriorWeight * kPriorSpreadDb2;
-    for (const double x : readings_db)
-        squares += (x - mean) * (x - mean);
-    const double spread = squares / (kPriorWeight + static_cast<double>(readings_db.size()) - 1.0);
-    return std::clamp(1.0 - law.noise_db2 / spread, 0.0, 1.0);
+WindowShares windowShares(const ReadingLaw& law, std::span<const double> powers,
+                          std::size_t missing) {
+    std::vector<double> readings;
+    readings.reserve(powers.size());
+    for (const double power : powers) {
+        assert(std::isfinite(power) && power > 0.0);
+        readings.push_back(decibels(power));
+    }
+    const std::size_t odd = furthest(readings);
+    std::vector<double> once;
+    std::vector<double> twice;
+    std::vector<double> with_odd;  // the odd one's pairs
+    for (std::size_t a = 0; a < powers.size(); ++a) {
+        if (a != odd) once.push_back(readings[a]);
+        for (std::size_t b = a; b < powers.size(); ++b)
+            (a == odd || b == odd ? with_odd : twice).push_back(decibels(powers[a] + powers[b]));
+    }
+    const double fading = fadingShare(law, once);
+    const auto over = [](double sum, std::size_t count) {
+        return count == 0 ? 0.0 : sum / static_cast<double>(count);
+    };
+    const double odd_once =
+        odd < readings.size() ? odds(decodeLogit(law.member, readings[odd])) : 0.0;
+    const double singles =
+        static_cast<double>(once.size()) * decodedShare(law, once, fading, once.size());
+    const double pairs =
+        static_cast<double>(twice.size()) * decodedShare(law, twice, fading, once.size()) +
+        static_cast<double>(with_odd.size()) * onMemberCurve(law, with_odd);
+    return withMissing({.once = over(singles + odd_once, powers.size()),
+                        .twice = over(pairs, twice.size() + with_odd.size())},
+                       powers.size(), missing);
 }
 
-double decodedShare(const ReadingLaw& law, std::span<const double> readings_db, double fading,
-                    std::size_t members) {
-    if (readings_db.empty()) return 0.0;
-    double each = 0.0;
-    for (const double x : readings_db)
-        each += odds(decodeLogit(law.member, x));
-    each /= static_cast<double>(readings_db.size());
-    const double slope = decodeLogit(law.steady, law.steady.fifty_db + 1.0);
-    const double steady =
-        odds(widened(decodeLogit(law.steady, meanOf(readings_db)),
-                     slope * slope * law.noise_db2 / static_cast<double>(members)));
-    return fading * each + (1.0 - fading) * steady;
+WindowShares withMissing(WindowShares live_shares, std::size_t live, std::size_t missing) {
+    if (live == 0) return {.once = 0.0, .twice = 0.0};
+    const auto pairs = [](double members) { return members * (members + 1.0) / 2.0; };
+    const auto n = static_cast<double>(live);
+    const auto all = static_cast<double>(live + missing);
+    return {.once = n * live_shares.once / all,
+            .twice = (pairs(n) * live_shares.twice +
+                      n * static_cast<double>(missing) * live_shares.once) /
+                     pairs(all)};
 }
 
 }  // namespace ultra::rate

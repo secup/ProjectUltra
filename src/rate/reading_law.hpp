@@ -25,13 +25,19 @@ using OfdmReadingLaws = std::array<ReadingLaw, kOfdmRungCodes.size()>;
 // A geometry's laws, in kOfdmRungCodes order; nullopt for one they were not measured on.
 std::optional<OfdmReadingLaws> ofdmReadingLaws(const phy::OfdmGeometry& geometry);
 
-// How much of the readings' spread is the channel's, 0 (steady) to 1. Few readings say little: a
-// weak prior holds the channel to fade.
-double fadingShare(const ReadingLaw& law, std::span<const double> readings_db);
+// Of a window's members, how many decode alone and how many of their pairs decode joined.
+struct WindowShares {
+    double once;
+    double twice;
+};
 
-// The share of the sends that decode whose readings these are, members or joined pairs of them:
-// `fading` is their window's share, of `members` readings.
-double decodedShare(const ReadingLaw& law, std::span<const double> readings_db, double fading,
-                    std::size_t members);
+// From what the members read, in linear power, finite and above 0, and how many more of them
+// arrived as nothing: such a one decodes nothing alone and leaves its pair what the other brings.
+WindowShares windowShares(const ReadingLaw& law, std::span<const double> powers,
+                          std::size_t missing);
+
+// The shares of a window whose `live` members decode `once` of themselves and `twice` of their
+// pairs, each member's pair with a second copy like it included, with `missing` more silent ones.
+WindowShares withMissing(WindowShares live_shares, std::size_t live, std::size_t missing);
 
 }  // namespace ultra::rate

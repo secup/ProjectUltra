@@ -537,6 +537,7 @@ transfer_sweep_refuses(a_fade_and_a_script "--slow-fade replaces" --snr-db 3
                        --slow-fade 3:60 --level-ba 1:2)
 transfer_sweep_refuses(a_repeated_burst "--wish BURST" --snr-db 3 --wish 1:4,1:5)
 transfer_sweep_refuses(a_robust_wish "--wish BURST" --snr-db 3 --wish 1:3)
+transfer_sweep_refuses(readings_neither_on_nor_off "--readings 0[|]1" --snr-db 3 --readings 2)
 transfer_sweep_refuses(a_forced_chirp "a short call's frames" --snr-db 3 --frame3-chirp short)
 # A forced frame chirp is a paired measurement's arm: full or short, on a two-station call.
 function(transfer_sweep_refuses_forced name pattern)
@@ -549,7 +550,8 @@ transfer_sweep_refuses_forced(a_chirp_neither_full_nor_short "full[|]short" --fr
 transfer_sweep_refuses_forced(a_forced_chirp_in_contention "a short call's frames"
                               --frame4-chirp short --contention crossed)
 # Without --arm each is refused: the markdown rows are A to B at one SNR, with no script.
-foreach(option IN ITEMS snr-ba-db:3 direction:ba level:0:0 level-ba:0:0 slow-fade:3:60 wish:1:4)
+foreach(option IN ITEMS snr-ba-db:3 direction:ba level:0:0 level-ba:0:0 slow-fade:3:60 wish:1:4
+               readings:1)
   string(REPLACE ":" ";" fields ${option})
   list(POP_FRONT fields key)
   string(JOIN ":" value ${fields})
@@ -571,6 +573,7 @@ add_executable(test_transfer_sweep ../tests/test_main.cpp ../tests/tools/test_ac
                                    ../tests/tools/test_audit.cpp ../tests/tools/test_sent_data.cpp
                                    ../tests/tools/test_sent_chirp.cpp
                                    ../tests/tools/test_sent_path.cpp ../tests/tools/test_write_timeline.cpp
+                                   ../tests/tools/test_write_readings.cpp
                                    ../tests/tools/test_study_call.cpp
                                    ../tests/tools/test_sweep_paths.cpp
                                    ../tests/tools/test_sweep_calls.cpp)

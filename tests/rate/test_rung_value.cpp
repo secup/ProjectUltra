@@ -26,7 +26,7 @@ RungCode wishHolding(double unreported) {
     return controller.burst(burst.view);
 }
 
-constexpr double kNineInTenLostDb = 2.65;  // at rung 6, on a steady channel
+constexpr double kNineInTenLostDb = 2.6;  // at rung 6, on a steady channel
 
 RungCode wishAfter(bool accepted) {
     auto controller = controllerFor(config(kSix));
@@ -41,7 +41,7 @@ ULTRA_TEST(aRungIsValuedByItsJoinedCopies) {
     auto controller = controllerFor(config(RungCode{8}));
     const Burst burst(RungCode{8}, 8.1, true);
     (void)controller.burst(burst.view);
-    const double once = steadyShare(indexOf(RungCode{9}), 8.1, burst.view.slots.size());
+    const double once = steadyShares(indexOf(RungCode{9}), 8.1, burst.view.slots.size()).once;
     CHECK(once < 0.1);
     const double alone = config(kSix).full_rate[ladderIndex(RungCode{9})] * once;
     CHECK(controller.expected(RungCode{9}) > 5.0 * alone);
@@ -107,7 +107,7 @@ ULTRA_TEST(aChangePaysForTheFramesTheSenderCannotKnowOf) {
 // A failed copy is half a decode: here rung 6 loses nine copies in ten and decodes every pair,
 // so rung 5 is faster; but with a whole burst's copies held, the next burst completes them.
 ULTRA_TEST(aChangePaysForTheCopiesItsRecutDrops) {
-    CHECK_NEAR(steadyShare(indexOf(kSix), kNineInTenLostDb, 13), 0.1, 0.03);
+    CHECK_NEAR(steadyShares(indexOf(kSix), kNineInTenLostDb, 13).once, 0.1, 0.03);
     CHECK(wishAfter(true) == RungCode{5});
     CHECK(wishAfter(false) == kNoRung);
 }

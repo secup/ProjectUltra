@@ -68,6 +68,17 @@ struct Mean {
     double value() const { return count == 0 ? 0.0 : sum / static_cast<double>(count); }
 };
 
+WindowShares robustShares(const RobustCurves& curves, std::span<const double> powers) {
+    Mean once;
+    Mean twice;
+    for (std::size_t a = 0; a < powers.size(); ++a) {
+        once.add(curves.carrier_snr_db.at(decibels(powers[a])));
+        for (std::size_t b = a; b < powers.size(); ++b)
+            twice.add(curves.carrier_snr_db.at(decibels(powers[a] + powers[b])));
+    }
+    return {.once = once.value(), .twice = twice.value()};
+}
+
 }  // namespace
 
 std::optional<OfdmController> OfdmController::make(const OfdmReducer& reducer,
@@ -139,36 +150,22 @@ void OfdmController::remember(Weighed weighed) {
 FrameSends OfdmController::sends(std::size_t index) const {
     const RungCode rung = kRungs[index].code;
     const std::optional<RobustCurves> robust = robustCurves(rung);
-    std::vector<double> power;  // the members with a vote, 0 where nothing arrived
+    std::vector<double> powers;
+    std::size_t missing = 0;
     for (const std::vector<Copy>& burst : window_)
-        for (const Copy& copy : burst)
-            if (!robust || copy.robust_vote) power.push_back(copy.power[index]);
-    std::vector<double> once;
-    std::vector<double> twice;
-    for (std::size_t a = 0; a < power.size(); ++a) {
-        if (power[a] > 0.0) once.push_back(decibels(power[a]));
-        for (std::size_t b = a; b < power.size(); ++b)
-            if (power[a] + power[b] > 0.0) twice.push_back(decibels(power[a] + power[b]));
-    }
-    if (once.empty()) return frameSends(1.0, 1.0);
-    const auto members = static_cast<double>(power.size());
-    const double one_reads = static_cast<double>(once.size()) / members;
-    const double two_read = static_cast<double>(twice.size()) / (members * (members + 1.0) / 2.0);
-    if (robust) {
-        const auto share = [&](std::span<const double> readings_db) {
-            Mean odds;
-            for (const double x : readings_db)
-                odds.add(robust->carrier_snr_db.at(x));
-            return odds.value();
-        };
-        return frameSends(1.0 - one_reads * share(once), 1.0 - two_read * share(twice));
-    }
+        for (const Copy& copy : burst) {
+            if (robust && !copy.robust_vote) continue;
+            if (copy.power[index] > 0.0)
+                powers.push_back(copy.power[index]);
+            else
+                ++missing;
+        }
     const std::optional<std::size_t> ofdm = ofdmRungIndex(rung);
-    if (!ofdm) return frameSends(1.0, 1.0);
-    const ReadingLaw& law = laws_[*ofdm];
-    const double fading = fadingShare(law, once);
-    return frameSends(1.0 - one_reads * decodedShare(law, once, fading, once.size()),
-                      1.0 - two_read * decodedShare(law, twice, fading, once.size()));
+    if (powers.empty() || (!robust && !ofdm)) return frameSends(1.0, 1.0);
+    const WindowShares decoded =
+        ofdm ? windowShares(laws_[*ofdm], powers, missing)
+             : withMissing(robustShares(*robust, powers), powers.size(), missing);
+    return frameSends(1.0 - decoded.once, 1.0 - decoded.twice);
 }
 
 double OfdmController::recutBytes(const OfdmBurstView& burst) const {

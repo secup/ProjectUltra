@@ -48,8 +48,8 @@ ULTRA_TEST(aFlatChannelRoundTripsToItsOwnOdds) {
     for (std::size_t i = 0; i < kOfdmRungs; ++i) {
         const double x = reducer.equivalent(flat(6.0), kOfdmRungCodes[i]).db;
         CHECK(std::abs(x - 6.0) < 1e-6);
-        const double expected = rateOf(kOfdmRungCodes[i], steadyShare(i, 6.0, members),
-                                       steadyShare(i, 6.0 + kTwoCopiesDb, members));
+        const WindowShares share = steadyShares(i, 6.0, members);
+        const double expected = rateOf(kOfdmRungCodes[i], share.once, share.twice);
         CHECK(std::abs(controller.expected(kOfdmRungCodes[i]) - expected) < 1e-9 * (1 + expected));
     }
 }

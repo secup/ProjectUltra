@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Measure and fit the OFDM rungs' curves (docs/design/rate.md, The reading's own anchors).
 
-  fit_rung_curves.py run SWEEP DIR [--seed N] [--jobs N]   calls held at every rung, DIR/RUNG-CHANNEL
-  fit_rung_curves.py fit DIR [DIR ...]                     the tables of src/rate/ofdm_anchors.hpp
+  fit_rung_curves.py run SWEEP DIR [--seed N] [--jobs N]  calls held at every rung
+  fit_rung_curves.py fit DIR [DIR ...]                    the tables of src/rate/ofdm_anchors.hpp
 
-`run` holds calls at each rung on AWGN around its threshold and at four levels each on Good, Moderate
-and Poor: about 1,000 calls. `fit` pools runs of different seeds and takes a member as decoded only if
-it decoded alone.
+`run` holds calls at each rung on AWGN around its threshold and at four levels each on Good,
+Moderate and Poor: about 1,000 calls. `fit` pools runs of different seeds and takes a member as
+decoded only if it decoded alone.
 """
 
 import argparse
@@ -19,7 +19,8 @@ import subprocess
 import sys
 
 # Where a held call loses about half its members on AWGN, dial dB. Only the levels follow from it.
-CENTRE_DB = {4: 1.6, 5: 5.0, 6: 7.1, 7: 8.4, 8: 11.3, 9: 13.6, 10: 15.0, 11: 17.8, 12: 19.6, 13: 21.6}
+CENTRE_DB = {4: 1.6, 5: 5.0, 6: 7.1, 7: 8.4, 8: 11.3, 9: 13.6, 10: 15.0, 11: 17.8, 12: 19.6,
+             13: 21.6}
 AWGN_DB = (-0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.5)
 FADING_DB = (2, 5, 8, 11)
 SWEEP_DB = 25.0  # the sweep's own top

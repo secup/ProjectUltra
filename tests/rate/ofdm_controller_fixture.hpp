@@ -35,11 +35,10 @@ inline OfdmReadingLaws lawsOf(const phy::OfdmGeometry& geometry) {
     return *laws;
 }
 
-// The share decoded of sends all read at x dB, in a window of `members` readings all the same.
-inline double steadyShare(std::size_t i, double x_db, std::size_t members) {
-    const ReadingLaw law = lawsOf(phy::kWideOfdm)[i];
-    const std::vector<double> readings(members, x_db);
-    return decodedShare(law, std::span(readings).first(1), fadingShare(law, readings), members);
+// What a window of `members` all read at x dB decodes, alone and in pairs.
+inline WindowShares steadyShares(std::size_t i, double x_db, std::size_t members) {
+    const std::vector<double> powers(members, std::pow(10.0, x_db / 10.0));
+    return windowShares(lawsOf(phy::kWideOfdm)[i], powers, 0);
 }
 
 inline constexpr double kInf = std::numeric_limits<double>::infinity();

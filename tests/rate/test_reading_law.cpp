@@ -1,6 +1,8 @@
 // The share of a window that decodes (docs/design/rate.md): the steep curve at the mean of a
-// steady window, each member's own on a fading one.
+// steady window, each member's own on a fading one. The law is written out here, so its numbers do
+// not move with the anchors.
 
+#include <cmath>
 #include <cstddef>
 #include <vector>
 
@@ -12,12 +14,15 @@
 namespace ultra::rate {
 namespace {
 
-ReadingLaw rungSix() {
-    return lawsOf(phy::kWideOfdm)[2];
-}
+constexpr ReadingLaw kLaw{.member = {.fifty_db = 2.7, .ten_db = 3.3},
+                          .steady = {.fifty_db = 2.85, .ten_db = 3.02},
+                          .noise_db2 = 0.09};
 
-double share(const ReadingLaw& law, const std::vector<double>& readings) {
-    return decodedShare(law, readings, fadingShare(law, readings), readings.size());
+WindowShares shares(const ReadingLaw& law, std::vector<double> readings_db,
+                    std::size_t missing = 0) {
+    for (double& x : readings_db)
+        x = std::pow(10.0, x / 10.0);
+    return windowShares(law, readings_db, missing);
 }
 
 // `members` readings about `mean`, half of them `off` above it and half below.
@@ -31,36 +36,51 @@ std::vector<double> about(double mean, double off, std::size_t members) {
 
 }  // namespace
 
-// A third of a dB either way: rung 6 decodes nearly all or nearly nothing, whatever the noise of
-// the single readings says.
+// A third of a dB either way decides nearly all or nearly nothing, whatever the noise of the single
+// readings says. By hand at 3.2 dB: steady 0.986 of it at a share of 0.92, members 0.80 of it.
 ULTRA_TEST(aSteadyWindowIsReadOnTheSteepCurve) {
-    const double noise = 0.3;
-    const std::vector<double> over = about(3.2, noise, 40);
-    const std::vector<double> under = about(2.5, noise, 40);
-    CHECK(fadingShare(rungSix(), over) < 0.1);
-    CHECK(share(rungSix(), over) > 0.95);
-    CHECK(share(rungSix(), under) < 0.05);
-    CHECK(decodeProbability(rungSix().member, 3.2) < 0.9);
-    CHECK(decodeProbability(rungSix().member, 2.5) > 0.25);
+    CHECK_NEAR(shares(kLaw, about(3.2, 0.3, 40)).once, 0.97, 0.01);
+    CHECK(shares(kLaw, about(2.5, 0.3, 40)).once < 0.06);
+    CHECK(decodeProbability(kLaw.member, 3.2) < 0.9);
+    CHECK(decodeProbability(kLaw.member, 2.5) > 0.3);
 }
 
+// Half of them are gone, half decode; a pair decodes where one of its two stood high.
 ULTRA_TEST(aFadingWindowIsReadMemberByMember) {
-    const std::vector<double> readings = about(3.0, 4.0, 40);
-    CHECK(fadingShare(rungSix(), readings) > 0.99);
-    CHECK_NEAR(share(rungSix(), readings), 0.5, 0.01);  // half of them are gone, half decode
+    const WindowShares fading = shares(kLaw, about(3.0, 4.0, 40));
+    CHECK_NEAR(fading.once, 0.5, 0.01);
+    CHECK_NEAR(fading.twice, 1.0 - (20.0 * 21.0 / 2.0) / (40.0 * 41.0 / 2.0), 0.03);
 }
 
 // Two readings leave the mean in doubt: the curve is wider than forty's, and the channel may fade.
 ULTRA_TEST(twoReadingsSayLessThanForty) {
-    CHECK(share(rungSix(), about(3.2, 0.3, 2)) < share(rungSix(), about(3.2, 0.3, 40)) - 0.02);
-    CHECK(share(rungSix(), about(2.5, 0.3, 2)) > share(rungSix(), about(2.5, 0.3, 40)) + 0.02);
-    CHECK(fadingShare(rungSix(), std::vector{3.2}) > 0.5);
+    CHECK(shares(kLaw, about(3.2, 0.3, 2)).once < shares(kLaw, about(3.2, 0.3, 40)).once - 0.02);
+    CHECK(shares(kLaw, about(2.5, 0.3, 2)).once > shares(kLaw, about(2.5, 0.3, 40)).once + 0.02);
+}
+
+// One member in a short fade is read by itself: it raises nothing the others say.
+ULTRA_TEST(oneLowReadingLeavesTheOthersSteady) {
+    std::vector<double> readings = about(2.5, 0.1, 12);
+    const double before = shares(kLaw, readings).once;
+    readings.push_back(-3.0);
+    CHECK(shares(kLaw, readings).once <= before);
+}
+
+// A member that arrived as nothing decodes nothing, and its pair is what the other brings.
+ULTRA_TEST(aSilentMemberLeavesItsPairTheOther) {
+    const std::vector<double> readings = about(2.5, 0.0, 12);
+    const WindowShares live = shares(kLaw, readings);
+    const WindowShares all = shares(kLaw, readings, 1);
+    CHECK_NEAR(all.once, 12.0 * live.once / 13.0, 1e-12);
+    CHECK_NEAR(all.twice, (78.0 * live.twice + 12.0 * live.once) / 91.0, 1e-12);
+    CHECK(shares(kLaw, {}, 3).twice == 0.0);
 }
 
 // 500 Hz is not measured this way yet: the member curve alone.
 ULTRA_TEST(anUnmeasuredNoiseLeavesTheMembersCurve) {
     const ReadingLaw narrow = lawsOf(phy::kNarrowOfdm)[2];
-    CHECK_NEAR(share(narrow, std::vector(40, 3.3)), decodeProbability(narrow.member, 3.3), 1e-12);
+    CHECK_NEAR(shares(narrow, std::vector(40, 3.3)).once, decodeProbability(narrow.member, 3.3),
+               1e-12);
 }
 
 }  // namespace ultra::rate
