@@ -23,8 +23,11 @@ struct RungBursts {
 };
 
 struct FramesOwed {
-    std::size_t fresh;  // no copy held
-    std::size_t held;   // at least one failed copy held; a window's at most
+    std::size_t fresh = 0;  // no copy held
+    std::size_t held = 0;   // at least one failed copy held; a window's at most
+    // Decoded frames the sender does not know of: they take their slots in the next burst, after
+    // the frames owed and before any copy.
+    std::size_t unreported = 0;
 };
 
 // Expected seconds until every frame is decoded. Each turn sends the held frames first, then fresh

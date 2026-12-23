@@ -44,6 +44,7 @@ struct OfdmSlot {
 // since each run is cut into frames of its own.
 struct OwedRuns {
     std::vector<std::size_t> hold;  // what this station lacks
+    std::size_t unreported_frames;  // held past the mask: hold sends them again too
     std::vector<std::size_t>
         change;  // after a re-cut, which sends again what it holds past the mask
 };
@@ -167,8 +168,8 @@ class OfdmController {
     // burst's failed members, and the frames held that the sender cannot know of.
     double recutBytes(const OfdmBurstView& burst) const;
     double meanSurplus(std::size_t s, std::size_t r, double cost_s) const;
-    // The expected seconds to finish `runs` at the rung, `held` of its frames failed copies.
-    double finish(std::size_t index, std::span<const std::size_t> runs, std::size_t held) const;
+    // The expected seconds to finish `runs` at the rung; `known`: its held and unreported frames.
+    double finish(std::size_t index, std::span<const std::size_t> runs, FramesOwed known) const;
 
     const OfdmReducer* reducer_;
     OfdmControllerConfig config_;
@@ -179,9 +180,11 @@ class OfdmController {
     std::deque<std::vector<Copy>> window_;          // each burst's members, oldest first
     std::array<FrameSends, kLadderRungs> sends_{};  // of the window, by ladderIndex
     double recut_bytes_ = 0.0;                      // recutBytes of the last burst weighed
-    // With the stream's length known: each rung's time to finish, and the bytes owed past H.
+    // With the stream's end near: each rung's time to finish, the bytes owed past H, and how much
+    // the end counts, 1 within H and none from 2 H on.
     std::optional<LadderRate> finish_s_;
     double past_horizon_bytes_ = 0.0;
+    double end_weight_ = 0.0;
 };
 
 }  // namespace ultra::rate
