@@ -857,15 +857,15 @@ out, and rung 6 loses 88 % at a mean reading of 2.68 dB and 1 % at 3.16, where t
     p = f × mean of p_member(x_i) + (1 − f) × p_steady(mean x),   f = max(0, 1 − v / V),
 
 V the readings' variance in the window and v one reading's on a steady channel, so that f is the
-share of the spread that is the channel's. Each reading that
-stands more than three noise deviations from the median is kept out of V and both means and read on
-the member curve by itself: a few members in short fades would pass for a fading channel. Among the
-39-member AWGN windows that takes the squared error from 0.025 to 0.017; short ones keep theirs, and
-fading ones rise by 0.0009 at most. V
-has a weak prior (1 dB² with a quarter of a reading's say): one reading alone is taken as mostly
-fading. p_steady is widened by v / n, what is still unknown of a mean of n. A pair of joined copies
-reads its power sum through the same law and the same f; a member that left nothing decodes nothing,
-and its pairs count what the other copy brings.
+share of the spread that is the channel's. V has a weak prior (1 dB² with a quarter of a reading's
+say): one reading alone is taken as mostly fading. p_steady is widened by v / n, what is still
+unknown of a mean of n. A pair of joined copies reads its power sum through the same law and the
+same f; a member that left nothing decodes nothing, and its pairs count what the other copy brings.
+
+A few members in short fades raise V and can make a steady window pass for a fading one. Reading them
+by themselves was tried and dropped: past a hard limit the share jumps, by 0.1 at rung 6 as one of 13
+readings crosses it, and on held-out calls (seeds 23000211-215) neither that nor a gradual limit had
+a clearly smaller error than the plain law, on AWGN or on fading.
 
 | Rung | Steady 50% | 10% | v (dB²) |
 | ---: | ---: | ---: | ---: |
