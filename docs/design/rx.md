@@ -181,10 +181,10 @@ One object per received stream. Each `push`:
 6. **Recover.** Each hypothesis is bounded and stays only while its measured win rate pays its
    CPU (below), in this order:
    1. a refused frame is joined with the earlier refused receptions of the same shape it matches
-      (`rx::CopyCombiner`). Where one matches, the frame alone takes its first decode only and the
-      sum takes the later passes: a burst's last frame, answered a decode bound after its end, has
-      time for one or the other on the slowest station. Until this the passes came first and the
-      join was refused there: a rung 1 frame, whose burst is that frame alone, never joined its
+      (`rx::CopyCombiner`). Where one matches, the frame's own later passes leave time for one more
+      decode, the sum's: a burst's last frame, answered a decode bound after its end, has none for
+      all of them and a join on the slowest station. Until this the passes took it and the join was
+      refused there: a rung 1 frame, whose burst is that frame alone, never joined its
       resend (`test_robust_read_budget.cpp`, AWGN -17 dB, no copy decoding alone: 0 of 6 pairs, now
       5). A joined decode keeps the refused read's CFO and reports its span unknown
       (`FrameEvidence::cfo_span_hz` NaN): the sum confirms the payload, not any copy's CFO

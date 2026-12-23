@@ -37,6 +37,7 @@ bool sameAir(StreamSpan a, StreamSpan b) {
 }  // namespace
 
 std::optional<JoinedMember> BurstCopies::join(std::span<const float> llrs) const {
+    if (call_->held_.empty() && failed_.empty()) return std::nullopt;
     std::optional<JoinedMember> joined;
     const SoftSigns signs(llrs);
     std::vector<StreamSpan> used{air_};

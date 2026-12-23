@@ -54,8 +54,8 @@ void RobustReceiver::releaseCopies(std::size_t epoch, std::size_t shape,
 // The frame as one shape, then the recovery hypotheses in order (docs/design/rx.md, their
 // measured win rates):
 // 1. A refused frame is joined with the earlier refused receptions of the same shape it matches
-//    (a retried Connect, a resent burst). The sum takes the later passes the frame alone would
-//    have had: the last frame of a burst has time for one or the other.
+//    (a retried Connect, a resent burst). The frame's own later passes left time for it
+//    (join_reserve_): the last frame of a burst has none for all of them and a join.
 // 2. A refused DPSK frame is read once more at the other CFO (otherReading): DPSK removes the
 //    residual its symbols show only when it stands out of its noise, which is right on a clean
 //    channel and wrong on multipath at a low SNR, where the chirp's phantom is real but its
@@ -94,7 +94,7 @@ std::optional<RxEvent> RobustReceiver::join(const Candidate& candidate, std::siz
     phy::softBits(joined->symbols, llrs_);
     joined_reread_.bind(joined->symbols);
     std::vector<std::uint8_t> info(fec::infoBytes(shapes_[shape].code));
-    const fec::DecodeOutcome outcome = decodeBlock(shape, joined_reread_, info, passesOf(shape));
+    const fec::DecodeOutcome outcome = decodeBlock(shape, joined_reread_, info);
     if (outcome.stop != fec::DecodeStop::Accepted) return std::nullopt;
     RxEvent event = refused;
     event.kind = RxEventKind::FrameDecoded;
