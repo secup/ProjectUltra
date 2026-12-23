@@ -196,9 +196,11 @@ def setup(row, case, result):
     require(number("capacity_bytes") == capacity, "capacity disagrees with frames")
     if result.received:
         require(sent, "receipt without a DATA turn")
-        # Frame 4 answers a caller whose first burst was not read: its members carried nothing.
+        # Frame 4 answers a caller whose first burst was not read: none of its members carried
+        # anything. The counts do not say how many it had, so at least one is taken off.
         missed = CAPACITY[sent - 1] if mode == "burst-short" else 0
         require(stream <= capacity - missed, "received stream exceeds completed DATA")
+        require(not missed or sum(counts) > 1, "receipt from a missed first burst")
     if result.delivered:
         rate = 8 * stream / result.elapsed_s
         require(rate <= bound and rate <= max(r for r in raw if r), "impossible stream rate")

@@ -113,6 +113,8 @@ class EvidenceTest(unittest.TestCase):
                                 raw_bps_r1=str(evidence.RAW[0]), capacity_bytes="202")):
                 with self.subTest(change), self.assertRaisesRegex(ValueError, "exceeds completed"):
                     evidence.setup(dict(again, **change), CASE, early)
+            with self.assertRaisesRegex(ValueError, "missed first burst"):
+                evidence.setup(dict(again, bursts_r4="1"), CASE, early)
         # Bursts nobody answered: turns, but no connection and no stream.
         lost = replace(result(), elapsed_s=20, connect_s=None, early=True, received=False,
                        delivered=False)
