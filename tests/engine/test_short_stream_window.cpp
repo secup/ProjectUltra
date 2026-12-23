@@ -54,14 +54,16 @@ SampleTime resendAfter(SampleTime cut_for, std::size_t bytes) {
     return bursts.size() < 2 ? 0 : bursts[1] - bursts[0];
 }
 
-// The DATA bursts a one-frame file takes at about -1.5 dB, where one burst's two copies fail even
-// joined and two bursts' four do not. The call is set up on a quiet channel.
-std::ptrdiff_t burstsToDeliver(std::uint64_t seed) {
+// A one-frame file at about -1.5 dB, where one burst's two copies fail even joined and two bursts'
+// four do not. The call is set up on a quiet channel. The second burst delivers, and it comes
+// before the longest robust burst the first one's chirp could have headed would end.
+void checkTheResendDelivers(std::uint64_t seed) {
     constexpr double kLevel = 0.235;
     Station a{ofdmSettingsFor("VE2ABC", seed, kFirst)};
     Station b{ofdmSettingsFor("W1AW", seed + 100, kFirst)};
     a.noise_floor = kNoClimbNoise;
-    CHECK(a.core.sendFile(fileOf(40, 7)));
+    const std::vector<std::uint8_t> file = fileOf(40, 7);
+    CHECK(a.core.sendFile(file));
     CHECK(a.core.call(callsignOf("W1AW")));
     Air air{0, seed + 11, seed + 22};
     const auto until = [&](StationEventKind kind, double level) {
@@ -72,7 +74,22 @@ std::ptrdiff_t burstsToDeliver(std::uint64_t seed) {
     };
     until(StationEventKind::Connected, air.level);
     until(StationEventKind::FileSent, kLevel);
-    return std::ranges::count_if(a.data_frames_sent, [](auto n) { return n > 0; });
+    std::vector<SampleTime> ends;
+    for (std::size_t i = 0; i < a.data_frames_sent.size(); ++i) {
+        if (a.data_frames_sent[i] == 0) continue;
+        CHECK(a.data_frames_sent[i] == kWideOfdmLastFrameFloor);
+        ends.push_back(a.sent_at[i]);
+    }
+    CHECK(ends.size() == 2);
+    if (ends.size() < 2) return;
+    CHECK(ends[1] - ends[0] < fullBurstSamples(Band::Wide, kRobustRungCodes.back()));
+    // Not before the second burst: a lost answer to the first would look the same from A.
+    const SampleTime again =
+        ends[1] - dataBurstSamples(Band::Wide, kFirst, kWideOfdmLastFrameFloor);
+    CHECK(b.count(StationEventKind::FileReceived) == 1);
+    CHECK(b.timeOf(StationEventKind::FileReceived) > again);
+    std::vector<std::uint8_t> got;
+    CHECK(b.core.takeFile(got) && got == file);
 }
 
 }  // namespace
@@ -90,7 +107,7 @@ ULTRA_TEST(aShortStreamsLostBurstIsSentAgainSoon) {
 // end: the copies that failed are there to join all the same.
 ULTRA_TEST(aLostBurstsCopiesJoinTheResendThatComesSoon) {
     for (const std::uint64_t seed : {1U, 2U, 3U})
-        CHECK(burstsToDeliver(seed) == 2);
+        checkTheResendDelivers(seed);
 }
 
 }  // namespace ultra::engine
