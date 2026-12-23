@@ -95,8 +95,10 @@ ULTRA_TEST(onlyTheSameWordAtTheSameRungJoins) {
     const auto again = softWord(1, 0.75F, 4);
     CHECK(!joins(copies, {kRung, {}}, again));
     copies.close(false, failing(copies, first));
-    copies.close(false, failing(copies, softWord(2, 0.5F, 3)));
-    const auto joined = BurstCopies(copies, {kRung, {}}).join(again);
+    copies.close(false, failing(copies, softWord(2, 0.5F, 3), {kRung, {}}, slot(1)));
+    BurstCopies resend(copies, {kRung, {}});
+    resend.begin(kAgain);
+    const auto joined = resend.join(again);
     CHECK(joined.has_value());
     if (joined) {
         CHECK(joined->copies == 2);
@@ -205,10 +207,13 @@ ULTRA_TEST(aFaintSharedPatternIsNoCopy) {
     const SoftSigns signs(under);
     CHECK(sameCodeword(signs, signs, CopyCombiner::kUnrelated) && !sameMember(signs, signs));
     BurstCopies burst(copies, {kRung, std::uint8_t{1}});
+    burst.begin(slot(0));
     burst.failed(under);
+    burst.begin(slot(1));
     CHECK(!burst.join(under));
     // The pair of one under and one over is under it too: only the held copy over it is added.
     burst.failed(over);
+    burst.begin(slot(2));
     const auto joined = burst.join(over);
     CHECK(joined.has_value());
     if (joined) CHECK(joined->copies == 2 && joined->llrs[0] == over[0] + over[0]);
@@ -225,6 +230,7 @@ ULTRA_TEST(aReadingFromBeforeAClearLeavesTheCopiesAlone) {
     copies.close(true, std::move(open));
     CHECK(copies.size() == 0);
     BurstCopies late(copies, {kRung, std::uint8_t{2}});
+    late.begin(kAgain);
     copies.clear();
     copies.close(true, failing(copies, word));
     CHECK(copies.size() == 1);
@@ -238,11 +244,15 @@ ULTRA_TEST(aReadingFromBeforeAClearLeavesTheCopiesAlone) {
 ULTRA_TEST(aDecodedRepeatLeavesNoCopyOfItsBurst) {
     MemberCopies copies;
     BurstCopies burst(copies, {kRung, std::uint8_t{1}});
+    burst.begin(slot(0));
     burst.failed(softWord(1, 1.0F, 8));
+    burst.begin(slot(1));
     burst.failed(softWord(2, 1.0F, 8));
+    burst.begin(slot(2));
     const auto joined = burst.join(softWord(1, 1.0F, 9));
     CHECK(joined && joined->copies == 2);
     burst.decoded(softWord(1, 32.0F, 2593), 0.75);
+    burst.begin(slot(3));
     burst.failed(softWord(1, 1.0F, 7));
     copies.close(true, std::move(burst));
     CHECK(copies.size() == 1);
@@ -302,7 +312,8 @@ ULTRA_TEST(aJoinTeachesNoCfo) {
     pool->cfo().chirp(7.0, 5.0, 0);
     pool->cfo().accepted(
         std::vector<sync::CfoReading>{{.read_hz = 7.0, .measured_hz = 7.0, .sigma_hz = 0.05}}, 0);
-    const auto before = pool->cfo().prior(samplesFromSeconds(1.0));
+    const SampleTime asked = 2 * kLater;  // after the resend
+    const auto before = pool->cfo().prior(asked);
     CHECK(before && before->certified);
     CHECK(hear(elsewhere, 52021, pool).decoded == 0);
     const Hearing again = hear(elsewhere, 52121, pool, Verdict::Won, kLater);
@@ -313,7 +324,7 @@ ULTRA_TEST(aJoinTeachesNoCfo) {
         CHECK(event.copies == 2);
         CHECK(std::isnan(event.evidence.cfo_span_hz));
     }
-    const auto after = pool->cfo().prior(samplesFromSeconds(1.0));
+    const auto after = pool->cfo().prior(asked);
     CHECK(after && after->certified);
     if (before && after) CHECK(after->hz == before->hz && after->bound_hz == before->bound_hz);
 }

@@ -1,6 +1,7 @@
 // The copies of a burst read to its end whose verdict is still open (docs/design/rx.md, An OFDM
 // member's copies).
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -35,6 +36,27 @@ ULTRA_TEST(aStretchOfAirIsOneReceptionHoweverOftenRead) {
         copies.close(false, std::move(other));
     }
     CHECK(copiesJoined(copies, kCut, word) == 2);
+}
+
+// Two readings of one stretch of air at different levels: the sum holds one of them, and the
+// other's level once the first is dropped.
+ULTRA_TEST(theOtherReadingStandsInForADroppedOne) {
+    constexpr FrameCut kCut{kRung, {}};
+    MemberCopies copies;
+    std::optional one = failing(copies, softWord(1, 0.5F, 3));
+    BurstCopies other = failing(copies, softWord(1, 0.75F, 3), kCut, {40, 4840});
+    copies.offer(*one);
+    copies.offer(other);
+    const auto again = softWord(1, 1.0F, 4);
+    const auto held = [&] {
+        BurstCopies burst(copies, kCut);
+        burst.begin(kAgain);
+        const JoinedMember joined = burst.join(again).value_or(JoinedMember{.llrs = again});
+        return std::abs(joined.llrs[0] - again[0]);
+    };
+    CHECK(held() == 0.5F);
+    one.reset();
+    CHECK(held() == 0.75F);
 }
 
 // Two bursts lost in a row, or two slots side by side, count once each, and either goes alone.
@@ -75,13 +97,20 @@ ULTRA_TEST(aDecodedResendEndsAnOpenBurstsCopy) {
     for (const bool resend_first : {true, false}) {
         MemberCopies copies;
         BurstCopies open = failing(copies, softWord(1, 1.0F, 8), kCut);
+        open.begin(slot(1));
         open.failed(other);
         copies.offer(open);
         CHECK(joins(copies, kCut, softWord(1, 1.0F, 9)));
         BurstCopies resend(copies, kCut);
+        resend.begin(kAgain);
         resend.decoded(softWord(1, 32.0F, 2593), 0.75);
-        if (!resend_first) copies.close(false, std::move(open));
-        copies.close(true, std::move(resend));
+        if (resend_first) {
+            copies.close(true, std::move(resend));
+            copies.close(false, std::move(open));
+        } else {
+            copies.close(false, std::move(open));
+            copies.close(true, std::move(resend));
+        }
         CHECK(copies.size() == 1 && joins(copies, kCut, other));
     }
 }

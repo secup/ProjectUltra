@@ -16,8 +16,14 @@
 namespace ultra::rx::copies_test {
 
 inline constexpr RungCode kRung{5};
-inline constexpr StreamSpan kFirst{0, 4800};  // a member's air, and its resend's
-inline constexpr StreamSpan kAgain{9600, 14'400};
+// Slot `k` of a burst of members side by side.
+constexpr StreamSpan slot(SampleTime k) {
+    constexpr SampleTime kMember = 4800;
+    return {.start = k * kMember, .end = (k + 1) * kMember};
+}
+
+inline constexpr StreamSpan kFirst = slot(0);  // a member's air, and its resend's
+inline constexpr StreamSpan kAgain = slot(20);
 
 // +-`level` soft bits, their signs a codeword's stand-in drawn from `word`; every `wrong`-th one
 // against it.
