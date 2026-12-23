@@ -179,8 +179,6 @@ def setup(row, case, result):
         require(mode != "none" and fallback == int(mode in FALLBACKS), "setup conflict")
         require((mode in EARLY) == result.early, "first burst disagrees with setup")
         require(picked in RUNGS, "missing or invalid negotiated rung")
-        require(mode != "burst-short" or not result.delivered or sum(counts) > 1,
-                "delivered by a missed first burst")
         # One 8-byte item header, a 20-byte metadata item for sample.bin,
         # and the 18-byte caller identity on a short handshake or after a first burst.
         payload = stream - 8 - (20 if case.is_file else 0) - (18 if mode in PREFIXED else 0)
@@ -198,7 +196,9 @@ def setup(row, case, result):
     require(number("capacity_bytes") == capacity, "capacity disagrees with frames")
     if result.received:
         require(sent, "receipt without a DATA turn")
-        require(stream <= capacity, "received stream exceeds completed DATA")
+        # Frame 4 answers a caller whose first burst was not read: its members carried nothing.
+        missed = CAPACITY[sent - 1] if mode == "burst-short" else 0
+        require(stream <= capacity - missed, "received stream exceeds completed DATA")
     if result.delivered:
         rate = 8 * stream / result.elapsed_s
         require(rate <= bound and rate <= max(r for r in raw if r), "impossible stream rate")

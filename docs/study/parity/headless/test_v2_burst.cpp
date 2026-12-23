@@ -238,4 +238,28 @@ ULTRA_TEST(aConnectAfterALostFrame4FindsTheAnswerersShortSetup) {
     CHECK(rejects([&] { slower.check(); }));
 }
 
+// Neither the header nor frame 3 is read: the full Connect is the answerer's first word of the
+// call.
+ULTRA_TEST(aConnectAfterAMissedFrame3NeedsTheStreamAgain) {
+    Opening e;
+    e.send(Job::CallSignature, 5);
+    const SampleTime end = e.burst(100);
+    e.send(Job::ShortConnect, end + 200);
+    e.send(Job::Connect, end + 2000);
+    e.connect(e.peer, e.result.receiver, false, end + 3000);
+    e.caller.observe(Opening::event(Kind::PeerIdentified, kPeer, end + 4000), e.result.sender,
+                     kLimit);
+    e.connect(e.caller, e.result.sender, false, end + 4000);
+    Opening silent = e;
+    const SampleTime last = e.burst(end + 5000, 2);
+    for (Opening* call : {&e, &silent}) {
+        call->take(last + 20);
+        call->acknowledge(last + 40);
+        call->confirm(last + 60);
+    }
+    e.check();
+    CHECK(e.caller.evidence.setup == "burst-fallback");
+    CHECK(rejects([&] { silent.check(); }));
+}
+
 }  // namespace ultra::parity
