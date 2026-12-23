@@ -11,6 +11,7 @@
 
 #include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -23,8 +24,11 @@ namespace ultra::ofdmfer {
 
 class Chain {
    public:
-    // One noiseless frame's cells (the LTS pair first, as read) against its data cells sent.
-    void add(const phy::OfdmCells& heard, std::span<const dsp::Complex> sent);
+    // One noiseless frame's cells (the LTS pair first, as read) against the cells sent, their
+    // `roles` (phy::OfdmTables): the data cells alone count, since peak control gives the pilots
+    // back.
+    void add(const phy::OfdmCells& heard, std::span<const dsp::Complex> sent,
+             std::span<const std::int32_t> roles);
 
     std::complex<double> gain(std::size_t carrier) const;
     double distortion(std::size_t carrier) const;  // its mean power on a data cell

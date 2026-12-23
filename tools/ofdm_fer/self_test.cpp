@@ -2,6 +2,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <limits>
 #include <stdexcept>
@@ -87,20 +88,22 @@ void checkReliabilityBins() {
 // The chain is what the cells sent explain: gain 0.5j here. What they do not, a distortion of power
 // 0.04 uncorrelated with them, is left out of it.
 void checkChain() {
-    constexpr std::size_t kSymbols = 4;
-    constexpr std::array<float, kSymbols> kSent{1.0F, 1.0F, -1.0F, -1.0F};
-    constexpr std::array<float, kSymbols> kDistortion{0.2F, -0.2F, 0.2F, -0.2F};
+    // The first cell is a pilot, and tells nothing of the data's chain.
+    constexpr std::size_t kSymbols = 5;
+    constexpr std::array<std::int32_t, kSymbols> kRoles{-1, 0, 1, 2, 3};
+    constexpr std::array<float, kSymbols> kSent{9.0F, 1.0F, 1.0F, -1.0F, -1.0F};
+    constexpr std::array<float, kSymbols> kDistortion{0.0F, 0.2F, -0.2F, 0.2F, -0.2F};
     phy::OfdmCells heard;
     heard.carriers = 1;
     heard.y.assign(phy::kLtsSymbols, {});
     std::vector<dsp::Complex> sent;
     for (std::size_t s = 0; s < kSymbols; ++s) {
         sent.emplace_back(kSent[s], 0.0F);
-        heard.y.emplace_back(kDistortion[s], 0.5F * kSent[s]);
+        heard.y.emplace_back(kDistortion[s], s == 0 ? 0.0F : 0.5F * kSent[s]);
     }
     heard.heard.assign(heard.y.size(), 1);
     Chain chain;
-    chain.add(heard, sent);
+    chain.add(heard, sent, kRoles);
     check(std::abs(chain.gain(0) - std::complex<double>(0.0, 0.5)) < 1e-6, "the chain's gain");
     check(std::abs(chain.distortion(0) - 0.04) < 1e-6, "the chain's distortion");
 }

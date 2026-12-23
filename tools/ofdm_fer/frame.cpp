@@ -316,7 +316,7 @@ void FrameRunner::State::learnChain(const FrameSetup& setup) {
         phy::OfdmCells cells;
         front_end.read(gridOf(still, received), received.analytic,
                        phy::kLtsSymbols + phy::dataSymbols(tables.shape), cells);
-        chain.add(cells, sentCellsOf(tables, codec, received.info));
+        chain.add(cells, sentCellsOf(tables, codec, received.info), tables.roles);
     }
 }
 

@@ -13,11 +13,14 @@ constexpr std::size_t kEverySamples = 16;
 
 }  // namespace
 
-void Chain::add(const phy::OfdmCells& heard, std::span<const dsp::Complex> sent) {
+void Chain::add(const phy::OfdmCells& heard, std::span<const dsp::Complex> sent,
+                std::span<const std::int32_t> roles) {
+    assert(roles.size() == sent.size());
     carriers_.resize(heard.carriers);
     assert(sent.size() <= (heard.symbols() - phy::kLtsSymbols) * heard.carriers);
     for (std::size_t i = 0; i < sent.size(); ++i) {
         const std::size_t carrier = i % heard.carriers;
+        if (roles[i] < 0) continue;  // a pilot or a spare cell
         const std::complex<double> x(sent[i]);
         const std::complex<double> y(heard.at(phy::kLtsSymbols + i / heard.carriers, carrier));
         Sums& sums = carriers_[carrier];

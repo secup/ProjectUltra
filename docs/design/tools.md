@@ -390,7 +390,8 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   `--tx-clip` too: the transmitter's distortion and the Doppler's ICI stay noise. `--noise
   truth` tells the soft bits of the noise and the ICI, `--noise full` of the distortion too,
   whichever estimate is handed over, so a pair differs in the channel alone or in the noise alone.
-  The distortion is what a carrier's sent cells do not explain, its data and pilot cells pooled.
+  The gain and the distortion are
+  the data cells' alone: peak control gives the pilots back exactly, not the data.
   Both refuse `--clock-ppm`. The outcomes key is `/est-path`; `/est-truth` was the arm before. Until this arm it was read off a noiseless copy of
   the frame itself, which gave the decoder the clip's distortion as if it were channel: rung 4 as
   the station sends it, AWGN, channel SNR 1 dB, 400 frames from seed 1, 84 decoded against 28.
