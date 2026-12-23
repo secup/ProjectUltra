@@ -18,7 +18,7 @@ std::size_t openingSlots(Band band, RungCode first, double peer_snr_db, link::Pe
     const auto full = [&](RungCode rung) {
         return fullRate(band, rung, timing.my_deaf_after, timing.peer_deaf_after);
     };
-    const std::optional<RungCode> next = rate::connectPick(peer_snr_db, rate::ladderOf(full));
+    const std::optional<RungCode> next = rate::connectPick(band, peer_snr_db, rate::ladderOf(full));
     if (!next) return window;
     const SampleTime member = dataBurstSamples(band, first, 2) - dataBurstSamples(band, first, 1);
     const bool pays = frameBytes(band, first) / secondsFromSamples(member) < full(*next);

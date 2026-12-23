@@ -132,7 +132,7 @@ ULTRA_TEST(aLowerRungIsWeighedAtItsOwnLength) {
     constexpr double kReading = 14.0;
     constexpr RungCode kCap{8};
     const auto cap_at = [](std::size_t slots) {
-        return rate::firstBurstCap(kReading,
+        return rate::firstBurstCap(Band::Wide, kReading,
                                    engine::firstBurstTimes(Band::Wide, kDeaf, kDeaf, slots));
     };
     CHECK(cap_at(5) == RungCode{5} && cap_at(10) == RungCode{4} && cap_at(13) == RungCode{4});

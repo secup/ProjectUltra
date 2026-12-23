@@ -26,10 +26,11 @@ struct FirstBurstTimes {
 // none, and the call goes on with its setup frames (also without a reading or with a time that is
 // not positive). The slowest rung is allowed when its expected loss is under `setup`, each faster
 // one when its own is under `member`.
-std::optional<RungCode> firstBurstCap(double signature_chirp_snr_db, const FirstBurstTimes& times);
+std::optional<RungCode> firstBurstCap(Band band, double signature_chirp_snr_db,
+                                      const FirstBurstTimes& times);
 
 // One member's decode odds at `rung` on that reading, averaged over kReadingSpreadDb; nullopt as
 // connectOdds.
-std::optional<double> firstBurstOdds(double signature_chirp_snr_db, RungCode rung);
+std::optional<double> firstBurstOdds(Band band, double signature_chirp_snr_db, RungCode rung);
 
 }  // namespace ultra::rate

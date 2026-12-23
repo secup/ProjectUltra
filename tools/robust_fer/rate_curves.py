@@ -21,8 +21,9 @@ pooled; MODEMS, every OFDM rung its own modem, OFDM-to-OFDM pairs not printed; f
 channel, SNR, seed and dial; the mean only when all four channels give one, else "incomplete"). On each fading channel, the mean of TO's own reading less FROM's over their
 paired frames (one channel, SNR and seed, both read), each TO curve's SNR's mean weighted by
 s (1 - s), s the share of its pairs TO decoded (where TO's odds decide; weighing each frame by its
-own reading would select TO's noise); on AWGN, where a reading is its channel SNR plus the modem's
-offset, TO's offset less FROM's. The pair's shift is the mean over the channels, the curves'
+own reading would select TO's noise). On AWGN the same; a TO curve there can go from no decode to
+all between two SNRs, and those two then weigh alike (a reading is not its channel SNR plus one
+offset: spread's saturates, an LTS reading has a floor). The pair's shift is the mean over the channels, the curves'
 uniform prior. The same for each robust modem's chirp: its frames' chirp channel SNR (the
 Connect's reading, what the connect pick reads) onto every modem's carrier scale, its own's too.
 
@@ -223,33 +224,43 @@ def pooled(curves, key):
     return [frames for name, frames in sorted(curves.items()) if modem(name) == key]
 
 
+def decision_weights(shares):
+    """{SNR: weight} of one curve on one channel from its {SNR: decoded share}: s (1 - s), where its
+    odds decide. A curve that goes from none decoded to all between two SNRs has no such point: the
+    two weigh alike. Empty for one that never decides (all decoded, or none, at every SNR)."""
+    found = {snr: s * (1.0 - s) for snr, s in shares.items() if 0.0 < s < 1.0}
+    if found:
+        return found
+    ordered = sorted(shares)
+    for low, high in zip(ordered, ordered[1:]):
+        if shares[low] == 0.0 and shares[high] == 1.0:
+            return {low: 0.25, high: 0.25}
+    return {}
+
+
 def shift(sources, targets, by="carrier"):
     """({channel: (dB, pairs)}, their mean): FROM's curves' carrier SNR (by chirp: their chirp's
-    channel SNR) onto TO's carrier scale (shift, in the module's notes); AWGN's pairs are None (the
-    offsets'). Frames pair on one channel, SNR, seed and dial. The mean is None unless all four
-    channels gave one (a channel where TO never decides, or never fails, has no weight: the curves'
-    uniform prior needs every channel)."""
+    channel SNR) onto TO's carrier scale (shift, in the module's notes). Frames pair on one channel,
+    SNR, seed and dial. The mean is None unless all four channels gave one (a channel where TO never
+    decides, or never fails, has no weight: the curves' uniform prior needs every channel)."""
     x_of = READ_BY[by]
     sums = collections.defaultdict(lambda: [0.0, 0.0, 0])
     for frames_to in targets:
-        own = {(f.channel, f.snr, f.seed, f.dial): f for f in frames_to
-               if f.channel != "awgn" and f.carrier is not None}
-        points = collections.defaultdict(list)
+        own = {(f.channel, f.snr, f.seed, f.dial): f for f in frames_to if f.carrier is not None}
+        points = collections.defaultdict(dict)
         for f in itertools.chain.from_iterable(sources):
             to = own.get((f.channel, f.snr, f.seed, f.dial))
             if x_of(f) is not None and to:
-                points[f.channel, f.snr].append((to.carrier - x_of(f), to.decoded))
-        for (channel, _), pairs in points.items():
-            share = sum(d for _, d in pairs) / len(pairs)
-            weight = share * (1.0 - share)
-            for k, v in enumerate((weight * sum(x for x, _ in pairs) / len(pairs), weight,
-                                   len(pairs))):
-                sums[channel][k] += v
+                points[f.channel].setdefault(f.snr, []).append((to.carrier - x_of(f), to.decoded))
+        for channel, at_snr in points.items():
+            weigh = decision_weights({snr: sum(d for _, d in pairs) / len(pairs)
+                                      for snr, pairs in at_snr.items()})
+            for snr, weight in weigh.items():
+                pairs = at_snr[snr]
+                for k, v in enumerate((weight * sum(x for x, _ in pairs) / len(pairs), weight,
+                                       len(pairs))):
+                    sums[channel][k] += v
     channels = {c: (t[0] / t[1], t[2]) for c, t in sums.items() if t[1] > 0.0}
-    offset_from = offset(list(itertools.chain.from_iterable(sources)), x_of)
-    offset_to = offset(list(itertools.chain.from_iterable(targets)))
-    if offset_from and offset_to:
-        channels["awgn"] = (offset_to[0] - offset_from[0], None)
     if not channels:
         return None
     complete = all(c in channels for c in CHANNELS)
@@ -278,7 +289,7 @@ def print_shifts(curves):
                 "incomplete, missing " + ", ".join(missing))
             reading = " chirp" if by == "chirp" else ""
             print(f"- {'/'.join(source)}{reading} to {'/'.join(target)}: {total}; " + ", ".join(
-                f"{c} {channels[c][0]:+.2f} ({channels[c][1] or 'offsets'})"
+                f"{c} {channels[c][0]:+.2f} ({channels[c][1]})"
                 for c in CHANNELS if c in channels))
 
 

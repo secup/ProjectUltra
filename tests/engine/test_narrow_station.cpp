@@ -100,7 +100,9 @@ Contact contact(ShortAttempts tries, double level) {
     CHECK(pair.a.saw(StationEventKind::Disconnected) && pair.b.saw(StationEventKind::Disconnected));
     std::vector<std::uint8_t> received;
     CHECK(pair.b.core.takeFile(received) && received == file);
-    Contact made{.caller = controlsOf(pair.a), .answerer = controlsOf(pair.b)};
+    Contact made;
+    made.caller = controlsOf(pair.a);
+    made.answerer = controlsOf(pair.b);
     CHECK(pair.a.connected.size() == 1 && pair.b.connected.size() == 1);
     if (pair.a.connected.size() == 1 && pair.b.connected.size() == 1) {
         const StationEvent& caller = pair.a.connected.front();

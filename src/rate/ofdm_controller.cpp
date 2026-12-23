@@ -49,11 +49,11 @@ std::optional<PerOfdmRung> memberSnrDb(const OfdmReducer& reducer,
 
 // A carrier SNR read at `from`, as a power ratio on the robust rung `to`'s scale; 0 without a
 // reading or a shift between the two scales.
-double robustPower(std::optional<double> carrier_snr_db, RungCode from, RungCode to) {
+double robustPower(Band band, std::optional<double> carrier_snr_db, RungCode from, RungCode to) {
     const std::optional<CarrierScale> source = carrierScale(from);
     const std::optional<CarrierScale> target = carrierScale(to);
     if (!carrier_snr_db || !source || !target) return 0.0;
-    const std::optional<double> shift = carrierShiftDb(*source, *target);
+    const std::optional<double> shift = carrierShiftDb(band, *source, *target);
     return shift ? powerRatio(*carrier_snr_db + *shift) : 0.0;
 }
 
@@ -79,7 +79,11 @@ std::optional<OfdmController> OfdmController::make(const OfdmReducer& reducer,
 
 OfdmController::OfdmController(const OfdmReducer& reducer, const OfdmControllerConfig& config,
                                const OfdmReadingLaws& laws)
-    : reducer_(&reducer), config_(config), laws_(laws), settled_(config.first) {}
+    : reducer_(&reducer),
+      config_(config),
+      band_(config.geometry == phy::kNarrowOfdm ? Band::Narrow : Band::Wide),
+      laws_(laws),
+      settled_(config.first) {}
 
 OfdmController::Weighed OfdmController::weigh(const OfdmBurstView& burst) const {
     Weighed weighed;
@@ -95,9 +99,9 @@ OfdmController::Weighed OfdmController::weigh(const OfdmBurstView& burst) const 
         // (decode_odds.hpp; no shift, no odds there). An LTS the meter reads none is below its
         // resolution (rx.md, What the LTS meter reads), no evidence.
         copy.robust_vote = slot.carrier_snr_db.has_value();
-        for (const RobustCurves& robust : kRobustCurves)
+        for (const RobustCurves& robust : rateCurves(band_).robust)
             copy.power[ladderIndex(robust.rung)] =
-                robustPower(slot.carrier_snr_db, burst.read_rung, robust.rung);
+                robustPower(band_, slot.carrier_snr_db, burst.read_rung, robust.rung);
         weighed.copies.push_back(copy);
     }
     // An announced member rx never reported delivered nothing at any rung and left no copy.
@@ -138,7 +142,7 @@ void OfdmController::remember(Weighed weighed) {
 // members (F2 over its pairs), the rest estimated from their ratio (rate.md, Sends a frame takes).
 FrameSends OfdmController::sends(std::size_t index) const {
     const RungCode rung = kRungs[index].code;
-    const std::optional<RobustCurves> robust = robustCurves(rung);
+    const std::optional<RobustCurves> robust = robustCurves(band_, rung);
     std::vector<double> power;  // the members with a vote, 0 where nothing arrived
     for (const std::vector<Copy>& burst : window_)
         for (const Copy& copy : burst)

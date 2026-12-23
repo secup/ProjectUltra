@@ -36,8 +36,8 @@ namespace {
 
 // A rung's operating SNR (link.md, The anchor): its 10 % FER point, where its carrier SNR curve's
 // decode odds are 9 (x50 + width ln 9). NaN for a rung without a curve.
-double operatingSnrDb(RungCode rung) {
-    const std::optional<rate::DecodeCurve> curve = rate::carrierCurve(rung);
+double operatingSnrDb(Band band, RungCode rung) {
+    const std::optional<rate::DecodeCurve> curve = rate::carrierCurve(band, rung);
     if (!curve) return std::nan("");
     return curve->x50 + curve->width * std::log(9.0);
 }
@@ -132,7 +132,7 @@ TraceAnchor DataSender::anchorOf(const link::BurstPlan& plan, SampleTime latest_
     if (!plan.anchor_optional) return TraceAnchor::Kept;
     if (latest_start > plan.anchor_deadline) return TraceAnchor::Late;
     // NaN (no curve) fails the comparison: the anchor stays.
-    if (!(operatingSnrDb(plan.rung) >= chirpless_floor_db_)) return TraceAnchor::BelowFloor;
+    if (!(operatingSnrDb(band_, plan.rung) >= chirpless_floor_db_)) return TraceAnchor::BelowFloor;
     return TraceAnchor::Omitted;
 }
 
@@ -169,7 +169,7 @@ sync::ChirpLength DataSender::chirpOf(const link::BurstPlan& plan,
 bool DataSender::aloneShort(const Rung& rung, const std::optional<phy::OfdmShape>& shape,
                             const std::optional<RenderRoom>& room) const {
     if (!shape || !sync::hasShortChirp(band_)) return false;
-    if (operatingSnrDb(rung.code) >= chirpless_floor_db_) return false;
+    if (operatingSnrDb(band_, rung.code) >= chirpless_floor_db_) return false;
     return !room || rendersInTime(*shape, 1, sync::ChirpLength::Short, *room);
 }
 

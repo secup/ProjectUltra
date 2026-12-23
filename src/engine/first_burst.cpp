@@ -74,7 +74,7 @@ std::optional<RungCode> chosenFirstBurst(Band band, const session::FirstBurstOff
         const std::size_t slots = firstBurstSlots(band, rung, offer, caller_deaf_after);
         if (slots <= kWideOfdmLastFrameFloor) return rung;
         cap = rate::firstBurstCap(
-            offer.channel_snr_db,
+            band, offer.channel_snr_db,
             firstBurstTimes(band, caller_deaf_after, offer.callee_deaf_after, slots));
         if (cap && cap->value >= rung.value) return rung;
     }

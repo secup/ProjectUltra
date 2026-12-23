@@ -33,9 +33,9 @@ CallControl::CallControl(const CallSettings& settings)
       me_(wire::hashCallsign(settings.me)),
       own_key_(wire::callsignKey(settings.me)),
       callee_key_(own_key_),
-      band_(settings.band),
       announced_(announcedDeafAfter(settings.deaf_after)),
       rng_(settings.seed ^ (std::uint64_t{me_.value} * kGolden)),
+      band_(settings.band),
       first_rung_(settings.data_rung == kNoRung ? kFirstDataRung : settings.data_rung) {
     assert(settings.attempts >= 1);
     assert(settings.data_rung == kNoRung || rungOfCode(settings.data_rung) != nullptr);

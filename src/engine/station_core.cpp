@@ -138,7 +138,8 @@ void StationCore::Impl::startSession(SampleTime period) {
     call.first_burst_cap = [acker](Band band, double channel_snr_db,
                                    SampleTime caller_deaf_after) -> std::optional<RungCode> {
         if (band != Band::Wide) return std::nullopt;
-        return rate::firstBurstCap(channel_snr_db, firstBurstTimes(band, caller_deaf_after, acker));
+        return rate::firstBurstCap(band, channel_snr_db,
+                                   firstBurstTimes(band, caller_deaf_after, acker));
     };
     call.first_burst_rung =
         [acker](Band band, const session::FirstBurstOffer& offer) -> std::optional<RungCode> {

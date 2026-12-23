@@ -102,11 +102,11 @@ ULTRA_TEST(aDisconnectWaitsForItsOwnBandsReplyBehindARedial) {
 // After its Disconnect a station leaves the air to the peer's Ident. That peer's Connect takes the
 // Ident's place and is answered in time; another station's waits for a retry, and opens nothing.
 ULTRA_TEST(aCallHeardWhileThePeersIdentIsAwaitedIsAnsweredInTimeOrNotAtAll) {
-    for (const auto& [called, own] :
+    for (const auto& [callers, station] :
          {std::pair{Band::Wide, Band::Wide}, std::pair{Band::Narrow, Band::Wide},
           std::pair{Band::Wide, Band::Narrow}}) {
-        const auto answers_to = [&, called = called, own = own](const char* callsign,
-                                                                SampleTime past_hold) {
+        const auto answers_to = [&, called = callers, own = station](const char* callsign,
+                                                                     SampleTime past_hold) {
             Station a = stationOn(called, "VE2ABC", 1, 0);
             Station b = stationOn(own, "W1AW", 2, 0);
             Station c = stationOn(own, callsign, 3, 0);

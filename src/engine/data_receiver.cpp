@@ -88,7 +88,7 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
                      return heardChirpToEnd(band_, rung, members, burst_clock_ratio_, burst_chirp_);
                  }),
       side_(setup.first_rung),
-      rate_(sideFirst(setup.band, setup.first_rung, false), callLadder(setup)),
+      rate_(setup.band, sideFirst(setup.band, setup.first_rung, false), callLadder(setup)),
       commands_(command.commands),
       wishes_(ofdmController(reducer, command.commands ? command.policy : std::nullopt,
                              {.band = setup.band,

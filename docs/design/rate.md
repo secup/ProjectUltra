@@ -152,8 +152,8 @@ target's carrier curve (`kCarrierShiftDb`); between the spread modem's two rungs
 information carries it (Prediction). The window keeps two bursts' frames across a rung change,
 so rate weighs every ordered pair among rungs 1 to 3: four through a shift, two entries.
 
-- **On AWGN** a reading is its channel SNR plus its modem's offset (The curves), so the shift is
-  the target's offset less the source's.
+- **On AWGN** a reading is its channel SNR plus its modem's offset (The curves) until it saturates,
+  so the shift is the target's offset less the source's where the target decides.
 - **On fading** the modems read one channel differently: spread's receiver gathers the paths'
   power, and DQPSK's eight carriers read the fade otherwise. On paired frames (one channel, SNR
   and seed: the same chirp and fading), the shift is the target's own reading less the source's,
@@ -198,6 +198,31 @@ so rate weighs every ordered pair among rungs 1 to 3: four through a shift, two 
   (2.657 - 5.513 before, 3.017 - 5.881 now, at full precision).
 - **The passes**: 16-FSK R1/2's x50 falls 0.057 bits with them, its AWGN carrier x50 0.57 dB (rx.md
   measured about 0.5 dB at the AWGN 50 % point); DQPSK's moves under 0.01 bits and 0.06 dB.
+
+### The 500 Hz tables
+
+`src/rate/narrow_curves.hpp`: 48,000 OFDM and 9,600 robust frames behind a 1250-1750 Hz IF filter,
+the four channels, -16 to 22 dB by 2, seeds 26400001-60; checked on as many at seeds 26500001-60.
+A frame is read on the band it was heard on (`FrameReading::band`), and the pick, the first burst's
+cap and both controllers take the band.
+
+- **AWGN's shift is read where the target decides**, weighted by s (1 - s) as on fading. The spread
+  reading saturates: one offset over every level put chirp to spread at 11.1 dB, not 17.1.
+- **Against channel SNR** 29 of the 31 predictions lie outside the 95 % interval at a third of their
+  80 points or fewer. Chirp to rung 4 (29 points) and rung 13 to 2 (27) do not. The rule was that
+  such a table waits until the misses are explained. A station does not know its channel SNR: on
+  fading a chirp that reads low is often a fade on a stronger channel.
+- **By what the chirp read** (2 dB bins) rungs 5 to 12 hold within 0.13, rung 13 within 0.10 up to
+  22 dB. Rung 4 reads high at -8 dB: 0.37 for 0.18 decoded. Spread's odds are too steep: rung 2
+  0.96 for 0.76 at -10 dB, 0.01 for 0.23 at -18.
+- **The pick**, by odds times rate, gets 0.57-0.89 of the rate of the one best rung for each channel
+  and SNR, which no station knows; least below -8 dB.
+- **An OFDM frame heard far under its floor** says little, and spread's narrow curve takes it as
+  exact: read 0 dB on spread's scale, rung 2 gets 0.02 and decodes 0.54-0.63. A drop out of OFDM
+  can go to rung 1 where rung 2 pays.
+- **Open: a width for each reading.** A shift borrows the target's curve. Curves fitted on the chirp
+  itself have OFDM's widths again (2.0-2.8 dB) but 2.5 for rung 2, not 0.9, and pick 0.83 against
+  0.71 on AWGN below -8 dB, within 0.04 elsewhere. To be decided with the wideband refit.
 
 ### Validation: predicting one rung from another
 

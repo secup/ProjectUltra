@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cmath>
 
+#include "rate/narrow_curves.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
 
@@ -20,24 +21,37 @@ std::optional<FrameReading> readingOf(const rx::RxEvent& event, RungCode rung) {
                         .carrier_snr_db = event.evidence.carrier_snr_db,
                         .decoded = event.kind == rx::RxEventKind::FrameDecoded,
                         .chirp_snr_db = event.evidence.channel_snr_db,
-                        .silent = event.outcome.stop == fec::DecodeStop::NoEnergy};
+                        .silent = event.outcome.stop == fec::DecodeStop::NoEnergy,
+                        .band = event.evidence.band};
 }
 
 double DecodeCurve::at(double x) const {
     return 1.0 / (1.0 + std::exp(-(x - x50) / width));
 }
 
-std::optional<RobustCurves> robustCurves(RungCode rung) {
-    for (const RobustCurves& curves : kRobustCurves) {
+const RateCurves& rateCurves(Band band) {
+    static constexpr RateCurves kWide{.robust = kRobustCurves,
+                                      .ofdm = kOfdmCarrierCurves,
+                                      .carrier_shifts = kCarrierShiftDb,
+                                      .chirp_shifts = kChirpShiftDb};
+    static constexpr RateCurves kNarrow{.robust = kNarrowRobustCurves,
+                                        .ofdm = kNarrowOfdmCarrierCurves,
+                                        .carrier_shifts = kNarrowCarrierShiftDb,
+                                        .chirp_shifts = kNarrowChirpShiftDb};
+    return band == Band::Narrow ? kNarrow : kWide;
+}
+
+std::optional<RobustCurves> robustCurves(Band band, RungCode rung) {
+    for (const RobustCurves& curves : rateCurves(band).robust) {
         if (curves.rung == rung) return curves;
     }
     return std::nullopt;
 }
 
-std::optional<DecodeCurve> carrierCurve(RungCode rung) {
-    if (const std::optional<RobustCurves> robust = robustCurves(rung))
+std::optional<DecodeCurve> carrierCurve(Band band, RungCode rung) {
+    if (const std::optional<RobustCurves> robust = robustCurves(band, rung))
         return robust->carrier_snr_db;
-    for (const OfdmCarrierCurve& curve : kOfdmCarrierCurves) {
+    for (const OfdmCarrierCurve& curve : rateCurves(band).ofdm) {
         if (curve.rung == rung) return curve.carrier_snr_db;
     }
     return std::nullopt;
@@ -50,15 +64,15 @@ std::optional<CarrierScale> carrierScale(RungCode rung) {
     return CarrierScale{found->modulation, rung};
 }
 
-std::optional<double> carrierShiftDb(CarrierScale source, CarrierScale target) {
-    for (const CarrierShift& shift : kCarrierShiftDb) {
+std::optional<double> carrierShiftDb(Band band, CarrierScale source, CarrierScale target) {
+    for (const CarrierShift& shift : rateCurves(band).carrier_shifts) {
         if (shift.source == source && shift.target == target) return shift.db;
     }
     return std::nullopt;
 }
 
-std::optional<double> chirpShiftDb(CarrierScale target) {
-    for (const ChirpShift& shift : kChirpShiftDb) {
+std::optional<double> chirpShiftDb(Band band, CarrierScale target) {
+    for (const ChirpShift& shift : rateCurves(band).chirp_shifts) {
         if (shift.target == target) return shift.db;
     }
     return std::nullopt;
@@ -79,16 +93,16 @@ std::optional<double> onTargetDb(const FrameReading& frame, RungCode target) {
     const std::optional<CarrierScale> source = carrierScale(frame.rung);
     const std::optional<CarrierScale> aim = carrierScale(target);
     if (!source || !aim) return std::nullopt;
-    const std::optional<RobustCurves> robust = robustCurves(target);
+    const std::optional<RobustCurves> robust = robustCurves(frame.band, target);
     if (robust && source == aim) {
         const double widths =
             (frame.bit_information - robust->information.x50) / robust->information.width;
         return robust->carrier_snr_db.x50 + widths * robust->carrier_snr_db.width;
     }
-    if (const std::optional<double> shift = carrierShiftDb(*source, *aim))
+    if (const std::optional<double> shift = carrierShiftDb(frame.band, *source, *aim))
         return std::isfinite(frame.carrier_snr_db) ? std::optional(frame.carrier_snr_db + *shift)
                                                    : std::nullopt;
-    const std::optional<double> chirp = chirpShiftDb(*aim);
+    const std::optional<double> chirp = chirpShiftDb(frame.band, *aim);
     if (source->ofdm != kNoRung || !chirp || !std::isfinite(frame.chirp_snr_db))
         return std::nullopt;
     return frame.chirp_snr_db + *chirp;
@@ -101,14 +115,14 @@ double powerSumDb(double a_db, double b_db) {
 }  // namespace
 
 double decodeOdds(const FrameReading& frame, RungCode target) {
-    const std::optional<DecodeCurve> curve = carrierCurve(target);
+    const std::optional<DecodeCurve> curve = carrierCurve(frame.band, target);
     const std::optional<double> at = onTargetDb(frame, target);
     return curve && at ? curve->at(*at) : 0.0;
 }
 
 double joinedOdds(const FrameReading& a, const FrameReading& b, RungCode target) {
     const double either = 1.0 - (1.0 - decodeOdds(a, target)) * (1.0 - decodeOdds(b, target));
-    const std::optional<DecodeCurve> curve = carrierCurve(target);
+    const std::optional<DecodeCurve> curve = carrierCurve(a.band, target);
     const std::optional<double> at_a = onTargetDb(a, target);
     const std::optional<double> at_b = onTargetDb(b, target);
     if (!curve || !at_a || !at_b) return either;

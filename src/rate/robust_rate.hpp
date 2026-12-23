@@ -30,8 +30,9 @@ inline constexpr int kMaxHoldBursts = 16;
 
 class RobustRate {
    public:
-    // full_rate: every rung's full rate (LadderRate), rung 4's for the crossing up.
-    RobustRate(RungCode first, const LadderRate& full_rate);
+    // band: whose curves the frames are read on. full_rate: every rung's full rate (LadderRate),
+    // rung 4's for the crossing up.
+    RobustRate(Band band, RungCode first, const LadderRate& full_rate);
 
     // A burst's frames, read at `rung`, the rung its chirp's mark names (empty: nothing to
     // weigh). Returns the rung to want next (link::RungCommander::want): the rung of the most
@@ -71,6 +72,7 @@ class RobustRate {
     void wait(RungCode rung);               // an up step to `rung` failed: its wait doubles
     bool mayStepUpTo(RungCode rung) const;  // within burst(), this burst counted
 
+    Band band_;
     RungCode current_;
     RungCode previous_;  // the rung of the burst before
     LadderRate full_rate_;

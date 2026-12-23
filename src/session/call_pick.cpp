@@ -31,7 +31,7 @@ RungCode sizedPick(const CallSettings& settings, RungCode reference, const Reque
     if (!settings.delivery_cost || request.bytes == 0 ||
         request.bytes == std::numeric_limits<std::uint16_t>::max())
         return reference;
-    const auto odds = rate::connectOdds(request.snr_db, reference);
+    const auto odds = rate::connectOdds(request.band, request.snr_db, reference);
     if (!odds) return reference;
     const auto cost = [&](RungCode rung, double success) {
         return settings.delivery_cost(request.band, rung, request.bytes, request.sender,
@@ -41,7 +41,7 @@ RungCode sizedPick(const CallSettings& settings, RungCode reference, const Reque
     double shortest = cost(reference, *odds).samples;
     for (const Rung& rung : kRungs) {
         if (rung.code == reference || !maskHolds(request.offered, rung.code)) continue;
-        const auto success = rate::connectOdds(request.snr_db, rung.code);
+        const auto success = rate::connectOdds(request.band, request.snr_db, rung.code);
         if (!success || *success < 1.0 - *success) continue;
         const link::DeliveryCost candidate = cost(rung.code, *success);
         if (candidate.rounds == 1 && candidate.samples < shortest) {
@@ -65,7 +65,7 @@ RungCode CallControl::connectRung(const Heard& heard, std::uint8_t offered, Rung
     if (settings_.data_rung != kNoRung && held(settings_.data_rung)) return settings_.data_rung;
     if (settings_.data_rung == kNoRung && settings_.full_rate) {
         const std::optional<RungCode> pick = rate::connectPick(
-            heard.channel_snr_db, rate::ladderOf([&](RungCode rung) {
+            band_, heard.channel_snr_db, rate::ladderOf([&](RungCode rung) {
                 return held(rung) ? settings_.full_rate(band_, rung, peer_deaf_after_) : 0.0;
             }));
         if (pick && held(*pick))

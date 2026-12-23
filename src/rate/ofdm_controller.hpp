@@ -157,6 +157,7 @@ class OfdmController {
 
     const OfdmReducer* reducer_;
     OfdmControllerConfig config_;
+    Band band_;  // the geometry's: whose curves the robust rungs are read on
     OfdmReadingLaws laws_;
     RungCode settled_;
     RungCode failed_ =
