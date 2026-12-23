@@ -192,7 +192,9 @@ void CallControl::onConnect(const Heard& heard) {
     const SampleTime due =
         link::replyNotBefore(heard.start + heard.samples, samplesFromMs(request.deaf_after_ms));
     endReturnIdentWait(request.caller, due);
-    const bool from_peer = frame.from == peer_;
+    // Its callsign decides where it is known: another station can share the address.
+    const bool from_peer =
+        frame.from == peer_ && peer_callsign_.value_or(request.caller) == request.caller;
     const bool answering = state_ == CallState::Answered || state_ == CallState::Connected;
     if (from_peer && answering && frame.seq == seq_) {
         answerAgain(heard);
@@ -202,7 +204,7 @@ void CallControl::onConnect(const Heard& heard) {
     // answer the air's reservations hold would come late: the caller's retry gets it.
     const bool idle_call = (state_ == CallState::Idle || short_ == ShortStep::Answering) &&
                            taking_calls_ && airFreeBy(due, true);
-    // Both called each other: the lower hash answers, the higher waits for that answer.
+    // Both called each other: the lower hash answers.
     const bool calling_peer = state_ == CallState::Calling && request.caller == called_;
     // On another band it hears nothing of ours: it is answered if ours has not gone out.
     const bool off_band = heard.band != band_;
@@ -212,8 +214,7 @@ void CallControl::onConnect(const Heard& heard) {
         waitForCrossedAnswer(heard);
         return;
     }
-    // The peer called anew (it lost the session): a new call, never an older Connect than the
-    // exchange's latest frame from it.
+    // The peer called anew (it lost the session), after the exchange's latest frame from it.
     const bool renewed = answering && from_peer && heard.start > last_peer_start_;
     // A caller that receives no rung of the band cannot be served: no answer.
     const std::uint8_t offered = servable(heard.band, request.waveform_mask);

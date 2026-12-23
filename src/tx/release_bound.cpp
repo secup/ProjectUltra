@@ -65,7 +65,8 @@ double spreadDesign(const phy::OfdmGeometry& geometry) {
 
 double releaseReserve(const phy::OfdmGeometry& geometry) {
     return spreadDesign(geometry) *
-           localReadFactor(certifiedLength(), kCertifiedCore, kCertifiedGuard);
+               localReadFactor(certifiedLength(), kCertifiedCore, kCertifiedGuard) +
+           kStopRise;
 }
 
 double limitLevel(const phy::OfdmGeometry& geometry, double peak) {

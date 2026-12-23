@@ -35,6 +35,7 @@ constexpr SampleTime kClosingLifetime = kLinkLostSamples + 3 * kMaxKeyDownSpanSa
 void StationCore::Impl::enterClosing() {
     closing = true;
     closing_seq = calls->callSeq();
+    closing_peer = calls->peerCallsign();
     closing_ask = calls->awaitedAsk();
     // The hang-up's step on this station's clock is that instant on the air: no capture latency.
     closing_until = step_from + kClosingLifetime;
@@ -66,7 +67,10 @@ void StationCore::Impl::endClosing() {
 bool StationCore::Impl::closingHeard(const session::Heard& heard) {
     const wire::ControlFrame& frame = heard.frame;
     if (!closing || frame.from != data_peer || frame.to != me) return false;
-    const bool connect = std::holds_alternative<wire::Connect>(frame.body);
+    const auto* request = std::get_if<wire::Connect>(&frame.body);
+    // Another station can share the peer's address: its call is session's, which this one holds.
+    if (request && closing_peer.value_or(request->caller) != request->caller) return false;
+    const bool connect = request != nullptr;
     if (connect && frame.seq != closing_seq) {
         calls->dropDisconnect();
         endClosing();
