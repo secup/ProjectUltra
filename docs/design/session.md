@@ -515,8 +515,8 @@ an Ident with a full Connect, changing peers and starting another signature all 
 - A short caller uses the answer signature's end and deaf-after class to find the last possible
   start of frame 3. For an unheard answer it uses the latest answer start plus the signature
   length and the largest class. The callee listens `connectPatience` longer, then waits through
-  `missedAnswerOver` of that deadline. A callee whose offer of a first burst the caller declined
-  listens for the bursts too (A first burst), and the caller counts that. An offer in an answer it
+  `missedAnswerOver` of that deadline. A callee that offered a first burst listens for the
+  bursts too (A first burst), and a caller that heard the offer counts that, taken or declined. An offer in an answer it
   never heard it cannot count: allowing for the longest would hold every second Connect tens of
   seconds, so there an Ident can meet a later Connect. From there allow a reply window for keying its Ident, one
   long frame, its recovery and the guard. Frame 3 and the first full Connect after the attempt go

@@ -36,7 +36,7 @@ void CallControl::offerBurst(const HeardSignature& heard) {
 // follows kFirstBurstSends lost bursts, each the wait for its answer and a full burst. The caller
 // may send at any OFDM rung up to the cap, and a slower one's ACK can be the longer. It knows this
 // station's deaf-after only as the signature's class, so each of its waits is longer by that
-// rounding. The caller that declined the `cap` counts the same: a retry adds both deaf-afters
+// rounding. The caller that heard the `cap` counts the same: a retry adds both deaf-afters
 // whichever station's they are.
 SampleTime CallControl::firstBurstPatience(std::optional<RungCode> cap) const {
     if (!cap || !settings_.first_burst_retry) return 0;
