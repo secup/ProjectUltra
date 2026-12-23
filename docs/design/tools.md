@@ -1002,8 +1002,8 @@ effect must come from the call trace.
   give the file item as `stream_bytes` even on setup failure, or omit all lengths.
 
   The column `sent_path` records DATA reports in order. For example,
-  `3x2 command 4x1 local 3x1` means two robust bursts, one OFDM burst after
-  a command, then a return to robust after an unheard answer. Each count
+  `3x2 command 4x2 local 3x1` means two robust bursts, two OFDM bursts after
+  a command, then a return to robust after two unheard answers. Each count
   describes one run of consecutive reports on a rung. No DATA leaves it blank.
   The trace must match the sender's FrameSent events in order, end sample,
   rung and frame count, even for a burst that ended after disconnect.
@@ -1014,7 +1014,8 @@ effect must come from the call trace.
   DATA report in the same call at the resulting rung and epoch. An applied
   ACK naming that rung gives `command`, including a scripted request that
   took effect. A miss, an unusable reply or a command naming the sender's
-  own rung can cause a `local` drop. On probation this can undo the entire
+  own rung is an unheard turn, and two in a row at the rung cause a `local` drop: the
+  audit refuses one after a single turn. On probation this can undo the entire
   climb. A walk down crosses from any OFDM rung to 3 after two turns there, following another
   `local` step or as the last change the epoch bound allows (link.md, Timeouts and failure). A
   frame whose sends ran out at the rung also causes a `local` drop of

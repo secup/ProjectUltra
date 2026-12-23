@@ -40,10 +40,14 @@ def moves(path, histogram, first="3", arm="commands", rate=8):
 
 class SenderPath(unittest.TestCase):
     def test_missed_reply_can_return_to_the_robust_rung_after_probation_starts(self):
-        self.assertEqual(moves("2x2 command 6x1 local 2x1", "2=3 6=1", "2"),
+        self.assertEqual(moves("2x2 command 6x2 local 2x1", "2=3 6=2", "2"),
                          dict(command_up=1, command_down=0, local_down=1))
-        # A refused re-cut can keep more than one burst at the probationary rung.
-        self.assertEqual(moves("3x1 command 5x2 local 3x2", "3=3 5=2")["local_down"], 1)
+        # A refused re-cut can keep more than two bursts at the probationary rung.
+        self.assertEqual(moves("3x1 command 5x3 local 3x2", "3=3 5=3")["local_down"], 1)
+        # One turn is too few, unless the receiver commanded the return.
+        with self.assertRaisesRegex(ValueError, "after one turn"):
+            moves("3x2 command 4x1 local 3x1", "3=3 4=1")
+        self.assertEqual(moves("3x2 command 4x1 command 3x1", "3=3 4=1")["command_down"], 1)
 
     def test_a_walk_down_crosses_to_rung_3(self):
         for path, hist, first in (
@@ -61,7 +65,7 @@ class SenderPath(unittest.TestCase):
                 # Rung 3 is the only one it crosses to.
                 ("13x2 local 12x2 local 10x1", "10=1 12=2 13=2", "13"),
                 ("13x2 local 12x2 local 2x1", "2=1 12=2 13=2", "13")):
-            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "local drop"):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "local (drop|cross)"):
                 moves(path, hist, first)
 
     def test_no_data_is_possible_only_on_failure_without_a_first_turn(self):
@@ -137,8 +141,8 @@ class Coverage(unittest.TestCase):
                 prepare(path, path.name, k)
         path = arms[1] / "3" / "calls.csv"
         calls = read(path)
-        calls[0].update(sent_rungs="3=4 4=1 5=1",
-                        sent_path="3x2 command 4x1 local 3x1 command 5x1 command 3x1")
+        calls[0].update(sent_rungs="3=4 4=2 5=1",
+                        sent_path="3x2 command 4x2 local 3x1 command 5x1 command 3x1")
         calls[1].update(sent_rungs="3=1 2=1", sent_path="3x1 command 2x1")
         write(path, calls)
         path = arms[0] / "4" / "calls.csv"

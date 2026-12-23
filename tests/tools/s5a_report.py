@@ -154,8 +154,9 @@ def sender_moves(call):
         rung, turns = sent_run(fields[i + 1], remaining)
         require(rung != previous, "adjacent DATA runs on one rung")
         if source == "local":
-            # On probation a missed reply can return directly to the robust
+            # On probation two unheard turns can return directly to the robust
             # rung just left. A refused re-cut can extend that run.
+            require(not rung <= 3 < previous or left >= 2, "local crossing after one turn")
             require(rung == previous - 1 or rung == probation or
                     crosses_unheard(rung, previous, left, last_source, changes),
                     "invalid local drop")

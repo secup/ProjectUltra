@@ -61,6 +61,10 @@ struct Turn {
     const CallTrace* reply = nullptr;
     const CallTrace* move = nullptr;
     Action action = Action::End;
+    // Turns in a row at this rung without a usable answer, before this one.
+    int unheard_before = 0;
+
+    int unheard() const { return action == Action::Recovery ? unheard_before + 1 : 0; }
 
     void record(const CallTrace& row) {
         if (!burst || burst->call != row.call || burst->turn != row.turn)
@@ -80,16 +84,18 @@ struct Turn {
         move = &row;
     }
 
-    // Whether the reply allows the move's cause. Probation can return the sender several rungs to
-    // the robust rung it left. A frame's spent sends step it down one whatever the reply was: a
-    // command then in the word was refused.
+    // Whether the replies allow the move's cause. The sender's own step down takes its unheard
+    // turns in a row at the rung, on probation too (link.md, Timeouts and failure). Probation can
+    // return the sender several rungs to the robust rung it left. A frame's spent sends step it
+    // down one whatever the reply was: a command then in the word was refused.
     bool explains(const CallTrace& row) const {
         if (!row.cause) return false;
         switch (*row.cause) {
             case link::MoveCause::Command:
                 return action == Action::Command && row.requested == reply->word.rung;
             case link::MoveCause::Unheard:
-                return action == Action::Recovery && row.requested.value < burst->rung.value;
+                return unheard() >= link::kUnheardTurnsToStepDown &&
+                       row.requested.value < burst->rung.value;
             case link::MoveCause::SendsSpent:
                 return action != Action::End && row.requested.value + 1 == burst->rung.value;
         }
@@ -135,7 +141,9 @@ std::string sentPath(std::span<const CallTrace> sender) {
         }
         if (!count) path += std::to_string(row.rung.value) + "x";
         ++count;
-        turn = Turn{.burst = &row};
+        // An accepted move starts the count again, and so does a new call.
+        const bool stayed = turn.burst && !renewed && !(turn.move && turn.move->flag);
+        turn = Turn{.burst = &row, .unheard_before = stayed ? turn.unheard() : 0};
     }
     turn.check(nullptr);
     if (count) path += std::to_string(count);
