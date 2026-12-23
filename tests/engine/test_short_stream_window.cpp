@@ -2,6 +2,7 @@
 // the announced bytes need, so the resend comes soon and is answered.
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -53,6 +54,27 @@ SampleTime resendAfter(SampleTime cut_for, std::size_t bytes) {
     return bursts.size() < 2 ? 0 : bursts[1] - bursts[0];
 }
 
+// The DATA bursts a one-frame file takes at about -1.5 dB, where one burst's two copies fail even
+// joined and two bursts' four do not. The call is set up on a quiet channel.
+std::ptrdiff_t burstsToDeliver(std::uint64_t seed) {
+    constexpr double kLevel = 0.235;
+    Station a{ofdmSettingsFor("VE2ABC", seed, kFirst)};
+    Station b{ofdmSettingsFor("W1AW", seed + 100, kFirst)};
+    a.noise_floor = kNoClimbNoise;
+    CHECK(a.core.sendFile(fileOf(40, 7)));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    Air air{0, seed + 11, seed + 22};
+    const auto until = [&](StationEventKind kind, double level) {
+        const SampleTime limit = air.at + samplesFromMs(120'000);
+        while (!a.saw(kind) && air.at < limit)
+            step(a, b, air, level);
+        CHECK(a.saw(kind));
+    };
+    until(StationEventKind::Connected, air.level);
+    until(StationEventKind::FileSent, kLevel);
+    return std::ranges::count_if(a.data_frames_sent, [](auto n) { return n > 0; });
+}
+
 }  // namespace
 
 ULTRA_TEST(aShortStreamsLostBurstIsSentAgainSoon) {
@@ -62,6 +84,13 @@ ULTRA_TEST(aShortStreamsLostBurstIsSentAgainSoon) {
     CHECK(gap > 0 && gap < full / 2);
     const SampleTime several = resendAfter(samplesFromMs(60'000), 150);
     CHECK(several > gap && several < full);
+}
+
+// The resend comes before the longest robust burst the lost one's chirp could have headed would
+// end: the copies that failed are there to join all the same.
+ULTRA_TEST(aLostBurstsCopiesJoinTheResendThatComesSoon) {
+    for (const std::uint64_t seed : {1U, 2U, 3U})
+        CHECK(burstsToDeliver(seed) == 2);
 }
 
 }  // namespace ultra::engine
