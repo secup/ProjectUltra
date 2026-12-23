@@ -143,6 +143,8 @@ struct StationCore::Impl {
     std::optional<RxItem> receiverApply(const ReceiverRequest& request);
     void reportData(const KeyedJob& job, const audio::KeyDownReport& report, SampleTime from);
     void reportAck(const KeyedJob& job, const audio::KeyDownReport& report);
+    void reportAsk(const audio::KeyDownReport& report);
+    void repeatAck(SampleTime asked_at, SampleTime not_before);
     void submitData(SampleTime from, SampleTime take_until);
     void renderStep(SampleTime now);
     void checkLinkLost(SampleTime decided_through);
@@ -270,6 +272,8 @@ struct StationCore::Impl {
     };
     std::optional<Dialled> dialled;
     std::deque<AckJob> acks_due;
+    // The answer to the call's first burst, until the caller goes on: it may ask for it again.
+    std::optional<AckJob> first_burst_ack;
     SampleTime last_evidence = 0;
     wire::StationHash data_peer = wire::kNoStation;  // the transfer's, whatever session says now
     bool file_received = false;  // all announced bytes through a complete record
@@ -291,6 +295,7 @@ struct StationCore::Impl {
     bool closing = false;
     std::uint16_t closing_seq = 0;  // the closing call's seq: its Disconnect's
     SampleTime closing_until = 0;   // the sender surely gave up (air time; fixed at the hang-up)
+    std::optional<session::AwaitedAsk> closing_ask;  // the closing call still answers this frame 3
     // Recent control frames heard from a peer, what a data setup's CFO and a Short chirp this
     // station named are read at.
     std::deque<HeardChirp> control_cfo;

@@ -33,6 +33,21 @@ struct Heard {
     double prior_bound_hz = std::numeric_limits<double>::infinity();
 };
 
+// The one frame 3 that asks a first burst's callee for its answer again: its caller's, of this call
+// and stream, begun after everything else heard from it.
+struct AwaitedAsk {
+    wire::StationHash from;
+    std::uint16_t seq;
+    std::uint16_t payload_bytes;
+    SampleTime after;
+
+    bool isIn(const Heard& heard) const {
+        const auto* request = std::get_if<wire::ShortConnect>(&heard.frame.body);
+        return request && heard.frame.from == from && heard.frame.seq == seq &&
+               request->payload_bytes == payload_bytes && heard.start > after;
+    }
+};
+
 // A short call's signature the station accepted (rx's event at a signature code, parsed by wire),
 // and the code this station names for the peer's next frame: frame 3's on a call, frame 4's on
 // an answer (rate's pick from the signature's reading; the engine's).

@@ -432,24 +432,98 @@ signature. Wideband only.
   stream begins with the caller's callsign item.
 - **The callee** makes the call when it reads the header, before the members come, and answers with
   the ordinary tone ACK. A header it cannot read gets no answer.
-- **The wait for the answer.** After each send the caller waits only for an answer timed from that
-  burst's own length. A callee that read the header knows the length; one that read neither has no
-  call and answers nothing. One already in the call has the
-  stream's bytes from the first header, so where it loses the second it answers from where that
-  stream's longest burst would have ended (link.md, A short stream's W): at once for a stream of
-  one frame at the lowest rung. After a second send shorter than that the caller waits for the
-  late answer too, as for any burst shorter than its window, and that answer can still connect the
-  call. If it is missed, the Connect ends the burst's turn: an answer to a burst is dropped once
-  the peer has sent a control frame since. The wait is longest for a long stream that opens with
-  two frames (link.md, The opening): 11 members of its 13, so 14 s more before the Connect when
-  both sends are missed. A Connect at once would be read before a late answer there, between
-  stations that hear again within 0.17 s, but would throw that answer away.
-- **Unanswered,** the burst goes once more under the same seq (`kFirstBurstSends` = 2), then the
-  full Connect, still under that seq. A callee that had read the burst takes this Connect as a
-  repeat of its own call and keeps what it received; one that never heard it starts the call from
-  the Connect, whose `callsign_item` flag says what its stream begins with. Nothing is delivered
-  twice inside the call. If the Connects fail as well, the caller's content is reported failed and
+- **The wait for the answer.** The caller waits only for an answer timed from the burst's own
+  length. A callee that read the header knows the length; one that did not has no call and answers
+  nothing.
+- **Unanswered,** the caller asks with frame 3 under the same seq (Frame 3 after an unanswered
+  first burst, below), then the full Connect follows, still under that seq. A callee that had read
+  the burst takes this Connect as a repeat of its own call and keeps what it received; one that
+  never heard it starts the call from the Connect, whose `callsign_item` flag says what its stream
+  begins with. Nothing is delivered twice inside the call. If the Connects fail as well, the caller's content is reported failed and
   not queued again: it may have arrived (engine.md, The data path).
+
+### Frame 3 after an unanswered first burst
+
+**Why.** Sent again and then replaced by the full Connect, an unanswered first burst cost 42 s for a
+40-byte message that needs one more burst after it, 11.7 s of it before the second burst and 15.6 s
+on the Connect and its answer. Frames 3 and 4 do the Connect's work in about 6 s.
+
+**The rule.** The first burst goes once. Unanswered, the caller keys frame 3 (ShortConnect) at the
+same seq. Unanswered too, the full Connect series follows at that seq. Nothing goes twice.
+
+**Two callees can hear frame 3,** and each has one answer:
+
+- **It read no header.** It is still Answering: it takes frame 3 as from a caller that declined the
+  offer, and answers with frame 4. It holds nothing, so the caller's stream starts at seq 0 as after
+  any frame 4, its opening allowed (`DataSetup::restarts` false). The new setup replaces the first
+  burst's: the dial's batch goes in it whole (`CallControl::resumes`), and no failure is reported.
+- **It read the header,** and its ACK was lost. It is in the call and never sends frame 4: it keys
+  its last tone ACK again (`askedAfterBurst`), once, timed from frame 3's end. That word already
+  says which frames it holds, the rung it wants and whether the item is complete. The caller applies it to the same turn, so the call ends there or
+  goes on with the frames missing. Its requests for the next burst's chirp are cleared, since they
+  rested on a reading now old. No new field, and one path for what an ACK means. A callee that read
+  the header and no member made no ACK: it stays silent and the full Connect follows. One that hung
+  up since, or holds a corrupt file, answers with Close instead, once.
+
+So the caller waits for either. Both start in one reply window after frame 3, and different
+detectors read them. The first burst's turn stays open meanwhile (`asksAfterBurst`, then
+`DataSender::asked` for the second window): no DATA is planned, and the full Connect waits until both
+the tone window and frame 4's have closed empty. A word that decodes but answers nothing the caller
+sent goes to the full Connect at once.
+
+**Who keys when,** at the slowest station's times:
+
+| Step | Starts | Why |
+| --- | --- | --- |
+| Frame 3 | the ACK window's latest start, plus an ACK, plus the callee's deaf-after and guard | a callee that answered as late as allowed hears nothing earlier |
+| Its answer | frame 3's end, plus the caller's deaf-after and guard, within the reply slack | as any reply |
+| The full Connect | that window's latest start, plus frame 4 (the longer answer), plus the callee's deaf-after and guard | as after a lost frame 4 |
+
+The callee's patience after an answer that named a cap becomes one lost first burst **and then**
+`connectPatience`. `calleeIdentOver` counts the same.
+
+**The dead air stays.** The first of those rows is about 2 s after a 1.8 s window. A callee that
+answered at once ends its ACK and hears again about 0.1 s after the window closes, but one that used
+all its slack needs all of it, and the caller cannot tell them apart. Nothing in it is spare at the
+slowest station's times.
+
+**Frame 3** goes behind the Full chirp in the DownUp order, at the declining code, as from a caller
+that declines. A callee may still be reading the places of a burst whose header it lost: that read
+must not hold frame 3 back or delay frame 4. Inside a call the receiver refuses frame 3
+(`ControlCheck`). A callee whose call came by burst accepts it, at that one code and from its
+caller, until DATA of a second burst shows the caller had its answer (a burst that proves nothing
+does not); session takes it once, at the call's seq and byte count, and ignores any other. A callee
+still Answering takes frame 3 only while it takes calls.
+
+**A crossed call.** The peer's own full Connect may come while this station asks. The short attempt
+ends as any does, and this station's Connect goes under a new seq with no bytes announced: what the
+burst carried may have arrived, so the engine reports it failed and it goes in no other call.
+
+**The rung afterwards.** After frame 4 it is the four-frame call's pick on frame 3's own chirp
+reading, a second reading of the channel. That one burst was lost is not used. After the repeated
+ACK it is what the ACK commands.
+
+**Longer streams.** A stream whose first burst is an opening of two frames takes the same steps.
+No first burst has a late window (`DataSender::lateBy`): a callee that read no header answers
+nothing, and one that read it knows the length.
+
+**Frame 3 or its answer lost.** The Connect keeps the seq, the byte count and the `callsign_item`
+flag. A callee in the call by either way takes it as a repeat, keeps what it holds and answers with
+a ConnectAck. The stream then starts over with `restarts` set, since the callee may hold frames.
+
+**Hanging up** from the first burst until an answer sends a Disconnect, during frame 3 as well: the
+callee may be in the call. As after any abandoned short attempt it waits for the Ident of a callee
+that is not.
+
+**Expected,** from one traced call and the frames' lengths, not measured: 42 s becomes about 24 s
+where the header was lost, and 20 s about 16.5 where only the ACK was. A call whose second burst
+would have been read, 20 s then, takes about 24. Over the 66 calls of 217 whose first send went
+unanswered in the threshold run (29 later, 37 by the full Connect) that is about 8 s each.
+
+**Tests** (`test_ask_after_burst.cpp`, `test_first_burst_restart.cpp`, session's
+`test_first_burst.cpp`): header lost, with two items queued; ACK lost, one frame and several; the
+ACK and frame 3 both lost; frame 4 lost; a hang-up during frame 3; a callee holding 0 to 12 members;
+a copy of frame 3 and another seq's. Each item arrives once and no failure is reported.
 
 ### Identification
 
@@ -517,9 +591,9 @@ an Ident with a full Connect, changing peers and starting another signature all 
   start of frame 3. For an unheard answer it uses the latest answer start plus the signature
   length and the largest class. The callee listens `connectPatience` longer, then waits through
   `missedAnswerOver` of that deadline. A callee that offered a first burst listens for the
-  bursts too (A first burst), and a caller that heard the offer counts that, taken or declined. An offer in an answer it
-  never heard it cannot count: allowing for the longest would hold every second Connect tens of
-  seconds, so there an Ident can meet a later Connect. From there allow a reply window for keying its Ident, one
+  burst too (A first burst), and a caller that heard the offer counts that, taken or declined. An
+  offer in an answer it never heard it cannot count: allowing for the longest would hold every second
+  Connect tens of seconds, so there an Ident can meet a later Connect. From there allow a reply window for keying its Ident, one
   long frame, its recovery and the guard. Frame 3 and the first full Connect after the attempt go
   before that; everything later waits for it.
 

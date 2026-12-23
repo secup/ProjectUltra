@@ -123,6 +123,25 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     noteEvidence(calls->lastPeerStart());
     std::erase_if(acks_due,
                   [&](const AckJob& ack) { return ack.burst_at < calls->lastPeerStart(); });
+    if (calls->takeAckRequest()) repeatAck(calls->lastPeerStart(), calls->peerFreeAt());
+}
+
+// The caller of a first burst asks for its ACK again: the same claims, for what it holds has not
+// changed. What the first one said of the next burst's chirp has expired: it comes behind the Full
+// one. A callee with no ACK of that burst stays silent, and the full Connect follows. A closing
+// call answers with Close.
+void StationCore::Impl::repeatAck(SampleTime asked_at, SampleTime not_before) {
+    if (!first_burst_ack) return;
+    AckJob again = *first_burst_ack;
+    again.again = true;
+    again.word.anchor_optional = false;
+    again.word.next_short = false;
+    again.named_from.reset();
+    again.not_before = not_before;
+    again.burst_at = asked_at;
+    if (data_rx->mustClose()) closeAck(again);
+    peer_ready = std::max(peer_ready, again.not_before);
+    acks_due.push_back(again);
 }
 
 // A short call's signature (rx accepted it at its code under SignatureCheck): session hears it
@@ -214,6 +233,12 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     const SampleTime air = airOf(event.evidence.start);
     if (closing ? air > closing_until : pastLinkLost(air)) return;
     DataOutcome outcome = data_rx->event(event, settings.keying.input_latency);
+    if (data_rx->callerWentOn()) {
+        calls->callerWentOn();
+        first_burst_ack.reset();
+        closing_ask.reset();
+        std::erase_if(acks_due, [](const AckJob& ack) { return ack.again; });
+    }
     identifyPrefix(outcome, at);
     // Timed when control decided it, as FrameHeard and FileReceived are: `air` is the burst's
     // anchor, which Settled carries apart as chirp_at.
@@ -232,6 +257,7 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     if (outcome.ack && awaited && (close || calls->peerIdentified() || data_rx->namesCaller())) {
         outcome.ack->burst_at = air;
         acks_due.push_back(*outcome.ack);
+        if (!data_rx->callerWentOn()) first_burst_ack = *outcome.ack;
         peer_ready = std::max(peer_ready, outcome.ack->not_before);
     }
     if (outcome.expectation_changed) {

@@ -50,6 +50,7 @@ struct AckJob {
     // The word names the next burst's anchor Short (next_short): the burst's last decoded frame,
     // whose CFO the receiver reads that chirp at once this ACK is on the air (namedChirpPrior).
     std::optional<HeardChirp> named_from = std::nullopt;
+    bool again = false;  // the first burst's, asked for again: dropped once the caller goes on
 };
 
 // A burst the receiver closed, answered or not (the call trace's Settled): its descriptor lost
@@ -142,6 +143,8 @@ class DataReceiver {
     // The assembler's terminal verdict is available before this burst's ACK is planned,
     // including a file whose last missing piece arrives before the last slot.
     bool mustClose() const { return closing_ || status() == link::FileAssembler::Status::Corrupt; }
+    // DATA of a burst after the first: the caller had an answer.
+    bool callerWentOn() const { return caller_went_on_; }
     const link::PeerTiming& timing() const { return timing_; }
 
     // The ACK this station sent ended at `ack_end` (its announced end, air): the next OFDM burst's
@@ -187,6 +190,10 @@ class DataReceiver {
     wire::StationHash peer_;
     Band band_;                    // the call's (session::DataSetup::band)
     std::uint16_t payload_bytes_;  // the call's announced stream (streamWindow)
+    // A call its caller's first burst made: frame 3's code, until DATA of a second burst shows
+    // the caller had its answer.
+    std::optional<wire::ControlCode> asked_code_;
+    bool caller_went_on_ = false;
     session::ControlCheck control_;
     std::uint32_t data_key_;
     std::uint32_t ack_key_;
@@ -201,9 +208,6 @@ class DataReceiver {
     bool commands_;  // RateSetup::commands: the controllers' wishes reach the ACK
     OfdmWishes wishes_;
     const rate::OfdmReducer* reducer_;
-    // A call its caller's first burst made: that burst's header, until a descriptor of the call
-    // shows the caller answered.
-    std::optional<rx::RepeatedHead> first_head_;
     std::optional<rx::ReadBudget> read_budget_;
     bool closing_ = false;
     double burst_clock_ratio_ = 1.0;  // the closing burst's, read by the commander's BurstLength

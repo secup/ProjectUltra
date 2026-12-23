@@ -137,17 +137,17 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
     peer_free_at_ = peerFreeAfter(heard.start + heard.samples);
     callee_ident_until_ = calleeIdentOver(heard.start + heard.samples, peer_deaf_after_,
                                           heard.signature.first_burst_cap);
-    if (!heard.signature.first_burst_cap || !startFirstBurst(heard)) requestShort(heard);
+    if (heard.signature.first_burst_cap && startFirstBurst(heard)) return;
+    requestShort(heard, nameChirp(heard.named, {heard.channel_snr_db, heard.prior_bound_hz}));
 }
 
 // Frame 3, at the chirp the answer named: its code's and its chirp's request alike. An answer that
 // named a cap expects a burst behind that chirp, so frame 3 goes behind the Full one in the other
-// order, where the callee reads no OFDM burst.
-void CallControl::requestShort(const HeardSignature& heard) {
+// order, where the callee reads no OFDM burst. `reply` is frame 4's chirp.
+void CallControl::requestShort(const HeardSignature& heard, sync::ChirpLength reply) {
     short_ = ShortStep::Requesting;
     short_code_ = heard.named;  // frame 4's
-    // Frame 4's chirp.
-    awaited_chirp_ = nameChirp(heard.named, {heard.channel_snr_db, heard.prior_bound_hz});
+    awaited_chirp_ = reply;
     const wire::ShortConnect request{
         .waveform_mask = catalogWaveformMask(),  // every rung's waveform, as the long Connect
         .forced_rung = settings_.data_rung,      // as the Connect: kNoRung, the answerer picks
@@ -166,7 +166,11 @@ void CallControl::requestShort(const HeardSignature& heard) {
 // Frame 3: the caller names itself; the answer's DATA rung is the long call's pick (connectRung)
 // on frame 3's reading, its chirp's channel SNR.
 void CallControl::onShortConnect(const Heard& heard) {
-    if (short_ != ShortStep::Answering || !short_code_) return;
+    if (short_ != ShortStep::Answering || !short_code_) {
+        askedAfterBurst(heard);
+        return;
+    }
+    if (!taking_calls_) return;  // switched off since the answer: no new call
     const wire::ControlFrame& frame = heard.frame;
     const auto& request = std::get<wire::ShortConnect>(frame.body);
     if (!mostRobustHeld(request.waveform_mask)) return;   // no rung offered: as the Connect
@@ -210,7 +214,11 @@ void CallControl::onShortConnectAck(const Heard& heard) {
     const auto& ack = std::get<wire::ShortConnectAck>(frame.body);
     const std::optional<wire::ControlCode> frame4_code = short_code_;
     const auto bytes = shortPayloadBytes();
+    // Behind a first burst the callee read no header, so this call's stream is that burst's anew.
+    const std::optional<std::uint32_t> resumed =
+        by_burst_ ? std::optional(exchange_) : std::nullopt;
     endExchange();
+    resumes_ = resumed;
     notePeer(heard, ack.deaf_after_ms);
     first_rung_ = ack.rung;
     first_chirp_ = requested(ack.data_short);
@@ -229,7 +237,9 @@ void CallControl::endShort() {
     awaited_chirp_ = sync::ChirpLength::Full;
     setup_code_.reset();
     offered_burst_.reset();
-    burst_misses_ = 0;
+    burst_answer_.reset();
+    may_be_asked_ = false;
+    ack_asked_ = false;
     answer_window_.reset();
     first_rung_ = configuredRung();
     first_chirp_ = sync::ChirpLength::Full;
@@ -265,8 +275,8 @@ void CallControl::shortSent(const Taken& taken, const Sent& sent) {
         deadline_ = deadline;
     }
     if (kind == ControlJob::AnswerSignature && short_ == ShortStep::Answering)
-        deadline_ = deadline + std::max(firstBurstPatience(offered_burst_),
-                                        connectPatience(peer_deaf_after_, announced));
+        deadline_ = deadline + firstBurstPatience(offered_burst_) +
+                    connectPatience(peer_deaf_after_, announced);
     if (kind == ControlJob::ShortConnect && short_ == ShortStep::Requesting) deadline_ = deadline;
     if (kind == ControlJob::ShortConnectAck && state_ == CallState::Answered) {
         state_ = CallState::Connected;
@@ -300,6 +310,10 @@ void CallControl::shortTimeOut(SampleTime deadline, SampleTime decided_through) 
                    : shortFrameSamples(settings_.band);
     const SampleTime hears_again =
         link::replyNotBefore(deadline + missed, unanswered ? kMaxDeafAfter : peer_deaf_after_);
+    if (by_burst_) {
+        replaceFirstBurst(std::max(decided_through, hears_again));
+        return;
+    }
     // The full series is a new exchange under a new seq: a callee that sent frame 4 (lost here)
     // takes it as a renewed call, identifying this station and publishing the full setup, never
     // as a retry of the short one; and a late frame 4 opens nothing.

@@ -110,10 +110,27 @@ class CallControl {
     // The data path's ACK turns. For a short caller without a callsign item the callee keys no
     // DATA ACK before it identified this station, so a heard one confirms the Ident, and an
     // unanswered turn before any keys the Ident again ahead of the next burst. A first burst's
-    // answer connects the call; kFirstBurstSends unanswered go to the full Connect, keyed once
-    // the peer hears again after an ACK this station missed (`peer_free_at`).
+    // answer connects the call. Its window empty, asksAfterBurst keys frame 3 once the peer hears
+    // again after an ACK this station missed (`peer_free_at`) and is true: the turn stays open and
+    // no DATA goes. The window behind frame 3 empty too (dataUnanswered), the full Connect follows.
     void dataAnswered();
     void dataUnanswered(SampleTime peer_free_at);
+    bool asksAfterBurst(SampleTime peer_free_at);
+    bool askingAfterBurst() const { return short_ == ShortStep::Requesting && by_burst_; }
+    // The caller asked with frame 3 for this callee's last ACK: true once, for the engine to key it
+    // again from peerFreeAt().
+    bool takeAckRequest();
+    // The request it still answers so, none once asked: a hang-up passes it on to the closing call,
+    // which answers with Close.
+    std::optional<AwaitedAsk> awaitedAsk() const {
+        if (!may_be_asked_) return std::nullopt;
+        return AwaitedAsk{peer_, seq_, accepted_bytes_, last_peer_start_};
+    }
+    // This callee read more DATA after its caller's first burst: the caller had its answer.
+    void callerWentOn() { may_be_asked_ = false; }
+    // This call sends anew the stream of the first burst of `generation`, whose callee held none of
+    // it: that setup was replaced, not ended.
+    bool resumes(std::uint32_t generation) const { return resumes_ == generation; }
     // The peer is deaf until `free_at` (learned outside session: a data turn's ACK, its sender's
     // announced deaf-after and the guard); a Disconnect waits for it.
     void peerBusyUntil(SampleTime free_at) { peer_free_at_ = std::max(peer_free_at_, free_at); }
@@ -227,7 +244,8 @@ class CallControl {
     void offerBurst(const HeardSignature& heard);
     bool startFirstBurst(const HeardSignature& heard);
     void replaceFirstBurst(SampleTime not_before);
-    void requestShort(const HeardSignature& heard);
+    void requestShort(const HeardSignature& heard, sync::ChirpLength reply);
+    void askedAfterBurst(const Heard& heard);
     SampleTime firstBurstPatience(std::optional<RungCode> cap) const;
     void onShortConnect(const Heard& heard);
     void onShortConnectAck(const Heard& heard);
@@ -303,7 +321,11 @@ class CallControl {
     // The call's first burst opened it, or went unanswered before this Connect series: its stream
     // begins with the caller's callsign item, and its seq stays.
     bool by_burst_ = false;
-    int burst_misses_ = 0;
+    // The answer signature a first burst rests on, until frame 3's ACK window has closed too.
+    std::optional<HeardSignature> burst_answer_;
+    bool may_be_asked_ = false;  // a first burst's callee, until its caller asked with frame 3
+    bool ack_asked_ = false;     // it did, not yet taken (takeAckRequest)
+    std::optional<std::uint32_t> resumes_;
     bool ident_unconfirmed_ = false;  // a short caller's Ident, until a DATA ACK is heard
     std::optional<wire::ControlCode> short_code_;  // the short frame awaited, at its code
     sync::ChirpLength awaited_chirp_ = sync::ChirpLength::Full;  // and its chirp, as named

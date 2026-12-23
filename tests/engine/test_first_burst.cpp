@@ -1,6 +1,6 @@
 // A call opened by its first burst over the air (session.md, A first burst): the two signatures,
-// then DATA. An answer lost once is met by the same burst again, lost twice by the full Connect at
-// the same seq, and nothing is delivered twice; a caller on a chosen rung sends frame 3 instead.
+// then DATA. What goes out in one is never sent again on the next dial; a caller on a chosen rung
+// sends frame 3 instead. An unanswered one has its own tests (test_ask_after_burst).
 
 #include <algorithm>
 #include <cstddef>
@@ -77,67 +77,6 @@ ULTRA_TEST(aFirstBurstOpensTheCallAndDeliversInIt) {
     CHECK(sent->seq == b.connected.front().seq && sent->seq == a.connected.front().seq);
     CHECK(sent->count == 1);  // its one frame alone, behind the Short chirp
     CHECK(sent->chirp_at < sent->at && sent->at < a.timeOf(StationEventKind::Connected));
-}
-
-namespace {
-
-// The caller hears no answer to its first burst `lost` times.
-void loseAnswers(std::ptrdiff_t lost, bool connects) {
-    Station a{autoSettings("VE2ABC", 1)};
-    Station b{autoSettings("W1AW", 2)};
-    const auto file = fileOf(60, 7);
-    CHECK(a.core.sendFile(file));
-    Air air{0, 11, 22, kQuiet};
-    CHECK(a.core.call(callsignOf("W1AW")));
-    CHECK(runUntil(a, b, air, 60, [&] { return dataSent(a) == 1; }) >= 0);
-    a.deaf_to_peer = true;
-    CHECK(runUntil(a, b, air, 60, [&] {
-              return connects ? controlsOf(a).back() == Job::Connect : dataSent(a) == lost + 1;
-          }) >= 0);
-    a.deaf_to_peer = false;
-    CHECK(runUntil(a, b, air, 120, [&] { return a.saw(StationEventKind::FileSent); }) >= 0);
-    std::vector<std::uint8_t> got;
-    CHECK(b.core.takeFile(got) && got == file);
-    CHECK(b.count(StationEventKind::FileReceived) == 1 && !b.core.takeFile(got));
-    CHECK(a.count(StationEventKind::FileSent) == 1);
-    CHECK(a.count(StationEventKind::Connected) == 1 && b.count(StationEventKind::Connected) == 1);
-    CHECK(a.failed_why.empty() && b.failed_why.empty());
-    // Heard again as the burst it is, its header read: no third send, no Connect.
-    if (connects) return;
-    CHECK(dataSent(a) == 2);
-    CHECK((controlsOf(a) == std::vector{Job::CallSignature, Job::Disconnect}));
-    CHECK(std::ranges::count(b.frames_heard, rx::RxEventKind::DescriptorDecoded,
-                             &StationEvent::frame_kind) == 2);
-}
-
-}  // namespace
-
-ULTRA_TEST(aFirstBurstsLostAnswerIsAnsweredOnItsRepeat) {
-    loseAnswers(1, false);
-}
-
-ULTRA_TEST(aFirstBurstUnansweredTwiceBecomesAFullConnectAndDeliversOnce) {
-    loseAnswers(2, true);
-}
-
-// The callee hears neither burst: the full Connect starts the call, its stream still named.
-ULTRA_TEST(aFirstBurstNeverHeardGivesWayToAFullConnect) {
-    Station a{autoSettings("VE2ABC", 1)};
-    Station b{autoSettings("W1AW", 2)};
-    const auto file = fileOf(60, 7);
-    CHECK(a.core.sendFile(file));
-    Air air{0, 11, 22, kQuiet};
-    CHECK(a.core.call(callsignOf("W1AW")));
-    CHECK(runUntil(a, b, air, 60,
-                   [&] { return !b.controls_sent.empty() && !b.core.transmitting(); }) >= 0);
-    b.deaf_to_peer = true;
-    CHECK(runUntil(a, b, air, 90, [&] { return dataSent(a) == 2; }) >= 0);
-    b.deaf_to_peer = false;
-    CHECK(runUntil(a, b, air, 120, [&] { return a.saw(StationEventKind::FileSent); }) >= 0);
-    std::vector<std::uint8_t> got;
-    CHECK(b.core.takeFile(got) && got == file);
-    CHECK((controlsOf(a) == std::vector{Job::CallSignature, Job::Connect, Job::Disconnect}));
-    CHECK((controlsOf(b) == std::vector{Job::AnswerSignature, Job::ConnectAck, Job::Ident}));
 }
 
 // What a first burst carried may have arrived though no answer came: the operator hangs up, or the

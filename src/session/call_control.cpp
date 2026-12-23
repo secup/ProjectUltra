@@ -63,6 +63,7 @@ void CallControl::endExchange() {
     stream_bytes_ = 0;
     accepted_bytes_ = 0;
     by_burst_ = false;
+    resumes_.reset();
     callee_ident_until_ = 0;  // the call's fallback, no new exchange, keeps it (endShort)
     endShort();
     last_peer_start_ = -1;
@@ -109,8 +110,7 @@ void CallControl::hangUp() {
         state_ == CallState::Answered &&
         (onAir(ControlJob::ConnectAck) || onAir(ControlJob::ShortConnectAck));
     // A first burst may have connected its callee, whose answer was lost.
-    const bool connected =
-        state_ == CallState::Connected || answer_on_air || short_ == ShortStep::Bursting;
+    const bool connected = state_ == CallState::Connected || answer_on_air || by_burst_;
     leaveReplyTurn();
     endExchange();
     state_ = CallState::Idle;
@@ -235,6 +235,7 @@ void CallControl::answerAgain(const Heard& heard) {
     // The caller's retry: our ConnectAck was missed. One reception of one chirp is answered once,
     // and an answer still waiting to be taken covers it.
     if (heard.start <= last_peer_start_ || ackWaiting()) return;
+    may_be_asked_ = false;
     notePeer(heard, std::get<wire::Connect>(heard.frame.body).deaf_after_ms);
     queueAck();
 }
@@ -332,7 +333,10 @@ void CallControl::sent(const Sent& sent) {
 
 void CallControl::advance(SampleTime decided_through) {
     if (short_ != ShortStep::None && short_ != ShortStep::Accepting) {
-        if (deadline_ && decided_through > *deadline_) shortTimeOut(*deadline_, decided_through);
+        // After a first burst either answer may come: the tone ACK's window must have closed too.
+        const bool ack_open = askingAfterBurst() && burst_answer_;
+        if (deadline_ && decided_through > *deadline_ && !ack_open)
+            shortTimeOut(*deadline_, decided_through);
         return;
     }
     if (state_ != CallState::Calling) return;

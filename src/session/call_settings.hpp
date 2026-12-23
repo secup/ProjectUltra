@@ -14,9 +14,6 @@
 
 namespace ultra::session {
 
-// How often a first burst goes before the full Connect replaces it (session.md, A first burst).
-inline constexpr int kFirstBurstSends = 2;
-
 // What a caller weighs before its first burst: the cap the answer named, its own stream, that
 // answer's chirp as it read it, and when the callee hears again.
 struct FirstBurstOffer {

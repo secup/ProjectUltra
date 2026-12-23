@@ -1,5 +1,6 @@
 // A first burst between CallControls (session.md, A first burst): the cap an answer names, the
-// bursts a callee takes under it, and the full Connect that follows two unanswered.
+// bursts a callee takes under it, and the frame 3 and
+// the full Connect that follow an unanswered one.
 
 #include <cstddef>
 #include <cstdint>
@@ -146,25 +147,95 @@ ULTRA_TEST(anOfferCountsTheDeafAfterItsSignatureGave) {
     CHECK(held(170) < held(180));
 }
 
-// Two unanswered: the full Connect at the same seq, whose stream still begins with the callsign.
-ULTRA_TEST(twoUnansweredFirstBurstsGiveWayToAConnectAtTheirSeq) {
+namespace {
+
+// A's first burst unanswered, `read` by B: frame 3 on the air, at the call's seq, no earlier than
+// `free_at`, the turn still open.
+OnAir askedAt(Station& a, Station& b, bool read, SampleTime& free_at) {
+    const OnAir answer = offer(a, b);
+    const DataSetup setup = a.control.takeSetup().value_or(DataSetup{});
+    if (read) {
+        HeardFirstBurst burst = burstAt(a, answer.end + 10'000);
+        burst.frame.seq = setup.seq;
+        std::get<wire::CallBurst>(burst.frame.body).payload_bytes = setup.payload_bytes;
+        b.control.heardFirstBurst(burst);
+        CHECK(b.control.takeSetup().has_value());
+    }
+    free_at = answer.end + 300'000;
+    CHECK(a.control.asksAfterBurst(free_at) && a.control.askingAfterBurst());
+    const OnAir ask = nextFrame(a, answer.end, b.hash).value_or(OnAir{});
+    CHECK(ask.decoded && ask.start >= free_at && ask.frame.seq == setup.seq);
+    CHECK(std::holds_alternative<wire::ShortConnect>(ask.frame.body));
+    CHECK(!a.control.asksAfterBurst(free_at));
+    return ask;
+}
+
+}  // namespace
+
+// The callee in the call is asked for its ACK once: not by a copy, and not at another seq.
+ULTRA_TEST(aCalleeInTheCallIsAskedForItsAckOnce) {
     Station a = burstStation("VE2ABC", 1);
     Station b = burstStation("W1AW", 2);
-    const OnAir answer = offer(a, b);
+    SampleTime free_at = 0;
+    const OnAir ask = askedAt(a, b, true, free_at);
+    OnAir other = ask;
+    ++other.frame.seq;
+    b.control.heard(heardOf(other));
+    CHECK(!b.control.takeAckRequest());
+    b.control.heard(heardOf(ask));
+    CHECK(b.control.takeAckRequest() && !b.control.takeAckRequest());
+    CHECK(b.control.state() == CallState::Connected && !b.transmit(ask.end, a.hash));
+    OnAir copy = ask;
+    copy.start += 480'000;
+    copy.end += 480'000;
+    b.control.heard(heardOf(copy));
+    CHECK(!b.control.takeAckRequest());
+    a.control.dataAnswered();
+    CHECK(a.control.state() == CallState::Connected && !a.control.askingAfterBurst());
+}
+
+// A callee that missed the burst answers frame 3 with frame 4: the same call, its stream anew.
+ULTRA_TEST(aCalleeThatMissedTheBurstAnswersFrame3) {
+    Station a = burstStation("VE2ABC", 1);
+    Station b = burstStation("W1AW", 2);
+    SampleTime free_at = 0;
+    std::uint16_t seq = 0;
+    const std::uint32_t before = [&] {
+        const OnAir ask = askedAt(a, b, false, free_at);
+        b.control.heard(heardOf(ask));
+        CHECK(!b.control.takeAckRequest());
+        seq = ask.frame.seq;
+        const auto ack = b.transmit(ask.end, a.hash);
+        CHECK(ack && ack->decoded &&
+              std::holds_alternative<wire::ShortConnectAck>(ack->frame.body));
+        const std::uint32_t generation = a.control.setupGeneration().value_or(0);
+        if (ack) {
+            a.control.advance(ack->start);
+            a.control.heard(heardOf(*ack));
+        }
+        return generation;
+    }();
     const auto setup = a.control.takeSetup();
-    CHECK(setup.has_value());
-    if (!setup) return;
-    a.control.dataUnanswered(answer.end + 1'000'000);
-    CHECK(a.control.setupGeneration() == setup->generation);
-    const SampleTime free_at = answer.end + 2'000'000;
-    a.control.dataUnanswered(free_at);
-    CHECK(a.control.setupGeneration() != setup->generation);
-    const auto next = nextFrame(a, answer.end, b.hash);
-    CHECK(next && next->decoded && next->start >= free_at && next->frame.seq == setup->seq);
+    CHECK(setup && setup->seq == seq && !setup->by_burst && !setup->restarts);
+    CHECK(setup && setup->generation != before && a.control.resumes(before));
+    CHECK(a.control.state() == CallState::Connected);
+}
+
+// Neither answers: once the ACK window behind frame 3 has closed too, the full Connect at the same
+// seq, whose stream starts over and still begins with the callsign.
+ULTRA_TEST(anUnansweredFrame3GivesWayToAConnectAtItsSeq) {
+    Station a = burstStation("VE2ABC", 1);
+    Station b = burstStation("W1AW", 2);
+    SampleTime free_at = 0;
+    const OnAir ask = askedAt(a, b, false, free_at);
+    // Frame 4's wait runs out with the ACK's window still open: nothing keys.
+    CHECK(!nextFrame(a, ask.end, b.hash));
+    a.control.dataUnanswered(ask.end);
+    const auto next = nextFrame(a, ask.end + samplesFromMs(60'000), b.hash);
+    CHECK(next && next->decoded && next->frame.seq == ask.frame.seq);
     const auto* connect = next ? std::get_if<wire::Connect>(&next->frame.body) : nullptr;
     CHECK(connect != nullptr && connect->callsign_item);
     if (!next || !connect) return;
-    // The callee answers it, and the caller's stream starts over.
     b.control.heard(heardOf(*next));
     const auto ack = b.transmit(next->end, a.hash);
     CHECK(ack && ack->decoded && std::holds_alternative<wire::ConnectAck>(ack->frame.body));
@@ -172,8 +243,101 @@ ULTRA_TEST(twoUnansweredFirstBurstsGiveWayToAConnectAtTheirSeq) {
     a.control.advance(ack->start);
     a.control.heard(heardOf(*ack));
     const auto again = a.control.takeSetup();
-    CHECK(!setup->restarts);
     CHECK(again && again->restarts && !again->by_burst && again->callsign_item);
+}
+
+// A callee that read more DATA since keys no old word again.
+ULTRA_TEST(aCalleeItsCallerWentOnWithIsNotAsked) {
+    Station a = burstStation("VE2ABC", 1);
+    Station b = burstStation("W1AW", 2);
+    SampleTime free_at = 0;
+    const OnAir ask = askedAt(a, b, true, free_at);
+    b.control.callerWentOn();
+    const SampleTime heard = b.control.lastPeerStart();
+    b.control.heard(heardOf(ask));
+    CHECK(!b.control.takeAckRequest() && b.control.lastPeerStart() == heard);
+}
+
+// Frame 3 answers once, of this call and stream and no older than what was heard since: the rule a
+// closing call goes by too.
+ULTRA_TEST(onlyTheCallsOwnFrame3AsksAndOnce) {
+    Station a = burstStation("VE2ABC", 1);
+    Station b = burstStation("W1AW", 2);
+    SampleTime free_at = 0;
+    const Heard ask = heardOf(askedAt(a, b, true, free_at));
+    const auto awaited = b.control.awaitedAsk();
+    CHECK(awaited && awaited->isIn(ask));
+    if (!awaited) return;
+    Heard other = ask;
+    ++std::get<wire::ShortConnect>(other.frame.body).payload_bytes;
+    CHECK(!awaited->isIn(other));
+    other = ask;
+    ++other.frame.seq;
+    CHECK(!awaited->isIn(other));
+    other = ask;
+    other.frame.from = b.hash;
+    CHECK(!awaited->isIn(other));
+    other = ask;
+    other.start = b.control.lastPeerStart();
+    CHECK(!awaited->isIn(other));
+    b.control.heard(other);
+    CHECK(!b.control.takeAckRequest() && b.control.awaitedAsk());
+    b.control.heard(ask);
+    CHECK(b.control.takeAckRequest() && !b.control.awaitedAsk());
+}
+
+// Calls switched off while frame 3 was on the air: no call from it, but one already up still
+// answers its caller.
+ULTRA_TEST(frame3MakesNoCallOnceCallsAreOff) {
+    for (const bool read : {false, true}) {
+        Station a = burstStation("VE2ABC", 1);
+        Station b = burstStation("W1AW", 2);
+        SampleTime free_at = 0;
+        const OnAir ask = askedAt(a, b, read, free_at);
+        b.control.takeCalls(false);
+        b.control.heard(heardOf(ask));
+        CHECK(b.control.takeAckRequest() == read);
+        CHECK(!b.control.nextJob() && !b.control.takeSetup());
+    }
+}
+
+// The peer's own full Connect crosses frame 3: this station's comes back at a new seq, and what the
+// first burst carried is not promised again.
+ULTRA_TEST(aCrossedCallAfterAFirstBurstPromisesNoBytes) {
+    Station a = burstStation("VE2DDD", 1);
+    Station b = burstStation("W1AW", 2);
+    CHECK(a.hash.value > b.hash.value);
+    SampleTime free_at = 0;
+    const OnAir ask = askedAt(a, b, false, free_at);
+    Station redialled = stationOf("W1AW", 4);
+    CHECK(redialled.control.call(callsignOf("VE2DDD"), 0x5678));
+    const OnAir crossing = redialled.transmit(ask.end + kReplySlack / 2, a.hash).value_or(OnAir{});
+    CHECK(crossing.decoded && std::holds_alternative<wire::Connect>(crossing.frame.body));
+    a.control.advance(crossing.start);
+    a.control.heard(heardOf(crossing));
+    CHECK(a.control.state() == CallState::Calling && !a.control.askingAfterBurst());
+    const auto next = nextFrame(a, crossing.end, b.hash);
+    CHECK(next && next->decoded && next->frame.seq != ask.frame.seq);
+    const auto* connect = next ? std::get_if<wire::Connect>(&next->frame.body) : nullptr;
+    CHECK(connect && connect->payload_bytes == 0 && !connect->callsign_item);
+}
+
+// The same crossing before the engine took the burst's setup: nothing went out, so the whole
+// stream is announced again.
+ULTRA_TEST(aCrossedCallBeforeTheBurstsSetupIsTakenKeepsItsStream) {
+    Station a = burstStation("VE2DDD", 1);
+    Station b = burstStation("W1AW", 2);
+    const OnAir answer = offer(a, b);
+    Station redialled = stationOf("W1AW", 4);
+    CHECK(redialled.control.call(callsignOf("VE2DDD"), 0x5678));
+    const OnAir crossing = redialled.transmit(answer.end, a.hash).value_or(OnAir{});
+    CHECK(crossing.decoded);
+    a.control.heard(heardOf(crossing));
+    CHECK(!a.control.takeSetup());
+    const auto next = nextFrame(a, crossing.end, b.hash);
+    const auto* connect =
+        next && next->decoded ? std::get_if<wire::Connect>(&next->frame.body) : nullptr;
+    CHECK(connect && connect->payload_bytes == kBytes && !connect->callsign_item);
 }
 
 }  // namespace ultra::session

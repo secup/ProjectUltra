@@ -1,7 +1,8 @@
 // A call's first burst (docs/design/session.md, A first burst): on a strong link the answer
 // signature names a rung cap, and the caller sends its DATA at once, headed by a CallBurst
-// (wire.md) in place of frames 3 and 4. Its answer connects the call; unanswered, the full Connect
-// series follows at the same seq, so a callee that read it keeps what it holds.
+// (wire.md) in place of frames 3 and 4. Its answer connects the call; unanswered, frame 3 asks
+// after it, then the full Connect series, all at the same seq, so a callee that read the burst
+// keeps what it holds.
 
 #include <algorithm>
 #include <optional>
@@ -32,12 +33,12 @@ void CallControl::offerBurst(const HeardSignature& heard) {
         nameDataChirp(wire::kFirstBurstCaps.front(), {heard.channel_snr_db, heard.prior_bound_hz});
 }
 
-// How much longer the callee waits for its caller when it named a cap: past the full Connect that
-// follows kFirstBurstSends lost bursts, each the wait for its answer and a full burst. The caller
+// How much later the caller's frame 3 may come when the answer named a cap: behind one lost burst,
+// the wait for its answer and a full burst. The caller
 // may send at any OFDM rung up to the cap, and a slower one's ACK can be the longer. It knows this
 // station's deaf-after only as the signature's class, so each of its waits is longer by that
-// rounding. The caller that heard the `cap` counts the same: a retry adds both deaf-afters
-// whichever station's they are.
+// rounding. The caller that heard the `cap` counts the same: a lost burst adds both
+// deaf-afters whichever station's they are.
 SampleTime CallControl::firstBurstPatience(std::optional<RungCode> cap) const {
     if (!cap || !settings_.first_burst_retry) return 0;
     SampleTime retry = 0;
@@ -45,7 +46,7 @@ SampleTime CallControl::firstBurstPatience(std::optional<RungCode> cap) const {
         if (rung.value <= cap->value)
             retry = std::max(retry, settings_.first_burst_retry(rung, peer_deaf_after_));
     const SampleTime rounding = samplesFromMs(wire::deafAfterClassMs(deafClass())) - announced_;
-    return kFirstBurstSends * (retry + rounding + settings_.reply_slack);
+    return retry + rounding + settings_.reply_slack;
 }
 
 // False where this station sends none: no content of a known size, a rung the operator chose, or a
@@ -60,7 +61,7 @@ bool CallControl::startFirstBurst(const HeardSignature& heard) {
          .callee_deaf_after = peer_deaf_after_});
     if (!rung) return false;
     short_ = ShortStep::Bursting;
-    burst_misses_ = 0;
+    burst_answer_ = heard;
     by_burst_ = true;
     callsign_item_ = true;
     first_rung_ = *rung;
@@ -82,6 +83,7 @@ void CallControl::heardFirstBurst(const HeardFirstBurst& heard) {
     deadline_.reset();
     short_ = ShortStep::Accepting;
     by_burst_ = true;
+    may_be_asked_ = true;
     callsign_item_ = true;
     accepted_bytes_ = burst->payload_bytes;
     first_rung_ = burst->rung;
@@ -92,22 +94,51 @@ void CallControl::heardFirstBurst(const HeardFirstBurst& heard) {
 
 void CallControl::dataAnswered() {
     ident_unconfirmed_ = false;
-    if (short_ != ShortStep::Bursting) return;
+    if (short_ != ShortStep::Bursting && !askingAfterBurst()) return;
     callee_ident_until_ = 0;  // the callee is in the call: it owes no Ident of a failed attempt
+    deadline_.reset();
+    short_code_.reset();
     short_ = ShortStep::None;
     state_ = CallState::Connected;
     emit(CallEventKind::Connected);
 }
 
+// Frame 3 rests on no reading newer than the answer signature's: frame 4 behind the Full chirp.
+bool CallControl::asksAfterBurst(SampleTime peer_free_at) {
+    if (short_ != ShortStep::Bursting || !burst_answer_) return false;
+    const HeardSignature answer = *burst_answer_;
+    peer_free_at_ = std::max(peer_free_at_, peer_free_at);
+    requestShort(answer, sync::ChirpLength::Full);
+    return true;
+}
+
 void CallControl::dataUnanswered(SampleTime peer_free_at) {
     if (short_ == ShortStep::Bursting) {
-        if (++burst_misses_ == kFirstBurstSends) replaceFirstBurst(peer_free_at);
+        replaceFirstBurst(peer_free_at);  // an answer this station cannot use
+        return;
+    }
+    if (askingAfterBurst()) {
+        burst_answer_.reset();
         return;
     }
     if (!ident_unconfirmed_ || state_ != CallState::Connected) return;
     const bool queued =
         std::ranges::any_of(jobs_, [](const Queued& q) { return q.kind == ControlJob::Ident; });
     if (!queued) queue(ControlJob::Ident, {ident()}, peer_free_at_);
+}
+
+// The callee of a first burst whose ACK was lost: its caller asks with frame 3, and the engine keys
+// that ACK again. Once: the caller asks no second time.
+void CallControl::askedAfterBurst(const Heard& heard) {
+    const std::optional<AwaitedAsk> awaited = awaitedAsk();
+    if (!awaited || !awaited->isIn(heard)) return;
+    may_be_asked_ = false;
+    notePeer(heard, std::get<wire::ShortConnect>(heard.frame.body).deaf_after_ms);
+    ack_asked_ = true;
+}
+
+bool CallControl::takeAckRequest() {
+    return std::exchange(ack_asked_, false);
 }
 
 // The full Connect takes over, at the first burst's seq and with its stream: a callee that read
