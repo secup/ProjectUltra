@@ -278,17 +278,17 @@ bool OfdmFrameReader::reread() {
     phy::ofdmSoftCells(tables, cells, estimate, {.per_carrier = named_noise_}, soft);
     std::vector<float> llrs(tables.shape.air_bits);
     phy::ofdmLlrs(tables, soft, llrs);
-    decision_.reread_accepted = decodeNamed(OfdmDecode::Reread, llrs, frame.known);
+    decision_.reread_accepted = decodeNamed(OfdmDecode::Reread, llrs);
     return decision_.reread_accepted;
 }
 
 // The named candidate's further decode of `llrs`, no reading of its own.
-bool OfdmFrameReader::decodeNamed(OfdmDecode which, std::span<const float> llrs,
-                                  const fec::KnownBits& known) {
+bool OfdmFrameReader::decodeNamed(OfdmDecode which, std::span<const float> llrs) {
     fec::Codec& codec = *candidates_[named_].codec;
     std::vector<std::uint8_t> info(fec::infoBytes(codec.spec()));
     ++decision_.fec_attempts;
-    const fec::DecodeOutcome outcome = CheckedDecoder{codec, accepts_}.decode(llrs, info, known);
+    const fec::DecodeOutcome outcome =
+        CheckedDecoder{codec, accepts_}.decode(llrs, info, candidates_[named_].known);
     if (outcome.stop != fec::DecodeStop::Accepted) return false;
     acceptAsPrimary(which, std::move(info), outcome);
     return true;
@@ -311,7 +311,7 @@ bool OfdmFrameReader::joinCopies() {
     if (!allowance_.affords(joinCost())) return false;  // not searched for when it could not run
     const std::optional<JoinedMember> joined = copies_->join(named_llrs_);
     if (!joined || !allowance_.trySpend(joinCost())) return false;
-    join_refused_ = !decodeNamed(OfdmDecode::Joined, joined->llrs, candidates_[named_].known);
+    join_refused_ = !decodeNamed(OfdmDecode::Joined, joined->llrs);
     if (!join_refused_) decision_.copies = joined->copies;
     return !join_refused_;
 }

@@ -31,7 +31,6 @@
 #include "sync/lts_placement.hpp"
 #include "sync/lts_search.hpp"
 #include "wire/control_frame.hpp"
-#include "wire/known_block.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::rx {
