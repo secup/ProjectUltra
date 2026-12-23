@@ -176,7 +176,7 @@ ULTRA_TEST(aControlUnderAnOfdmAnchorDoesNotWaitForARobustFramesPasses) {
 // Put off, not cut short: at this seed the first frame of a rung-3 burst in the OFDM order decodes
 // on its later passes, and with the passes the control's time allows it is lost.
 ULTRA_TEST(aRobustFramePutBehindAControlKeepsItsPasses) {
-    constexpr std::uint64_t kSeed = 87362;
+    constexpr std::uint64_t kSeed = 87381;
     const RobustShape shape = robustDataShape(*rungOfCode(RungCode{3}));
     std::vector<std::vector<std::uint8_t>> infos;
     infos.reserve(6);

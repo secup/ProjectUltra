@@ -50,7 +50,7 @@ ULTRA_TEST(dataFramesUnderTheSingleDecodesFloorDecodeIteratively) {
     Transmission sent;
     for (std::size_t f = 0; f < 4; ++f)
         test::appendFrame(sent, test::kHalfSlot.modulation, test::kHalfSlot.code, 1.0, 7200 + f);
-    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -13.0, .seed = 1});
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -13.0, .seed = 4299});
     RobustReceiver receiver(sync::kWideChirp, std::span(&test::kHalfSlot, 1),
                             test::sentBlocks(sent.infos));
     std::vector<RxEvent> events;

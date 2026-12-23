@@ -12,15 +12,11 @@
 // give its pins (checked on every platform, so a fragile pin fails everywhere and not only where
 // the rounding happens to fall): which frames decode and the copies joined always, a frame's
 // passes only where no hearing moves them (`{}` where one does). The test hears each scenario
-// kPerturbations times. Its seeds and pass pins were picked on the Mac over 64 hearings: a pin
+// kPerturbations times. Its seeds and pass pins were picked over 64 hearings: a pin
 // none of 64 moves moves in under 3/64 of hearings (95 %), while a pass count near the threshold
 // moves in 1 to 70 % of them, and four hearings passed pins that 64 then moved. Each seed is one
-// whose decodes none of the 64 moves. The spread control shapes' sums and refused events were
-// replayed on the same audio with both station lists at cde692b5, then over 64 perturbations
-// on MSVC. Passes, not iterations (a pass's iterations move first);
+// whose decodes none of the 64 moves. Passes, not iterations (a pass's iterations move first);
 // the soft bits' sums match within kSoftTolerance.
-// The spread goldens' sums were re-pinned when tx's peak control padded its transform to a fast
-// length (its render moved 46-76 dB below the signal): the same decodes, passes and joins.
 
 #include <algorithm>
 #include <cmath>
@@ -217,32 +213,34 @@ Transmission frames(const RobustShape& shape, std::uint64_t first_seed, std::siz
 }  // namespace
 
 // Rung 1's DATA frames (the spread modem) at -16.25 dB AWGN, near its single decode's floor: each
-// decodes, one on its second pass and one on a pass that perturbation moves.
+// decodes, one on its second pass.
 ULTRA_TEST(goldenSpreadOnAwgn) {
     const Hearings actual =
-        receive(frames(dataShape(1), 7100, 4), Air{.snr_db = -16.25, .seed = 4});
-    checkGolden(actual, {.pins = {{true, 2, 1}, {true, {}, 1}, {true, 1, 1}, {true, 1, 1}},
-                         .information = 1.0825553557,
-                         .carrier_snr_db = 2.9756967181});
+        receive(frames(dataShape(1), 7100, 4), Air{.snr_db = -16.25, .seed = 1961});
+    checkGolden(actual, {.pins = {{true, 2, 1}, {true, 1, 1}, {true, 1, 1}, {true, 1, 1}},
+                         .information = 1.0526778776,
+                         .carrier_snr_db = 5.4648595847});
 }
 
 // Rung 2's DATA frames (the spread modem, R3/7) at -13 dB AWGN, near its single decode's floor:
-// two refused after their eight passes, one decoded at once and one on its second pass.
+// two refused after their eight passes, one decoded at once and one on a later pass, which a
+// perturbation moves.
 ULTRA_TEST(goldenHalfSlotSpreadOnAwgn) {
-    const Hearings actual = receive(frames(dataShape(2), 7200, 4), Air{.snr_db = -13.0, .seed = 1});
-    checkGolden(actual, {.pins = {{false, 8, 1}, {false, 8, 1}, {true, 1, 1}, {true, 2, 1}},
-                         .information = 4.8065777154,
-                         .carrier_snr_db = 1.6612799264});
+    const Hearings actual =
+        receive(frames(dataShape(2), 7200, 4), Air{.snr_db = -13.0, .seed = 4299});
+    checkGolden(actual, {.pins = {{false, 8, 1}, {false, 8, 1}, {true, 1, 1}, {true, {}, 1}},
+                         .information = 4.6230486676,
+                         .carrier_snr_db = 11.8359641325});
 }
 
 // Rung 1's DATA frames (the spread modem) on ITU Good at -13.5 dB: three decode at once, the last
 // is refused after its eight passes.
 ULTRA_TEST(goldenSpreadOnGood) {
     const Hearings actual = receive(frames(dataShape(1), 7300, 4),
-                                    Air{.snr_db = -13.5, .fading = sim::kItuGood, .seed = 2});
+                                    Air{.snr_db = -13.5, .fading = sim::kItuGood, .seed = 67});
     checkGolden(actual, {.pins = {{true, 1, 1}, {true, 1, 1}, {true, 1, 1}, {false, 8, 1}},
-                         .information = 2.1094235885,
-                         .carrier_snr_db = 9.8883931902});
+                         .information = 1.7367901059,
+                         .carrier_snr_db = -0.2955144467});
 }
 
 // DQPSK R1/4 DATA frames at -4.25 dB AWGN, the other CFO's reading on each refused one: on one air
@@ -251,14 +249,14 @@ ULTRA_TEST(goldenSpreadOnGood) {
 // sets the reported pass count outside a named burst (rx.md, Open).
 ULTRA_TEST(goldenQuarterRateDqpskOnAwgn) {
     const Transmission sent = frames(dataShape(3), 7400, 4);
-    checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 199}),
+    checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 175}),
                 {.pins = {{true, 2, 1}, {false, 8, 1}, {true, 1, 1}, {false, 8, 1}},
-                 .information = 2.2073213106,
-                 .carrier_snr_db = -11.3254888329});
-    checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 193}),
+                 .information = 2.2001441786,
+                 .carrier_snr_db = -17.4452154038});
+    checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 400}),
                 {.pins = {{false, 1, 1}, {false, 1, 1}, {true, 1, 1}, {false, 1, 1}},
-                 .information = 2.2500597849,
-                 .carrier_snr_db = 1.7201505358});
+                 .information = 2.1505477723,
+                 .carrier_snr_db = 37.6042942184});
 }
 
 // One rung-1 DATA block (the spread modem) sent twice at -17.5 dB AWGN, under its floor, to a
@@ -277,8 +275,8 @@ ULTRA_TEST(goldenPinnedAndJoinedSpread) {
         known.mask[b] = 0xFF;
     const Hearings actual = receive(sent, Air{.snr_db = -17.5, .seed = 1}, {known});
     checkGolden(actual, {.pins = {{false, 8, 1}, {true, 1, 2}},
-                         .information = 1.1071750025,
-                         .carrier_snr_db = -24.3396819300});
+                         .information = 1.0152705084,
+                         .carrier_snr_db = -37.8502908367});
 }
 
 }  // namespace ultra::rx

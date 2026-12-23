@@ -86,16 +86,16 @@ ULTRA_TEST(theToneAckKeepsItsRecordedSamples) {
     CHECK(audio.size() == 75776);
     if (audio.size() != 75776) return;
     constexpr double kTolerance = 1e-5;
-    CHECK_NEAR(audio[943], -0.01272512693, kTolerance);
-    CHECK_NEAR(audio[1131], -0.2284748703, kTolerance);
-    CHECK_NEAR(audio[5439], 0.2911955416, kTolerance);
-    CHECK_NEAR(audio[13312], 0.419773221, kTolerance);
-    CHECK_NEAR(audio[13731], -0.07796242088, kTolerance);
-    CHECK_NEAR(audio[32105], 0.4747440219, kTolerance);
-    CHECK_NEAR(audio[58411], 0.1496711671, kTolerance);
-    CHECK_NEAR(audio[74613], 0.01017933711, kTolerance);
-    CHECK_NEAR(audio[74752], 0.2178352922, kTolerance);
-    CHECK_NEAR(audio[75147], -0.0004885454546, kTolerance);
+    CHECK_NEAR(audio[943], -0.01328834891, kTolerance);
+    CHECK_NEAR(audio[1131], -0.2278604358, kTolerance);
+    CHECK_NEAR(audio[5439], 0.2907229066, kTolerance);
+    CHECK_NEAR(audio[13312], 0.4181738794, kTolerance);
+    CHECK_NEAR(audio[13731], -0.07644079626, kTolerance);
+    CHECK_NEAR(audio[32105], 0.4739688039, kTolerance);
+    CHECK_NEAR(audio[58411], -0.1516177803, kTolerance);
+    CHECK_NEAR(audio[74613], 0.01174047589, kTolerance);
+    CHECK_NEAR(audio[74752], 0.2154012769, kTolerance);
+    CHECK_NEAR(audio[75147], 0.0004935872275, kTolerance);
 }
 
 ULTRA_TEST(everyAcknowledgedRungTakesTheFullAck) {

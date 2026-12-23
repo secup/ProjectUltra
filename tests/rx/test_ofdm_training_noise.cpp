@@ -276,7 +276,7 @@ ULTRA_TEST(aHighTrainingNoiseDrawKeepsTheNarrowDataChannel) {
     const auto reference = checkFrame(kReferenceDataKey);
     CHECK(reference.has_value());
     if (!reference) return;
-    CHECK(reference->air_crc == 0xB10FB09DU);
+    CHECK(reference->air_crc == 0xF3A7AD7DU);
     CHECK(reference->iterations <= 5);
 }
 

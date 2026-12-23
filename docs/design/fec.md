@@ -55,7 +55,7 @@ soft air bits back, for either family.
 
 - **The code:** a PCCC of two 8-state recursive systematic convolutional encoders, feedback 13 and
   parity 15 (octal), each terminated in 3 steps (12 tail bits, never punctured). The interleaver is
-  S-random, with spread S >= 0.4 sqrt(K/2).
+  S-random, with spread S >= 0.4 sqrt(K/2), and refuses the code's short words (The interleaver).
 - **Rate matching** selects parity evenly (a Bresenham pattern) and repeats systematic bits first below
   R1/3. A frame-wide channel permutation then spreads every part of the codeword over the frame. That
   permutation is the interleaver against fades and carrier nulls; no other bit interleaver exists.
@@ -79,6 +79,46 @@ soft air bits back, for either family.
   - Turbo's floor is 3-4 x 10^-4 at 3 dB Eb/N0 (40,000 frames), below the rate at which ARQ notices.
   - Both families sit 0.9-1.6 dB above the normal-approximation bound at these lengths. One family is
     kept, not two.
+
+### The interleaver
+
+A wrong word of low weight sets an error floor: at a high enough SNR it is what is left, and no
+decoder removes it. This code's come from three families. Its encoders have period 7: input ones a
+multiple of 7 apart return an encoder to state zero.
+
+- **A pair** 7m apart whose places are 7n apart: short in both parities.
+- **Two pairs that are two pairs** in the other encoder as well, four distances in all.
+- **One bit near both ends,** ended by the two tails before it has built any parity.
+
+An S-random draw alone holds hundreds. This one refuses pairs with m + n up to 12, chains whose four
+distances add to at most 4 to 12 (`KnownDraw::rules`; the most the block's length allows), and a
+place q from the end on a value closer to the end than sqrt(K/2) - q. It fills the places from the
+end, where the last rule leaves the fewest values. Each block in use has its draw frozen as a spread
+and an attempt, so a station builds one draw; any other length searches a few rules, weaker in turn.
+
+Weight on the air of the lightest known word, before and after, at the block's highest code rate:
+
+| Block | Before | After | | Block | Before | After |
+| --- | --- | --- | --- | --- | --- | --- |
+| 56/240, tone ACK | 14 | 22 | | 3888/5184, rung 7 | 4 | 9 |
+| 160/224, control | 3 | 5 | | 5184/7776, rung 8 | 8 | 13 |
+| 320/1296, Connect | 16 | 32 | | 6912/10368, rung 9 | 8 | 13 |
+| 480/1120, rung 2 | 11 | 27 | | 7776/10368, rung 10 | 5 | 9 |
+| 1296/5184, rung 4 | 19 | 30 | | 8640/12960, rung 11 | 8 | 14 |
+| 2592/5184, rung 5 | 12 | over 26 | | 10368/15552, rung 12 | 7 | 13 |
+| 3456/5184, rung 6 | 7 | 13 | | 11664/15552, rung 13 | 5 | 9 |
+
+Frames lost of the same payloads and noise on ideal cells, by a second decoder written apart from
+this one (log-MAP, 16 iterations), near 1 % loss:
+
+| Block | Es/N0 per air bit | Frames | Before | After |
+| --- | ---: | ---: | ---: | ---: |
+| 1296/5184, rung 4 | -2.0 dB | 16,000 | 155 | 28 |
+| 320/1296, Connect | -4.4 dB | 30,000 | 137 | 71 |
+| 56/240, tone ACK | -3.94 dB | 100,000 | 1,157 | 1,001 |
+
+The other blocks show no difference beyond noise at 10 and 1 % loss: their floors lie far lower.
+The decoder's work is unchanged.
 
 ## What v2 drops
 

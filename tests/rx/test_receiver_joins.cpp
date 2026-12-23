@@ -86,7 +86,7 @@ ULTRA_TEST(closeCopiesJoinWhateverShapesAreExpected) {
     };
     for (const auto& [shape, count, air] :
          {Case{test::kShortControl, 2, test::kWeakShortAir},
-          Case{test::kLongControl, 3, {.snr_db = -17.5, .seed = 1}}}) {
+          Case{test::kLongControl, 3, {.snr_db = -17.5, .seed = 2}}}) {
         const auto sent = test::controlRetries(shape, count);
         const auto heard = test::overTheAir(sent.audio, air);
         const Acceptance accepts = test::sentBlocks(sent.infos);

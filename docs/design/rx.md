@@ -2500,8 +2500,9 @@ Moderate, and heard 256 samples past it (on the previous deadline, a sync in tha
 early in some push sizes and at the window's latest in others; with the deadline one search step
 short, a Debug build stops on the assert); 200
 windows of noise offer the check no more blocks searched whole than at one start, paired by noise,
-within two standard errors (8.85 against 10.70 a window); at -14 dB AWGN 40 ACKs are each timed
-within half a symbol, and at -12 dB 36 or more of them decode. Run once against the receiver timed
+within two standard errors (8.85 against 10.70 a window); at -14 dB AWGN 38 or more of 40 ACKs are timed
+within half a symbol (3,966 of 4,000 measured), and at -12 dB 36 or more of 40 decode (3,863 of
+4,000). Run once against the receiver timed
 on its sync alone, the faded-sync, Poor, mismatched-call and floor tests fail (6 checks, 38 of 40,
 the mismatched call's timing, 38 of 40); against the whole-word timing without the evidence level
 the blocks test fails (12.54 against 10.54, standard error 0.59); with the starts stopped at the

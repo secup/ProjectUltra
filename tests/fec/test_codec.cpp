@@ -14,23 +14,23 @@ namespace {
 using test::checkFor;
 using test::fromHex;
 
-// Blocks and air bits produced by the turbo code this module ports (its encoder, the same block).
+// Blocks and air bits produced by a second encoder written from fec.md alone.
 struct Vector {
     CodeSpec spec;
     const char* block;
     const char* air;
 };
-constexpr Vector kPortedVectors[] = {
+constexpr Vector kVectors[] = {
     {{160, 648},
      "c7fa6f3fe382bf0d9c9fa20138750e65ae02fa33",
-     "1e7ab880dbfea8f7e897966e5052f1b20907b41ec016b68ead05580893349630aa6c808fadf308a5ddcb58c42b4ca"
-     "be08e23e862353e2f85555037f88488a866b8d8df3d542c0bef1bebc1dade59a9e4da"},
+     "1e7bba80ddfcb8f5e8d7066e5852f1b28107b43acc16be8eac055c2897349630aafd808fadb30805fcf24cc52bc4"
+     "eba08ab3e0661db6af81654037fc8688a427b8fcde3c5c2c4fa7136b41dade19edec5a"},
     {{320, 1296},
      "c7fa6f3fe382bf0d9c9fa20138750e651351cf4dcfa6ee23a9d5ae70d7d433b1928a574271ae1af1",
-     "a1e155ec2d1bf7cb3dcef732a18fa65c9eb2b030b01221ae7d286d375a34343358ba537bbe6d83fa19ab174bc248"
-     "bbb0d88936219fd1b4209c7692e7f7d7b8a17b601a74fe43d7183c7a6ec62d5c0f7b949f168dc81d384ea635ff72"
-     "c14f4f1ffa65822238a5a3a61d13c1342598436272efddbf468cc2be5b116e684f10ebb573dfcaca57a36a1ece92"
-     "c3ef30c335193f55bf54a7defdebbe8a3e01567b16c47472"},
+     "a180554c2d0ff7693de7f532a1afa6389cb8e134b03a39be5d386d3b5a3434b378bb555bb64d83ea19a9474bc248"
+     "3f94588836209dd1bc209e7492c7b6dd38abfbe21a75fa60d71838686ec62d5d0fab0497378dcc1d3d46a635ef72"
+     "c1cd5b0ffa6582e2b8b529a75f13c57c2598434270aeddff468cc6becb3176684e11eb7572d54b4a57e1521d8eb2"
+     "d2ef38ca05193f559f54a5deefebaeca3e011e6b16c4257a"},
 };
 
 bool neverAccepts(std::span<const std::uint8_t> /*info*/, const void* /*context*/) {
@@ -53,8 +53,8 @@ std::vector<Llr> clean(const std::vector<std::uint8_t>& air) {
 
 }  // namespace
 
-ULTRA_TEST(encoderMatchesThePortedCode) {
-    for (const Vector& v : kPortedVectors) {
+ULTRA_TEST(encoderMatchesASecondEncoder) {
+    for (const Vector& v : kVectors) {
         const Codec codec(v.spec);
         CHECK(encoded(codec, fromHex(v.block)) == fromHex(v.air));
     }
