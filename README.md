@@ -255,7 +255,7 @@ configuration of the same code; the narrow chirp is 2.2 s (session.md, Open).
 - Built: a first burst at 500 Hz, on rate's 500 Hz rows (session.md, A first burst).
 - Left: that timing; the first burst's worth at 500 Hz, not measured in whole calls; the app's band setting; the matrix.
 - Gate test: a whole 500 Hz contact through the filter, both ways, with a deep fade at the lowest
-  rung, the identification and the close.
+  rung, the identification and the close: built (tests/engine/test_narrow_fade.cpp).
 
 ### M7 Session features
 
