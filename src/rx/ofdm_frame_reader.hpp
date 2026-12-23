@@ -162,7 +162,7 @@ class OfdmFrameReader {
     bool rereadable(std::size_t candidate, OfdmDecode which) const;
     std::optional<JoinedMember> soleDecodesCopies(std::size_t candidate, OfdmDecode which,
                                                   std::span<const float> llrs) const;
-    bool decodeNamed(OfdmDecode which, std::span<const float> llrs, const fec::KnownBits& known);
+    bool decodeNamed(OfdmDecode which, std::span<const float> llrs);
     bool joinCopies();
     SampleTime joinCost() const;
     bool reread();

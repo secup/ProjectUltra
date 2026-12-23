@@ -19,7 +19,6 @@
 #include "rx/ofdm_burst_reader.hpp"
 #include "rx/read_budget.hpp"
 #include "rx/robust_receiver.hpp"
-#include "wire/known_block.hpp"
 
 namespace ultra::rx::burst_test {
 
