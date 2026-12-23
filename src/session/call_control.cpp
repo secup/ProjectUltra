@@ -267,7 +267,7 @@ void CallControl::onConnectAck(const Heard& heard) {
     if (state_ != CallState::Calling || frame.from != peer_ || frame.seq != seq_) return;
     // The station called answers, by its callsign (the frame's key already bound it).
     const wire::ConnectAck& ack = std::get<wire::ConnectAck>(frame.body);
-    if (ack.answerer != called_) return;
+    if (ack.answerer != called_ || lacks(settings_.band, ack.rung)) return;
     // The call is answered: a retry waiting for its slot, or queued, is dropped.
     const bool named = by_burst_;
     const auto bytes = named ? shortPayloadBytes() : wire::announcedPayloadBytes(stream_bytes_);

@@ -173,7 +173,8 @@ bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
     // Only an applied answer speaks for the next burst's acquisition.
     anchor_optional_ = false;
     short_chirp_ = false;
-    if (!arq_.onAck(word)) {
+    // A word commanding a rung this call's band lacks is not its receiver's: nothing in it counts.
+    if (lacks(band_, word.rung) || !arq_.onAck(word)) {
         fate_ = AckFate::Unusable;
         unsettle();
         arq_.onNoAck();  // unusable: the window is closed all the same

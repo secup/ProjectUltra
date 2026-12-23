@@ -275,7 +275,8 @@ slots: 245,760 samples between rung 1 (W 1) and rung 2 (W 3), against a reply wi
 whenever the chirp is found, at no air cost):
 
 - **The receiver chooses the rung.** The sender applies a commanded rung that differs from its
-  own at the next burst it builds, and flips its mark (the parity of its rung changes). A missed
+  own at the next burst it builds, and flips its mark (the parity of its rung changes). A word
+  commanding a rung the call's band lacks is unusable, its mask too. A missed
   ACK resends with the same rung and mark. The chirp is the burst's most robust part, so a burst
   whose chirp is found and whose members all fail lets the receiver command the drop itself; one
   whose chirp is lost gains nothing from a lower rung. The sender's one move of its own is the

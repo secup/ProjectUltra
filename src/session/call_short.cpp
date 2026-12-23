@@ -202,6 +202,8 @@ void CallControl::onShortConnect(const Heard& heard) {
 void CallControl::onShortConnectAck(const Heard& heard) {
     const wire::ControlFrame& frame = heard.frame;
     if (short_ != ShortStep::Requesting || frame.from != peer_ || frame.seq != seq_) return;
+    const auto& ack = std::get<wire::ShortConnectAck>(frame.body);
+    if (lacks(settings_.band, ack.rung)) return;
     // The answer signature chose a code, but a queued frame 3 cannot have a reply.
     // Its report opens the deadline. Until then only a taken request can be answered.
     if (!deadline_) {
@@ -211,7 +213,6 @@ void CallControl::onShortConnectAck(const Heard& heard) {
         if (request == taken_.end()) return;
         request->answered = true;
     }
-    const auto& ack = std::get<wire::ShortConnectAck>(frame.body);
     const std::optional<wire::ControlCode> frame4_code = short_code_;
     const auto bytes = shortPayloadBytes();
     // Behind a first burst the callee read no header, so this call's stream is that burst's anew.

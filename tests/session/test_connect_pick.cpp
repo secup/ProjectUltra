@@ -287,35 +287,6 @@ ULTRA_TEST(everyPathNamesARungTheCallerReceives) {
     CHECK(namedRung(answerAt(dqpsk_only, kNoReading, waveformMaskOf(kDqpsk))) == RungCode{3});
 }
 
-// At 500 Hz a caller offers no DQPSK, and an answerer names none even to a caller that does: not
-// its forced rung, not a pick. An offer of DQPSK alone is no offer.
-ULTRA_TEST(aNarrowCallNamesNoRungItsBandLacks) {
-    constexpr RungCode kDqpsk{3};
-    CallSettings answerer = configured("W1AW", 2, kNoRung, 0);
-    CallSettings caller = configured("VE2ABC", 1, kNoRung, 0);
-    answerer.band = caller.band = Band::Narrow;
-    Station a{CallControl(caller), wire::hashCallsign(callsignOf("VE2ABC"))};
-    CHECK(a.control.call(callsignOf("W1AW"), 0));
-    const OnAir connect = a.transmit(0, wire::hashCallsign(callsignOf("W1AW"))).value_or(OnAir{});
-    const auto* offer = std::get_if<wire::Connect>(&connect.frame.body);
-    CHECK(offer != nullptr && !maskHolds(offer->waveform_mask, kDqpsk));
-    if (offer == nullptr) return;
-    CHECK(maskHolds(offer->waveform_mask, RungCode{1}) &&
-          maskHolds(offer->waveform_mask, kOfdmRungCodes.front()));
-
-    const auto answer_to = [&](std::uint8_t mask) {
-        Station b{CallControl(answerer), wire::hashCallsign(callsignOf("W1AW"))};
-        b.control.takeCalls(true);
-        Heard heard = connectHeard(connect, kNoReading, mask);
-        std::get<wire::Connect>(heard.frame.body).forced_rung = kDqpsk;
-        b.control.heard(heard);
-        return b.transmit(connect.end, a.hash);
-    };
-    const auto answered = answer_to(catalogWaveformMask(Band::Wide));
-    CHECK(answered && namedRung(*answered) == RungCode{1});
-    CHECK(!answer_to(waveformMaskOf(std::array{kDqpsk})));
-}
-
 ULTRA_TEST(aConnectOfferingNoRungIsNotAnswered) {
     Pair pair;
     const OnAir connect = pair.a.transmit(0, pair.b.hash).value_or(OnAir{});

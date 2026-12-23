@@ -136,6 +136,11 @@ constexpr bool carries(Band band, RungCode code) {
     const Rung* rung = rungOfCode(code);
     return rung != nullptr && carries(band, *rung);
 }
+// Whether `code` is a rung of the catalog that `band` has no modem for: a frame naming it on such a
+// call is none of the call's.
+constexpr bool lacks(Band band, RungCode code) {
+    return rungOfCode(code) != nullptr && !carries(band, code);
+}
 
 // A band's robust rungs, slowest first; the last is the one an OFDM call crosses down to. Any rung
 // a band lacks is the fastest of them.
