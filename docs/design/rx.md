@@ -180,14 +180,20 @@ One object per received stream. Each `push`:
    below). The first shape it accepts ends the candidate with `FrameDecoded`.
 6. **Recover.** Each hypothesis is bounded and stays only while its measured win rate pays its
    CPU (below), in this order:
-   1. a refused frame of a modem whose read follows the residual rule (DPSK, its entry's
+   1. a refused frame is joined with the earlier refused receptions of the same shape it matches
+      (`rx::CopyCombiner`). Where one matches, the frame alone takes its first decode only and the
+      sum takes the later passes: a burst's last frame, answered a decode bound after its end, has
+      time for one or the other on the slowest station. Until this the passes came first and the
+      join was refused there: a rung 1 frame, whose burst is that frame alone, never joined its
+      resend (`test_robust_read_budget.cpp`, AWGN -17 dB, no copy decoding alone: 0 of 6 pairs, now
+      5). A joined decode keeps the refused read's CFO and reports its span unknown
+      (`FrameEvidence::cfo_span_hz` NaN): the sum confirms the payload, not any copy's CFO
+      (rate.md, Short chirps);
+   2. a refused frame of a modem whose read follows the residual rule (DPSK, its entry's
       `decode.residual_rule`) is decoded once more at the other CFO: the chirp's own when the
-      residual was removed, the residual's when the frame showed one too weak to stand out;
-   2. a refused frame is joined with the earlier refused receptions of the same shape it matches
-      (`rx::CopyCombiner`), and held for the next ones at once when that fails too: provisionally,
-      until every shape has refused the frame. A joined decode keeps the refused read's CFO and
-      reports its span unknown (`FrameEvidence::cfo_span_hz` NaN): the sum confirms the payload,
-      not any copy's CFO (rate.md, Short chirps).
+      residual was removed, the residual's when the frame showed one too weak to stand out. A frame
+      every hypothesis refused is held for the next ones at once: provisionally, until every shape
+      has refused it.
 7. **Emit.** A candidate no shape decodes ends with `FrameFailed`. Under a chirp that names a
    burst it carries the attempt at the burst's member shape: link expects that shape there, and
    rate counts every refused frame at the marked rung (Codex on the rate branch). The shape a

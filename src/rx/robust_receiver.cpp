@@ -316,7 +316,11 @@ RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
     quality_ = quality;
     const double information = phy::bitInformation(llrs_);
     std::vector<std::uint8_t> info(fec::infoBytes(expected.code));
-    const fec::DecodeOutcome outcome = decodeBlock(shape, reader, info);
+    // Where earlier copies wait, the later passes go to their sum (tryShape's join).
+    const bool copies = passesOf(shape) > 1 && residual == phy::ResidualCfo::Significant &&
+                        combiner_.holdsCopyOf(shape, candidate.epoch, llrs_);
+    const fec::DecodeOutcome outcome =
+        decodeBlock(shape, reader, info, copies ? 1 : passesOf(shape));
     const bool decoded = outcome.stop == fec::DecodeStop::Accepted;
     if (!decoded) info.clear();
     const double end = first + heard(frameSamples(expected), candidate.clock_ratio);

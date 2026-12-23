@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "air.hpp"
+#include "base/rung.hpp"
 #include "check.hpp"
 #include "phy/robust_family.hpp"
 #include "rx/data_shape.hpp"
@@ -37,6 +38,29 @@ std::vector<RxEvent> receive(const Heard& heard, std::span<const RobustShape> sh
     if (work != nullptr) *work = receiver.work();
     receiver.finish(events);
     return events;
+}
+
+// Of six frames of `rung` sent twice, how many the slowest station decodes; from both copies only.
+std::size_t pairsJoined(RungCode rung, double snr_db) {
+    constexpr ReadBudget kSlowest{
+        .decode_bound = 18'144,
+        .robust = {{{.read = 2'816, .pass = 963}, {.read = 13'838, .pass = 785}}}};
+    const RobustShape shape = robustDataShape(*rungOfCode(rung));
+    std::size_t joined = 0;
+    for (std::uint64_t seed = 1; seed <= 6; ++seed) {
+        Transmission sent;
+        for (int copy = 0; copy < 2; ++copy)
+            test::appendFrame(sent, shape.modulation, shape.code, 1.0, 900 + seed);
+        const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = snr_db, .seed = seed});
+        const Expectation expected{
+            .accepts = test::sentBlocks(sent.infos), .known = {}, .read_budget = kSlowest};
+        for (const RxEvent& event : receive(heard, std::span(&shape, 1), expected)) {
+            const bool decoded = event.kind == RxEventKind::FrameDecoded;
+            CHECK(!decoded || event.copies == 2);
+            joined += decoded ? 1 : 0;
+        }
+    }
+    return joined;
 }
 
 }  // namespace
@@ -142,9 +166,9 @@ ULTRA_TEST(aBurstMemberMaySpendTheAirOfTheMembersAfterIt) {
 
 // The other CFO's reading costs a read and a join a pass, each run only if it fits. Two copies of a
 // synthetic short DQPSK frame: the second decodes only joined with the first
-// (spread searches CFO internally, so only DQPSK exercises both readings). With room for both
-// readings but no join, each frame is read twice and the second is refused; with room for one
-// reading, each is read once; without a budget the join decodes it.
+// (spread searches CFO internally, so only DQPSK exercises both readings). The first is read at
+// both; the second's join comes before its other reading, so room for one of them decodes it, as no
+// budget does; with room for one reading alone, each frame is read once.
 ULTRA_TEST(theOtherReadingAndAJoinRunOnlyWithinTheBudget) {
     constexpr RobustShape kDqpsk{.modulation = Modulation::Dqpsk,
                                  .code = {.info_bits = 160, .air_bits = 656}};
@@ -161,9 +185,9 @@ ULTRA_TEST(theOtherReadingAndAJoinRunOnlyWithinTheBudget) {
         std::size_t reads;
         bool joined;
     };
-    for (const Arm arm : {Arm{.bound = 2 * kCosts.read, .reads = 4, .joined = false},
+    for (const Arm arm : {Arm{.bound = 2 * kCosts.read, .reads = 4, .joined = true},
                           Arm{.bound = kCosts.read, .reads = 2, .joined = false},
-                          Arm{.bound = std::nullopt, .reads = 5, .joined = true}}) {
+                          Arm{.bound = std::nullopt, .reads = 4, .joined = true}}) {
         Expectation expected{.accepts = accepts, .known = {}};
         if (arm.bound)
             expected.read_budget =
@@ -177,6 +201,14 @@ ULTRA_TEST(theOtherReadingAndAJoinRunOnlyWithinTheBudget) {
         CHECK(events[1].copies == (arm.joined ? 2U : 1U));
         CHECK(work.reads == arm.reads);
     }
+}
+
+// A burst's last frame, every frame of rung 1's, is answered a decode bound after its end. On the
+// slowest station a resend's passes and its join do not both fit, and the sum takes them: where
+// neither copy decodes alone, the pair does. Seed 3's first chirp is missed at rung 1.
+ULTRA_TEST(theSlowestStationSpendsAResendsPassesOnTheSum) {
+    CHECK(pairsJoined({1}, -17.0) >= 5);
+    CHECK(pairsJoined({3}, -5.0) >= 5);
 }
 
 }  // namespace ultra::rx

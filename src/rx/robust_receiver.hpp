@@ -321,7 +321,7 @@ class RobustReceiver {
     bool postpones(const Candidate& candidate, std::size_t shape) const;
     SampleTime worstWork(std::size_t shape, const RobustReadCosts& costs) const;
     fec::DecodeOutcome decodeBlock(std::size_t shape, phy::Rereader& rereader,
-                                   std::span<std::uint8_t> info);
+                                   std::span<std::uint8_t> info, std::size_t passes);
     fec::DecodeOutcome decodeAgain(std::size_t shape, phy::Rereader& rereader,
                                    const DecodeChain& chain, std::size_t passes,
                                    std::span<std::uint8_t> info);

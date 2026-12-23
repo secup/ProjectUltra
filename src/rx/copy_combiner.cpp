@@ -106,6 +106,14 @@ double CopyCombiner::relatedOf(std::size_t shape) const {
     return shape < related_.size() ? related_[shape] : kUnrelated;
 }
 
+bool CopyCombiner::holdsCopyOf(std::size_t shape, std::size_t epoch,
+                               std::span<const float> llrs) const {
+    return std::ranges::any_of(held_, [&](const Held& held) {
+        return held.shape == shape && held.epoch == epoch &&
+               sameCodeword(llrs, held.llrs, relatedOf(shape));
+    });
+}
+
 std::optional<JoinedCopies> CopyCombiner::join(std::size_t shape, std::size_t epoch,
                                                const phy::SoftSymbols& symbols,
                                                std::span<const float> llrs) const {

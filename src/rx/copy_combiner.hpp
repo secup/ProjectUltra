@@ -91,6 +91,8 @@ class CopyCombiner {
     // related[shape]: relatedAgreement of each shape's code; kUnrelated for a shape not given.
     explicit CopyCombiner(std::vector<double> related = {});
 
+    // Whether join would add a held reception to one read as `llrs`.
+    bool holdsCopyOf(std::size_t shape, std::size_t epoch, std::span<const float> llrs) const;
     // The new reception joined with every held reception of the same shape that reads as its
     // codeword (sameCodeword); nullopt when none does.
     std::optional<JoinedCopies> join(std::size_t shape, std::size_t epoch,

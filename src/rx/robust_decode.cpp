@@ -191,8 +191,7 @@ void RobustReceiver::selectKnown(const Candidate& candidate, std::size_t shape) 
 // the same shape unless its control bits are required. A DATA frame both refuse takes its
 // later passes, the pinned chain's first.
 fec::DecodeOutcome RobustReceiver::decodeBlock(std::size_t shape, phy::Rereader& rereader,
-                                               std::span<std::uint8_t> info) {
-    const std::size_t passes = passesOf(shape);
+                                               std::span<std::uint8_t> info, std::size_t passes) {
     const std::size_t air_bits = passes > 1 ? llrs_.size() : 0;
     posterior_.assign(air_bits, 0.0F);
     pinned_posterior_.assign(known_ != nullptr ? air_bits : 0, 0.0F);

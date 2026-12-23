@@ -163,6 +163,9 @@ class OfdmFrameReader {
                        phy::OfdmSoftCells& soft);
     bool decodeAt(Grid& grid, std::size_t candidate, OfdmDecode which);
     bool rereadable(std::size_t candidate, OfdmDecode which) const;
+    std::optional<JoinedMember> soleDecodesCopies(std::size_t candidate, OfdmDecode which,
+                                                  std::span<const float> llrs) const;
+    bool decodeNamed(OfdmDecode which, std::span<const float> llrs, const fec::KnownBits& known);
     bool joinCopies();
     SampleTime joinCost() const;
     bool reread();
