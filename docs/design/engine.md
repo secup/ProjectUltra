@@ -321,7 +321,7 @@ test): there the robust rungs are 1 and 2, their windows 1 and 2, and a step dow
 to rung 2 (`rungBelow`, `robustRungsOf`). Every rung a band carries renders one
 member within the nominal longest burst (`kMaxBurstSamples`, link.md, Window): the window is at
 least 1. The descriptor's code is the same on both bands (`tx::kDescriptorCode`); its cells
-are the band's geometry's. A station accepts `Band::Wide` alone until a 500 Hz call is built.
+are the band's geometry's.
 
 Both stations derive the full window from `dataWindow(band, rung)`. The sender, the
 receiver waiting for a lost descriptor, the turn and rate calculations and the ACK decision

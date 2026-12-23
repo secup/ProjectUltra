@@ -22,6 +22,7 @@
 #include "engine/station_core.hpp"
 #include "session/call_control.hpp"
 #include "sim/keying.hpp"
+#include "sim/receiver.hpp"
 #include "sync/chirp.hpp"
 #include "wire/station.hpp"
 
@@ -82,6 +83,7 @@ struct Station {
     int answered = 0;                             // AckHeard events whose word answered the burst
     bool deaf_to_peer = false;                    // the path from the peer is cut
     double noise_floor = 0.0;                     // it hears no less noise than this RMS
+    std::optional<sim::Receiver> radio;           // its receiving radio; none: the air as it is
     std::vector<TransferEnd> failed_why;          // each TransferFailed's reason
     int decoded = 0;                              // frames heard and decoded (FrameHeard)
     std::vector<StationEvent> frames_heard;       // every FrameHeard, decoded or failed
@@ -113,6 +115,7 @@ struct Station {
             const double path = deaf_to_peer ? 0.0 : kPathGain;
             heard[i] = static_cast<float>(path * peer.airAt(t) + kMonitorGain * airAt(t) +
                                           std::max(level, noise_floor) * std::sqrt(12.0) * r);
+            if (radio) heard[i] = radio->step(heard[i], false);
         }
     }
 

@@ -75,8 +75,6 @@ bool validStationSettings(const StationSettings& settings) {
     if (!validScriptedWishes(settings.scripted_ofdm_wishes)) return false;
     // The pick (kNoRung) or a rung the band carries: a session publishes its call's first rung.
     if (settings.data_rung != kNoRung && !carries(settings.band, settings.data_rung)) return false;
-    // A 500 Hz call is not built: its robust family, ACK and data path are wideband only.
-    if (settings.band != Band::Wide) return false;
     if (!membersReadInTheirAir(c.ofdm, settings.band)) return false;
     // A station answering short calls must report a signature's chirp in time to answer it.
     if (const auto lag = shortCallReportLag(settings);

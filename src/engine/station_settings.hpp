@@ -127,7 +127,7 @@ struct StationSettings {
     // it from its clock: a restart on the same seed repeats its calls' seqs, and so their ACK keys.
     std::uint64_t seed = 0;
     // The operator's band (session::CallSettings::band): every call this station makes or answers
-    // runs on it. Wide only until a 500 Hz call is built (engine.md, The 500 Hz call).
+    // runs on it (engine.md, The call's band).
     Band band = Band::Wide;
     // The operator's data rung (session::CallSettings::data_rung), kNoRung or a catalog rung: a
     // call's Connect forces it on the answerer; with kNoRung, the default, it picks on its reading.
