@@ -60,7 +60,7 @@ Transmission sentFor(const Case& erased, std::size_t gap) {
     sent.audio.resize(sent.audio.size() + gap, 0.0F);
     test::appendMarkedBurst(sent, shape, 1.0, infos, sync::ChirpOrder::UpDown);
     const auto chirp = static_cast<std::size_t>(2 * sync::sweepSpacingSamples(sync::kWideChirp));
-    const auto members = static_cast<std::size_t>(frameSamples(shape)) * erased.members;
+    const auto members = static_cast<std::size_t>(frameSamples(Band::Wide, shape)) * erased.members;
     std::fill_n(sent.audio.begin() + static_cast<std::ptrdiff_t>(sent.frame_starts.back() + chirp),
                 members, 0.0F);
     sent.audio.resize(sent.audio.size() + 14 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
@@ -84,7 +84,8 @@ void noteLast(const RobustReceiver& receiver, const BurstExpectation& named, con
     closure.decided = decided;
     closure.ratio = event.evidence.clock_ratio;
     const SampleTime chirp = 2 * sync::sweepSpacingSamples(sync::kWideChirp);
-    const SampleTime members = static_cast<SampleTime>(named.members) * frameSamples(named.member);
+    const SampleTime members =
+        static_cast<SampleTime>(named.members) * frameSamples(Band::Wide, named.member);
     const auto heard = [&closure](SampleTime samples) {
         return static_cast<SampleTime>(std::ceil(static_cast<double>(samples) * closure.ratio));
     };
@@ -98,7 +99,7 @@ Closure closureOf(const Case& erased, std::size_t gap) {
     const Transmission sent = sentFor(erased, gap);
     const std::vector<float> audio = test::throughCard(
         test::overTheAir(sent.audio, {.snr_db = 10.0, .seed = 31}).audio, erased.ppm);
-    RobustReceiver receiver(sync::kWideChirp, std::vector{shapeOf(1), shapeOf(2), shapeOf(3)},
+    RobustReceiver receiver(Band::Wide, std::vector{shapeOf(1), shapeOf(2), shapeOf(3)},
                             test::sentBlocks(sent.infos));
     receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
                              .known = {},

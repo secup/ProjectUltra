@@ -47,7 +47,7 @@ Acceptance only(const std::vector<std::uint8_t>& block) {
 // once `set_at` samples have been pushed.
 std::vector<RxEvent> receive(const Transmission& sent, const Heard& heard, SampleTime from,
                              std::size_t set_at) {
-    RobustReceiver receiver(sync::kWideChirp, kShapes, only(sent.infos[0]));
+    RobustReceiver receiver(Band::Wide, kShapes, only(sent.infos[0]));
     std::vector<RxEvent> events;
     const std::span<const float> audio(heard.audio);
     receiver.push(audio.first(set_at), events);
@@ -98,7 +98,7 @@ ULTRA_TEST(decidedThroughNeverPromisesAFrameThatComesLater) {
     for (const double snr_db : {-6.0, 10.0}) {
         const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = snr_db, .seed = 3});
         sim::Random random(7);
-        RobustReceiver receiver(sync::kWideChirp, kShapes, test::sentBlocks(sent.infos));
+        RobustReceiver receiver(Band::Wide, kShapes, test::sentBlocks(sent.infos));
         std::vector<RxEvent> events;
         SampleTime promised = receiver.decidedThrough();
         std::size_t at = 0;
@@ -134,7 +134,7 @@ ULTRA_TEST(decisionLagBoundsWhenAFrameIsDecided) {
             sent.audio.resize(sent.audio.size() + static_cast<std::size_t>(2.0 * kSampleRateHz),
                               0.0F);
             const Heard heard = test::overTheAir(sent.audio, Air{});
-            RobustReceiver receiver(sync::kWideChirp, kShapes, test::sentBlocks(sent.infos));
+            RobustReceiver receiver(Band::Wide, kShapes, test::sentBlocks(sent.infos));
             const auto by = static_cast<std::size_t>(
                 static_cast<SampleTime>(frame_end + heard.delay + test::firstReadTail(shape)) +
                 receiver.decisionLag());
@@ -155,13 +155,13 @@ ULTRA_TEST(aRefusedFrameWaitsForItsLongestShape) {
     const std::size_t longest_end =
         sent.frame_starts[0] + heard.delay +
         2 * static_cast<std::size_t>(sync::sweepSpacingSamples(sync::kWideChirp)) +
-        static_cast<std::size_t>(frameSamples(test::kLongControl)) +
+        static_cast<std::size_t>(frameSamples(Band::Wide, test::kLongControl)) +
         test::firstReadTail(test::kLongControl);
     const Acceptance refuses = [](std::span<const std::uint8_t>, const fec::CodeSpec&) {
         return false;
     };
     for (const bool complete : {false, true}) {
-        RobustReceiver receiver(sync::kWideChirp, test::kControlShapes, refuses);
+        RobustReceiver receiver(Band::Wide, test::kControlShapes, refuses);
         const auto by = complete ? static_cast<std::size_t>(static_cast<SampleTime>(longest_end) +
                                                             receiver.decisionLag())
                                  : longest_end - 1;
@@ -195,7 +195,7 @@ ULTRA_TEST(aNewAcceptanceKeepsEarlierRefusalsApart) {
     for (const Case c : {Case{.renew = false, .set_at = 0}, Case{.renew = true, .set_at = 0},
                          Case{.renew = true, .set_at = first + 2 * chirp + 4096},
                          Case{.renew = true, .set_at = second}}) {
-        RobustReceiver receiver(sync::kWideChirp, kShapes, only(sent.infos[0]));
+        RobustReceiver receiver(Band::Wide, kShapes, only(sent.infos[0]));
         std::vector<RxEvent> events;
         receiver.push(std::span(heard.audio).first(c.set_at), events);
         if (c.renew)

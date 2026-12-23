@@ -42,7 +42,7 @@ bool accepted(const fec::DecodeOutcome& outcome) {
 std::size_t RobustReceiver::passesOf(std::size_t shape) const {
     const RobustShape& expected = shapes_[shape];
     const bool iterates = isDataShape(expected.modulation, expected.code) &&
-                          phy::robustModem(expected.modulation).decode.rereads;
+                          phy::robustModem(band_, expected.modulation).decode.rereads;
     return iterates ? kDemapPasses : 1;
 }
 
@@ -69,9 +69,10 @@ void RobustReceiver::startAllowance(const Candidate& candidate, std::size_t shap
     }
     const std::size_t later = members > member ? members - 1 - member : 0;
     // A member's decodes fit its own air, so none waits on the one before (as an OFDM member's).
-    assert(later == 0 || worstWork(shape, costs_) <= frameSamples(shapes_[shape]));
-    const auto after = static_cast<SampleTime>(std::floor(heard(
-        static_cast<SampleTime>(later) * frameSamples(shapes_[shape]), candidate.clock_ratio)));
+    assert(later == 0 || worstWork(shape, costs_) <= frameSamples(band_, shapes_[shape]));
+    const auto after = static_cast<SampleTime>(
+        std::floor(heard(static_cast<SampleTime>(later) * frameSamples(band_, shapes_[shape]),
+                         candidate.clock_ratio)));
     // Its reads go on the candidate's ledger, which an OFDM anchor's share and limit, and its
     // further ones leave the control frames still to try their first.
     std::optional<LedgerEntry> entry;
@@ -92,7 +93,7 @@ void RobustReceiver::startAllowance(const Candidate& candidate, std::size_t shap
 SampleTime RobustReceiver::readyAt(const Candidate& candidate, std::size_t shape,
                                    std::size_t member) const {
     const double end = memberFirst(candidate, member) +
-                       heard(frameSamples(shapes_[shape]), candidate.clock_ratio) +
+                       heard(frameSamples(band_, shapes_[shape]), candidate.clock_ratio) +
                        readTail(candidate, shape, member);
     return history_start_ + static_cast<SampleTime>(std::ceil(end)) -
            static_cast<SampleTime>(analytic_.delaySamples());
@@ -166,7 +167,7 @@ void RobustReceiver::reserveDemapping() {
         if (passesOf(shape) > 1) air_bits = std::max(air_bits, spec.code.air_bits);
         // One chirp: primary and joined, plus the other CFO if the modem tries it.
         if (spec.code.family == fec::CodeFamily::ReedSolomon16)
-            signatures += phy::robustModem(spec.modulation).decode.residual_rule ? 3U : 2U;
+            signatures += phy::robustModem(band_, spec.modulation).decode.residual_rule ? 3U : 2U;
     }
     work_.signatures.reserve(signatures);
     for (std::vector<float>* buffer : {&posterior_, &pinned_posterior_, &input_, &next_input_})

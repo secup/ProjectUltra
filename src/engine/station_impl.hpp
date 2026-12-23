@@ -374,7 +374,7 @@ struct StationCore::Impl {
 std::optional<SampleTime> shortCallReportLag(const StationSettings& settings);
 std::vector<rx::RobustShape> controlShapes();
 std::vector<rx::RobustShape> shortCallShapes();
-std::vector<rx::RobustShape> stationShapes();
+std::vector<rx::RobustShape> stationShapes(Band band);
 // Only a control decode on the call waveform can reach closing or session state.
 std::optional<wire::ControlFrame> decodedControl(const rx::RxEvent& event);
 

@@ -69,7 +69,7 @@ Received receive(const Heard& heard, const Transmission& sent,
                  std::optional<SampleTime> session_from = std::nullopt, Named named = {}) {
     const RobustShape shape = dqpskData();
     const std::vector<RobustShape> shapes{shape};
-    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
     const BurstExpectation burst{.member = shape, .members = kWindow};
     const std::optional<BurstExpectation> other =
         named.other_lone ? std::optional(BurstExpectation{.member = shape, .members = 1})
@@ -216,7 +216,7 @@ ULTRA_TEST(aRefusedMemberIsReportedAsTheNamedBurstsShape) {
         }
         sent.audio.resize(sent.audio.size() + 12 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
         const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -17.0, .seed = seed});
-        RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+        RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
         receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
                                  .known = {},
                                  .burst = BurstExpectation{.member = half, .members = 2}},
@@ -271,7 +271,7 @@ std::vector<RxEvent> aAround(Between between) {
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 5.0, .seed = 9});
     const std::vector<RobustShape> shapes{shape,
                                           {.modulation = Modulation::Spread, .code = kControl}};
-    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
     receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
                              .known = {},
                              .burst = BurstExpectation{.member = shape, .members = 1}},
@@ -339,7 +339,7 @@ bool aJoinsAfterLostFirsts(std::size_t between, bool long_shape) {
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 5.0, .seed = 11});
     std::vector<RobustShape> shapes{shape};
     if (long_shape) shapes.push_back(test::kLongControl);
-    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
     receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
                              .known = {},
                              .burst = BurstExpectation{.member = shape, .members = 2},

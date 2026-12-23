@@ -74,9 +74,9 @@ std::vector<rx::RxEvent> listen(const tx::ShortCallCode& code, const rx::test::H
                                     .short_code = code.choice,
                                     .keys = {wire::callsignKey(kCaller), wire::callsignKey(kPeer)}};
     const auto me = wire::hashCallsign(kCaller);
-    const auto shapes = stationShapes();
+    const auto shapes = stationShapes(Band::Wide);
     rx::RobustReceiver receiver(
-        sync::kWideChirp, shapes,
+        Band::Wide, shapes,
         session::ControlCheck(session::Acceptance::None, me, me, std::nullopt, {}),
         shortCallReportLag(settings));
     applyAcceptance(receiver, request, {me, readBudget(settings)});
@@ -188,7 +188,7 @@ ULTRA_TEST(aSessionReadsNoSetupFrame) {
     for (const RungCode first : {session::kFirstDataRung, kOfdmRungCodes.front()}) {
         const session::DataSetup setup = call_fixture::setupAt(session::CallRole::Answerer, first);
         const rx::Expectation expected = DataReceiver(setup, call_fixture::kB).expectation();
-        for (const rx::RobustShape& shape : stationShapes())
+        for (const rx::RobustShape& shape : stationShapes(Band::Wide))
             CHECK(rx::decodable(expected, shape.code) ==
                   (rx::isDataShape(shape.modulation, shape.code) ||
                    std::ranges::find(ordinary, shape.code, &rx::RobustShape::code) !=

@@ -198,7 +198,7 @@ inline std::vector<RxEvent> receive(std::span<const float> audio, const Expectat
     CHECK(expected.ofdm_burst.has_value());
     if (!expected.ofdm_burst) return {};
     const phy::OfdmGeometry& geometry = *expected.ofdm_burst->geometry;
-    RobustReceiver receiver(sync::ofdmChirp(geometry), shapes, expected.accepts, std::nullopt,
+    RobustReceiver receiver(sync::ofdmChirpBand(geometry), shapes, expected.accepts, std::nullopt,
                             short_chirp
                                 ? std::optional(sync::ofdmChirp(geometry, sync::ChirpLength::Short))
                                 : std::nullopt);

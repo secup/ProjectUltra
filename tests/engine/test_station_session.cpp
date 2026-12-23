@@ -74,7 +74,7 @@ ULTRA_TEST(aNewPeersAcceptanceStartsTheDriftModelAgain) {
             if (std::equal(info.begin(), info.end(), one.begin(), one.end())) return true;
         return false;
     };
-    rx::RobustReceiver receiver(sync::kWideChirp, std::span(&kMember, 1), sent);
+    rx::RobustReceiver receiver(Band::Wide, std::span(&kMember, 1), sent);
     receiver.setExpectation({.accepts = sent,
                              .known = {},
                              .burst = rx::BurstExpectation{.member = kMember, .members = 3}},
@@ -120,7 +120,7 @@ ULTRA_TEST(anAckWindowIsSetUntilTheStreamPassesItsHistory) {
     // by kIdleHistory exactly is still searched whole; one sample more is not set, and its burst's
     // answer is a miss.
     rx::RobustReceiver receiver(
-        sync::kWideChirp, std::span(&kMember, 1),
+        Band::Wide, std::span(&kMember, 1),
         [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; });
     rx::AckReceiver acks;
     ReceiverRequest window{};

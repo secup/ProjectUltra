@@ -49,7 +49,7 @@ void checkCut(int sweep, bool head, int percent, std::uint64_t seed) {
                                       .dial_offset_hz = 0.0,
                                       .seed = seed,
                                       .unkeyed = cut(sent, sweep, head, percent)});
-    RobustReceiver receiver(sync::kWideChirp, kShapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, kShapes, test::sentBlocks(sent.infos));
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);
     receiver.finish(events);

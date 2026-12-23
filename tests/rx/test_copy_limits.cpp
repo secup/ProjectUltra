@@ -68,7 +68,7 @@ std::size_t decodedOnReturn(bool robust, std::uint64_t seed) {
     auto expected = expect(phy::kWideOfdm, kOrder, kMembers);
     expected.accepts = test::sentBlocks(between.infos);
     expected.other_bursts.push_back({.member = kRobustData, .members = 1});
-    RobustReceiver receiver(sync::kWideChirp, kWithData, expected.accepts);
+    RobustReceiver receiver(Band::Wide, kWithData, expected.accepts);
     receiver.setExpectation(expected, 0);
     std::vector<RxEvent> events;
     receiver.push(audio, events);

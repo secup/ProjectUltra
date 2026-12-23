@@ -80,8 +80,8 @@ ReceiverRequest listen(RungCode rung, std::uint16_t seq, SampleTime at) {
 }  // namespace
 
 ULTRA_TEST(aRateChangeKeepsChannelEvidenceButARedialDropsIt) {
-    const auto shapes = stationShapes();
-    rx::RobustReceiver receiver(sync::kWideChirp, shapes,
+    const auto shapes = stationShapes(Band::Wide);
+    rx::RobustReceiver receiver(Band::Wide, shapes,
                                 session::ControlCheck(session::Acceptance::FirstContact, kAnswerer,
                                                       kCaller, std::nullopt, session::CallKeys{}));
     rx::AckReceiver acks;

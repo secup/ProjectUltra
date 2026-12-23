@@ -70,7 +70,7 @@ std::vector<RxEvent> receive(const Heard& heard, const Transmission& sent,
                              const RobustShape& shape = kShape) {
     const std::vector<RobustShape> shapes{shape};
     const Acceptance accepts = test::sentBlocks(sent.infos);
-    RobustReceiver receiver(sync::kWideChirp, shapes, accepts, std::nullopt, sync::kWideShortChirp);
+    RobustReceiver receiver(Band::Wide, shapes, accepts, std::nullopt, sync::kWideShortChirp);
     Expectation expected{.accepts = accepts, .known = {}};
     if (members > 1) expected.burst = BurstExpectation{.member = shape, .members = members};
     expected.short_chirp = prior;
@@ -114,7 +114,7 @@ Split receiveChanging(const Heard& heard, const Transmission& sent,
     constexpr std::size_t kPiece = 1024;
     const std::vector<RobustShape> shapes{kShape};
     const Acceptance accepts = test::sentBlocks(sent.infos);
-    RobustReceiver receiver(sync::kWideChirp, shapes, accepts, std::nullopt, sync::kWideShortChirp);
+    RobustReceiver receiver(Band::Wide, shapes, accepts, std::nullopt, sync::kWideShortChirp);
     const auto expectation = [&accepts](std::optional<sync::CfoPrior> prior) {
         Expectation expected{.accepts = accepts, .known = {}};
         expected.short_chirp = prior;
@@ -237,8 +237,7 @@ ULTRA_TEST(aNamingHoldsFromItsSampleToTheNextAcceptance) {
                static_cast<SampleTime>(heard.delay);
     };
     const auto events = [&](SampleTime named_from, std::optional<SampleTime> later) {
-        RobustReceiver receiver(sync::kWideChirp, shapes, accepts, std::nullopt,
-                                sync::kWideShortChirp);
+        RobustReceiver receiver(Band::Wide, shapes, accepts, std::nullopt, sync::kWideShortChirp);
         receiver.setExpectation(Expectation{.accepts = accepts, .known = {}}, 0);
         if (later) receiver.setExpectation(Expectation{.accepts = accepts, .known = {}}, *later);
         receiver.nameShortChirp(prior, named_from);
@@ -279,8 +278,7 @@ ULTRA_TEST(aNamingWhoseSpanHasPassedChangesNothing) {
     const sync::CfoPrior replaced{.hz = kDialHz + 40.0, .bound_hz = 1.0, .certified = true};
     // Whether the frame decoded, after a naming at `late_from` once 4 s have been heard.
     const auto decodes = [&](std::optional<sync::CfoPrior> late, SampleTime late_from) {
-        RobustReceiver receiver(sync::kWideChirp, shapes, accepts, std::nullopt,
-                                sync::kWideShortChirp);
+        RobustReceiver receiver(Band::Wide, shapes, accepts, std::nullopt, sync::kWideShortChirp);
         receiver.setExpectation(Expectation{.accepts = accepts, .known = {}}, 0);
         Expectation named{.accepts = accepts, .known = {}};
         named.short_chirp = later;

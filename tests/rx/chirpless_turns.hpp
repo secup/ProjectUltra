@@ -88,7 +88,7 @@ struct Schedule {
 inline Received receiveTurns(std::span<const float> audio, const phy::OfdmGeometry& g,
                              std::optional<ReplyWindow> window, const Schedule& schedule) {
     const Expectation expected = expect(g, kOrder, kMembers);
-    RobustReceiver receiver(sync::ofdmChirp(g), kShapes, expected.accepts);
+    RobustReceiver receiver(sync::ofdmChirpBand(g), kShapes, expected.accepts);
     receiver.setExpectation(expected, 0);
     Received out;
     bool answered = false;

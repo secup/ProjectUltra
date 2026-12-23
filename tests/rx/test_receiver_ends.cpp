@@ -46,7 +46,7 @@ Transmission threeChirps() {
     test::appendBurst(sent, kMember.modulation, kMember.code, 1.0, blocks(3, 60));
     test::appendBurst(sent, kMember.modulation, kMember.code, 1.0, blocks(3, 70));
     const auto chirp = static_cast<std::size_t>(2 * sync::sweepSpacingSamples(sync::kWideChirp));
-    const auto member = static_cast<std::size_t>(frameSamples(kMember));
+    const auto member = static_cast<std::size_t>(frameSamples(Band::Wide, kMember));
     std::fill_n(sent.audio.begin() + static_cast<std::ptrdiff_t>(sent.frame_starts[4] + chirp),
                 member, 0.0F);
     sent.audio.resize(sent.audio.size() + 6 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
@@ -55,7 +55,7 @@ Transmission threeChirps() {
 
 std::vector<RxEvent> receive(const Heard& heard, const Transmission& sent, bool bursts,
                              std::size_t chunk) {
-    RobustReceiver receiver(sync::kWideChirp, kShapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, kShapes, test::sentBlocks(sent.infos));
     Expectation expected{.accepts = test::sentBlocks(sent.infos), .known = {}};
     if (bursts) expected.burst = BurstExpectation{.member = kMember, .members = kWindow};
     receiver.setExpectation(std::move(expected), 0);
@@ -89,8 +89,9 @@ double endOf(const RxEvent& event, const Transmission& sent, const Heard& heard)
     const RobustShape reported{.modulation = event.modulation, .code = event.code};
     return static_cast<double>(sent.frame_starts[frame] + heard.delay) +
            static_cast<double>(2 * sync::sweepSpacingSamples(sync::kWideChirp)) +
-           static_cast<double>(event.member) * static_cast<double>(frameSamples(kMember)) +
-           static_cast<double>(frameSamples(reported));
+           static_cast<double>(event.member) *
+               static_cast<double>(frameSamples(Band::Wide, kMember)) +
+           static_cast<double>(frameSamples(Band::Wide, reported));
 }
 
 }  // namespace
@@ -115,10 +116,10 @@ ULTRA_TEST(aLostBurstOfOneGivesItsChirpsStart) {
     test::appendBurst(sent, kMember.modulation, kMember.code, 1.0, blocks(1, 80));
     const auto chirp = static_cast<std::size_t>(2 * sync::sweepSpacingSamples(sync::kWideChirp));
     std::fill_n(sent.audio.begin() + static_cast<std::ptrdiff_t>(sent.frame_starts[0] + chirp),
-                static_cast<std::size_t>(frameSamples(kMember)), 0.0F);
+                static_cast<std::size_t>(frameSamples(Band::Wide, kMember)), 0.0F);
     sent.audio.resize(sent.audio.size() + 6 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 23});
-    RobustReceiver receiver(sync::kWideChirp, kShapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, kShapes, test::sentBlocks(sent.infos));
     receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
                              .known = {},
                              .burst = BurstExpectation{.member = kMember, .members = 1}},

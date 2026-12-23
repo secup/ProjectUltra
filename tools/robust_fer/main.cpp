@@ -184,7 +184,8 @@ bool runPoints(const Plan& plan, sweep::OutcomeFile& outcomes) {
     // Binding the callee changes the air bits even at the same seed. Both the pairing and the
     // curve fit use geometry as a setting, so keep the seal there alongside the cards' difference.
     const std::string geometry =
-        "robust/callee" + (plan.clock_ppm != 0.0 ? "/ppm" + sweep::exact(plan.clock_ppm) : "");
+        std::string(plan.band == Band::Wide ? "robust/callee" : "robust500/callee") +
+        (plan.clock_ppm != 0.0 ? "/ppm" + sweep::exact(plan.clock_ppm) : "");
     std::vector<Curve> curves;
     printHeader();
     for (const RungCode rung : plan.rungs) {

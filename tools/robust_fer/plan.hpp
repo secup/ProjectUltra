@@ -43,6 +43,9 @@ struct Plan {
     // --if-filter LOW,HIGH[,SKIRT[,TILT]]: the receiving radio's IF filter (sweep::parseIfFilter);
     // none: the audio passes as it arrives.
     std::optional<sim::IfFilter> if_filter;
+    // --band wide|narrow: the call's band. A rung the band does not carry, or a short chirp it
+    // does not have, is refused.
+    Band band = Band::Wide;
     // --chirp full|short: the DATA frame's chirp (FrameSetup::chirp). A short arm's outcomes take
     // the label station.short unless --tx-label names them.
     sync::ChirpLength chirp = sync::ChirpLength::Full;

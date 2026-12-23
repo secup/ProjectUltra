@@ -30,7 +30,7 @@ void require(bool ok, const char* reason) {
 }
 
 void checkShapes() {
-    const auto station = engine::stationShapes();
+    const auto station = engine::stationShapes(Band::Wide);
     constexpr auto kModem = Modulation::Spread;
     require(tx::kControlModulation == kModem, "station control modulation");
     for (const auto bytes : {wire::kShortContentBytes, wire::kLongContentBytes}) {

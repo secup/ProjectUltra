@@ -13,7 +13,7 @@ namespace ultra::engine {
 // one fails here instead of leaving the rule on a stale threshold.
 ULTRA_TEST(everyShapedFrameAStationKeysHasAThreshold) {
     std::size_t shaped = 0;
-    for (const rx::RobustShape& shape : stationShapes()) {
+    for (const rx::RobustShape& shape : stationShapes(Band::Wide)) {
         if (!phy::robustModem(shape.modulation).shaped) continue;
         ++shaped;
         const bool held = std::ranges::any_of(

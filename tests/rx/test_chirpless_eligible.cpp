@@ -58,7 +58,7 @@ ULTRA_TEST(aWindowIsChirplessOnlyWithinTheStudiedCfoBound) {
     const auto& g = phy::kWideOfdm;
     const EligibilityCall call = eligibilityCall();
     const double drifted_s = sync::kChirplessPriorBoundHz / sync::kDialDriftHzPerS;
-    const RobustReceiver fresh(sync::ofdmChirp(g), kShapes, under(call.window).accepts);
+    const RobustReceiver fresh(sync::ofdmChirpBand(g), kShapes, under(call.window).accepts);
     CHECK(!fresh.chirplessEligible(under(call.window)));
     bool asked = false;
     const Received received =

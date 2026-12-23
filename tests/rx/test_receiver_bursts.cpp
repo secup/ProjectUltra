@@ -46,7 +46,7 @@ Transmission burstOf(std::size_t count, std::uint64_t seed) {
 
 std::vector<RxEvent> receive(std::span<const float> audio, const Transmission& sent,
                              const Expectation& shape_of, std::size_t chunk = 0) {
-    RobustReceiver receiver(sync::kWideChirp, kShapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, kShapes, test::sentBlocks(sent.infos));
     Expectation expected = shape_of;
     expected.accepts = test::sentBlocks(sent.infos);
     receiver.setExpectation(std::move(expected), 0);
@@ -75,7 +75,7 @@ struct Timed {
 std::vector<Timed> retargeted(const Heard& heard, const Transmission& sent,
                               const Expectation& initial, const Expectation& later,
                               std::size_t at) {
-    RobustReceiver receiver(sync::kWideChirp, kShapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, kShapes, test::sentBlocks(sent.infos));
     Expectation first = initial;
     first.accepts = test::sentBlocks(sent.infos);
     receiver.setExpectation(std::move(first), 0);
@@ -157,7 +157,7 @@ ULTRA_TEST(aLostFirstMemberDoesNotWaitForALongerShape) {
     Transmission sent = burstOf(2, 800);
     std::ranges::fill(test::burstMember(sent, 0, kMember), 0.0F);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 13});
-    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
     receiver.setExpectation(
         {.accepts = test::sentBlocks(sent.infos), .known = {}, .burst = two.burst}, 0);
     const std::span<const float> audio(heard.audio);
@@ -179,7 +179,7 @@ ULTRA_TEST(aLostFirstMemberDoesNotWaitForALongerShape) {
     test::appendFrame(control, Modulation::Spread, kLong.code, 1.0, 801);
     control.audio.resize(control.audio.size() + 8 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
     const Heard long_heard = test::overTheAir(control.audio, Air{.snr_db = 10.0, .seed = 14});
-    RobustReceiver alone(sync::kWideChirp, shapes, test::sentBlocks(control.infos));
+    RobustReceiver alone(Band::Wide, shapes, test::sentBlocks(control.infos));
     alone.setExpectation(
         {.accepts = test::sentBlocks(control.infos), .known = {}, .burst = two.burst}, 0);
     std::vector<RxEvent> control_events;
@@ -269,7 +269,7 @@ ULTRA_TEST(spreadBurstsGiveExactlyTheirMembers) {
                           blocks(3, test::kHalfSlot.code.info_bits / 8, 600 + 10 * seed));
         sent.audio.resize(sent.audio.size() + 2 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
         const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = seed});
-        RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+        RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
         receiver.setExpectation(
             {.accepts = test::sentBlocks(sent.infos),
              .known = {},
@@ -300,7 +300,7 @@ ULTRA_TEST(aChirpInsideADecodedMemberGivesNoEvent) {
     for (std::size_t n = 0; n < chirp.size(); ++n)
         inside[n] += chirp[n];
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 12});
-    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(Band::Wide, shapes, test::sentBlocks(sent.infos));
     receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
                              .known = {},
                              .burst = BurstExpectation{.member = test::kHalfSlot, .members = 3}},

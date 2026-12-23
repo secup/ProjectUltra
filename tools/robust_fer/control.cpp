@@ -134,7 +134,7 @@ ControlResult judgeControl(const Reception& heard, std::span<const std::uint8_t>
 }
 
 ControlRunner::ControlRunner(const ControlSetup& setup)
-    : setup_(setup), shapes_(engine::stationShapes()) {}
+    : setup_(setup), shapes_(engine::stationShapes(Band::Wide)) {}
 
 ControlResult ControlRunner::run(std::uint64_t seed) const {
     const CallCase kind = setup_.kind;
@@ -157,7 +157,7 @@ ControlResult ControlRunner::run(std::uint64_t seed) const {
     settings.render_costs = engine::kSlowestStationRenderCosts;
     const engine::ReadingStation station{me, engine::readBudget(settings)};
     const auto expected = engine::callExpectation(request, station);
-    rx::RobustReceiver receiver(sync::kWideChirp, shapes_, expected.accepts);
+    rx::RobustReceiver receiver(Band::Wide, shapes_, expected.accepts);
     engine::applyAcceptance(receiver, request, station);
     std::vector<std::uint8_t> sent;
     std::vector<float> audio;

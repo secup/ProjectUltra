@@ -28,7 +28,7 @@ KnownBlock pinned(const RobustShape& shape) {
 ULTRA_TEST(signatureReadingsSurviveTheFreeReadAndTheWinningShape) {
     const std::array shapes{kAnswer, kCall};
     const auto any = [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return true; };
-    RobustReceiver receiver(sync::kWideChirp, shapes, any);
+    RobustReceiver receiver(Band::Wide, shapes, any);
     auto answer = pinned(kAnswer);
     answer.scope = KnownBlock::Scope::Required;  // Signatures still get the free read.
     receiver.setExpectation({.accepts = any, .known = {answer, pinned(kCall)}}, 0);
@@ -57,7 +57,7 @@ ULTRA_TEST(signatureReadingsSurviveTheFreeReadAndTheWinningShape) {
 // No candidate word passes the check. There is a pinned search, but no score.
 ULTRA_TEST(unscoredSignatureReadingsArePresentWithoutAMargin) {
     const auto none = [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; };
-    RobustReceiver receiver(sync::kWideChirp, std::span(&kCall, 1), none);
+    RobustReceiver receiver(Band::Wide, std::span(&kCall, 1), none);
     receiver.setExpectation({.accepts = none, .known = {pinned(kCall)}}, 0);
     test::Transmission sent;
     for (int i = 0; i < 3; ++i)
