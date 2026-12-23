@@ -821,24 +821,27 @@ anchors are therefore fitted to the readings themselves:
 
 | Rung | 50% | 10% | 50% moved |
 | ---: | ---: | ---: | ---: |
-| 4 | −3.061 | −1.990 | −0.78 |
-| 5 | 0.585 | 1.250 | −0.51 |
-| 6 | 2.709 | 3.344 | −0.50 |
-| 7 | 3.742 | 4.306 | −0.54 |
-| 8 | 6.491 | 7.119 | −0.51 |
-| 9 | 8.642 | 9.157 | −0.50 |
-| 10 | 9.894 | 10.511 | −0.58 |
-| 11 | 12.077 | 12.565 | −0.58 |
-| 12 | 13.692 | 14.143 | −0.49 |
-| 13 | 15.363 | 15.690 | −0.45 |
+| 4 | −3.186 | −2.092 | −0.91 |
+| 5 | 0.594 | 1.298 | −0.50 |
+| 6 | 2.728 | 3.284 | −0.48 |
+| 7 | 3.766 | 4.294 | −0.52 |
+| 8 | 6.417 | 7.014 | −0.58 |
+| 9 | 8.626 | 9.152 | −0.52 |
+| 10 | 9.839 | 10.416 | −0.63 |
+| 11 | 12.028 | 12.545 | −0.63 |
+| 12 | 13.648 | 14.147 | −0.54 |
+| 13 | 15.265 | 15.657 | −0.54 |
 
-* 1,000 calls of 6,000 bytes held at their rung (`transfer_sweep --arm hold`, seeds
-  23000201-205, +7.3 Hz, the slowest station's costs): each rung at eight AWGN levels from 0.5 dB
-  under its threshold to 1.5 dB over and at four levels each on ITU Good, Moderate and Poor; 16,592
-  members. A member counts as decoded only if it decoded alone.
+* 2,000 calls of 6,000 bytes held at their rung (`tools/fit_rung_curves.py`, seeds 23000201-205 and
+  23000211-215, +7.3 Hz, the slowest station's costs): each rung at eight AWGN levels from 0.5 dB
+  under its threshold to 1.5 dB over and at four levels each on ITU Good, Moderate and Poor; 26,750
+  members. A member counts as decoded only if it decoded alone, and a burst's last one is left out
+  (tools.md). The two seed blocks' 50 % points differ by 0.14 dB at most.
+* Refitted on the drawn interleavers (fec.md). Rung 4 moved, −0.13 dB; the others by 0.1 or less,
+  as much as two blocks differ.
 * One logistic curve per rung, the four channels weighted alike (rung 13 on Poor decoded 4 of 73:
   left out by its own fit, kept in the pool). Bootstrap standard error of the 50 % points 0.02 to 0.04 dB.
-* The mean log loss falls on every rung and channel (rung 5: AWGN 1.007 to 0.420, Good 0.252 to
+* On the first fit's 1,000 calls the mean log loss falls on every rung and channel (rung 5: AWGN 1.007 to 0.420, Good 0.252 to
   0.065, Moderate 0.181 to 0.056, Poor 0.431 to 0.102). Fitted alone, the channels' 50 % points lie
   within 0.5 dB at rungs 4 to 9 and 0.9 at 10: Poor's lowest, AWGN's highest.
 * 500 Hz is not fitted and keeps its AWGN table.
@@ -854,22 +857,26 @@ out, and rung 6 loses 88 % at a mean reading of 2.68 dB and 1 % at 3.16, where t
     p = f × mean of p_member(x_i) + (1 − f) × p_steady(mean x),   f = max(0, 1 − v / V),
 
 V the readings' variance in the window and v one reading's on a steady channel, so that f is the
-share of the spread that is the channel's. V has a weak prior (1 dB² with a quarter of a reading's
-say): one reading alone is taken as fading. p_steady is widened by v / n, what is still unknown of
-a mean of n. A pair of joined copies reads its power sum through the same law and the same f.
+share of the spread that is the channel's. The reading furthest from the median is kept out
+of V and both means and read on the member curve by itself: one member in a short fade would pass
+for a fading channel, and on a quarter of the 39-member AWGN windows one does. There the squared
+error falls from 0.036 to 0.019, elsewhere nothing changes. V has a weak prior (1 dB² with a quarter of a reading's
+say): one reading alone is taken as mostly fading. p_steady is widened by v / n, what is still unknown of
+a mean of n. A pair of joined copies reads its power sum through the same law and the same f; a member that
+left nothing decodes nothing, and its pairs count what the other copy brings.
 
 | Rung | Steady 50% | 10% | v (dB²) |
 | ---: | ---: | ---: | ---: |
-| 4 | −2.78 | −2.44 | 0.22 |
-| 5 | 0.70 | 0.89 | 0.12 |
-| 6 | 2.85 | 3.02 | 0.09 |
-| 7 | 3.95 | 4.14 | 0.07 |
-| 8 | 6.66 | 6.84 | 0.05 |
-| 9 | 8.73 | 8.85 | 0.05 |
-| 10 | 10.14 | 10.36 | 0.07 |
-| 11 | 12.23 | 12.43 | 0.04 |
-| 12 | 13.77 | 13.94 | 0.05 |
-| 13 | 15.35 | 15.56 | 0.04 |
+| 4 | −2.82 | −2.54 | 0.21 |
+| 5 | 0.70 | 0.90 | 0.12 |
+| 6 | 2.85 | 3.05 | 0.10 |
+| 7 | 3.95 | 4.15 | 0.08 |
+| 8 | 6.63 | 6.83 | 0.06 |
+| 9 | 8.76 | 8.94 | 0.05 |
+| 10 | 10.06 | 10.25 | 0.05 |
+| 11 | 12.18 | 12.37 | 0.07 |
+| 12 | 13.73 | 13.89 | 0.05 |
+| 13 | 15.32 | 15.52 | 0.05 |
 
 * Fitted to the AWGN calls of the section above: a level's members all at its mean reading, v the
   median of the levels' variances. Members five deviations off their level's median are left out.

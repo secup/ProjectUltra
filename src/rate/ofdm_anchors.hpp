@@ -26,16 +26,16 @@ using OfdmAnchors = std::array<OfdmAnchor, kOfdmRungCodes.size()>;
 
 // In kOfdmRungCodes order (codes 4 to 13).
 inline constexpr OfdmAnchors kWideOfdmAnchors = {{
-    {-3.061, -1.990},
-    {0.585, 1.250},
-    {2.709, 3.344},
-    {3.742, 4.306},
-    {6.491, 7.119},
-    {8.642, 9.157},
-    {9.894, 10.511},
-    {12.077, 12.565},
-    {13.692, 14.143},
-    {15.363, 15.690},
+    {-3.186, -2.092},
+    {0.594, 1.298},
+    {2.728, 3.284},
+    {3.766, 4.294},
+    {6.417, 7.014},
+    {8.626, 9.152},
+    {9.839, 10.416},
+    {12.028, 12.545},
+    {13.648, 14.147},
+    {15.265, 15.657},
 }};
 
 inline constexpr OfdmAnchors kNarrowOfdmAnchors = {{
@@ -53,19 +53,19 @@ inline constexpr OfdmAnchors kNarrowOfdmAnchors = {{
 
 // The same against the mean reading of a steady channel, and one reading's variance there in dB^2.
 inline constexpr OfdmAnchors kWideSteadyAnchors = {{
-    {-2.78, -2.44},
-    {0.70, 0.89},
-    {2.85, 3.02},
-    {3.95, 4.14},
-    {6.66, 6.84},
-    {8.73, 8.85},
-    {10.14, 10.36},
-    {12.23, 12.43},
-    {13.77, 13.94},
-    {15.35, 15.56},
+    {-2.82, -2.54},
+    {0.70, 0.90},
+    {2.85, 3.05},
+    {3.95, 4.15},
+    {6.63, 6.83},
+    {8.76, 8.94},
+    {10.06, 10.25},
+    {12.18, 12.37},
+    {13.73, 13.89},
+    {15.32, 15.52},
 }};
 inline constexpr std::array<double, kOfdmRungCodes.size()> kWideReadingNoiseDb2 = {
-    0.22, 0.12, 0.09, 0.07, 0.05, 0.05, 0.07, 0.04, 0.05, 0.04};
+    0.21, 0.12, 0.10, 0.08, 0.06, 0.05, 0.05, 0.07, 0.05, 0.05};
 
 // A geometry's anchors; nullopt for a geometry they were not measured on.
 inline std::optional<OfdmAnchors> ofdmAnchors(const phy::OfdmGeometry& geometry) {

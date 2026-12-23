@@ -16,7 +16,8 @@
 // none of 64 moves moves in under 3/64 of hearings (95 %), while a pass count near the threshold
 // moves in 1 to 70 % of them, and four hearings passed pins that 64 then moved. Each seed is one
 // whose decodes none of the 64 moves. Passes, not iterations (a pass's iterations move first);
-// the soft bits' sums match within kSoftTolerance.
+// the soft bits' sums match within kSoftTolerance, or within what the perturbed hearings move
+// them where that is more: a carrier SNR near the noise floor turns rounding into 1e-3 dB.
 
 #include <algorithm>
 #include <cmath>
@@ -149,7 +150,7 @@ Golden eventsOf(const Transmission& sent, std::span<const float> audio,
 // A scenario's events as heard, and its events' pins in each perturbed hearing.
 struct Hearings {
     Golden heard;
-    std::vector<std::vector<Pin>> perturbed;
+    std::vector<Golden> perturbed;
 };
 
 // The events of `sent` heard over `air`, as is and perturbed.
@@ -158,16 +159,16 @@ Hearings receive(const Transmission& sent, const Air& air,
     const Heard heard = test::overTheAir(sent.audio, air);
     Hearings hearings{.heard = eventsOf(sent, heard.audio, known), .perturbed = {}};
     for (std::uint64_t p = 1; p <= kPerturbations; ++p)
-        hearings.perturbed.push_back(eventsOf(sent, perturbed(heard.audio, p), known).pins);
+        hearings.perturbed.push_back(eventsOf(sent, perturbed(heard.audio, p), known));
     return hearings;
 }
 
 // The events as heard, each one's passes kept only where every perturbed hearing gives them.
 std::vector<Pin> stablePins(const Hearings& hearings) {
     std::vector<Pin> pins = hearings.heard.pins;
-    for (const std::vector<Pin>& other : hearings.perturbed)
-        for (std::size_t e = 0; e < std::min(pins.size(), other.size()); ++e)
-            if (other[e].passes != pins[e].passes) pins[e].passes.reset();
+    for (const Golden& other : hearings.perturbed)
+        for (std::size_t e = 0; e < std::min(pins.size(), other.pins.size()); ++e)
+            if (other.pins[e].passes != pins[e].passes) pins[e].passes.reset();
     return pins;
 }
 
@@ -185,9 +186,18 @@ void printPins(const Hearings& hearings) {
     std::printf("},\n   .information = %.10f,\n   .carrier_snr_db = %.10f}\n",
                 hearings.heard.information, hearings.heard.carrier_snr_db);
     bool settled = true;
-    for (const std::vector<Pin>& other : hearings.perturbed)
-        settled = fits(other, pins) && settled;
+    for (const Golden& other : hearings.perturbed)
+        settled = fits(other.pins, pins) && settled;
     if (!settled) std::printf("  a perturbed hearing moves a decode: pick another seed\n");
+}
+
+// How far a sum may lie from its pin: what the perturbed hearings move it by, ten times the
+// rounding, and never less than kSoftTolerance.
+double toleranceOf(const Hearings& hearings, double Golden::* sum) {
+    double most = kSoftTolerance;
+    for (const Golden& other : hearings.perturbed)
+        most = std::max(most, std::abs(other.*sum - hearings.heard.*sum));
+    return most;
 }
 
 // The scenario's hearings against their pins, and its soft bits' sums as heard; on a mismatch,
@@ -195,10 +205,12 @@ void printPins(const Hearings& hearings) {
 void checkGolden(const Hearings& actual, const Golden& expected) {
     const Golden& heard = actual.heard;
     bool same = fits(heard.pins, expected.pins) &&
-                std::abs(heard.information - expected.information) <= kSoftTolerance &&
-                std::abs(heard.carrier_snr_db - expected.carrier_snr_db) <= kSoftTolerance;
-    for (const std::vector<Pin>& other : actual.perturbed)
-        same = fits(other, expected.pins) && same;
+                std::abs(heard.information - expected.information) <=
+                    toleranceOf(actual, &Golden::information) &&
+                std::abs(heard.carrier_snr_db - expected.carrier_snr_db) <=
+                    toleranceOf(actual, &Golden::carrier_snr_db);
+    for (const Golden& other : actual.perturbed)
+        same = fits(other.pins, expected.pins) && same;
     CHECK(same);
     if (!same) printPins(actual);
 }
