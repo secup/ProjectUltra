@@ -11,6 +11,7 @@
 
 using namespace ultra;
 using link::FileAssembler;
+using link::StreamInterval;
 
 using link_fixture::noiseFile;
 using link_fixture::piecesOf;
@@ -59,6 +60,23 @@ ULTRA_TEST(aFileCrossesTheArqWithLosses) {
     CHECK(std::vector<std::uint8_t>(assembler.file().begin(), assembler.file().end()) == file);
 }
 
+// The runs a sender cuts by themselves: between the pieces placed and those claimed, which may
+// overlap them or reach past the end.
+ULTRA_TEST(theBytesMissingComeInTheirUnbrokenRuns) {
+    using Runs = std::vector<std::size_t>;
+    FileAssembler known(wire::kNoStation, 100);
+    CHECK(known.missingRuns() == Runs{100});
+    known.add(20, std::vector<std::uint8_t>(10));
+    CHECK(known.missingRuns() == Runs({20, 70}));
+    const std::vector<StreamInterval> claimed{{.offset = 60, .length = 10},
+                                              {.offset = 25, .length = 15}};
+    CHECK(known.missingRuns(claimed) == Runs({20, 20, 30}));
+    CHECK(known.missingBytes(claimed) == 70U);
+    const std::vector<StreamInterval> rest{{.offset = 0, .length = 20},
+                                           {.offset = 30, .length = 90}};
+    CHECK(known.missingRuns(rest) == Runs{});
+}
+
 // What is left of an announced stream, whatever order it comes in; an announcement that names no
 // end (none, or saturated) leaves it unknown, never zero.
 ULTRA_TEST(theBytesMissingAreKnownOnlyForAnAnnouncedEnd) {
@@ -74,6 +92,7 @@ ULTRA_TEST(theBytesMissingAreKnownOnlyForAnAnnouncedEnd) {
     known.add(pieces[1].offset, pieces[1].bytes);
     CHECK(known.missingBytes() == 0U);
     CHECK(!FileAssembler().missingBytes().has_value());
+    CHECK(!FileAssembler().missingRuns().has_value());
     CHECK(!FileAssembler(wire::kNoStation, 0xFFFF).missingBytes().has_value());
 }
 

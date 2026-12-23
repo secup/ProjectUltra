@@ -90,7 +90,10 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
       rate_(sideFirst(setup.first_rung, false), callLadder(setup)),
       commands_(command.commands),
       wishes_(ofdmController(reducer, command.commands ? command.policy : std::nullopt,
-                             sideFirst(setup.first_rung, true), setup.band, callLadder(setup)),
+                             {.band = setup.band,
+                              .first = sideFirst(setup.first_rung, true),
+                              .payload_bytes = setup.payload_bytes,
+                              .full_rate = callLadder(setup)}),
               std::move(command.scripted)),
       reducer_(reducer),
       read_budget_(read_budget) {
@@ -304,13 +307,16 @@ void DataReceiver::wish(const std::vector<rx::RxEvent>& events, const std::vecto
     const std::vector<rate::OfdmSlot> slots =
         ofdmSlots(events, refused,
                   descriptor ? std::optional<std::size_t>(descriptor->frames) : std::nullopt);
-    const std::optional<std::size_t> owed = file_.missingBytes(arq_.claimed());
+    std::optional<std::vector<std::size_t>> lacks = file_.missingRuns(arq_.heldAhead());
+    std::optional<std::vector<std::size_t>> unclaimed = file_.missingRuns(arq_.claimed());
     const rate::OfdmBurstView view{
         .descriptor = descriptor ? std::optional<RungCode>(descriptor->rung) : std::nullopt,
         .read_rung = read_at,
         .slots = slots,
         .announced = descriptor ? descriptor->frames : std::size_t{0},
-        .owed_bytes = owed ? std::optional(static_cast<double>(*owed)) : std::nullopt,
+        .owed = lacks && unclaimed ? std::optional(rate::OwedRuns{.hold = std::move(*lacks),
+                                                                  .change = std::move(*unclaimed)})
+                                   : std::nullopt,
         .unreported_bytes = static_cast<double>(arq_.unreportedBytes())};
     outcome.scripted = wishes_.burst(commander_, view, proven);
 }

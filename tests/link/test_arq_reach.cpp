@@ -103,7 +103,8 @@ ULTRA_TEST(theReceiverTellsClaimedBytesFromUnreportedOnes) {
         return std::ranges::equal(rx.claimed(), offsets, {}, &link::StreamInterval::offset);
     };
     CHECK(claims({100, 1500}) && rx.claimed()[1].length == 5 && rx.unreportedBytes() == 18);
-    hold(0, 1);  // next is 2: 16 comes within the mask
+    CHECK(rx.heldAhead().size() == 4);  // the two past the mask as well
+    hold(0, 1);                         // next is 2: 16 comes within the mask
     CHECK(claims({1500, 1600}) && rx.unreportedBytes() == 11);
 }
 

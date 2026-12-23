@@ -11,10 +11,10 @@ namespace ultra::rate {
 
 namespace {
 
-RungCode wishOwing(std::optional<double> owed) {
+RungCode wishOwing(std::optional<std::size_t> owed) {
     auto controller = controllerFor(config(kSix));
     Burst strong(kSix, 25.0, true);
-    strong.view.owed_bytes = owed;
+    if (owed) strong.view.owed = OwedRuns{.hold = {*owed}, .change = {*owed}};
     return controller.burst(strong.view);
 }
 
@@ -49,9 +49,31 @@ ULTRA_TEST(aRungIsValuedByItsJoinedCopies) {
 // length unknown or long, and holds with a frame left.
 ULTRA_TEST(theHorizonEndsWithTheFile) {
     CHECK(wishOwing(std::nullopt) == RungCode{13});
-    CHECK(wishOwing(1e6) == RungCode{13});
-    CHECK(wishOwing(config(kSix).frame_bytes[ladderIndex(kSix)]) == kNoRung);
-    CHECK(wishOwing(0.0) == kNoRung);
+    CHECK(wishOwing(1'000'000) == RungCode{13});
+    CHECK(wishOwing(static_cast<std::size_t>(config(kSix).frame_bytes[ladderIndex(kSix)])) ==
+          kNoRung);
+    CHECK(wishOwing(0) == kNoRung);
+}
+
+// Each unbroken run is cut into frames of its own: seven short holes take rung 6 or a faster one
+// the same seven frames, so the faster one has no fewer to send and the change cannot pay.
+ULTRA_TEST(shortHolesFillNoFasterFrames) {
+    const auto frame = static_cast<std::size_t>(config(kSix).frame_bytes[ladderIndex(kSix)]);
+    const auto wish_for = [&](const std::vector<std::size_t>& runs) {
+        auto controller = controllerFor(config(kSix));
+        Burst strong(kSix, 25.0, true);
+        strong.view.owed = OwedRuns{.hold = runs, .change = runs};
+        return controller.burst(strong.view);
+    };
+    CHECK(wish_for(std::vector<std::size_t>(26, frame)) == kNoRung);
+    CHECK(wish_for({26 * frame}) != kNoRung);
+}
+
+// One price for every known length: a byte more or less at the horizon's end changes no wish.
+ULTRA_TEST(theHorizonsEndIsNoStep) {
+    const auto at = static_cast<std::size_t>(60.0 * config(kSix).full_rate[ladderIndex(kSix)]);
+    for (const std::size_t owed : {at - 1, at, at + 1})
+        CHECK(wishOwing(owed) == wishOwing(at));
 }
 
 // A re-cut sends again what the receiver holds past the ACK's mask: more than the change gains, and

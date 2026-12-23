@@ -308,8 +308,16 @@ wire::AckWord ArqReceiver::ack(RungCode rung, wire::DriveAdvice drive) const {
 }
 
 std::vector<StreamInterval> ArqReceiver::claimed() const {
+    return heldWithin(kMaxWindow);
+}
+
+std::vector<StreamInterval> ArqReceiver::heldAhead() const {
+    return heldWithin(kMaxReach);
+}
+
+std::vector<StreamInterval> ArqReceiver::heldWithin(std::size_t reach) const {
     std::vector<StreamInterval> pieces;
-    for (std::size_t i = 1; i < kMaxWindow; ++i) {
+    for (std::size_t i = 1; i < reach; ++i) {
         const std::size_t slot = (next_ + i) % kMaxReach;
         if (present_[slot])
             pieces.push_back({.offset = held_[slot].offset,

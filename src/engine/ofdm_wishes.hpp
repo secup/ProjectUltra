@@ -7,11 +7,13 @@
 // scripted wish is reported as taken, ignored, carried or retired: an intervention is never
 // silent. No audio and no clock.
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "engine/scripted_outcome.hpp"
 #include "link/rung_command.hpp"
@@ -20,11 +22,20 @@
 
 namespace ultra::engine {
 
-// The OFDM controller with a policy, on the call's full rates. nullopt without a policy or a
-// reducer; a policy make() refuses is a configuration the station's check refused first.
+// What a call settles for its OFDM controller.
+struct OfdmCall {
+    Band band;
+    RungCode first;             // the settled rung before any descriptor
+    std::size_t payload_bytes;  // the announced stream's length (streamWindow)
+    rate::LadderRate full_rate;
+};
+
+// The OFDM controller with a policy, on the call's full rates, its announced stream `payload_bytes`
+// long. nullopt without a policy or a reducer; a policy make() refuses is a configuration the
+// station's check refused first.
 std::optional<rate::OfdmController> ofdmController(
     const rate::OfdmReducer* reducer, const std::optional<rate::OfdmRatePolicy>& policy,
-    RungCode first, Band band, const rate::LadderRate& full_rate);
+    const OfdmCall& call);
 
 // A harness's wish (never the app's): at the call's `settled_burst`-th settled OFDM burst (one,
 // counted from 1, whose descriptor decoded or a member was accepted), `rung` goes to link's

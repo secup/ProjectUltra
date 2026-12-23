@@ -93,8 +93,7 @@ bool validStationSettings(const StationSettings& settings) {
                                                  .first = kOfdmRungCodes.front(),
                                                  .full_rate = full_rate,
                                                  .frame_bytes = {},
-                                                 .window = {},
-                                                 .member_s = {},
+                                                 .bursts = {},
                                                  .policy = *settings.ofdm_rate})
         .has_value();
 }

@@ -223,6 +223,8 @@ class ArqReceiver {
     std::vector<StreamInterval> claimed() const;
     // The bytes held past the mask, which the sender sends again after a re-cut.
     std::size_t unreportedBytes() const;
+    // Every piece held ahead of next, past the mask too.
+    std::vector<StreamInterval> heldAhead() const;
     // Nothing of the adopted epoch arrived in order: ack() claims none of its bytes up to the
     // first hole, and the sender's oldest due piece is the epoch's first. False once a repeat of
     // the epoch named another base: one of the two is not this sender's.
@@ -231,6 +233,9 @@ class ArqReceiver {
     std::uint8_t epoch() const { return epoch_; }
 
    private:
+    // The pieces held ahead of next, fewer than `reach` places on.
+    std::vector<StreamInterval> heldWithin(std::size_t reach) const;
+
     struct Staged {
         std::uint16_t seq;
         StreamPiece piece;

@@ -8,6 +8,7 @@
 #include <limits>
 #include <map>
 #include <miniz.h>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <utility>
@@ -137,23 +138,29 @@ bool FileAssembler::place(std::size_t offset, std::span<const std::uint8_t> byte
     return true;
 }
 
-std::size_t FileAssembler::unplaced(std::size_t start, std::size_t end) const {
-    std::size_t bytes = end - start;
-    for (const auto& [from, to] : held_)
-        bytes -= std::max(std::min(to, end), start) - std::min(std::max(from, start), end);
-    return bytes;
-}
-
 std::optional<std::size_t> FileAssembler::missingBytes(
     std::span<const StreamInterval> claimed) const {
+    const std::optional<std::vector<std::size_t>> runs = missingRuns(claimed);
+    if (!runs) return std::nullopt;
+    return std::accumulate(runs->begin(), runs->end(), std::size_t{0});
+}
+
+std::optional<std::vector<std::size_t>> FileAssembler::missingRuns(
+    std::span<const StreamInterval> claimed) const {
     if (advertised_ == 0 || advertised_ == kSaturated) return std::nullopt;
-    const std::size_t limit = advertised_;
-    std::size_t missing = unplaced(0, limit);
-    for (const StreamInterval& piece : claimed) {
-        const std::size_t start = std::min<std::size_t>(piece.offset, limit);
-        missing -= unplaced(start, std::min(start + piece.length, limit));
+    std::vector<std::pair<std::size_t, std::size_t>> held(held_.begin(), held_.end());
+    for (const StreamInterval& piece : claimed)
+        held.emplace_back(piece.offset, std::size_t{piece.offset} + piece.length);
+    std::ranges::sort(held);
+    held.emplace_back(advertised_, advertised_);
+    std::vector<std::size_t> runs;
+    std::size_t covered = 0;
+    for (const auto& [from, to] : held) {
+        const std::size_t start = std::min<std::size_t>(from, advertised_);
+        if (start > covered) runs.push_back(start - covered);
+        covered = std::max(covered, std::min<std::size_t>(to, advertised_));
     }
-    return missing;
+    return runs;
 }
 
 std::size_t FileAssembler::limit() const {

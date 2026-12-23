@@ -10,8 +10,8 @@ namespace ultra::rate {
 
 namespace {
 
-// Past this many windows a transfer runs at its steady rate: the turns are counted for the rest.
-constexpr std::size_t kCountedWindows = 3;
+// Whole windows past this many run at the steady rate: the turns are counted for the rest.
+constexpr std::size_t kCountedWindows = 2;
 
 // The chance that k frames fail, k = 0..n, after one more with its own chance `fails`.
 void addFrame(std::vector<double>& chance, double fails) {
@@ -23,16 +23,23 @@ void addFrame(std::vector<double>& chance, double fails) {
 // left[f][h]: the expected seconds from f fresh and h held frames.
 using Left = std::vector<std::vector<double>>;
 
-// The same from one state whose next burst repeats its first `repeats` frames (link.md, The tail).
-double afterBurst(const RungTurns& rung, const Left& left, FramesOwed owed, std::size_t repeats) {
-    const std::size_t again = std::min(owed.held, rung.window);
-    const std::size_t first = std::min(owed.fresh, rung.window - again);
-    std::vector<double> chance{1.0};
-    for (std::size_t i = 0; i < again + first; ++i) {
-        const double fails = i < again ? rung.another_fails : rung.first_fails;
-        addFrame(chance, i < repeats ? fails * rung.another_fails : fails);
+// The same from one state whose next burst has `slots` members.
+double afterBurst(const RungBursts& rung, const FrameSends& sends, const Left& left,
+                  FramesOwed owed, std::size_t slots) {
+    const std::size_t again = std::min(owed.held, rung.window());
+    const std::size_t first = std::min(owed.fresh, rung.window() - again);
+    const std::size_t frames = again + first;
+    std::vector<double> chance;
+    chance.reserve(frames + 2);
+    chance.push_back(1.0);
+    for (std::size_t i = 0; i < frames; ++i) {
+        const std::size_t copies = slots / frames + (i < slots % frames ? 1 : 0);
+        double fails = i < again ? sends.another_fails : sends.first_fails;
+        for (std::size_t copy = 1; copy < copies; ++copy)
+            fails *= sends.another_fails;
+        addFrame(chance, fails);
     }
-    double seconds = rung.overhead_s + static_cast<double>(again + first + repeats) * rung.member_s;
+    double seconds = rung.overhead_s + static_cast<double>(slots) * rung.member_s;
     // Without a fresh frame sent, all of them failing is this state again.
     const std::size_t outcomes = first == 0 ? again : chance.size();
     for (std::size_t failed = 0; failed < outcomes; ++failed)
@@ -40,42 +47,42 @@ double afterBurst(const RungTurns& rung, const Left& left, FramesOwed owed, std:
     return first == 0 ? seconds / (1.0 - chance[again]) : seconds;
 }
 
+double leastAfterBurst(const RungBursts& rung, const FrameSends& sends, const Left& left,
+                       FramesOwed owed) {
+    const std::size_t due = owed.fresh + owed.held;
+    const std::size_t window = rung.window();
+    if (due > window) return afterBurst(rung, sends, left, owed, window);
+    double least = std::numeric_limits<double>::infinity();
+    for (std::size_t slots = std::max(due, rung.fewest[due - 1]); slots <= window; ++slots)
+        least = std::min(least, afterBurst(rung, sends, left, owed, slots));
+    return least;
+}
+
 }  // namespace
 
-double finishSeconds(const RungTurns& rung, FramesOwed owed) {
-    assert(rung.window > 0);
+double finishSeconds(const RungBursts& rung, const FrameSends& sends, FramesOwed owed) {
     if (owed.fresh + owed.held == 0) return 0.0;
-    const bool needs_another = owed.held > 0 || rung.first_fails > 0.0;
-    if (needs_another && rung.another_fails >= 1.0) return std::numeric_limits<double>::infinity();
+    const bool needs_another = owed.held > 0 || sends.first_fails > 0.0;
+    if (rung.fewest.empty() || (needs_another && sends.another_fails >= 1.0))
+        return std::numeric_limits<double>::infinity();
 
-    const double per_frame = rung.member_s + rung.overhead_s / static_cast<double>(rung.window);
-    const double resends = needs_another ? 1.0 / (1.0 - rung.another_fails) : 0.0;
+    const std::size_t window = rung.window();
+    assert(owed.held <= window);
     double steady = 0.0;
-    const std::size_t counted = kCountedWindows * rung.window;
-    if (owed.held > counted) {
-        steady += static_cast<double>(owed.held - counted) * resends * per_frame;
-        owed.held = counted;
-    }
-    if (owed.fresh > counted - owed.held) {
-        const std::size_t kept = counted - owed.held;
-        steady +=
-            static_cast<double>(owed.fresh - kept) * (1.0 + rung.first_fails * resends) * per_frame;
-        owed.fresh = kept;
+    const std::size_t counted = kCountedWindows * window;
+    if (owed.fresh + owed.held > counted) {
+        const std::size_t windows = (owed.fresh + owed.held - counted) / window;
+        const double turn = static_cast<double>(window) * rung.member_s + rung.overhead_s;
+        steady = static_cast<double>(windows) * turn * sends.mean;
+        owed.fresh -= windows * window;
     }
 
     // A turn never adds frames, so each state rests on ones already priced.
     const std::size_t total = owed.fresh + owed.held;
     Left left(owed.fresh + 1, std::vector<double>(total + 1, 0.0));
     for (std::size_t f = 0; f <= owed.fresh; ++f)
-        for (std::size_t h = 0; h + f <= total; ++h) {
-            const std::size_t due = f + h;
-            if (due == 0) continue;
-            const FramesOwed state{.fresh = f, .held = h};
-            left[f][h] = afterBurst(rung, left, state, 0);
-            if (due < rung.window)
-                left[f][h] = std::min(
-                    left[f][h], afterBurst(rung, left, state, std::min(due, rung.window - due)));
-        }
+        for (std::size_t h = f == 0 ? 1 : 0; h + f <= total; ++h)
+            left[f][h] = leastAfterBurst(rung, sends, left, {.fresh = f, .held = h});
     return steady + left[owed.fresh][owed.held];
 }
 

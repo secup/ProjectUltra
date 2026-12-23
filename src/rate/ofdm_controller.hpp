@@ -21,6 +21,7 @@
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_evidence.hpp"
 #include "rate/decode_odds.hpp"
+#include "rate/finish_time.hpp"
 #include "rate/frame_sends.hpp"
 #include "rate/ladder_rate.hpp"
 #include "rate/ofdm_anchors.hpp"
@@ -39,6 +40,14 @@ struct OfdmSlot {
     bool accepted = false;
 };
 
+// What the sender still owes after this burst's ACK: the bytes in each unbroken run of the stream,
+// since each run is cut into frames of its own.
+struct OwedRuns {
+    std::vector<std::size_t> hold;  // what this station lacks
+    std::vector<std::size_t>
+        change;  // after a re-cut, which sends again what it holds past the mask
+};
+
 // A burst as the controller weighs it.
 struct OfdmBurstView {
     std::optional<RungCode> descriptor;  // the decoded descriptor's rung; nullopt: lost
@@ -47,8 +56,7 @@ struct OfdmBurstView {
     // The members the decoded descriptor announced; each one rx never reported counts as no
     // delivery at every rung (p = 0). Unused without a descriptor.
     std::size_t announced = 0;
-    // The file's bytes the sender still owes, as this burst's ACK will tell it; nullopt: unknown.
-    std::optional<double> owed_bytes{};
+    std::optional<OwedRuns> owed{};  // nullopt: the stream's length is unknown
     // Bytes held past the ACK's mask: a re-cut sends them again.
     double unreported_bytes = 0.0;
 };
@@ -98,10 +106,8 @@ struct OfdmControllerConfig {
     RungCode first;              // the connect pick: the settled rung before any descriptor
     // R_r: every rung's full rate (LadderRate), the robust rungs' for a drop across.
     LadderRate full_rate;
-    LadderRate frame_bytes;  // file bytes in one member of each rung
-    // Each rung's window and one member's air, which price the end of a file in whole bursts.
-    std::array<std::size_t, kLadderRungs> window;
-    LadderRate member_s;
+    LadderRate frame_bytes;                       // file bytes in one member of each rung
+    std::array<RungBursts, kLadderRungs> bursts;  // price the end of a file in whole ones
     OfdmRatePolicy policy;
 };
 
@@ -161,8 +167,8 @@ class OfdmController {
     // burst's failed members, and the frames held that the sender cannot know of.
     double recutBytes(const OfdmBurstView& burst) const;
     double meanSurplus(std::size_t s, std::size_t r, double cost_s) const;
-    // The expected seconds to finish `bytes` more at the rung, `held` of its frames failed copies.
-    double finish(std::size_t index, double bytes, std::size_t held) const;
+    // The expected seconds to finish `runs` at the rung, `held` of its frames failed copies.
+    double finish(std::size_t index, std::span<const std::size_t> runs, std::size_t held) const;
 
     const OfdmReducer* reducer_;
     OfdmControllerConfig config_;
@@ -172,10 +178,10 @@ class OfdmController {
         kNoRung;  // the lowest rung a climb failed at, until one from there up carries
     std::deque<std::vector<Copy>> window_;          // each burst's members, oldest first
     std::array<FrameSends, kLadderRungs> sends_{};  // of the window, by ladderIndex
-    double horizon_s_ = 0.0;    // H, or what is left of the file if that is less
-    double recut_bytes_ = 0.0;  // recutBytes of the last burst weighed
-    // The file's end, where the horizon reaches it: the time to finish at every rung.
+    double recut_bytes_ = 0.0;                      // recutBytes of the last burst weighed
+    // With the stream's length known: each rung's time to finish, and the bytes owed past H.
     std::optional<LadderRate> finish_s_;
+    double past_horizon_bytes_ = 0.0;
 };
 
 }  // namespace ultra::rate

@@ -76,8 +76,7 @@ inline OfdmControllerConfig config(RungCode first, SurplusBound bound = {0.0, 0.
                            .first = first,
                            .full_rate = {},
                            .frame_bytes = {},
-                           .window = {},
-                           .member_s = {},
+                           .bursts = {},
                            .policy = {.horizon_s = 60.0,
                                       .cost = {.up_s = 5.0, .down_s = 2.0, .retry_up_s = 5.0},
                                       .bound = bound}};
@@ -91,8 +90,16 @@ inline OfdmControllerConfig config(RungCode first, SurplusBound bound = {0.0, 0.
                 : 10.0 * static_cast<double>(rung.code.value);
     for (std::size_t i = 0; i < kLadderRungs; ++i)
         c.frame_bytes[i] = 2.0 * c.full_rate[i];  // every rung's member lasts the same two seconds
-    c.window.fill(13);
-    c.member_s.fill(1.5);  // of them, the rest is the turn's
+    // Of them 1.5 the member's air, the rest its share of the turn. A last frame goes at least
+    // twice, two to four fill five members; robust bursts are always full.
+    for (std::size_t i = 0; i < kLadderRungs; ++i) {
+        c.bursts[i] = {
+            .member_s = 1.5, .overhead_s = 6.5, .fewest = std::vector<std::size_t>(13, 5)};
+        if (isRobust(kRungs[i].code))
+            c.bursts[i].fewest.assign(13, 13);
+        else
+            c.bursts[i].fewest[0] = 2;
+    }
     return c;
 }
 

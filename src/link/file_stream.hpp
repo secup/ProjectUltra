@@ -66,6 +66,9 @@ class FileAssembler {
     // claimed piece may lie over bytes an adoption placed (a re-cut sends those again): they count
     // once. A frame staged for an epoch not yet adopted still counts as missing.
     std::optional<std::size_t> missingBytes(std::span<const StreamInterval> claimed = {}) const;
+    // The same bytes as the lengths of their unbroken runs, in stream order.
+    std::optional<std::vector<std::size_t>> missingRuns(
+        std::span<const StreamInterval> claimed = {}) const;
     Status status() const {
         return status_ == Status::Complete && cursor_ < observed_end_ ? Status::Receiving : status_;
     }
@@ -79,8 +82,6 @@ class FileAssembler {
     // Writes [offset, offset + bytes.size()) where not held, comparing where held; false on a
     // mismatch.
     bool place(std::size_t offset, std::span<const std::uint8_t> bytes);
-    // How many bytes of [start, end) are not placed yet.
-    std::size_t unplaced(std::size_t start, std::size_t end) const;
     void settle();
     bool accept(std::span<const std::uint8_t> record, std::uint32_t flags);
     bool settleContent(std::size_t covered);

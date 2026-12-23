@@ -986,23 +986,32 @@ sequence wrap before changing rate in a station.
   failed member whose repeat decoded in the same burst is charged though rx dropped its copy: only
   a burst with fewer frames due than slots repeats: a tail, or a window whose reach is spent behind
   its oldest frame.
-- **The end of the file is counted in bursts.** Once the bytes owed end within H, a rung is not
-  worth its steady rate. A few whole turns are left, and a frame that fails costs another turn
-  whatever the mean says: at AWGN 5 dB rung 6 at 2.00 sends a frame tied with rung 5 at 1.5 to
-  1.9, went first in half of the 5,000 byte calls and took 58 s against 42 to 50.
-  `finishSeconds` (`rate/finish_time.hpp`) is the expected time instead, exact over the last three
-  windows: each turn sends the held frames, then fresh ones, up to W; a frame fails first with F1,
-  then with F2 / F1; a tail short of W may repeat its frames in its own burst (link.md, The tail).
-  Hold starts with its failed copies held. A change starts with none and sends again what the
-  sender cannot know of. The surplus is the time saved less C_sr, at U_s in bytes, so that rungs
-  rank by time. Members are taken to fail independently, which a fade does not.
-- **The horizon ends with the file.** H is no longer than the bytes still owed over U_s. The bytes
-  owed are the announced stream's less those placed and those the ACK claims, a byte in both counted
+- **The end of the file is counted in bursts.** Near its end a rung is not worth its steady rate. A
+  few whole turns are left, and a frame that fails costs another turn whatever the mean says: at
+  AWGN 5 dB rung 6 at 2.00 sends a frame tied with rung 5 at 1.5 to 1.9, went first in half of the
+  5,000 byte calls and took 58 s against 42 to 50. Where the stream's length is known,
+  `finishSeconds` (`rate/finish_time.hpp`) prices every rung by its expected time instead:
+  - **The frames.** Each unbroken run of the stream still owed is cut into frames of its own, as the
+    sender's re-cut does (`FileAssembler::missingRuns`). Hold owes what this station lacks and
+    starts with its failed copies held. A change owes what the ACK does not claim, the frames held
+    past its mask included, and holds no copy.
+  - **The bursts** are those the sender makes: `streamWindow`, and `tailFloor` behind the Full chirp
+    for the last one. That one takes the length that costs least, from the floor to W, its frames
+    going round again in the slots left. One frame at rung 3 is a whole burst of six.
+  - **The odds.** Each turn sends the held frames, then fresh ones, up to W; a frame fails first
+    with F1, then with F2 / F1. Members are taken to fail independently, which a fade does not.
+  - **The rest.** The last two windows and what is over are counted exactly; whole windows before
+    them run at the steady rate. What is owed past H is taken out of both sides at its steady rate,
+    since the channel is not trusted that far, so the price has no step where H ends.
+
+  The surplus is the time saved less C_sr, at U_s in bytes, so that rungs rank by time. It costs
+  1.5 ms a burst on an Apple M4.
+- **What is still owed.** The bytes owed are the announced stream's less those placed and those the ACK claims, a byte in both counted
   once (after a re-cut a claimed piece may lie over bytes already placed); an announcement that
-  names no end leaves H alone. The sender may owe more: what it cut again without knowing that it
+  names no end leaves the steady rates over H. The sender may owe more: what it cut again without knowing that it
   had arrived. A change the receiver commanded in an ACK the sender heard adds at most the frames
   past the mask; a step down on its own (two ACKs lost) may add every frame since the last ACK it
-  heard. H is then too short until ACKs cover those bytes: a commanded change after the step does
+  heard. The end is then priced too near until ACKs cover those bytes: a commanded change after the step does
   not clear them (`test_owed_after_lost_acks.cpp`).
 - **Measured** (`transfer_sweep --arm commands --rung auto`, 7.3 Hz, 100 ppm, 2026-12-22): the
   rules above, the climb to the best rung and the connect pick's same valuation against the rule
