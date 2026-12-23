@@ -105,6 +105,11 @@ bool CallControl::canAnswerCrossed(const Heard& heard) const {
     });
 }
 
+bool CallControl::callUnsent() const {
+    return attempt_ + short_attempt_ == 1 &&
+           std::ranges::any_of(jobs_, [this](const Queued& q) { return q.exchange == exchange_; });
+}
+
 void CallControl::waitForCrossedAnswer(const Heard& heard) {
     if (short_ != ShortStep::None) {
         leaveReplyTurn();

@@ -265,6 +265,11 @@ lower keys nothing, answers the retry once its turn is free, and, with no retry 
 end of the last back-off slot's frame (the higher out of attempts), retries as any
 caller does. A later Connect is considered afresh.
 
+A call crosses only if the caller heard is the station called, by its callsign: another station can
+share the address, and its call changes nothing. Two calls on different bands never hear each other.
+One heard before this station's own first frame goes out is answered on its band, whichever hash is
+lower; heard later (an event from before the dial), no answer could be in time, and it is ignored.
+
 Crossed calls: on hearing the lower's Connect, the higher drops any Connect of its own still
 queued (an untaken one gives its attempt back) and cancels a pending retry. Then:
 - **The lower could have heard ours** - its Connect started no later than `G + slack +` the
@@ -503,7 +508,7 @@ caller, until DATA of a second burst shows the caller had its answer (a burst th
 does not); session takes it once, at the call's seq and byte count, and ignores any other. A callee
 still Answering takes frame 3 only while it takes calls.
 
-**A crossed call.** The peer's own full Connect may come while this station asks. The short attempt
+**A crossed call.** The peer's own full Connect, by its callsign, may come while this station asks. The short attempt
 ends as any does, and this station's Connect goes under a new seq with no bytes announced: what the
 burst carried may have arrived, so the engine reports it failed and it goes in no other call.
 
