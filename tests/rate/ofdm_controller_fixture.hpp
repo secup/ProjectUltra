@@ -76,6 +76,8 @@ inline OfdmControllerConfig config(RungCode first, SurplusBound bound = {0.0, 0.
                            .first = first,
                            .full_rate = {},
                            .frame_bytes = {},
+                           .window = {},
+                           .member_s = {},
                            .policy = {.horizon_s = 60.0,
                                       .cost = {.up_s = 5.0, .down_s = 2.0, .retry_up_s = 5.0},
                                       .bound = bound}};
@@ -89,6 +91,8 @@ inline OfdmControllerConfig config(RungCode first, SurplusBound bound = {0.0, 0.
                 : 10.0 * static_cast<double>(rung.code.value);
     for (std::size_t i = 0; i < kLadderRungs; ++i)
         c.frame_bytes[i] = 2.0 * c.full_rate[i];  // every rung's member lasts the same two seconds
+    c.window.fill(13);
+    c.member_s.fill(1.5);  // of them, the rest is the turn's
     return c;
 }
 

@@ -811,6 +811,40 @@ and check 0.5 and 0.9 at the measured anchors.
   draws exceeded the grid. Intervals are per crossing. All grids here and
   below leave reserved seeds 54201–55400 untouched.
 
+### The reading's own anchors
+
+The table above is where a lone frame decodes against the **true** Es/N0. The controller has the
+receiver's reading of a member instead, and the reading already holds the estimator's loss that the
+thresholds hold too: counted twice, it made every rung look worse than it was. In calls held at
+rung 5 at AWGN 5 dB 77 % of members decoded where the curve said well under half. Wideband's
+anchors are therefore fitted to the readings themselves:
+
+| Rung | 50% | 10% | 50% moved |
+| ---: | ---: | ---: | ---: |
+| 4 | −3.061 | −1.990 | −0.78 |
+| 5 | 0.585 | 1.250 | −0.51 |
+| 6 | 2.709 | 3.344 | −0.50 |
+| 7 | 3.742 | 4.306 | −0.54 |
+| 8 | 6.491 | 7.119 | −0.51 |
+| 9 | 8.642 | 9.157 | −0.50 |
+| 10 | 9.894 | 10.511 | −0.58 |
+| 11 | 12.077 | 12.565 | −0.58 |
+| 12 | 13.692 | 14.143 | −0.49 |
+| 13 | 15.363 | 15.690 | −0.45 |
+
+* 1,000 calls of 6,000 bytes held at their rung (`transfer_sweep --arm hold`, seeds
+  23000201-205, +7.3 Hz, the slowest station's costs): each rung at eight AWGN levels from 0.5 dB
+  under its threshold to 1.5 dB over and at four levels each on ITU Good, Moderate and Poor; 16,592
+  members. A member counts as decoded only if it decoded alone.
+* One logistic curve per rung, the four channels weighted alike (rung 13 on Poor decoded 4 of 73:
+  left out by its own fit, kept in the pool). Bootstrap standard error of the 50 % points 0.02 to 0.04 dB.
+* The mean log loss falls on every rung and channel (rung 5: AWGN 1.007 to 0.420, Good 0.252 to
+  0.065, Moderate 0.181 to 0.056, Poor 0.431 to 0.102). Fitted alone, the channels' 50 % points lie
+  within 0.5 dB at rungs 4 to 9 and 0.9 at 10: Poor's lowest, AWGN's highest.
+* 500 Hz is not fitted and keeps its AWGN table.
+
+### The low-error tail of the AWGN anchors
+
 Check the two-anchor prediction at 392 and 396 decodes with the same estimator
 on independent wideband development seeds 52001–52400. Rung 4 spans −1.87 to
 −0.97 dB, rung 13 spans 15.97 to 16.57 dB. One rung 4 draw at 2% fell below
@@ -952,6 +986,16 @@ sequence wrap before changing rate in a station.
   failed member whose repeat decoded in the same burst is charged though rx dropped its copy: only
   a burst with fewer frames due than slots repeats: a tail, or a window whose reach is spent behind
   its oldest frame.
+- **The end of the file is counted in bursts.** Once the bytes owed end within H, a rung is not
+  worth its steady rate. A few whole turns are left, and a frame that fails costs another turn
+  whatever the mean says: at AWGN 5 dB rung 6 at 2.00 sends a frame tied with rung 5 at 1.5 to
+  1.9, went first in half of the 5,000 byte calls and took 58 s against 42 to 50.
+  `finishSeconds` (`rate/finish_time.hpp`) is the expected time instead, exact over the last three
+  windows: each turn sends the held frames, then fresh ones, up to W; a frame fails first with F1,
+  then with F2 / F1; a tail short of W may repeat its frames in its own burst (link.md, The tail).
+  Hold starts with its failed copies held. A change starts with none and sends again what the
+  sender cannot know of. The surplus is the time saved less C_sr, at U_s in bytes, so that rungs
+  rank by time. Members are taken to fail independently, which a fade does not.
 - **The horizon ends with the file.** H is no longer than the bytes still owed over U_s. The bytes
   owed are the announced stream's less those placed and those the ACK claims, a byte in both counted
   once (after a re-cut a claimed piece may lie over bytes already placed); an announcement that
@@ -1000,7 +1044,7 @@ sequence wrap before changing rate in a station.
   cost measured conditional on a failed attempt, instead of `up_s`. A success at the rung or above clears
   it.
 - **Per burst.** Each slot's x_r = `OfdmReducer::equivalent(information, r)`; p_r from the two
-  anchors a_r, b_r with m_r = 0 (rung 4's third anchor stays out until tested on fresh calls).
+  anchors a_r, b_r (wideband: The reading's own anchors; m_r = 0; rung 4's third anchor stays out until tested on fresh calls).
   `CurveLimit::Invalid` drops the slot from the burst (missing evidence: a burst with none adds
   nothing, so no climb); `Low` and `High` use the bounded x. A member the decoded descriptor
   announced and rx never reported counts p = 0 at every rung: no reading, no delivery (dropping it

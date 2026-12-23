@@ -20,6 +20,12 @@
 
 namespace ultra::engine {
 
+// The OFDM controller with a policy, on the call's full rates. nullopt without a policy or a
+// reducer; a policy make() refuses is a configuration the station's check refused first.
+std::optional<rate::OfdmController> ofdmController(
+    const rate::OfdmReducer* reducer, const std::optional<rate::OfdmRatePolicy>& policy,
+    RungCode first, Band band, const rate::LadderRate& full_rate);
+
 // A harness's wish (never the app's): at the call's `settled_burst`-th settled OFDM burst (one,
 // counted from 1, whose descriptor decoded or a member was accepted), `rung` goes to link's
 // commander in place of the controller's wish.

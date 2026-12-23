@@ -1,14 +1,40 @@
 #include "engine/ofdm_wishes.hpp"
 
+#include <array>
+#include <cassert>
 #include <cmath>
 #include <optional>
 #include <utility>
 
+#include "engine/data_geometry.hpp"
 #include "phy/ofdm_evidence.hpp"
 
 namespace ultra::engine {
 
-namespace {}  // namespace
+std::optional<rate::OfdmController> ofdmController(
+    const rate::OfdmReducer* reducer, const std::optional<rate::OfdmRatePolicy>& policy,
+    RungCode first, Band band, const rate::LadderRate& full_rate) {
+    if (!reducer || !policy) return std::nullopt;
+    std::array<std::size_t, rate::kLadderRungs> windows{};
+    for (std::size_t i = 0; i < windows.size(); ++i)
+        windows[i] = dataWindow(band, kRungs[i].code);
+    std::optional<rate::OfdmController> controller = rate::OfdmController::make(
+        *reducer,
+        {.geometry = phy::ofdmOf(band),
+         .first = first,
+         .full_rate = full_rate,
+         .frame_bytes = rate::ladderOf([band](RungCode rung) { return frameBytes(band, rung); }),
+         .window = windows,
+         .member_s = rate::ladderOf([band](RungCode rung) {
+             const std::size_t w = dataWindow(band, rung);
+             if (w < 2) return 0.0;
+             return secondsFromSamples(dataBurstSamples(band, rung, w) -
+                                       dataBurstSamples(band, rung, w - 1));
+         }),
+         .policy = *policy});
+    assert(controller.has_value());
+    return controller;
+}
 
 bool validScriptedWishes(std::span<const ScriptedWish> wishes) {
     std::uint32_t last = 0;

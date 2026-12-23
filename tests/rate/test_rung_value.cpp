@@ -27,17 +27,17 @@ RungCode wishHolding(double unreported) {
 
 RungCode wishAfter(bool accepted) {
     auto controller = controllerFor(config(kSix));
-    return controller.burst(Burst(kSix, 3.0, accepted).view);
+    return controller.burst(Burst(kSix, 2.1, accepted).view);
 }
 
 }  // namespace
 
-// A rung whose first copies fail still earns its joined ones: at 8.9 dB rung 9 decodes few single
+// A rung whose first copies fail still earns its joined ones: at 8.1 dB rung 9 decodes few single
 // copies and every pair, so it is worth about half its full rate, not a tenth.
 ULTRA_TEST(aRungIsValuedByItsJoinedCopies) {
     auto controller = controllerFor(config(RungCode{8}));
-    (void)controller.burst(Burst(RungCode{8}, 8.9, true).view);
-    const double once = decodeProbability(kWideOfdmAnchors[indexOf(RungCode{9})], 8.9);
+    (void)controller.burst(Burst(RungCode{8}, 8.1, true).view);
+    const double once = decodeProbability(kWideOfdmAnchors[indexOf(RungCode{9})], 8.1);
     CHECK(once < 0.1);
     const double alone = config(kSix).full_rate[ladderIndex(RungCode{9})] * once;
     CHECK(controller.expected(RungCode{9}) > 5.0 * alone);
@@ -65,7 +65,7 @@ ULTRA_TEST(aChangePaysForTheFramesTheSenderCannotKnowOf) {
     CHECK(wishHolding(gain + 10.0) == kNoRung);
 }
 
-// A failed copy is half a decode: at 3 dB rung 6 loses nine copies in ten and decodes every pair,
+// A failed copy is half a decode: at 2.1 dB rung 6 loses nine copies in ten and decodes every pair,
 // so rung 5 is faster; but with a whole burst's copies held, the next burst completes them.
 ULTRA_TEST(aChangePaysForTheCopiesItsRecutDrops) {
     CHECK(wishAfter(true) == RungCode{5});

@@ -49,23 +49,6 @@ rate::LadderRate callLadder(const session::DataSetup& setup) {
     });
 }
 
-// The OFDM controller with a policy, on the call's full rates. nullopt without a policy or a
-// reducer; a policy make() refuses is a configuration the station's check refused first.
-std::optional<rate::OfdmController> ofdmController(
-    const rate::OfdmReducer* reducer, const std::optional<rate::OfdmRatePolicy>& policy,
-    RungCode first, Band band, const rate::LadderRate& full_rate) {
-    if (!reducer || !policy) return std::nullopt;
-    std::optional<rate::OfdmController> controller = rate::OfdmController::make(
-        *reducer,
-        {.geometry = phy::ofdmOf(band),
-         .first = first,
-         .full_rate = full_rate,
-         .frame_bytes = rate::ladderOf([band](RungCode rung) { return frameBytes(band, rung); }),
-         .policy = *policy});
-    assert(controller.has_value());
-    return controller;
-}
-
 // A valid descriptor proves its rung. Otherwise a decoded member proves the rung read.
 std::optional<RungCode> provenRung(const std::vector<rx::RxEvent>& events,
                                    const std::vector<bool>& refused, RungCode read_at) {

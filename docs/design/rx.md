@@ -1906,7 +1906,10 @@ every held copy added.
   sum is decoded instead of the member alone. That is the last member of every burst on the slowest
   station, whose answer is due one read after it. Without this a last frame that needed its copies
   never got them and cost another burst (AWGN 3 dB, 5,000 bytes, rung 5: nine frames of ten decoded
-  from two sends, the tenth went a third time, in each call that took that path). The search for the
+  from two sends, the tenth went a third time, in each call that took that path). It gives up nothing:
+  of 3,157 resends whose copy matched, decoded both ways on the same soft bits (calls held at rungs 4
+  to 13, AWGN and the three ITU channels, seeds 23000301-305), 1,827 decoded only as the sum, 1,238
+  both ways, 92 neither way and none alone only. The search for the
   copies falls inside that read.
 - **What it reports.** `OfdmDecode::Joined`, with the primary's measurements and `RxEvent::copies`,
   the receptions added. The sum confirms the payload, not any copy's CFO: its CFO span is unknown,

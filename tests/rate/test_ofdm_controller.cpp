@@ -20,18 +20,20 @@
 
 namespace ultra::rate {
 
-ULTRA_TEST(theAnchorsAreTheThresholdTables) {
+// 500 Hz holds a lone frame's thresholds. Wideband's are the reading's own, whose estimate already
+// carries the loss those thresholds hold: every one lies under them, by less than a dB.
+ULTRA_TEST(theAnchorsAreTheirMeasurements) {
     for (std::size_t i = 0; i < kOfdmRungs; ++i) {
         const auto rung = kOfdmRungCodes[i].value;
         constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
-        CHECK(kWideOfdmAnchors[i].fifty_db ==
-              test::awgnThresholdDb(phy::kWideOfdm, rung, false).value_or(kNaN));
+        const double under = test::awgnThresholdDb(phy::kWideOfdm, rung, false).value_or(kNaN) -
+                             kWideOfdmAnchors[i].fifty_db;
+        CHECK(under > 0.0 && under < 1.0);
         CHECK(kNarrowOfdmAnchors[i].fifty_db ==
               test::awgnThresholdDb(phy::kNarrowOfdm, rung, false).value_or(kNaN));
         CHECK(kWideOfdmAnchors[i].ten_db > kWideOfdmAnchors[i].fifty_db);
         CHECK(kNarrowOfdmAnchors[i].ten_db > kNarrowOfdmAnchors[i].fifty_db);
     }
-    CHECK(kWideOfdmAnchors.back().ten_db == 16.0003);  // rate.md's table, test's 16.000303
     const OfdmAnchor& a = kWideOfdmAnchors.front();
     CHECK(std::abs(decodeProbability(a, a.fifty_db) - 0.5) < 1e-12);
     CHECK(std::abs(decodeProbability(a, a.ten_db) - 0.9) < 1e-12);

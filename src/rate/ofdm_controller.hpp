@@ -99,6 +99,9 @@ struct OfdmControllerConfig {
     // R_r: every rung's full rate (LadderRate), the robust rungs' for a drop across.
     LadderRate full_rate;
     LadderRate frame_bytes;  // file bytes in one member of each rung
+    // Each rung's window and one member's air, which price the end of a file in whole bursts.
+    std::array<std::size_t, kLadderRungs> window;
+    LadderRate member_s;
     OfdmRatePolicy policy;
 };
 
@@ -158,6 +161,8 @@ class OfdmController {
     // burst's failed members, and the frames held that the sender cannot know of.
     double recutBytes(const OfdmBurstView& burst) const;
     double meanSurplus(std::size_t s, std::size_t r, double cost_s) const;
+    // The expected seconds to finish `bytes` more at the rung, `held` of its frames failed copies.
+    double finish(std::size_t index, double bytes, std::size_t held) const;
 
     const OfdmReducer* reducer_;
     OfdmControllerConfig config_;
@@ -169,6 +174,8 @@ class OfdmController {
     std::array<FrameSends, kLadderRungs> sends_{};  // of the window, by ladderIndex
     double horizon_s_ = 0.0;    // H, or what is left of the file if that is less
     double recut_bytes_ = 0.0;  // recutBytes of the last burst weighed
+    // The file's end, where the horizon reaches it: the time to finish at every rung.
+    std::optional<LadderRate> finish_s_;
 };
 
 }  // namespace ultra::rate

@@ -1,10 +1,11 @@
 #pragma once
 
-// The OFDM rungs' AWGN anchors (docs/design/rate.md, AWGN anchors and the low-error tail): per
-// rung, the per-carrier Es/N0 in dB where a frame's error rate crosses 50 % (a) and 10 % (b), on
-// each geometry's held basis (wideband CP 128 / advance 24 / pilots every 8, 500 Hz CP 192 / 48 /
-// 6). The 50 % points are tests/ofdm_awgn_thresholds.hpp's, which a test holds equal; the 10 %
-// points are rate.md's table. Re-measured on any change of geometry or estimator.
+// The OFDM rungs' anchors (docs/design/rate.md): per rung, the equivalent SNR in dB a member reads
+// where its error rate crosses 50 % (a) and 10 % (b). Wideband's are fitted to what calls read and
+// decoded (The reading's own anchors). 500 Hz still has a lone frame's AWGN thresholds against the
+// true Es/N0 (AWGN anchors and the low-error tail; tests/ofdm_awgn_thresholds.hpp), 0.5 to 0.8 dB
+// high for a reading if wideband is a guide. Re-measured on any change of geometry, estimator or
+// code.
 
 #include <array>
 #include <cmath>
@@ -25,16 +26,16 @@ using OfdmAnchors = std::array<OfdmAnchor, kOfdmRungCodes.size()>;
 
 // In kOfdmRungCodes order (codes 4 to 13).
 inline constexpr OfdmAnchors kWideOfdmAnchors = {{
-    {-2.276471, -1.9559},
-    {1.097059, 1.3142},
-    {3.205510, 3.4100},
-    {4.284762, 4.5362},
-    {7.000909, 7.2155},
-    {9.142373, 9.3409},
-    {10.469796, 10.6848},
-    {12.656154, 12.8408},
-    {14.185556, 14.3495},
-    {15.808679, 16.0003},
+    {-3.061, -1.990},
+    {0.585, 1.250},
+    {2.709, 3.344},
+    {3.742, 4.306},
+    {6.491, 7.119},
+    {8.642, 9.157},
+    {9.894, 10.511},
+    {12.077, 12.565},
+    {13.692, 14.143},
+    {15.363, 15.690},
 }};
 
 inline constexpr OfdmAnchors kNarrowOfdmAnchors = {{
