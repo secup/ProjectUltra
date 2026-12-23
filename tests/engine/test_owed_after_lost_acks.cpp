@@ -1,6 +1,6 @@
 // Two lost ACKs step an OFDM sender down on its own (link.md, Timeouts and failure), and its re-cut
 // sends again bytes the receiver has placed. The receiver's count of what is left, which ends
-// rate's horizon (rate.md, The horizon ends with the file), then says far less than the sender
+// rate's price (rate.md, What is still owed), then says far less than the sender
 // owes, until the ACKs it does hear pass the re-cut pieces. The file still completes.
 
 #include <cstddef>
