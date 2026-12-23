@@ -57,8 +57,10 @@ std::optional<RxItem> StationCore::Impl::receiverApply(const ReceiverRequest& re
 }
 
 // The band the receiver follows: the call's, from the frame that made it to the end of its closing.
+// A redial queued behind that closing has its own already.
 std::optional<Band> StationCore::Impl::callBand() const {
-    if (calls->state() == session::CallState::Idle && !data_rx && !data_tx) return std::nullopt;
+    if (data_rx || data_tx) return data_band;
+    if (calls->state() == session::CallState::Idle) return std::nullopt;
     return calls->band();
 }
 
@@ -99,6 +101,7 @@ void StationCore::Impl::installSetups(SampleTime from, rx::FirstBurstId first) {
         first_burst_ack.reset();
         open_turn.reset();
         data_generation = setup->generation;
+        data_band = setup->band;
         data_peer = setup->peer;
         file_received = false;
         file_unidentified.reset();
@@ -306,7 +309,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
             key_down = keyDownAt(ack.not_before, take_until);
             std::vector<float> audio = tx::voxLeadIn(key_down.lead_in, settings.peak);
             const std::vector<float> ack_audio =
-                tx::renderAck(calls->band(), ack.word, ack.key, *ack.shape, settings.peak);
+                tx::renderAck(data_band, ack.word, ack.key, *ack.shape, settings.peak);
             audio.insert(audio.end(), ack_audio.begin(), ack_audio.end());
             key_down.audio = std::make_unique<audio::KeyDownAudio>(std::move(audio));
             acks_due.pop_front();

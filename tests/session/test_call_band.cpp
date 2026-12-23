@@ -7,9 +7,12 @@
 
 #include "base/band.hpp"
 #include "base/rung.hpp"
+#include "base/sample_time.hpp"
 #include "call_harness.hpp"
 #include "check.hpp"
+#include "link/turn_timing.hpp"
 #include "session/call_control.hpp"
+#include "tx/tx_job.hpp"
 
 namespace ultra::session {
 
@@ -62,6 +65,34 @@ ULTRA_TEST(aStationAnswersOnTheBandItWasCalledOn) {
             CHECK(b.control.band() == own);
             while (const auto job = b.control.takeJob())
                 CHECK(job->band == own);
+        }
+}
+
+// A Disconnect's reply comes on the band it went out on, though a call on another was queued behind
+// it, before it was taken or while it was on the air.
+ULTRA_TEST(aDisconnectWaitsForItsOwnBandsReplyBehindARedial) {
+    for (const auto& [called, own] :
+         {std::pair{Band::Narrow, Band::Wide}, std::pair{Band::Wide, Band::Narrow}})
+        for (const bool taken_first : {false, true}) {
+            Station a = stationOn(called, "VE2ABC", 1, 0);
+            Station b = stationOn(own, "W1AW", 2, 0);
+            b.control.takeCalls(true);
+            CHECK(a.control.call(callsignOf("W1AW"), 0));
+            const OnAir answer = connect(a, b, 0);
+            b.control.hangUp();
+            const auto redial = [&] { CHECK(b.control.call(callsignOf("VE2ABC"), 0)); };
+            if (!taken_first) redial();
+            const std::optional<tx::TxJob> closing = b.control.takeJob();
+            if (taken_first) redial();
+            CHECK(closing && closing->band == called);
+            const SampleTime end = answer.end + 1'000'000;
+            b.control.sent(Sent{.frame_end = end, .hears_again = end + kDeafAfter});
+            const SampleTime latest = link::replyWindow(end, kDeafAfter, kReplySlack).latest;
+            CHECK(b.control.nextJobAt() ==
+                  link::replyNotBefore(latest + CallControl::longFrameSamples(called),
+                                       kMaxDeafAfter));
+            const std::optional<tx::TxJob> connect_again = b.control.takeJob();
+            CHECK(connect_again && connect_again->band == own);
         }
 }
 

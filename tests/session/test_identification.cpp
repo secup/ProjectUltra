@@ -154,7 +154,7 @@ ULTRA_TEST(theStationHearingADisconnectIdentifiesIfItKeyedSince) {
         if (!ident) continue;
         CHECK(isIdent(ident->frame, "W1AW", callsignOf("VE2ABC")));
         // The closer's Ident follows its Disconnect: B waits until A hears again after both.
-        CHECK(c.b.control.disconnectKeyDownEnd(bye.first_end) == bye.end);
+        CHECK(c.b.control.disconnectKeyDownEnd(Band::Wide, bye.first_end) == bye.end);
         CHECK(ident->start >= bye.end + kDeafAfter);
     }
 }
@@ -184,7 +184,7 @@ ULTRA_TEST(aDisconnectCutShortKeysItsIdentAgainOnce) {
     const SampleTime cut = c.ack.end + 300'000;
     // The Disconnect was heard. Its peer still waits out the promised Ident before returning
     // its own. The retry must leave room for that entire turn.
-    const SampleTime planned = c.b.control.disconnectKeyDownEnd(cut - 12'000);
+    const SampleTime planned = c.b.control.disconnectKeyDownEnd(Band::Wide, cut - 12'000);
     c.a.control.sent(Sent{
         .frame_end = cut, .hears_again = cut + kDeafAfter, .whole = false, .planned_end = planned});
     const auto next = c.a.control.nextJob();

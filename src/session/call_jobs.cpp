@@ -90,7 +90,7 @@ std::optional<tx::TxJob> CallControl::takeJob() {
     Queued queued = std::move(jobs_.front());
     queued.job.not_before = *due;
     jobs_.pop_front();
-    taken_.push_back(Taken{queued.kind, queued.exchange});
+    taken_.push_back(Taken{queued.kind, queued.exchange, queued.job.band});
     // Taken is on the air: the caller may key DATA as soon as it ends.
     const bool answer =
         queued.kind == ControlJob::ConnectAck || queued.kind == ControlJob::ShortConnectAck;

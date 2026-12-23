@@ -9,10 +9,13 @@
 
 #include "base/band.hpp"
 #include "base/rung.hpp"
+#include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
 #include "rx/rx_event.hpp"
+#include "session/call_control.hpp"
+#include "tx/ack_tx.hpp"
 
 namespace ultra::engine {
 
@@ -51,6 +54,10 @@ void transferOn(Pair& pair, Band band, Station& caller, Station& callee, const c
     CHECK(runUntil(pair.a, pair.b, pair.air, kLimit, [&] {
               return ended(caller) > caller_calls && ended(callee) > callee_calls;
           }) > 0.0);
+    // A station that sent a Disconnect answers no one until the peer's Ident could have ended.
+    const SampleTime over = pair.air.at + samplesFromMs(20'000);
+    while (pair.air.at < over)
+        step(pair.a, pair.b, pair.air, kQuiet);
     std::vector<std::uint8_t> received;
     CHECK(callee.core.takeFile(received) && received == file);
     const auto on_band = [band](const StationEvent& event) {
@@ -87,6 +94,85 @@ ULTRA_TEST(aStationOnItsOwnBandAnswersNoOther) {
     CHECK(runUntil(pair.a, pair.b, pair.air, 300.0,
                    [&] { return pair.a.saw(StationEventKind::CallFailed); }) > 0.0);
     CHECK(pair.b.sent == 0 && pair.b.connected.empty());
+}
+
+namespace {
+
+// When B, hanging up on A's transfer, calls A back.
+enum class Redial : std::uint8_t { AtHangUp, AtHangUpCloseMissed, AfterItsClose };
+
+StationSettings closingStation(const char* callsign, std::uint64_t seed, Band band) {
+    StationSettings settings = slowToHear(callsign, seed);  // 2 s: A's recovery shows in B's wait
+    settings.band = band;
+    settings.answers_both_bands = true;
+    settings.data_rung = RungCode{2};
+    return settings;
+}
+
+std::size_t keyDowns(const Station& station) {
+    return transmissions(station).size();
+}
+
+// Steps until B has keyed down once more and is off the air.
+void untilKeyed(Pair& pair, SampleTime limit) {
+    const std::size_t before = keyDowns(pair.b);
+    while ((keyDowns(pair.b) == before || pair.b.core.transmitting()) && pair.air.at < limit)
+        step(pair.a, pair.b, pair.air, kQuiet);
+    CHECK(keyDowns(pair.b) == before + 1);
+}
+
+// A calls B on A's band and B hangs up during the transfer, calling A back on B's own. The first
+// call closes on its own band: each Close there, heard; then B's Connect, once A hears again.
+void checkRedialAcrossBands(Band called, Band own, Redial redial) {
+    Pair pair{.a = Station(closingStation("VE2ABC", 1, called)),
+              .b = Station(closingStation("W1AW", 2, own))};
+    auto& [a, b, air] = pair;
+    constexpr SampleTime kLimit = samplesFromMs(400'000);
+    CHECK(a.core.sendFile(fileOf(600, 3)) && a.core.call(callsignOf("W1AW")));
+    while (a.answered == 0 && air.at < kLimit)
+        step(a, b, air, kQuiet);
+    const SampleTime hung = air.at;
+    CHECK(b.core.hangUp());
+    if (redial == Redial::AfterItsClose) untilKeyed(pair, kLimit);
+    CHECK(!a.saw(StationEventKind::Disconnected));
+    CHECK(b.core.call(callsignOf("VE2ABC")));
+    if (redial == Redial::AtHangUpCloseMissed) {
+        a.deaf_to_peer = true;
+        untilKeyed(pair, kLimit);
+        a.deaf_to_peer = false;
+    }
+    CHECK(runUntil(a, b, air, 300.0,
+                   [&] { return a.connected.size() == 2 && b.connected.size() == 2; }) > 0.0);
+    CHECK(a.failed_why == std::vector<TransferEnd>{TransferEnd::PeerClosed});
+
+    const SampleTime close = tx::ackShapeFor(called, RungCode{2}).rendered_samples;
+    std::vector<SampleTime> closes;
+    SampleTime connect = -1;
+    for (const auto& [first, last] : transmissions(b)) {
+        if (first < hung || connect >= 0) continue;
+        if (last - first < session::CallControl::longFrameSamples(own) - 4)
+            closes.push_back(last - first);
+        else
+            connect = first;
+    }
+    CHECK(closes.size() == (redial == Redial::AtHangUpCloseMissed ? 2U : 1U));
+    CHECK(std::ranges::all_of(
+        closes, [close](SampleTime span) { return span <= close && span > close - 480; }));
+    SampleTime disconnect_end = -1;
+    for (const auto& [first, last] : transmissions(a))
+        if (first < connect) disconnect_end = last;
+    CHECK(disconnect_end > 0 && connect >= disconnect_end + a.keying.rx_recovery);
+    CHECK(connect <= disconnect_end + a.keying.rx_recovery + samplesFromMs(100));
+}
+
+}  // namespace
+
+ULTRA_TEST(aRedialOnTheOtherBandLeavesTheClosingCallItsOwn) {
+    for (const Redial redial :
+         {Redial::AtHangUp, Redial::AtHangUpCloseMissed, Redial::AfterItsClose}) {
+        checkRedialAcrossBands(Band::Narrow, Band::Wide, redial);
+        checkRedialAcrossBands(Band::Wide, Band::Narrow, redial);
+    }
 }
 
 }  // namespace ultra::engine

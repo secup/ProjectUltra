@@ -89,8 +89,10 @@ class CallControl {
     // Frame 3's or 4's, at the longer code behind the Full chirp.
     static SampleTime shortFrameSamples(Band band);
     // When the key-down of a Disconnect heard ending at `end` ends: its sender's Ident follows it,
-    // on the call's band.
-    SampleTime disconnectKeyDownEnd(SampleTime end) const { return end + longFrameSamples(band_); }
+    // on the band it was heard on.
+    static SampleTime disconnectKeyDownEnd(Band band, SampleTime end) {
+        return end + longFrameSamples(band);
+    }
     // When the peer hears again after the latest frame heard from it (its end, its announced
     // deaf-after, the guard): link's first data burst after Connected keys no earlier.
     SampleTime peerFreeAt() const { return peer_free_at_; }
@@ -194,6 +196,7 @@ class CallControl {
     struct Taken {
         ControlJob kind;
         std::uint32_t exchange;
+        Band band;              // it went out on: its reply comes there, whatever call follows
         bool answered = false;  // frame 4 reached control ahead of frame 3's report
     };
 
@@ -250,7 +253,7 @@ class CallControl {
     void replaceFirstBurst(SampleTime not_before);
     void requestShort(const HeardSignature& heard, sync::ChirpLength reply);
     void askedAfterBurst(const Heard& heard);
-    SampleTime firstBurstPatience(std::optional<RungCode> cap) const;
+    SampleTime firstBurstPatience(Band band, std::optional<RungCode> cap) const;
     void onShortConnect(const Heard& heard);
     void onShortConnectAck(const Heard& heard);
     void endShort();
@@ -259,8 +262,8 @@ class CallControl {
     wire::Ident ident() const { return wire::Ident{settings_.me, peer_callsign_}; }
     void drawSeq();
     void shortSent(const Taken& taken, const Sent& sent);
-    SampleTime connectPatience(SampleTime caller_deaf, SampleTime callee_deaf) const;
-    SampleTime calleeIdentOver(SampleTime answer_end, SampleTime deaf_after,
+    SampleTime connectPatience(Band band, SampleTime caller_deaf, SampleTime callee_deaf) const;
+    SampleTime calleeIdentOver(Band band, SampleTime answer_end, SampleTime deaf_after,
                                std::optional<RungCode> cap) const;
     void leaveReplyTurn();
     // The latest start of the peer's reply to a frame this station sent (link::replyWindow): past
@@ -280,7 +283,7 @@ class CallControl {
     // When an answer this station may have missed, started by `deadline`, has surely ended and
     // its sender hears again: a long frame, then the wire's longest deaf-after (the sender's is
     // unknown, unheard).
-    SampleTime missedAnswerOver(SampleTime deadline) const;
+    SampleTime missedAnswerOver(Band band, SampleTime deadline) const;
 
     CallSettings settings_;
     wire::StationHash me_;

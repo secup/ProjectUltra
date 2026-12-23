@@ -84,7 +84,8 @@ bool StationCore::Impl::closingHeard(const session::Heard& heard) {
     if (!std::holds_alternative<wire::Disconnect>(frame.body) || frame.seq != closing_seq)
         return true;
     // The peer's Ident follows its Disconnect on the same key-down.
-    const SampleTime heard_end = calls->disconnectKeyDownEnd(heard_until);
+    const SampleTime heard_end =
+        session::CallControl::disconnectKeyDownEnd(heard.band, heard_until);
     calls->dropDisconnect();
     calls->holdJobsUntil(link::replyNotBefore(heard_end, data_rx->timing().peer_deaf_after));
     endClosing();

@@ -134,7 +134,7 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
     last_peer_snr_db_ = heard.channel_snr_db;
     peer_deaf_after_ = classSamples(heard.signature.deaf_after_class);
     peer_free_at_ = peerFreeAfter(heard.start + heard.samples);
-    callee_ident_until_ = calleeIdentOver(heard.start + heard.samples, peer_deaf_after_,
+    callee_ident_until_ = calleeIdentOver(band_, heard.start + heard.samples, peer_deaf_after_,
                                           heard.signature.first_burst_cap);
     if (heard.signature.first_burst_cap && startFirstBurst(heard)) return;
     requestShort(heard, nameChirp(heard.named, {heard.channel_snr_db, heard.prior_bound_hz}));
@@ -260,12 +260,14 @@ void CallControl::shortSent(const Taken& taken, const Sent& sent) {
     // latest possible answer start and the longest class for its wait for frame 3.
     const SampleTime closing =
         kind == ControlJob::CallSignature
-            ? calleeIdentOver(deadline + tx::signatureSamples(band_, wire::SignatureKind::Answer),
-                              kMaxDeafAfter, std::nullopt)  // its offer, if any, is unknown
+            ? calleeIdentOver(
+                  taken.band,
+                  deadline + tx::signatureSamples(taken.band, wire::SignatureKind::Answer),
+                  kMaxDeafAfter, std::nullopt)  // its offer, if any, is unknown
             : 0;
     if (taken.exchange != exchange_) {
         if (signature || kind == ControlJob::ShortConnect)
-            holdJobsUntil(std::max(closing, missedAnswerOver(deadline)));
+            holdJobsUntil(std::max(closing, missedAnswerOver(taken.band, deadline)));
         return;
     }
     if (kind == ControlJob::CallSignature && short_ == ShortStep::Calling) {
@@ -274,8 +276,8 @@ void CallControl::shortSent(const Taken& taken, const Sent& sent) {
         deadline_ = deadline;
     }
     if (kind == ControlJob::AnswerSignature && short_ == ShortStep::Answering)
-        deadline_ = deadline + firstBurstPatience(offered_burst_) +
-                    connectPatience(peer_deaf_after_, announced);
+        deadline_ = deadline + firstBurstPatience(taken.band, offered_burst_) +
+                    connectPatience(taken.band, peer_deaf_after_, announced);
     if (kind == ControlJob::ShortConnect && short_ == ShortStep::Requesting) deadline_ = deadline;
     if (kind == ControlJob::ShortConnectAck && state_ == CallState::Answered) {
         state_ = CallState::Connected;
@@ -297,11 +299,11 @@ void CallControl::shortTimeOut(SampleTime deadline, SampleTime decided_through) 
     if (short_ == ShortStep::Answering) {
         endExchange();
         state_ = CallState::Idle;
-        identifyAtEnd(std::max(decided_through, missedAnswerOver(deadline)));
+        identifyAtEnd(std::max(decided_through, missedAnswerOver(band_, deadline)));
         return;
     }
     if (unanswered && short_attempt_ < settings_.short_attempts) {
-        sendCallSignature(std::max(decided_through, missedAnswerOver(deadline)));
+        sendCallSignature(std::max(decided_through, missedAnswerOver(band_, deadline)));
         return;
     }
     const SampleTime missed = unanswered ? tx::signatureSamples(band_, wire::SignatureKind::Answer)

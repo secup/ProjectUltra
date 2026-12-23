@@ -39,12 +39,12 @@ void CallControl::offerBurst(const HeardSignature& heard) {
 // station's deaf-after only as the signature's class, so each of its waits is longer by that
 // rounding. The caller that heard the `cap` counts the same: a lost burst adds both
 // deaf-afters whichever station's they are.
-SampleTime CallControl::firstBurstPatience(std::optional<RungCode> cap) const {
+SampleTime CallControl::firstBurstPatience(Band band, std::optional<RungCode> cap) const {
     if (!cap || !settings_.first_burst_retry) return 0;
     SampleTime retry = 0;
     for (const RungCode rung : kOfdmRungCodes)
         if (rung.value <= cap->value)
-            retry = std::max(retry, settings_.first_burst_retry(band_, rung, peer_deaf_after_));
+            retry = std::max(retry, settings_.first_burst_retry(band, rung, peer_deaf_after_));
     const SampleTime rounding = samplesFromMs(wire::deafAfterClassMs(deafClass())) - announced_;
     return retry + rounding + settings_.reply_slack;
 }

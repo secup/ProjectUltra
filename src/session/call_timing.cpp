@@ -28,8 +28,8 @@ SampleTime CallControl::peerFreeAfter(SampleTime heard_end) const {
     return link::replyNotBefore(heard_end, peer_deaf_after_);
 }
 
-SampleTime CallControl::missedAnswerOver(SampleTime deadline) const {
-    return link::replyNotBefore(deadline + longFrameSamples(band_), kMaxDeafAfter);
+SampleTime CallControl::missedAnswerOver(Band band, SampleTime deadline) const {
+    return link::replyNotBefore(deadline + longFrameSamples(band), kMaxDeafAfter);
 }
 
 SampleTime CallControl::replyLatest(const Sent& sent, SampleTime announced) const {
@@ -42,8 +42,9 @@ SampleTime CallControl::replyLatest(const Sent& sent, SampleTime announced) cons
 // failed short attempt (shortTimeOut) starts within it. After a lost frame 3 or 4 its caller waits
 // out frame 4, after an answer signature it never heard only that signature, both as late as the
 // protocol allows; the caller then bounds the unheard callee's deaf-after by the wire's longest.
-SampleTime CallControl::connectPatience(SampleTime caller_deaf, SampleTime callee_deaf) const {
-    const SampleTime frame = shortFrameSamples(band_);
+SampleTime CallControl::connectPatience(Band band, SampleTime caller_deaf,
+                                        SampleTime callee_deaf) const {
+    const SampleTime frame = shortFrameSamples(band);
     const auto fourth = link::replyWindow(frame, caller_deaf, settings_.reply_slack);
     const SampleTime keyed = settings_.reply_slack + link::kRoundTrip;
     return keyed + std::max(link::afterLatestAnswer(fourth, frame, callee_deaf),
@@ -54,18 +55,19 @@ SampleTime CallControl::connectPatience(SampleTime caller_deaf, SampleTime calle
 // Allow the same bounded keying delay as a reply. Only a caller that keys again after a failed
 // short attempt waits for this, and its first full Connect does not: the callee listens for it.
 // `cap` is the first burst the answer offered: that callee may listen longer still.
-SampleTime CallControl::calleeIdentOver(SampleTime answer_end, SampleTime deaf_after,
+SampleTime CallControl::calleeIdentOver(Band band, SampleTime answer_end, SampleTime deaf_after,
                                         std::optional<RungCode> cap) const {
     const auto third = link::replyWindow(answer_end, deaf_after, settings_.reply_slack);
     const SampleTime listens =
-        third.latest + firstBurstPatience(cap) +
-        connectPatience(samplesFromMs(wire::deafAfterClassMs(deafClass())), deaf_after);
-    const auto closing = link::replyWindow(missedAnswerOver(listens), 0, settings_.reply_slack);
-    return link::afterLatestAnswer(closing, longFrameSamples(band_), deaf_after);
+        third.latest + firstBurstPatience(band, cap) +
+        connectPatience(band, samplesFromMs(wire::deafAfterClassMs(deafClass())), deaf_after);
+    const auto closing =
+        link::replyWindow(missedAnswerOver(band, listens), 0, settings_.reply_slack);
+    return link::afterLatestAnswer(closing, longFrameSamples(band), deaf_after);
 }
 
 void CallControl::leaveReplyTurn() {
-    if (deadline_) holdJobsUntil(missedAnswerOver(*deadline_));
+    if (deadline_) holdJobsUntil(missedAnswerOver(band_, *deadline_));
     holdJobsUntil(callee_ident_until_);
 }
 
@@ -76,7 +78,8 @@ bool CallControl::canAnswerCrossed(const Heard& heard) const {
     const auto deaf = std::get<wire::Connect>(heard.frame.body).deaf_after_ms;
     const auto due = link::replyNotBefore(heard.start + heard.samples, samplesFromMs(deaf));
     if (air_free_at_ > due || callee_ident_until_ > due) return false;
-    if (short_ != ShortStep::None && deadline_ && missedAnswerOver(*deadline_) > due) return false;
+    if (short_ != ShortStep::None && deadline_ && missedAnswerOver(band_, *deadline_) > due)
+        return false;
     // An outstanding short report can put that limit later still, even after a redial.
     return std::ranges::none_of(taken_, [](const Taken& job) {
         return !job.answered &&
@@ -139,7 +142,7 @@ void CallControl::withholdCrossedAnswer(SampleTime heard_end, SampleTime envelop
     const SampleTime frame = longFrameSamples(band_);
     const SampleTime peer_deadline =
         link::replyWindow(heard_end, peer_deaf_after_, settings_.reply_slack).latest;
-    const SampleTime peer_retry = missedAnswerOver(peer_deadline);
+    const SampleTime peer_retry = missedAnswerOver(band_, peer_deadline);
     if (start + frame + link::kRoundTrip + kReplyGuard <= peer_retry) {
         sendConnect(start);
         return;

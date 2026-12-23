@@ -294,7 +294,7 @@ void CallControl::onDisconnect(const Heard& heard) {
     state_ = CallState::Idle;
     // The closer's Ident follows its Disconnect on the same key-down: this station's waits until
     // the closer hears again after it.
-    holdJobsUntil(peerFreeAfter(disconnectKeyDownEnd(heard.start + heard.samples)));
+    holdJobsUntil(peerFreeAfter(disconnectKeyDownEnd(heard.band, heard.start + heard.samples)));
     identifyAtEnd(0);
 }
 
@@ -311,14 +311,14 @@ void CallControl::sent(const Sent& sent) {
     // A Disconnect cut short may have lost its Ident: it goes once more, alone. A closing Ident
     // cut short is not retried (a fault that persists would loop): the next end owes it.
     if (taken.kind == ControlJob::Disconnect) {
-        holdJobsUntil(missedAnswerOver(replyLatest(sent, announced_)));
+        holdJobsUntil(missedAnswerOver(taken.band, replyLatest(sent, announced_)));
         if (!sent.whole) identifyAtEnd(sent.hears_again);
         return;
     }
     shortSent(taken, sent);
     if (taken.exchange != exchange_) {
         if (taken.kind == ControlJob::Connect)
-            holdJobsUntil(missedAnswerOver(replyLatest(sent, announced_)));
+            holdJobsUntil(missedAnswerOver(taken.band, replyLatest(sent, announced_)));
         if (state_ == CallState::Idle && taken.kind != ControlJob::Ident) identifyAtEnd(0);
         return;
     }
@@ -359,7 +359,7 @@ void CallControl::timeOut(SampleTime deadline, SampleTime decided_through) {
         endExchange();
         state_ = CallState::Idle;
         emit(CallEventKind::CallFailed);
-        identifyAtEnd(std::max(decided_through, missedAnswerOver(deadline)));
+        identifyAtEnd(std::max(decided_through, missedAnswerOver(band_, deadline)));
         return;
     }
     // The retry waits, cancellable, in one of kBackoffSlots exchange-long slots counted from the

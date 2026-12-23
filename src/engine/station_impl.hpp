@@ -241,6 +241,7 @@ struct StationCore::Impl {
     // peer frame its setup rests on, the file queued for the next call, the ACKs to key, and the
     // air time of the peer's latest qualifying evidence.
     std::optional<std::uint32_t> data_generation;
+    Band data_band = Band::Wide;  // that call's, kept while it closes behind a redial
     std::unique_ptr<DataSender> data_tx;
     // OFDM bursts' frames rendered alone and kept: a resend reuses its members, and the next
     // burst's new members and head render while this burst is on the air (station_render.cpp).
