@@ -287,4 +287,7 @@ ULTRA_TEST(anUnprovenBurstIsAnsweredOnlyWhereEveryLowerRungEndsAlike) {
     CHECK(engine::unprovenAckShape(Band::Wide, kRung1) == &tx::ackShapeFor(Band::Wide, kRung1));
     for (const Rung& rung : kRungs)
         if (rung.code != kRung1) CHECK(engine::unprovenAckShape(Band::Wide, rung.code) == nullptr);
+    // At 500 Hz rungs 1 and 2 end alike, their full bursts as long; an OFDM burst ends elsewhere.
+    CHECK(engine::unprovenAckShape(Band::Narrow, kRung2) == &tx::ackShapeFor(Band::Narrow, kRung2));
+    CHECK(engine::unprovenAckShape(Band::Narrow, RungCode{4}) == nullptr);
 }

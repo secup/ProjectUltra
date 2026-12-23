@@ -43,7 +43,7 @@ section in the same PR. The gates are SPEC's (Build order); each result is in th
 | M3 Robust data | done | 1 KB at -10 dB AWGN on 20 of 20 seeds: 53.0 bps median with 16-FSK at rungs 1 and 2 (#165, about 2.6x v1). With both on the spread modem (R1 and R2 verdicts, `docs/design/phy.md`, #258) and the sweep at the slowest station's decode costs: 55.2 bps on every seed (148.5 s), against 55.2 / 42.1 / 55.2 with 16-FSK at rung 2 (batch 22, #264) |
 | M4 OFDM PHY | done | every rung decodes at or below v1's measured anchors (`docs/design/phy.md`, the M4 gate) |
 | M5 OFDM link | **gate passed**, left: S4's timing on the Pi 5 and S5a's acceptance | the wideband matrix against v1, every cell passing its registered rule: [138 of 138](https://github.com/secup/ProjectUltra/issues/368#issuecomment-7979452624) at 9d3b7de1, two of them level with v1 within the error, in simulated audio |
-| M6 Narrowband (500 Hz) | to do | |
+| M6 Narrowband (500 Hz) | in progress | a whole contact runs behind a 500 Hz filter in the simulator; nothing measured yet |
 | M7 Session features | to do | |
 | M8 Frontends (GUI, TNC, CLI) | to do | |
 | M9 Parity and cut-over | to do | |
@@ -246,13 +246,12 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
 
 Gate: the 500 Hz matrix at or above v1, behind a 500 Hz IF filter too. The 500 Hz geometry as
 configuration of the same code; the narrow chirp is 2.2 s (session.md, Open).
-- The 500 Hz spread modem is built (phy) and sent (tx): 1279-1721 Hz, its burst read back by phy.
-  Left: rx's reading by band and the calls' lengths, windows and rungs by band (session, link,
-  engine).
-- The 500 Hz tone ACK is built, sent and read: the same word on tones twice as long, 3.1 s in all.
-  The engine takes its length from the call's band.
-- One band-specific table of the permitted rungs, control and ACK timings, applied to the short and
-  long start, the retry step-down and the return (Codex).
+- Built: the 500 Hz spread modem (1279-1721 Hz) and tone ACK (3.1 s), sent and read; every length,
+  window and wait by band; the rungs a 500 Hz call has (1, 2 and OFDM's) in its offer, its answer,
+  its commands and its step down. A station takes `Band::Narrow`, and whole contacts run behind a
+  1250-1750 Hz filter, in quiet and in heavy noise (tests/engine/test_narrow_station.cpp).
+- Left: an answerer that follows the chirp it hears (one band a station today); a first burst at
+  500 Hz (off); the connect pick's and rate's curves there; the app's band setting; the matrix.
 - Gate test: a whole 500 Hz contact through the filter, both ways, with a deep fade at the lowest
   rung, the identification and the close.
 

@@ -192,6 +192,35 @@ ULTRA_TEST(aNarrowSenderRefusesTheRungItsBandLacks) {
     CHECK(answer(wide, word) && wide.rung() == kDqpsk);
 }
 
+// The refused word acknowledges nothing, whatever it carries: group 1 would retire seq 0 and mask 2
+// says seq 1 arrived. The same words without the command do both.
+ULTRA_TEST(aRefusedCommandsMaskCountsForNothing) {
+    struct Claim {
+        std::uint8_t group;
+        std::uint16_t mask;
+    };
+    for (const Claim claim : {Claim{1, 0}, Claim{0, 2}}) {
+        for (const RungCode command : {RungCode{3}, kNoRung}) {
+            ArqSender arq(2);
+            queueFile(arq, kRung2);
+            link::SenderRungs rungs{kRung2, &capacityOf};
+            rungs.band = Band::Narrow;
+            link::SenderTurns turns(arq, kA, std::move(rungs), fixedWindow(2), 0);
+            CHECK(turns.next(0).has_value() && arq.owes(0) && arq.owes(1));
+            turns.sent(lengthOf(kRung2));
+            wire::AckWord word = ArqReceiver{}.ack(command, wire::DriveAdvice::Hold);
+            word.group = claim.group;
+            word.frame_mask = claim.mask;
+            const bool refused = command != kNoRung;
+            CHECK(turns.acked(word, 0) != refused);
+            CHECK(arq.base() == (refused ? 0 : claim.group));
+            CHECK(arq.owes(0) == (refused || claim.group == 0));
+            CHECK(arq.owes(1) == (refused || claim.mask == 0));
+            if (refused) CHECK(arq.newlyReleased().empty() && arq.newlyAcked().empty());
+        }
+    }
+}
+
 // The same from higher up: one rung down, then straight across to the band's fastest robust rung.
 ULTRA_TEST(aNarrowSenderUnheardTwiceCrossesToRungTwo) {
     ArqSender arq(2);

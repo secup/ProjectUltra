@@ -94,12 +94,17 @@ ULTRA_TEST(aDataRungIsThePickOrARungOfTheCatalog) {
     }
 }
 
-// A station runs wideband only until a 500 Hz call is built (engine.md, The 500 Hz call).
-ULTRA_TEST(aStationIsWidebandUntilA500HzCallIsBuilt) {
+// A 500 Hz station is a valid one, but not forced to the rung its band lacks.
+ULTRA_TEST(aNarrowStationTakesTheRungsItsBandCarries) {
     StationSettings station = station_pair::settingsFor("W1AW", 1);
     CHECK(station.band == Band::Wide && validStationSettings(station));
     station.band = Band::Narrow;
-    CHECK(!validStationSettings(station) && !validStationSettings(station, kCardPeriod));
+    for (const Rung& rung : kRungs) {
+        station.data_rung = rung.code;
+        const bool carried = carries(Band::Narrow, rung);
+        CHECK(validStationSettings(station) == carried);
+        CHECK(validStationSettings(station, kCardPeriod) == carried);
+    }
 }
 
 ULTRA_TEST(decodeCostsAreCheckedAgainstTheDecodeBound) {
