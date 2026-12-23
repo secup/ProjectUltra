@@ -28,6 +28,7 @@ struct FrameEvidence {
     // The frame's chirp: its first sweep's first sample in the stream. A structure-acquired
     // burst's: its descriptor's first sample, the burst's first, shared by all its frames.
     SampleTime start;
+    Band band = Band::Wide;  // its receiver's: the band whose chirp or burst it is
     // One past the frame's last symbol in the stream: a member's own place; a frame that failed,
     // as the shape its event reports. The frame's, not the burst's end on the air (no tail, and a
     // failed frame's shape is the best reading's): link computes that from `start`.

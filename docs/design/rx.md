@@ -131,6 +131,24 @@ robust receiver; OFDM members (M4) join the same steps.
 - `rx/member_timing.hpp` (M3): `measureFrame(analytic, reference, {first, stride, cfo_hz,
   reach})`, a decoded frame's place against its own bits modulated again: `FrameTiming {at,
   lag}`, its sender sample `at` heard `lag` samples after where it was read.
+- `rx/band_receiver.hpp` (M6): `BandReceiver`, one `RobustReceiver` per band a station may be
+  called on (Two bands, below). Every event's `evidence.band` is its receiver's.
+
+## Two bands (M6)
+
+A `RobustReceiver` is one band's: its chirp, its robust modems, its OFDM geometry. A station that
+answers on either band runs one per band on the same audio.
+
+- **Which band a caller is on is what its chirp says.** Neither band's chirp fires the other's
+  detector: rung 2's frame on each band at -10, 0, 20 and 60 dB in 3 kHz, 20 seeds each, was found
+  160 times of 160 by its own detector and never by the other's.
+- **`follow(band)`** from the call's first frame to its end: that band alone is read. The others are
+  given silence for the call's audio, so every stream counts the same samples and a chirp found
+  later has its true place. Their events are dropped, a frame's under way included.
+- **With none followed** an expectation goes to every band. It is of first contact: a burst, a short
+  chirp, an ACK or a clock are a call's, and need its band.
+- **Cost, idle in noise** (Apple M4, Release, the default report lag): 0.66 % of a core wideband,
+  0.68 % at 500 Hz, most of it the chirp search. Not measured on the Pi5.
 
 ## The robust receiver
 
