@@ -54,8 +54,9 @@ bool CallControl::queue(ControlJob kind, std::initializer_list<wire::FrameBody> 
     if (names_me)
         std::erase_if(jobs_,
                       [](const Queued& q) { return q.teardown && q.kind == ControlJob::Ident; });
-    jobs_.push_back(
-        Queued{kind, exchange_, std::move(job), code, to, kind == ControlJob::Disconnect});
+    jobs_.push_back(Queued{kind, exchange_, std::move(job), code, to,
+                           kind == ControlJob::Disconnect,
+                           kind == ControlJob::Disconnect ? peer_callsign_ : std::nullopt});
     return true;
 }
 
@@ -90,7 +91,7 @@ std::optional<tx::TxJob> CallControl::takeJob() {
     Queued queued = std::move(jobs_.front());
     queued.job.not_before = *due;
     jobs_.pop_front();
-    taken_.push_back(Taken{queued.kind, queued.exchange, queued.to, queued.job.band});
+    taken_.push_back(Taken{queued.kind, queued.exchange, queued.peer, queued.job.band});
     // Taken is on the air: the caller may key DATA as soon as it ends.
     const bool answer =
         queued.kind == ControlJob::ConnectAck || queued.kind == ControlJob::ShortConnectAck;

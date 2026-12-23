@@ -191,7 +191,7 @@ void CallControl::onConnect(const Heard& heard) {
     const auto& request = std::get<wire::Connect>(frame.body);
     const SampleTime due =
         link::replyNotBefore(heard.start + heard.samples, samplesFromMs(request.deaf_after_ms));
-    endReturnIdentWait(heard, due);
+    endReturnIdentWait(request.caller, due);
     const bool from_peer = frame.from == peer_;
     const bool answering = state_ == CallState::Answered || state_ == CallState::Connected;
     if (from_peer && answering && frame.seq == seq_) {
@@ -201,7 +201,7 @@ void CallControl::onConnect(const Heard& heard) {
     // A callee still waiting for a short call's frame 3 takes the full Connect that replaces it. An
     // answer the air's reservations hold would come late: the caller's retry gets it.
     const bool idle_call = (state_ == CallState::Idle || short_ == ShortStep::Answering) &&
-                           taking_calls_ && airFreeBy(due);
+                           taking_calls_ && airFreeBy(due, true);
     // Both called each other: the lower hash answers, the higher waits for that answer.
     const bool calling_peer = state_ == CallState::Calling && from_peer;
     const bool crossed = calling_peer && me_.value < peer_.value;
@@ -315,7 +315,7 @@ void CallControl::sent(const Sent& sent) {
     // A Disconnect cut short may have lost its Ident: it goes once more, alone. A closing Ident
     // cut short is not retried (a fault that persists would loop): the next end owes it.
     if (taken.kind == ControlJob::Disconnect) {
-        return_ident_ = {taken.to, missedAnswerOver(taken.band, replyLatest(sent, announced_))};
+        return_ident_ = {taken.peer, missedAnswerOver(taken.band, replyLatest(sent, announced_))};
         if (!sent.whole) identifyAtEnd(sent.hears_again);
         return;
     }

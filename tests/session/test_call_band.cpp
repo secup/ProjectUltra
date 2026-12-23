@@ -1,6 +1,7 @@
 // The band of a call (docs/design/session.md, The call's band): its caller's. A station calls on
 // its own band and answers on the one the call came on, whole exchange and closing.
 
+#include <cstdint>
 #include <initializer_list>
 #include <optional>
 #include <utility>
@@ -12,7 +13,9 @@
 #include "check.hpp"
 #include "link/turn_timing.hpp"
 #include "session/call_control.hpp"
+#include "tx/signature_tx.hpp"
 #include "tx/tx_job.hpp"
+#include "wire/signature.hpp"
 
 namespace ultra::session {
 
@@ -133,8 +136,58 @@ ULTRA_TEST(aCallHeardWhileThePeersIdentIsAwaitedIsAnsweredInTimeOrNotAtAll) {
         constexpr SampleTime kAtOnce = -2;
         CHECK(answers_to("W1AW", kAtOnce));
         CHECK(!answers_to("K1ABC", kAtOnce));
+        CHECK(!answers_to("N15TJZU", kAtOnce));  // W1AW's address, not its callsign
         CHECK(!answers_to("K1ABC", -1));
         CHECK(answers_to("K1ABC", 0));
+    }
+}
+
+// What a station has committed to goes before any answer: a call it would delay opens nothing.
+ULTRA_TEST(aCallHeardBehindACommittedTeardownIsNotTaken) {
+    // A Disconnect queued, then on the air and not yet reported: the peer's new Connect waits.
+    for (const bool taken : {false, true}) {
+        Station a = stationOn(Band::Wide, "VE2ABC", 1, 0);
+        Station b = stationOn(Band::Wide, "W1AW", 2, 0);
+        Station again = stationOn(Band::Wide, "W1AW", 3, 0);
+        a.control.takeCalls(true);
+        b.control.takeCalls(true);
+        CHECK(a.control.call(callsignOf("W1AW"), 0));
+        const OnAir answer = connect(a, b, 0);
+        a.control.hangUp();
+        if (taken) CHECK(a.control.takeJob().has_value());
+        CHECK(again.control.call(callsignOf("VE2ABC"), 0));
+        const OnAir redial = again.transmit(answer.end, a.hash).value_or(OnAir{});
+        a.control.heard(heardOf(redial));
+        CHECK(a.control.state() == CallState::Idle && !a.control.takeSetup());
+        const auto next = a.control.nextJob();
+        CHECK(taken ? !next : next && next->kind == ControlJob::Disconnect);
+    }
+    // A callee that never heard frame 3 owes its Ident: a ConnectAck replaces it, a signature
+    // cannot.
+    for (const bool full : {false, true}) {
+        Station b = stationOn(Band::Wide, "W1AW", 2, 1);
+        b.control.takeCalls(true);
+        constexpr std::uint8_t kTwoSeconds = 12;  // the deaf-after class of 2,040 ms
+        const wire::Signature call{wire::SignatureKind::Call, b.hash, kTwoSeconds, std::nullopt};
+        const SampleTime length = tx::signatureSamples(Band::Wide, call.kind);
+        b.control.heardSignature({call, Band::Wide, 0, length, wire::ControlCode::Bits224});
+        const OnAir answered = b.transmit(length, wire::kNoStation).value_or(OnAir{});
+        b.control.advance(answered.end + samplesFromMs(120'000));
+        const SampleTime ident_at = b.control.nextJobAt().value_or(0);
+        const auto owed = b.control.nextJob();
+        CHECK(ident_at > 0 && owed && owed->kind == ControlJob::Ident);
+        if (full) {
+            Station a = stationOn(Band::Wide, "VE2ABC", 1, 0);
+            CHECK(a.control.call(callsignOf("W1AW"), 0));
+            b.control.heard(heardOf(a.transmit(ident_at, b.hash).value_or(OnAir{})));
+        } else {
+            b.control.heardSignature(
+                {call, Band::Wide, ident_at - 1'000 - length, length, wire::ControlCode::Bits224});
+        }
+        const auto next = b.control.nextJob();
+        CHECK(next && next->kind == (full ? ControlJob::ConnectAck : ControlJob::Ident));
+        CHECK((b.control.state() == CallState::Idle) == !full);
+        CHECK(b.control.takesSignatureCalls() == !full);
     }
 }
 

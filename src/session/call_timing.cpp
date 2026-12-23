@@ -71,11 +71,21 @@ void CallControl::leaveReplyTurn() {
     holdJobsUntil(callee_ident_until_);
 }
 
+bool CallControl::airFreeBy(SampleTime due, bool names_me) const {
+    const bool committed = std::ranges::any_of(jobs_, [names_me](const Queued& q) {
+        return q.teardown && (!names_me || q.kind != ControlJob::Ident);
+    });
+    const bool on_air = std::ranges::any_of(taken_, [this](const Taken& job) {
+        return job.exchange != exchange_ || state_ == CallState::Idle;
+    });
+    return !committed && !on_air && airFreeAt() <= due;
+}
+
 // The Ident awaited after a Disconnect is that peer's alone, and its Connect carries its callsign
 // in the Ident's place (queue): the wait ends where the Connect's answer may start.
-void CallControl::endReturnIdentWait(const Heard& heard, SampleTime due) {
-    if (heard.frame.from == return_ident_.from)
-        return_ident_.until = std::min(return_ident_.until, due);
+// Its callsign, not its address: two stations can share one.
+void CallControl::endReturnIdentWait(const wire::Callsign& caller, SampleTime due) {
+    if (return_ident_.from == caller) return_ident_.until = std::min(return_ident_.until, due);
 }
 
 // A crossed caller may still owe a different short callee time to identify.
@@ -84,7 +94,7 @@ void CallControl::endReturnIdentWait(const Heard& heard, SampleTime due) {
 bool CallControl::canAnswerCrossed(const Heard& heard) const {
     const auto deaf = std::get<wire::Connect>(heard.frame.body).deaf_after_ms;
     const auto due = link::replyNotBefore(heard.start + heard.samples, samplesFromMs(deaf));
-    if (!airFreeBy(due) || callee_ident_until_ > due) return false;
+    if (!airFreeBy(due, true) || callee_ident_until_ > due) return false;
     if (short_ != ShortStep::None && deadline_ && missedAnswerOver(band_, *deadline_) > due)
         return false;
     // An outstanding short report can put that limit later still, even after a redial.

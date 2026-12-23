@@ -192,11 +192,12 @@ class CallControl {
         std::optional<wire::ControlCode> code;
         wire::StationHash to;
         bool teardown = false;  // a Disconnect or a closing Ident: survives its exchange's end
+        std::optional<wire::Callsign> peer{};  // a Disconnect's, if its callsign is known
     };
     struct Taken {
         ControlJob kind;
         std::uint32_t exchange;
-        wire::StationHash to;
+        std::optional<wire::Callsign> peer;  // a Disconnect's, if its callsign is known
         Band band;              // it went out on: its reply comes there, whatever call follows
         bool answered = false;  // frame 4 reached control ahead of frame 3's report
     };
@@ -205,10 +206,12 @@ class CallControl {
     void sendConnect(SampleTime not_before);
     void onConnect(const Heard& heard);
     bool canAnswerCrossed(const Heard& heard) const;
-    // Every reservation of the air is over by `due`, the first moment an answer may start.
-    bool airFreeBy(SampleTime due) const { return airFreeAt() <= due; }
+    // Whether an answer may start at `due`, its first legal moment: every reservation of the air is
+    // over, and nothing committed goes first or, on the air, may still extend one. An answer that
+    // `names_me` takes a closing Ident's place (queue).
+    bool airFreeBy(SampleTime due, bool names_me) const;
     SampleTime airFreeAt() const { return std::max(air_free_at_, return_ident_.until); }
-    void endReturnIdentWait(const Heard& heard, SampleTime due);
+    void endReturnIdentWait(const wire::Callsign& caller, SampleTime due);
     void waitForCrossedAnswer(const Heard& heard);
     void answerAgain(const Heard& heard);
     void queueAck();
@@ -325,7 +328,7 @@ class CallControl {
     SampleTime air_free_at_ = 0;   // independent of the current peer, exchange and queue
     // The Ident a station sent a Disconnect may still owe, and by when it is over.
     struct ReturnIdent {
-        wire::StationHash from = wire::kNoStation;
+        std::optional<wire::Callsign> from;  // unknown: no Connect ends the wait
         SampleTime until = 0;
     };
     ReturnIdent return_ident_;

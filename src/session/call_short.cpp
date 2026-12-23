@@ -100,7 +100,8 @@ void CallControl::onCallSignature(const HeardSignature& heard) {
     if (!takesSignatureCalls() || heard.signature.station != me_) return;
     // Its caller takes no late answer, and is no known peer whose awaited Ident it could replace.
     if (!airFreeBy(link::replyNotBefore(heard.start + heard.samples,
-                                        classSamples(heard.signature.deaf_after_class))))
+                                        classSamples(heard.signature.deaf_after_class)),
+                   false))
         return;
     endExchange();
     becomeAnswerer(heard.band);
