@@ -50,6 +50,24 @@ void StationCore::Impl::abandonDial(SampleTime at) {
     dialled.reset();
 }
 
+namespace {
+
+StationEvent ackHeard(const rx::AckEvent& event, wire::StationHash peer, SampleTime at) {
+    StationEvent heard{};
+    heard.kind = StationEventKind::AckHeard;
+    heard.at = at;
+    heard.peer = peer;
+    heard.frame_kind = event.decoded ? rx::RxEventKind::FrameDecoded : rx::RxEventKind::FrameFailed;
+    heard.evidence.start = event.start;
+    heard.evidence.carrier_snr_db = event.carrier_snr_db;
+    heard.evidence.chirp_strength = event.sync;
+    heard.ack_early = event.early;
+    heard.ack_attempts = static_cast<std::uint32_t>(event.attempts);
+    return heard;
+}
+
+}  // namespace
+
 // The window's one event: only the open window's turn closes it (an event of a dropped call, or of
 // a window set too late and already answered, is no answer).
 void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn, SampleTime at) {
@@ -58,16 +76,7 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
         traceLateAck(event, at);
         return;
     }
-    StationEvent heard{};
-    heard.kind = StationEventKind::AckHeard;
-    heard.at = at;
-    heard.peer = data_peer;
-    heard.frame_kind = event.decoded ? rx::RxEventKind::FrameDecoded : rx::RxEventKind::FrameFailed;
-    heard.evidence.start = event.start;
-    heard.evidence.carrier_snr_db = event.carrier_snr_db;
-    heard.evidence.chirp_strength = event.sync;
-    heard.ack_early = event.early;
-    heard.ack_attempts = static_cast<std::uint32_t>(event.attempts);
+    StationEvent heard = ackHeard(event, data_peer, at);
     // A first burst's turn stays open while frame 3 asks for its answer (reportAsk).
     if (!event.decoded && calls->asksAfterBurst(data_tx->peerFreeBound())) {
         emit(heard);

@@ -41,7 +41,9 @@ std::ptrdiff_t dataSent(const Station& station) {
     return std::ranges::count_if(station.data_frames_sent, [](auto n) { return n > 0; });
 }
 
-const link::ItemMetadata kItem{.type = link::ContentType::File, .name = "a"};
+link::ItemMetadata named() {
+    return {.type = link::ContentType::File, .name = "a"};
+}
 
 struct Pair {
     Station a{autoSettings("VE2ABC", 1)};
@@ -56,7 +58,7 @@ struct Pair {
     // To the caller's first burst whole on the air, its files queued; `lost` hides it from B.
     void open(const Files& files, bool lost) {
         for (const auto& file : files)
-            CHECK(a.core.queueItem(callsignOf("W1AW"), kItem, file));
+            CHECK(a.core.queueItem(callsignOf("W1AW"), named(), file));
         CHECK(a.core.call(callsignOf("W1AW")));
         until(60, [&] { return !b.controls_sent.empty() && !b.core.transmitting(); });
         b.deaf_to_peer = lost;
@@ -116,7 +118,7 @@ ULTRA_TEST(aFirstBurstNeverReadGoesAnewBehindFrame4) {
     pair.open(files, true);
     pair.b.deaf_to_peer = false;
     const auto later = fileOf(50, 9);
-    CHECK(pair.a.core.queueItem(callsignOf("W1AW"), kItem, later));
+    CHECK(pair.a.core.queueItem(callsignOf("W1AW"), named(), later));
     pair.delivered(files);
     const auto sent = controlsOf(pair.a);
     CHECK(sent.size() >= 2 && sent[1] == Job::ShortConnect);

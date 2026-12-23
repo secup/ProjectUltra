@@ -458,8 +458,8 @@ same seq. Unanswered too, the full Connect series follows at that seq. Nothing g
   any frame 4, its opening allowed (`DataSetup::restarts` false). The new setup replaces the first
   burst's: the dial's batch goes in it whole (`CallControl::resumes`), and no failure is reported.
 - **It read the header,** and its ACK was lost. It is in the call and never sends frame 4: it keys
-  its last tone ACK again (`askedAfterBurst`), once, timed from frame 3's end. That word already says which frames it holds, the rung it wants and
-  whether the item is complete. The caller applies it to the same turn, so the call ends there or
+  its last tone ACK again (`askedAfterBurst`), once, timed from frame 3's end. That word already
+  says which frames it holds, the rung it wants and whether the item is complete. The caller applies it to the same turn, so the call ends there or
   goes on with the frames missing. Its requests for the next burst's chirp are cleared, since they
   rested on a reading now old. No new field, and one path for what an ACK means. A callee that read
   the header and no member made no ACK: it stays silent and the full Connect follows.

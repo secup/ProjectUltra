@@ -138,7 +138,7 @@ void StationCore::Impl::repeatAck() {
     again.not_before = calls->peerFreeAt();
     again.burst_at = calls->lastPeerStart();
     peer_ready = std::max(peer_ready, again.not_before);
-    acks_due.push_back(std::move(again));
+    acks_due.push_back(again);
 }
 
 // A short call's signature (rx accepted it at its code under SignatureCheck): session hears it
