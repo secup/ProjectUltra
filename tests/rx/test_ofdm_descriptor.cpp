@@ -290,7 +290,7 @@ ULTRA_TEST(aShortTransferRepeatsSequencesToTheFullWindowEnd) {
         wire::openInfoBlock(info, content);
         const auto data = wire::parseData(content);
         CHECK(data.has_value());
-        if (data) CHECK(data->header.seq == 8191 + k % 2);
+        if (data) CHECK(data->header.seq == 8191 + k % 2 && data->header.from_origin == k % 2);
     }
 }
 

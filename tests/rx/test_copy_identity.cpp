@@ -165,13 +165,15 @@ ULTRA_TEST(aJoinTakesTheFramesOwnCopiesNotARelatedFrames) {
 
 namespace {
 
-// A data frame as wire seals it (seq, then `payload`, under `key`) for `spec`'s code, encoded.
+// A data frame of the first epoch as wire seals it (seq, then `payload`, under `key`) for `spec`'s
+// code, encoded.
 std::vector<std::uint8_t> sealedData(std::uint16_t seq, std::span<const std::uint8_t> payload,
                                      std::uint32_t key, const fec::Codec& codec,
                                      const fec::CodeSpec& spec) {
     std::vector<std::uint8_t> content(wire::contentBytes(spec.info_bits / 8));
-    wire::packData({.seq = seq, .offset = 0, .from_origin = wire::kFarFromOrigin, .move_epoch = 0},
-                   payload, content);
+    wire::packData(
+        {.seq = seq, .offset = 0, .from_origin = wire::fromOrigin(seq, 0), .move_epoch = 0},
+        payload, content);
     std::vector<std::uint8_t> block(spec.info_bits / 8);
     wire::sealInfoBlock(content, key, block);
     std::vector<std::uint8_t> air(spec.air_bits / 8);
