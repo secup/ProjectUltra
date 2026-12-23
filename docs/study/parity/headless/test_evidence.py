@@ -51,7 +51,8 @@ class EvidenceTest(unittest.TestCase):
                         replace(case, size=size)
                 for mode in evidence.MODES[1:]:
                     overhead = header + (18 if mode in evidence.PREFIXED else 0)
-                    row = dict(example(), kind=kind, setup=mode,
+                    row = dict(example(), kind=kind, setup=mode, members_r3="4",
+                               capacity_bytes="200",
                                fallback=str(int(mode in evidence.FALLBACKS)))
                     call = replace(call, early=mode in evidence.EARLY)
                     for payload in (100, 75):
@@ -99,12 +100,19 @@ class EvidenceTest(unittest.TestCase):
             with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "disagrees"):
                 evidence.setup(dict(example(), setup=mode), CASE,
                                replace(result(), elapsed_s=20, early=early))
-        # Frame 4 after a first burst: the answerer read none of it, so one burst delivers nothing.
-        again = dict(example(), setup="burst-short", stream_bytes="126")
-        early = replace(result(), elapsed_s=20, early=True)
-        self.assertEqual(evidence.setup(again, CASE, early).mode, "burst-short")
-        with self.assertRaisesRegex(ValueError, "missed first burst"):
-            evidence.setup(dict(again, bursts_r3="1"), CASE, early)
+        # Frame 4 after a first burst: the answerer read none of it, so its member carries nothing.
+        rate = dict(raw_bps_r3="", raw_bps_r4=str(evidence.RAW[3]))
+        again = dict(example(), setup="burst-short", stream_bytes="126", first_sent_rung="4",
+                     bursts_r3="0", members_r3="0", bursts_r4="2", members_r4="2",
+                     capacity_bytes="304", **rate)
+        for confirmed in (True, False):
+            early = replace(result(), elapsed_s=20, early=True, delivered=confirmed)
+            self.assertEqual(evidence.setup(again, CASE, early).mode, "burst-short")
+            for change in (dict(bursts_r4="1", members_r4="1", capacity_bytes="152"),
+                           dict(bursts_r4="1", members_r4="1", bursts_r1="1", members_r1="1",
+                                raw_bps_r1=str(evidence.RAW[0]), capacity_bytes="202")):
+                with self.subTest(change), self.assertRaisesRegex(ValueError, "exceeds completed"):
+                    evidence.setup(dict(again, **change), CASE, early)
         # Bursts nobody answered: turns, but no connection and no stream.
         lost = replace(result(), elapsed_s=20, connect_s=None, early=True, received=False,
                        delivered=False)

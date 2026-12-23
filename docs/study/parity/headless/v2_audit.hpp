@@ -266,8 +266,9 @@ inline void checkReceipts(const StationAudit& caller, const StationAudit& peer,
     const bool opened = connected || (caller.burst_seq && by(result.receiver.connected, received));
     if (!opened || !result.matches || caller.turn == 0)
         throw std::runtime_error("unbacked v2 content");
-    // Frame 4 says that the answerer read nothing of a first burst: what it has came later.
-    if (peer.code && caller.burst_seq && !by(caller.resumed, received))
+    // An answerer that another request connected read nothing of a first burst: what it has came
+    // later.
+    if (caller.burst_seq && !peer.by_burst && !by(caller.resumed, received))
         throw std::runtime_error("v2 content from a missed first burst");
     // The short reply omits the answerer's name. The answerer must have verified the caller's
     // in-band name before it hands over content; an ACK before that asks for the name again.
