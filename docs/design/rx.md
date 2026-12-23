@@ -1681,15 +1681,6 @@ with one `DescriptorLost` event, whose `burst_end` is the descriptor's own end, 
 Such an expectation has no reply window, since a new caller sends a chirp, and never a second
 acceptance (`isPreparable`).
 
-Once that burst has made the call, its caller may send it again: the ACK was lost. The call's
-expectation then also holds that header (`OfdmBurstExpectation::repeated`): its known bits and its
-opener. A chirp's descriptor is read as the call's own first, every read its budget allows. Only
-when all are refused are the first read's soft bits decoded once more with the header's known bits,
-at no more than a re-read's cost and inside the same budget, so the call's own descriptors lose no
-read to it. Unread, the repeat would count as a burst whose descriptor was lost, answered at a full
-window's end, too late for its sender. The engine drops the header at the call's first ordinary
-descriptor.
-
 ### The call's channel evidence
 
 A channel's second-order statistics (its Doppler and delay spreads) hold for minutes, and one

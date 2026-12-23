@@ -200,10 +200,10 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
     const fec::DecodeOutcome outcome =
         CheckedDecoder{codec, accepts_}.decode(joined ? std::span<const float>(joined->llrs) : llrs,
                                                info, candidates_[candidate].known, posterior);
-    if (!posterior.empty() || (which == OfdmDecode::Primary && candidate == named_ &&
-                               !candidates_[candidate].otherwise_known.mask.empty()))
+    if (!posterior.empty()) {
         named_llrs_ = llrs;
-    if (!posterior.empty()) named_posterior_ = std::move(posterior);
+        named_posterior_ = std::move(posterior);
+    }
     const double bits = phy::bitInformation(llrs);
     if (which == OfdmDecode::Primary) primary_bits_[candidate] = bits;
     // Retain the named primary on total failure. Only an accepted attempt
@@ -316,15 +316,6 @@ bool OfdmFrameReader::joinCopies() {
     return !join_refused_;
 }
 
-// The named candidate's refused primary decoded once more as its other known bits say: soft bits at
-// hand, so no dearer than a read or a re-read.
-bool OfdmFrameReader::decodeOtherwise() {
-    const OfdmCandidate& frame = candidates_[named_];
-    if (frame.otherwise_known.mask.empty() || named_llrs_.empty()) return false;
-    if (!allowance_.trySpend(joinCost())) return false;
-    return decodeNamed(OfdmDecode::Otherwise, named_llrs_, frame.otherwise_known);
-}
-
 OfdmDecision OfdmFrameReader::conclude(bool accepted) {
     phase_ = Phase::Done;
     decision_.ffts = front_end_->transforms() - transforms_at_start_;
@@ -377,13 +368,13 @@ std::optional<OfdmDecision> OfdmFrameReader::step(std::span<const dsp::Complex> 
         if (joinCopies()) return conclude(true);
         alternate_ = alternate_ && allowance_.trySpend(pass());
     }
-    if (!alternate_) return conclude(reread() || decodeOtherwise());
+    if (!alternate_) return conclude(reread());
     Grid& grid = primary_is_other_ ? chirp_ : otherGrid();
     for (; next_ < candidates_.size(); ++next_) {
         if (!readThrough(grid, stream, offset, symbolsOf(next_))) return std::nullopt;
         if (decodeAt(grid, next_, OfdmDecode::Alternate)) return conclude(true);
     }
-    return conclude(reread() || decodeOtherwise());
+    return conclude(reread());
 }
 
 std::optional<OfdmDecision> OfdmFrameReader::advance(std::span<const dsp::Complex> stream,

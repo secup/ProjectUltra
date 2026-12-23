@@ -94,11 +94,7 @@ std::optional<FirstBurst> OfdmBurstDecoder::open(std::span<const std::uint8_t> i
     if (info.size() != fec::infoBytes(expected.descriptor_code)) return std::nullopt;
     if (expected.first_contact) return expected.first_contact(info);
     const auto key = wire::pairKey(expected.from, expected.to);
-    if (!wire::infoBlockAccepts(info, &key)) {
-        if (!expected.repeated) return std::nullopt;
-        std::optional<FirstBurst> again = expected.repeated->opens(info);
-        return again && again->from == expected.from ? again : std::nullopt;
-    }
+    if (!wire::infoBlockAccepts(info, &key)) return std::nullopt;
     std::array<std::uint8_t, wire::kShortContentBytes> content{};
     wire::openInfoBlock(info, content);
     const auto frame = wire::parseControl(content);
@@ -106,13 +102,6 @@ std::optional<FirstBurst> OfdmBurstDecoder::open(std::span<const std::uint8_t> i
     const auto* body = std::get_if<wire::Descriptor>(&frame->body);
     if (!body) return std::nullopt;
     return FirstBurst{.from = expected.from, .descriptor = *body, .accepts = expected.accepts};
-}
-
-void OfdmBurstDecoder::pinHead(OfdmCandidate& candidate, bool anchored) const {
-    candidate.known = {.values = head.values, .mask = head.mask};
-    if (anchored && expected.repeated)
-        candidate.otherwise_known = {.values = expected.repeated->known.values,
-                                     .mask = expected.repeated->known.mask};
 }
 
 std::shared_ptr<PriorPool> OfdmBurstDecoder::firstPool(wire::StationHash caller) const {
@@ -143,8 +132,7 @@ bool isPreparable(const OfdmBurstExpectation& expected) {
     const bool first = static_cast<bool>(expected.first_contact);
     if (!expected.geometry || first == static_cast<bool>(expected.accepts) ||
         (first && (expected.reply_window || expected.from != wire::kNoStation)) ||
-        (expected.repeated && (first || !expected.repeated->opens)) || expected.window == 0 ||
-        expected.window > kMaxMembers)
+        expected.window == 0 || expected.window > kMaxMembers)
         return false;
     const auto& g = *expected.geometry;
     const auto& shape = expected.descriptor_shape;
