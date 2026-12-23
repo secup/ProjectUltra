@@ -181,7 +181,7 @@ decodes bits. M2 builds the dual chirp.
   unchanged. A report bound can come sooner (Codex): the 500 Hz short call's leaves X unknown when
   its window starts 43,651 samples or more after Y's. There Y is refused when the same bound holds
   with everything loud in the part of Y's window such an X could reach counted as X's
-  (`mayBeOfLater`). A sweep heard for more than about a tenth of its length is far over it. Before,
+  (`mayBeOfLater`; which of it is X's is not known, so the most that any share of it gives). A sweep heard for more than about a tenth of its length is far over it. Before,
   two 500 Hz sweeps of one direction 96,000 to 104,000 samples apart gave a chirp in 335 of 396
   runs, 0 to 60 dB, now in none. No frame of ours holds two such sweeps. Digital silence holds the arithmetic's error of the loudest block near it (the
   correlator's rounding share), never 0. Time before the stream's first sample is silence: a check
