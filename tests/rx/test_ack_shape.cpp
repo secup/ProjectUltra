@@ -5,6 +5,7 @@
 
 #include "ack_air.hpp"
 #include "air.hpp"
+#include "base/band.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
 #include "fec/codec.hpp"
@@ -51,7 +52,7 @@ ULTRA_TEST(eachWindowDecodesTheAckLengthItNames) {
     audio.insert(audio.end(), second.audio.begin(), second.audio.end());
     const Heard heard = test::overTheAir(audio, Air{.snr_db = 0.0, .seed = 43});
     const std::span<const float> stream(heard.audio);
-    AckReceiver receiver;
+    AckReceiver receiver{Band::Wide};
     std::vector<AckEvent> events;
     receiver.expect(windowOver(first, 0, heard.delay, kShortAck));
     receiver.push(stream.first(first.audio.size()), events);
@@ -64,9 +65,9 @@ ULTRA_TEST(eachWindowDecodesTheAckLengthItNames) {
     CHECK(events[0].decoded && events[0].info == first.infos[0]);
     CHECK(events[1].decoded && events[1].info == second.infos[0]);
     CHECK(events[0].end - events[0].start ==
-          static_cast<SampleTime>(phy::ackSamples(kShortAck.air_bits)));
+          static_cast<SampleTime>(phy::ackSamples(kShortAck.air_bits, Band::Wide)));
     CHECK(events[1].end - events[1].start ==
-          static_cast<SampleTime>(phy::ackSamples(kAckCode.air_bits)));
+          static_cast<SampleTime>(phy::ackSamples(kAckCode.air_bits, Band::Wide)));
     const auto truth = static_cast<double>(first.start + heard.delay);
     CHECK(std::abs(static_cast<double>(events[0].start) - truth) <= 16.0);
 }
@@ -83,7 +84,7 @@ ULTRA_TEST(anAckOfAnotherLengthIsNoAck) {
 
     const SentAck full = ackOf(randomInfo(kAckCode.info_bits / 8, 53), kAckWindow / 2);
     const Heard full_heard = test::overTheAir(full.audio, Air{.snr_db = 10.0, .seed = 54});
-    AckReceiver receiver;
+    AckReceiver receiver{Band::Wide};
     std::vector<AckEvent> as_short;
     receiver.expect(windowOver(full, 0, full_heard.delay, kShortAck));
     receiver.push(full_heard.audio, as_short);

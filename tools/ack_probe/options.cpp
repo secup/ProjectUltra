@@ -90,8 +90,9 @@ std::optional<Plan> planOf(std::span<const std::string> args) {
     const auto fading = fadingOf(plan.fading_name);
     if (const auto a = options->find("ack"); a != options->end()) {
         if (a->second != "full" && a->second != "short") return std::nullopt;
-        plan.channel.ack =
-            (a->second == "short" ? tx::shortAckShape() : tx::ackShapeFor(kNoRung)).code;
+        plan.channel.ack = (a->second == "short" ? tx::shortAckShape(Band::Wide)
+                                                 : tx::ackShapeFor(Band::Wide, kNoRung))
+                               .code;
     }
     if (const auto b = options->find("band"); b != options->end()) {
         if (b->second != "wide" && b->second != "narrow") return std::nullopt;

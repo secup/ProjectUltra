@@ -811,7 +811,7 @@ Measured on 200 ACKs a point, seeds 56801-57000:
 
 **One shape per rung, and which bursts get an ACK.**
 - The sender knows its own burst's rung, so it listens for exactly one length:
-  `tx::ackShapeFor(rung)` (`ack_tx.hpp`), the `AckShape` {code, rendered samples, sync to end}. Its
+  `tx::ackShapeFor(band, rung)` (`ack_tx.hpp`), the `AckShape` {code, rendered samples, sync to end}. Its
   `rx::AckWindow` carries that shape's code, and `AckReceiver` times and decodes that code only. A
   reply of the other length is no ACK (rx's test), up to the chance CRC pass the noise guardrail
   measures; the seal stays as it is, with no per-shape offsets.

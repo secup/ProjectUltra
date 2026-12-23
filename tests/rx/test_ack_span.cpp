@@ -8,6 +8,7 @@
 
 #include "ack_air.hpp"
 #include "air.hpp"
+#include "base/band.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
 #include "phy/ack_tone.hpp"
@@ -47,7 +48,7 @@ ULTRA_TEST(onlyAnAcceptedAckClaimsTheChirpInsideItsTones) {
     const auto ack = test::ackAt(12000, 19);
     test::Transmission sent;
     sent.audio = ack.audio;
-    sent.audio.resize(ack.start + phy::ackSamples(test::kAckCode.air_bits));
+    sent.audio.resize(ack.start + phy::ackSamples(test::kAckCode.air_bits, Band::Wide));
     const auto chirp = sync::dualChirp(sync::kWideChirp, test::kPeak * 0.316);
     for (std::size_t i = 0; i < chirp.size(); ++i)
         sent.audio[ack.start + 2000 + i] += chirp[i];

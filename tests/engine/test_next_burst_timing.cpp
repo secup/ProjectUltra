@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "audio/playout.hpp"
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
@@ -83,9 +84,9 @@ void addForeign(Station& b, SampleTime from, std::span<const float> sync) {
 SampleTime lastDecision(const Station& a) {
     const auto window = link::replyWindow(a.sent_at[1], announced(a));
     const auto last = tx::ackSyncOfAudioStart(window.latest) + a.keying.input_latency;
-    const auto samples =
-        static_cast<SampleTime>(phy::ackSamples(tx::ackShapeFor(kNoRung).code.air_bits));
-    return last + samples + rx::AckReceiver().decisionLag();
+    const auto samples = static_cast<SampleTime>(
+        phy::ackSamples(tx::ackShapeFor(Band::Wide, kNoRung).code.air_bits, Band::Wide));
+    return last + samples + rx::AckReceiver(Band::Wide).decisionLag();
 }
 
 struct AckTiming {
@@ -96,7 +97,7 @@ struct AckTiming {
 void checkTiming(Station& a, const Station& b, AckTiming ack, const StationSettings& caller,
                  Decision decision_path) {
     const auto sync = ack.start - a.keying.input_latency;
-    const auto end = sync + tx::ackShapeFor(kNoRung).sync_to_end;
+    const auto end = sync + tx::ackShapeFor(Band::Wide, kNoRung).sync_to_end;
     CHECK(std::abs(end - b.sent_at[1]) <= wire::kReplyGuard);
     const auto due = link::replyNotBefore(end, announced(b));
     const auto decision = lastDecision(a);
@@ -170,7 +171,7 @@ void checkTurn(const StationSettings& caller, Decision decision_path) {
     const StationSettings answerer = slowDecoder();
     Station b(answerer);
     std::vector<float> foreign;
-    phy::ackModulate({}, answerer.peak * kForeign, foreign);
+    phy::ackModulate({}, answerer.peak * kForeign, foreign, Band::Wide);
     Air air{0, 11, 22, 0.014};  // Same clean forward path as aFileCrossesInOfdmBursts.
     const auto payload = payloadBytes();
     const auto file = fileOf(payload * 20 - link::kFileHeaderBytes, 5);  // 13 + 7 members.

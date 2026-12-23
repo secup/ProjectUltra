@@ -73,8 +73,8 @@ ULTRA_TEST(aConnectNeverBeatsALoneFramesLateAnswer) {
         const std::size_t lone = engine::senderRungs(Band::Wide, rung).capacity(rung);
         const std::size_t w = engine::streamWindow(Band::Wide, rung, lone);
         const SampleTime late = burst(rung, w) - burst(rung, engine::kWideOfdmLastFrameFloor);
-        const SampleTime keyed = link::afterLatestAnswer(link::replyWindow(0, 0),
-                                                         tx::ackShapeFor(rung).rendered_samples, 0);
+        const SampleTime keyed = link::afterLatestAnswer(
+            link::replyWindow(0, 0), tx::ackShapeFor(Band::Wide, rung).rendered_samples, 0);
         const SampleTime read = keyed + session::CallControl::longFrameSamples(Band::Wide) +
                                 2 * wire::kMaxAnswerLateness;
         CHECK(read > link::replyNotBefore(late, 0));
@@ -195,10 +195,10 @@ ULTRA_TEST(aTurnWaitsForTheLaterOfTheAckersReadinessAndTheSendersDecision) {
     constexpr SampleTime kSender = 4800;
     constexpr SampleTime kAcker = 9600;
     const SampleTime ready =
-        kSender + 480 + tx::ackShapeFor(kRung1).rendered_samples + kAcker + 480;
+        kSender + 480 + tx::ackShapeFor(Band::Wide, kRung1).rendered_samples + kAcker + 480;
     const SampleTime decided = kSender + SampleTime{2} * 480 + 72000 + link::kRoundTrip +
                                static_cast<SampleTime>(tx::kAckLeadSamples) +
-                               tx::ackShapeFor(kRung1).sync_to_end;
+                               tx::ackShapeFor(Band::Wide, kRung1).sync_to_end;
     CHECK(ready == 91136 && decided == 166880);
     CHECK(engine::turnSamples(Band::Wide, kRung1, kSender, kAcker) == 550144 + decided);
     // Reversed, the sender's longer deaf-after delays both.
@@ -268,7 +268,7 @@ ULTRA_TEST(theSenderReceiverAndRateUseTheSameFullOfdmWindow) {
 // named or below) ends alike and takes one ACK shape: at the floor alone, as the catalog stands.
 ULTRA_TEST(anUnprovenBurstIsAnsweredOnlyWhereEveryLowerRungEndsAlike) {
     CHECK(engine::unprovenAckShape(Band::Wide, kNoRung) == nullptr);
-    CHECK(engine::unprovenAckShape(Band::Wide, kRung1) == &tx::ackShapeFor(kRung1));
+    CHECK(engine::unprovenAckShape(Band::Wide, kRung1) == &tx::ackShapeFor(Band::Wide, kRung1));
     for (const Rung& rung : kRungs)
         if (rung.code != kRung1) CHECK(engine::unprovenAckShape(Band::Wide, rung.code) == nullptr);
 }

@@ -246,9 +246,10 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
 Gate: the 500 Hz matrix at or above v1, behind a 500 Hz IF filter too. The 500 Hz geometry as
 configuration of the same code; the narrow chirp is 2.2 s (session.md, Open).
 - The 500 Hz spread modem is built (phy) and sent (tx): 1279-1721 Hz, its burst read back by phy.
-  Left: rx's reading by band, the calls' lengths, windows and rungs by band (session, link,
-  engine), and the ACK. The tone ACK's 16-FSK tones sit at (10 + 3k)·48000/1024 Hz: only k = 6-9, 4 of 16, lie inside
-  1250-1750 Hz. It needs a narrow tone plan (phy and rx, Mac; tx, Windows).
+  Left: rx's reading by band and the calls' lengths, windows and rungs by band (session, link,
+  engine).
+- The 500 Hz tone ACK is built, sent and read: the same word on tones twice as long, 3.1 s in all.
+  The engine takes its length from the call's band.
 - One band-specific table of the permitted rungs, control and ACK timings, applied to the short and
   long start, the retry step-down and the return (Codex).
 - Gate test: a whole 500 Hz contact through the filter, both ways, with a deep fade at the lowest

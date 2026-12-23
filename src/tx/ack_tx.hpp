@@ -24,12 +24,13 @@ struct AckShape {
     SampleTime sync_to_end;
 };
 
-// The rung of the burst being acknowledged selects one shape. The command in the ACK applies
-// to the next burst. kNoRung takes the full ACK.
-const AckShape& ackShapeFor(RungCode acknowledged);
+// The rung of the burst being acknowledged selects one shape on the call's band, whose tones last
+// twice as long at 500 Hz. The command in the ACK applies to the next burst. kNoRung takes the full
+// ACK.
+const AckShape& ackShapeFor(Band band, RungCode acknowledged);
 
 // The half-length coded word, with the full sync. Only measured rungs may use it.
-const AckShape& shortAckShape();
+const AckShape& shortAckShape(Band band);
 
 // Where the sync's first sample lies in renderAck's audio: peak control's lead-in comes first, so
 // an ACK keyed at its not_before puts nothing on the air before it, and its sync that much later.
@@ -40,10 +41,10 @@ constexpr SampleTime ackSyncOfAudioStart(SampleTime audio_start) {
     return audio_start + static_cast<SampleTime>(kAckLeadSamples);
 }
 
-// The ACK's audio on `band` (its peak control's; the tones are wideband only so far): `word` sealed
-// under `key` (wire::ackKey for the call), coded, then the sync and its tone symbols. Their
-// constant envelope sets a unity clip ratio. Peak control removes the analytic overshoot at the
-// tone boundaries and scales the result to the requested peak.
+// The ACK's audio on `band`, whose `shape` it is: `word` sealed under `key` (wire::ackKey for the
+// call), coded, then the sync and its tone symbols. Their constant envelope sets a unity clip
+// ratio. Peak control removes the analytic overshoot at the tone boundaries and scales the result
+// to the requested peak.
 std::vector<float> renderAck(Band band, const wire::AckWord& word, std::uint32_t key,
                              const AckShape& shape, double peak);
 

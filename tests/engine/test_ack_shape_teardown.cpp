@@ -6,6 +6,7 @@
 #include <cstddef>
 
 #include "audio/playout.hpp"
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
@@ -66,7 +67,7 @@ void checkHeldDisconnect(RungCode rung) {
     const SampleTime w_end =
         end + dataBurstSamples(Band::Wide, rung, w) - dataBurstSamples(Band::Wide, rung, slots);
     const auto window = link::replyWindow(w_end, announcedBy(caller));
-    const SampleTime ack_end = window.latest + tx::ackShapeFor(rung).rendered_samples;
+    const SampleTime ack_end = window.latest + tx::ackShapeFor(Band::Wide, rung).rendered_samples;
     const SampleTime bound = link::replyNotBefore(ack_end, announcedBy(peer));
     // Count back from the exclusive frame end to include any leading silence: the Disconnect, then
     // the caller's Ident behind it on the same key-down.

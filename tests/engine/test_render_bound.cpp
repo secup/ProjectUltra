@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "audio/playout.hpp"
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
@@ -238,7 +239,7 @@ ULTRA_TEST(shortOfdmBurstsMeetTheReplyWindowAtTheLongestVoxLead) {
         if (a.sent_at.size() != 3 || b.sent_at.size() != 3) continue;
         CHECK(a.data_frames_sent[1] == slots && a.rungs_sent[1] == kRung);
         const auto window = link::replyWindow(a.sent_at[1], deaf);
-        const auto start = b.sent_at[1] - tx::ackShapeFor(kRung).rendered_samples;
+        const auto start = b.sent_at[1] - tx::ackShapeFor(Band::Wide, kRung).rendered_samples;
         CHECK(window.earliest <= start && start <= window.latest);
         // On this zero-path link the propagation allowance cannot hide a late receiver.
         const auto head = std::ranges::find(b.frames_heard, rx::RxEventKind::DescriptorDecoded,

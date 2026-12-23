@@ -385,7 +385,8 @@ ULTRA_TEST(aShortTailWithoutItsDescriptorIsAnsweredLateOrResentFull) {
         // B's answer to the tail starts after the W places it read, not after the five sent.
         const SampleTime late = call.keyed[1].at + dataBurstSamples(Band::Wide, kOfdm, window) -
                                 dataBurstSamples(Band::Wide, kOfdm, 5);
-        const SampleTime start = call.acks[1].at - tx::ackShapeFor(kOfdm).rendered_samples;
+        const SampleTime start =
+            call.acks[1].at - tx::ackShapeFor(Band::Wide, kOfdm).rendered_samples;
         CHECK(start >= late && start <= late + session::kMaxDeafAfter + wire::kMaxAnswerLateness);
     }
 }

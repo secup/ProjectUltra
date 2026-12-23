@@ -70,7 +70,7 @@ struct AckEvent {
 class AckReceiver {
    public:
     // The tone ACKs of a call on `band`; each window brings its ACK's shape (AckWindow::code).
-    explicit AckReceiver(Band band = Band::Wide);
+    explicit AckReceiver(Band band);
 
     // The history kept with no window pending: a window may open this far back.
     static constexpr SampleTime kIdleHistory = 96'000;

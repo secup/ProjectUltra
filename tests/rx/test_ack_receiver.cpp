@@ -116,7 +116,7 @@ ULTRA_TEST(anAckTheAcceptanceRefusesIsNotDecoded) {
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 20.0, .seed = 31});
     const std::vector<std::vector<std::uint8_t>> other{
         test::randomInfo(kAckCode.info_bits / 8, 32)};
-    AckReceiver receiver;
+    AckReceiver receiver{Band::Wide};
     const SampleTime open =
         static_cast<SampleTime>(kAckLead) + static_cast<SampleTime>(heard.delay);
     receiver.expect({.from = open,
@@ -181,8 +181,8 @@ ULTRA_TEST(aWindowOpenedAtTheLookbackIsSearchedWhole) {
                                .code = kAckCode};
         std::vector<AckEvent> early;
         std::vector<AckEvent> late;
-        AckReceiver set_early;
-        AckReceiver set_late;
+        AckReceiver set_early{Band::Wide};
+        AckReceiver set_late{Band::Wide};
         set_early.expect(window);
         set_early.push(std::span(heard.audio).first(idle), early);
         set_late.push(std::span(heard.audio).first(idle), late);
@@ -214,10 +214,10 @@ ULTRA_TEST(theEventComesByItsLagWhateverThePushes) {
     const SampleTime open =
         static_cast<SampleTime>(kAckLead) + static_cast<SampleTime>(heard.delay);
     const SampleTime to = open + static_cast<SampleTime>(kAckWindow);
-    const auto ack = static_cast<SampleTime>(phy::ackSamples(kAckCode.air_bits));
+    const auto ack = static_cast<SampleTime>(phy::ackSamples(kAckCode.air_bits, Band::Wide));
     const auto refuse = [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; };
     for (const bool decodes : {false, true}) {
-        AckReceiver receiver;
+        AckReceiver receiver{Band::Wide};
         receiver.expect({.from = open,
                          .to = to,
                          .cfo_hz = Air{}.dial_offset_hz,

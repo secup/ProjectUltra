@@ -9,6 +9,7 @@
 
 #include "audio/playout.hpp"
 #include "base/arq_limits.hpp"
+#include "base/band.hpp"
 #include "base/design_channel.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
@@ -297,8 +298,8 @@ void checkProbation(const std::vector<CallTrace>& sent, SampleTime chirp, link::
     std::vector<RungCode> moves;
     const auto end = chirp + acrossChirpToEnd();
     const auto window = link::replyWindow(end, timing.my_deaf_after);
-    const auto ready = link::afterLatestAnswer(window, tx::ackShapeFor(kAcross).rendered_samples,
-                                               timing.peer_deaf_after);
+    const auto ready = link::afterLatestAnswer(
+        window, tx::ackShapeFor(Band::Wide, kAcross).rendered_samples, timing.peer_deaf_after);
     bool missed = false;
     for (const auto& r : sent) {
         if (r.kind == TraceKind::Recut && r.flag) moves.push_back(r.rung);

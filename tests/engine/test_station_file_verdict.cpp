@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "audio/playout.hpp"
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
@@ -133,7 +134,7 @@ void checkAnswers(const Station& a, Station& b, std::size_t before, Case trial) 
     const auto expected = trial == Case::Good ? wire::AckType::Ack : wire::AckType::Close;
     const std::size_t turns = trial == Case::BadLast ? 1 : 2;
     const auto deaf = session::announcedDeafAfter(audio::deafAfterBound(a.keying, kPeriod));
-    const auto duration = tx::ackShapeFor(kRung).rendered_samples;
+    const auto duration = tx::ackShapeFor(Band::Wide, kRung).rendered_samples;
     std::size_t answers = 0;
     std::size_t settled = 0;
     std::size_t members = 0;
@@ -237,7 +238,7 @@ void checkFirstBatch(const Station& a, Station& b, const std::vector<Bytes>& ite
             b.sent_at.size() != 2)
             return;
         const auto decided = b.frames_heard.back().at;
-        CHECK(decided < b.sent_at.back() - tx::ackShapeFor(kRung).rendered_samples);
+        CHECK(decided < b.sent_at.back() - tx::ackShapeFor(Band::Wide, kRung).rendered_samples);
         for (std::size_t i = 0; i < items.size(); ++i) {
             const auto& event = b.items[i];
             CHECK(event.kind == Kind::FileReceived && event.at == decided);

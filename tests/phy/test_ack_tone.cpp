@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/band.hpp"
 #include "check.hpp"
 #include "dsp/fft.hpp"
 #include "phy/ack_tone.hpp"
@@ -59,8 +60,8 @@ ULTRA_TEST(anAckIsItsSyncThenItsBits) {
     for (std::uint8_t& bit : bits)
         bit = random.uniform() < 0.5 ? 0 : 1;
     std::vector<float> audio;
-    ackModulate(bits, 0.5, audio);
-    CHECK(audio.size() == ackSamples(kAckAirBits));
+    ackModulate(bits, 0.5, audio, Band::Wide);
+    CHECK(audio.size() == ackSamples(kAckAirBits, Band::Wide));
     const std::array<int, kAckSyncSymbols> tones = ackSyncTones();
     for (std::size_t k = 0; k < tones.size(); ++k)
         CHECK(strongestTone(audio, k * kRobustSymbolSamples) == tones[k]);

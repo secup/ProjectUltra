@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/band.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/first_burst.hpp"
 #include "engine/station_impl.hpp"
@@ -83,6 +84,7 @@ StationCore::Impl::Impl(const StationSettings& s)
                sync::hasShortChirp(s.band)
                    ? std::optional(sync::chirpOf(s.band, sync::ChirpLength::Short))
                    : std::nullopt),
+      acks(s.band),
       render_cache(s.peak),
       duty_meter(s.duty_window) {
     assert(validStationSettings(s));

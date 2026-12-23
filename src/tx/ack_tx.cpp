@@ -20,27 +20,36 @@ namespace {
 // Only rungs with measured return-path margin belong here. The full code covers all others.
 constexpr std::array<RungCode, 0> kShortAckRungs{};
 
-AckShape makeAckShape(std::size_t air_bits) {
-    const auto tones = static_cast<SampleTime>(phy::ackSamples(air_bits));
+AckShape makeAckShape(Band band, std::size_t air_bits) {
+    const auto tones = static_cast<SampleTime>(phy::ackSamples(air_bits, band));
     const SampleTime sync_to_end = tones + static_cast<SampleTime>(kPeakControlTailSamples);
     return {.code = {.info_bits = wire::kAckBlockBytes * 8, .air_bits = air_bits},
             .rendered_samples = static_cast<SampleTime>(kAckLeadSamples) + sync_to_end,
             .sync_to_end = sync_to_end};
 }
 
-}  // namespace
-
-const AckShape& ackShapeFor(RungCode acknowledged) {
-    static const AckShape full = makeAckShape(phy::kAckAirBits);
-    if (std::ranges::find(kShortAckRungs, acknowledged) != kShortAckRungs.end())
-        return shortAckShape();
-    return full;
+// A shape's row per band, in Band's order.
+using PerBand = std::array<AckShape, kBands.size()>;
+PerBand perBand(std::size_t air_bits) {
+    PerBand shapes{};
+    for (const Band band : kBands)
+        shapes.at(static_cast<std::size_t>(band)) = makeAckShape(band, air_bits);
+    return shapes;
 }
 
-const AckShape& shortAckShape() {
+}  // namespace
+
+const AckShape& ackShapeFor(Band band, RungCode acknowledged) {
+    static const PerBand full = perBand(phy::kAckAirBits);
+    if (std::ranges::find(kShortAckRungs, acknowledged) != kShortAckRungs.end())
+        return shortAckShape(band);
+    return full.at(static_cast<std::size_t>(band));
+}
+
+const AckShape& shortAckShape(Band band) {
     // Half the coded symbols at four bits per tone. The sync and the sealed word stay whole.
-    static const AckShape shape = makeAckShape(phy::kAckAirBits / 2);
-    return shape;
+    static const PerBand half = perBand(phy::kAckAirBits / 2);
+    return half.at(static_cast<std::size_t>(band));
 }
 
 std::vector<float> renderAck(Band band, const wire::AckWord& word, std::uint32_t key,
@@ -49,7 +58,7 @@ std::vector<float> renderAck(Band band, const wire::AckWord& word, std::uint32_t
     std::vector<std::uint8_t> air(fec::airBytes(shape.code));
     fec::Codec(shape.code).encode(block, air);
     std::vector<float> tones;
-    phy::ackModulate(phy::airBitsOf(air, shape.code.air_bits), 1.0, tones);
+    phy::ackModulate(phy::airBitsOf(air, shape.code.air_bits), 1.0, tones, band);
     return controlPeak(tones, constantEnvelopeControl(band), peak).samples;
 }
 
