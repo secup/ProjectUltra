@@ -60,6 +60,7 @@ class BandReceiver {
         followed().newSession(from, first);
     }
     double clockRatio() const { return followed().clockRatio(); }
+    std::size_t channelEvidenceFrames() const { return followed().channelEvidenceFrames(); }
 
    private:
     struct Listener {

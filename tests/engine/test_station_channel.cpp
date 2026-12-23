@@ -1,6 +1,7 @@
 // OFDM channel history belongs to a call. A rate change within it keeps the history,
 // but another call from the same station starts with no evidence from the first.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -21,9 +22,9 @@
 #include "link/file_stream.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/ack_receiver.hpp"
+#include "rx/band_receiver.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/prior_pool.hpp"
-#include "rx/robust_receiver.hpp"
 #include "session/call_control.hpp"
 #include "sync/burst_places.hpp"
 #include "sync/chirp.hpp"
@@ -81,10 +82,11 @@ ReceiverRequest listen(RungCode rung, std::uint16_t seq, SampleTime at) {
 }  // namespace
 
 ULTRA_TEST(aRateChangeKeepsChannelEvidenceButARedialDropsIt) {
-    const auto shapes = stationShapes(Band::Wide);
-    rx::RobustReceiver receiver(Band::Wide, shapes,
-                                session::ControlCheck(session::Acceptance::FirstContact, kAnswerer,
-                                                      kCaller, std::nullopt, session::CallKeys{}));
+    const std::array listening{
+        rx::BandListening{.band = Band::Wide, .shapes = stationShapes(Band::Wide)}};
+    rx::BandReceiver receiver(
+        listening, session::ControlCheck(session::Acceptance::FirstContact, kAnswerer, kCaller,
+                                         std::nullopt, session::CallKeys{}));
     rx::AckReceiver acks{Band::Wide};
     ReceiverRequest call{};
     call.acceptance = {session::Acceptance::FromPeer, kCaller, 0, kSeq};

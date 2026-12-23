@@ -66,6 +66,16 @@ wire::StationHash answerFrom(const session::CallControl& calls) {
     return window ? window->callee : wire::kNoStation;
 }
 
+std::vector<rx::BandListening> listeningOf(const StationSettings& settings) {
+    std::vector<rx::BandListening> listening;
+    for (const Band band : kBands)
+        if (listensOn(settings, band))
+            listening.push_back({.band = band,
+                                 .shapes = stationShapes(band),
+                                 .max_report_lag = shortCallReportLag(settings, band)});
+    return listening;
+}
+
 StationEventKind stationEventOf(session::CallEventKind kind) {
     return static_cast<StationEventKind>(static_cast<std::uint8_t>(kind));
 }
@@ -76,14 +86,8 @@ StationCore::Impl::Impl(const StationSettings& s)
     : settings(s),
       me(wire::hashCallsign(s.callsign)),
       playout(s.keying, kQueuedKeyDowns),
-      shapes(stationShapes(s.band)),
-      receiver(s.band, shapes,
-               session::ControlCheck(session::Acceptance::None, me, me, std::nullopt,
-                                     session::CallKeys{}),
-               shortCallReportLag(s),
-               sync::hasShortChirp(s.band)
-                   ? std::optional(sync::chirpOf(s.band, sync::ChirpLength::Short))
-                   : std::nullopt),
+      receiver(listeningOf(s), session::ControlCheck(session::Acceptance::None, me, me,
+                                                     std::nullopt, session::CallKeys{})),
       render_cache(s.peak),
       duty_meter(s.duty_window) {
     assert(validStationSettings(s));
@@ -245,12 +249,14 @@ void StationCore::Impl::followAcceptance(SampleTime from) {
                                        .keys = calls->keys(),
                                        .short_chirp = shortChirpPrior(from),
                                        .first_burst = calls->offeredBurst()};
-    if (sameAcceptance(acceptance, applied) && !reapply_acceptance) return;
+    const std::optional<Band> band = callBand();
+    if (band == applied_band && sameAcceptance(acceptance, applied) && !reapply_acceptance) return;
     ReceiverRequest next{};
     next.kind = ReceiverRequest::Kind::Acceptance;
     next.acceptance = acceptance;
     request(std::move(next));
     applied = acceptance;
+    applied_band = band;
     reapply_acceptance = false;
 }
 
@@ -290,8 +296,10 @@ void StationCore::Impl::receiveStep(std::span<const float> samples, SampleTime a
     stale_acks.clear();
     for (const Band band : kBands)
         acks[indexOf(band)].push(samples, band == rx_ack_band ? fresh_acks : stale_acks);
-    for (const auto& ack : fresh_acks)
-        receiver.noteAck(ack);
+    // An ACK that ends after its call holds no span of the next one's.
+    if (rx_in_call)
+        for (const auto& ack : fresh_acks)
+            receiver.noteAck(ack);
     fresh.clear();
     receiver.push(samples, fresh);
     rx_consumed += static_cast<SampleTime>(samples.size());

@@ -13,8 +13,8 @@
 #include "fec/codec.hpp"
 #include "rate/ofdm_reducer.hpp"
 #include "rx/ack_receiver.hpp"
+#include "rx/band_receiver.hpp"
 #include "rx/read_budget.hpp"
-#include "rx/robust_receiver.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
 #include "session/control_check.hpp"
@@ -67,7 +67,7 @@ struct AcceptanceRequest {
 struct ReceiverRequest {
     enum class Kind : std::uint8_t { Acceptance, Expectation, ShortChirp, AckWindow };
     Kind kind = Kind::Acceptance;
-    Band band = Band::Wide;  // the call's
+    std::optional<Band> band = std::nullopt;  // the call's, to follow; none outside a call
     AcceptanceRequest acceptance{};
     rx::Expectation expectation{};
     std::optional<sync::CfoPrior> short_chirp = std::nullopt;  // ShortChirp's (none: Full alone)
@@ -97,14 +97,19 @@ rx::Expectation callExpectation(const AcceptanceRequest& request, const ReadingS
 // request opens a session (control sends one only on a change: a call begun, a call answered,
 // another peer), so the receiver's drift model starts again there: the peer's sound card is
 // another, and no burst whose chirp starts before `from` (the previous acceptance's) teaches it
-// (rx::newSession).
-void applyAcceptance(rx::RobustReceiver& receiver, const AcceptanceRequest& request,
-                     const ReadingStation& station);
-// Applies `request` on the receiver side, whose stream has reached `consumed`. Returns false for an
-// ACK window the stream already passed by more than AckReceiver::kIdleHistory, which is not set: it
-// could not be searched whole, and its burst's answer is a miss.
-bool applyRequest(rx::RobustReceiver& receiver, rx::AckReceiver& acks,
-                  const ReceiverRequest& request, const ReadingStation& station,
-                  SampleTime consumed);
+// (rx::newSession). The receiver is a station's BandReceiver following the request's band, or one
+// band's RobustReceiver.
+template <typename Receiver>
+void applyAcceptance(Receiver& receiver, const AcceptanceRequest& request,
+                     const ReadingStation& station) {
+    receiver.setExpectation(callExpectation(request, station), request.from);
+    if (request.kind == session::Acceptance::FromPeer) receiver.newSession(request.from);
+}
+// Applies `request` on the receiver side, whose stream has reached `consumed`: the receiver follows
+// its band first. Returns false for an ACK window the stream already passed by more than
+// AckReceiver::kIdleHistory, which is not set: it could not be searched whole, and its burst's
+// answer is a miss.
+bool applyRequest(rx::BandReceiver& receiver, rx::AckReceiver& acks, const ReceiverRequest& request,
+                  const ReadingStation& station, SampleTime consumed);
 
 }  // namespace ultra::engine

@@ -36,16 +36,18 @@ constexpr std::size_t kControlCfoKept = 8;
 // The receiver side's half (the receiver thread's, or control's Inline): a window set tags the ACK
 // events after it; one set too late answers its turn with a miss.
 std::optional<RxItem> StationCore::Impl::receiverApply(const ReceiverRequest& request) {
-    const bool set = applyRequest(receiver, acks[indexOf(request.band)], request,
+    const Band band = request.band.value_or(settings.band);
+    rx_in_call = request.band.has_value();
+    const bool set = applyRequest(receiver, acks[indexOf(band)], request,
                                   {.me = me,
                                    .budget = readBudget(settings),
-                                   .band = request.band,
-                                   .reducer = reducers.reducerFor(phy::ofdmOf(request.band))},
+                                   .band = band,
+                                   .reducer = reducers.reducerFor(phy::ofdmOf(band))},
                                   rx_consumed);
     if (request.kind != ReceiverRequest::Kind::AckWindow) return std::nullopt;
     if (set) {
         rx_ack_turn = request.turn;
-        rx_ack_band = request.band;
+        rx_ack_band = band;
         return std::nullopt;
     }
     RxItem miss{std::nullopt, rx::AckEvent{}, 0, 0, 0};
@@ -54,9 +56,15 @@ std::optional<RxItem> StationCore::Impl::receiverApply(const ReceiverRequest& re
     return miss;
 }
 
+// The band the receiver follows: the call's, from the frame that made it to the end of its closing.
+std::optional<Band> StationCore::Impl::callBand() const {
+    if (calls->state() == session::CallState::Idle && !data_rx && !data_tx) return std::nullopt;
+    return calls->band();
+}
+
 // Inline applies it now; Threads queues it, in order, for the receiver's next push.
 void StationCore::Impl::request(ReceiverRequest&& next) {
-    next.band = calls->band();
+    next.band = callBand();
     if (settings.threading == Threading::Inline) {
         const std::optional<RxItem> miss = receiverApply(next);
         if (miss && miss->ack) deliverAck(*miss->ack, miss->ack_turn, step_from);

@@ -107,7 +107,7 @@ Reception listen(const Sent& sent, const TrialStations& stations, const FrameSet
     const auto expected = engine::callExpectation(sent.request, station);
     const auto shapes = engine::stationShapes(Band::Wide);
     rx::RobustReceiver receiver(Band::Wide, shapes, expected.accepts,
-                                engine::shortCallReportLag(settings),
+                                engine::shortCallReportLag(settings, settings.band),
                                 sync::chirpOf(Band::Wide, sync::ChirpLength::Short));
     engine::applyAcceptance(receiver, sent.request, station);
     return throughAir(channel, seed, sent.audio, receiver);
@@ -178,7 +178,7 @@ ChirpResult ChirpRunner::run(std::uint64_t seed) const {
             std::ranges::find(before.events, rx::RxEventKind::FrameDecoded, &rx::RxEvent::kind);
         const rx::FrameEvidence& heard = event->evidence;
         result.reading_db = heard.channel_snr_db;
-        prior = engine::namedChirpPrior({.band = Band::Wide,
+        prior = engine::namedChirpPrior({.band = heard.band,
                                          .start = heard.start,
                                          .cfo_hz = heard.cfo_hz,
                                          .span_hz = heard.cfo_span_hz},

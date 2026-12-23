@@ -78,7 +78,7 @@ std::vector<rx::RxEvent> listen(const tx::ShortCallCode& code, const rx::test::H
     rx::RobustReceiver receiver(
         Band::Wide, shapes,
         session::ControlCheck(session::Acceptance::None, me, me, std::nullopt, {}),
-        shortCallReportLag(settings));
+        shortCallReportLag(settings, settings.band));
     applyAcceptance(receiver, request, {me, readBudget(settings)});
     std::vector<rx::RxEvent> events;
     rx::DecodeWork work{};

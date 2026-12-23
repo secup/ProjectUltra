@@ -194,7 +194,7 @@ bool StationCore::Impl::deliverFirstBurst(const rx::RxEvent& event) {
 }
 
 HeardChirp StationCore::Impl::heardChirpOf(const rx::RxEvent& event) const {
-    return {settings.band, airOf(event.evidence.start), event.evidence.cfo_hz,
+    return {event.evidence.band, airOf(event.evidence.start), event.evidence.cfo_hz,
             event.evidence.cfo_span_hz};
 }
 

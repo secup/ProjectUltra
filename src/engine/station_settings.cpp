@@ -28,9 +28,9 @@
 
 namespace ultra::engine {
 
-std::optional<SampleTime> shortCallReportLag(const StationSettings& settings) {
+std::optional<SampleTime> shortCallReportLag(const StationSettings& settings, Band band) {
     if (settings.short_attempts == 0) return std::nullopt;
-    return session::maxReportLag(tx::signatureSamples(settings.band, wire::SignatureKind::Call),
+    return session::maxReportLag(tx::signatureSamples(band, wire::SignatureKind::Call),
                                  sync::ClockTracker::kMaxPlausibleSlope, kAnalyticDelayBound);
 }
 
@@ -55,6 +55,29 @@ bool membersReadInTheirAir(const rx::OfdmReadCosts& costs, Band band) {
     });
 }
 
+// What a call on `band` needs of the settings, beyond what every call does.
+bool validOnBand(const StationSettings& settings, Band band) {
+    if (!membersReadInTheirAir(settings.decode_costs.ofdm, band)) return false;
+    // A station answering short calls must report a signature's chirp in time to answer it.
+    if (const auto lag = shortCallReportLag(settings, band);
+        lag && !sync::ChirpDetector::reportLagWithin(sync::chirpOf(band), *lag))
+        return false;
+    if (!settings.ofdm_rate) return true;
+    // rate's own check, on inputs otherwise valid: the engine keeps no copy of its rules.
+    const phy::OfdmGeometry& geometry = phy::ofdmOf(band);
+    const rate::OfdmReducer* reducer = DataReducers::shared().reducerFor(geometry);
+    if (reducer == nullptr) return false;
+    rate::LadderRate full_rate{};
+    full_rate.fill(1.0);
+    return rate::OfdmController::make(*reducer, {.geometry = geometry,
+                                                 .first = kOfdmRungCodes.front(),
+                                                 .full_rate = full_rate,
+                                                 .frame_bytes = {},
+                                                 .bursts = {},
+                                                 .policy = *settings.ofdm_rate})
+        .has_value();
+}
+
 }  // namespace
 
 bool validStationSettings(const StationSettings& settings) {
@@ -77,25 +100,9 @@ bool validStationSettings(const StationSettings& settings) {
     if (!validScriptedWishes(settings.scripted_ofdm_wishes)) return false;
     // The pick (kNoRung) or a rung the band carries: a session publishes its call's first rung.
     if (settings.data_rung != kNoRung && !carries(settings.band, settings.data_rung)) return false;
-    if (!membersReadInTheirAir(c.ofdm, settings.band)) return false;
-    // A station answering short calls must report a signature's chirp in time to answer it.
-    if (const auto lag = shortCallReportLag(settings);
-        lag && !sync::ChirpDetector::reportLagWithin(sync::chirpOf(settings.band), *lag))
-        return false;
-    if (!settings.ofdm_rate) return true;
-    // rate's own check, on inputs otherwise valid: the engine keeps no copy of its rules.
-    const phy::OfdmGeometry& geometry = phy::ofdmOf(settings.band);
-    const rate::OfdmReducer* reducer = DataReducers::shared().reducerFor(geometry);
-    if (reducer == nullptr) return false;
-    rate::LadderRate full_rate{};
-    full_rate.fill(1.0);
-    return rate::OfdmController::make(*reducer, {.geometry = geometry,
-                                                 .first = kOfdmRungCodes.front(),
-                                                 .full_rate = full_rate,
-                                                 .frame_bytes = {},
-                                                 .bursts = {},
-                                                 .policy = *settings.ofdm_rate})
-        .has_value();
+    return std::ranges::all_of(kBands, [&settings](Band band) {
+        return !listensOn(settings, band) || validOnBand(settings, band);
+    });
 }
 
 namespace {
