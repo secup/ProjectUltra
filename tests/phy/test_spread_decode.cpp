@@ -39,7 +39,7 @@ Sealed sealed(const fec::Codec& codec, std::uint32_t key, std::uint64_t seed) {
 
 std::vector<float> modulated(const Sealed& frame, std::size_t air_bits) {
     std::vector<float> audio;
-    spreadModulate(frame.air, air_bits, test::kSpreadAmplitude, audio);
+    spreadModulate(kWideSpread, frame.air, air_bits, test::kSpreadAmplitude, audio);
     return audio;
 }
 
@@ -51,11 +51,12 @@ std::vector<float> modulated(const Sealed& frame, std::size_t air_bits) {
 // rule are rx's (tests/rx/test_receiver_table.cpp).
 ULTRA_TEST(spreadDriftSearchHoldsAtBothExtremes) {
     fec::Codec codec({.info_bits = kFrameInfoBits, .air_bits = kFrameBits});
-    SpreadDemodulator demodulator(kFrameBits);
+    SpreadDemodulator demodulator(kWideSpread, kFrameBits);
     constexpr double kSpanPpm = 250.0;
     // The search's drift step, a delay step (4 samples) over the frame: at -10 dB the noise moves
     // the read by about half of it (a 2-sample timing error at the frame's end costs 0.03 dB).
-    const double resolution_ppm = 1e6 * 4.0 / static_cast<double>(spreadFrameSamples(kFrameBits));
+    const double resolution_ppm =
+        1e6 * 4.0 / static_cast<double>(spreadFrameSamples(kWideSpread, kFrameBits));
     for (const double ppm : std::array{kSpanPpm, -kSpanPpm}) {
         const auto seed = static_cast<std::uint64_t>(40.0 + ppm / kSpanPpm);
         const Sealed frame = sealed(codec, kKey, seed);

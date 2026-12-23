@@ -67,7 +67,7 @@ double slotLlr(const spread::Track& track, std::size_t slot, double energy) {
 }  // namespace
 
 struct SpreadDemodulator::State {
-    spread::Code code;
+    spread::Code code{};
     spread::Baseband frame;
     spread::Paths paths;
     spread::Track track;
@@ -101,14 +101,16 @@ FrameQuality SpreadDemodulator::State::quality() const {
     for (const double p : track.power)
         power += p;
     return {.noise_per_bin = bin * track.thermal_noise / energy,
-            .signal_per_bin = bin * bin * energy * power / static_cast<double>(kSpreadSlotSamples),
+            .signal_per_bin =
+                bin * bin * energy * power / static_cast<double>(code.geometry.slotSamples()),
             .residual_cfo_hz = paths.cfo_hz,
             .residual_estimate_hz = paths.cfo_hz,
-            .residual_bound_hz = spread::kCfoReadBoundHz};
+            .residual_bound_hz = spread::cfoReadBoundHz(code.geometry)};
 }
 
-SpreadDemodulator::SpreadDemodulator(std::size_t air_bits) : state_(std::make_unique<State>()) {
-    state_->code = spread::makeCode(air_bits);
+SpreadDemodulator::SpreadDemodulator(const SpreadGeometry& geometry, std::size_t air_bits)
+    : state_(std::make_unique<State>()) {
+    state_->code = spread::makeCode(geometry, air_bits);
 }
 
 SpreadDemodulator::~SpreadDemodulator() = default;
@@ -119,7 +121,7 @@ FrameQuality SpreadDemodulator::demodulate(const RobustFrameRead& read,
                                            std::span<const dsp::Complex> analytic,
                                            std::span<float> llrs) {
     State& s = *state_;
-    spread::mixFrame(analytic, read, spread::frameReach(read, s.code.slots), s.code.slots, s.frame);
+    spread::mixFrame(s.code, analytic, read, spread::frameReach(s.code, read), s.frame);
     spread::acquire(s.code, s.frame, read, s.paths);
     spread::startTrack(s.code, s.frame, s.paths, s.track);
     spread::fitDoppler(s.code, s.track);
@@ -145,7 +147,7 @@ bool SpreadDemodulator::reread(std::span<const float> air_posterior, std::span<f
 }
 
 double SpreadDemodulator::tailSamples(const RobustFrameRead& read) const {
-    return spread::frameReach(read, state_->code.slots)[1];
+    return spread::frameReach(state_->code, read)[1];
 }
 
 const SoftSymbols& SpreadDemodulator::symbols() const {

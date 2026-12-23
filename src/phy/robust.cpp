@@ -45,13 +45,15 @@ bool SymbolReread::reread(std::span<const float> air_posterior, std::span<float>
     return true;
 }
 
-std::span<const RobustModem> robustModems() {
-    static const std::array modems{dpskModem(), spreadModem()};
-    return modems;
+std::span<const RobustModem> robustModems(Band band) {
+    static const std::array wide{dpskModem(), spreadModem(Band::Wide)};
+    static const std::array narrow{spreadModem(Band::Narrow)};
+    if (band == Band::Narrow) return narrow;
+    return wide;
 }
 
-const RobustModem& robustModem(Modulation modulation) {
-    const std::span<const RobustModem> modems = robustModems();
+const RobustModem& robustModem(Band band, Modulation modulation) {
+    const std::span<const RobustModem> modems = robustModems(band);
     const auto found = std::ranges::find(modems, modulation, &RobustModem::modulation);
     assert(found != modems.end());
     return *found;

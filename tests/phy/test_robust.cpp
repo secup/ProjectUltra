@@ -35,7 +35,7 @@ ULTRA_TEST(robustSymbolsCountTheReference) {
 // The table is kRobustModulations row for row, finds each modulation by it, and holds exactly the
 // modulations the catalog's robust rungs run: the table, the row list and the catalog cannot drift.
 ULTRA_TEST(theTableIsTheRobustFamilyInRowOrder) {
-    const std::span<const RobustModem> modems = robustModems();
+    const std::span<const RobustModem> modems = robustModems(Band::Wide);
     CHECK(modems.size() == kRobustModulations.size());
     for (std::size_t row = 0; row < modems.size(); ++row) {
         const Modulation m = kRobustModulations[row];
@@ -52,7 +52,7 @@ ULTRA_TEST(theTableIsTheRobustFamilyInRowOrder) {
 // Each modem appends exactly the samples its frame_samples says, and its band spans its tones' or
 // carriers' centres, or the spread modem's 99 % power band (MSK's 1.18 x 2000 chips/s).
 ULTRA_TEST(aModemsFrameIsTheLengthItsEntrySays) {
-    for (const RobustModem& modem : robustModems()) {
+    for (const RobustModem& modem : robustModems(Band::Wide)) {
         const std::size_t air_bits = modem.air_bits(648);
         const std::vector<std::uint8_t> air((air_bits + 7) / 8, 0xA5);
         std::vector<float> audio(5, 0.0F);
@@ -101,7 +101,7 @@ RobustFrameRead stationRead(const test::Received& received) {
 // A read takes nothing past its frame and its tail: the stream cut there reads exactly as the whole
 // one, so a receiver that reads once the tail has arrived reads the same however its audio came.
 ULTRA_TEST(aReadTakesNothingPastItsTail) {
-    for (const RobustModem& modem : robustModems()) {
+    for (const RobustModem& modem : robustModems(Band::Wide)) {
         const std::size_t air_bits = modem.air_bits(648);
         const test::Received received = trialFrame(modem, 11);
         const RobustFrameRead read = stationRead(received);
@@ -123,7 +123,7 @@ ULTRA_TEST(aReadTakesNothingPastItsTail) {
 // soft bits gives the same soft bits, whatever pass came between (rx runs a pinned chain's passes,
 // then a free chain's, on one reader).
 ULTRA_TEST(aRereadDependsOnItsInputsAlone) {
-    for (const RobustModem& modem : robustModems()) {
+    for (const RobustModem& modem : robustModems(Band::Wide)) {
         if (!modem.decode.rereads) continue;
         const std::size_t air_bits = modem.air_bits(648);
         const test::Received received = trialFrame(modem, 12);
@@ -151,7 +151,7 @@ ULTRA_TEST(aRereadDependsOnItsInputsAlone) {
 ULTRA_TEST(aModemRereadsExactlyWhenItsEntrySays) {
     constexpr double kAmplitude = 0.002;
     constexpr std::size_t kLead = 4800;
-    for (const RobustModem& modem : robustModems()) {
+    for (const RobustModem& modem : robustModems(Band::Wide)) {
         const std::size_t air_bits = modem.air_bits(648);
         std::vector<float> audio(kLead, 0.0F);
         modem.modulate(std::vector<std::uint8_t>((air_bits + 7) / 8, 0x3C), air_bits, kAmplitude,

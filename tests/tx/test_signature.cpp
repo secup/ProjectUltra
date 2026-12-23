@@ -54,7 +54,8 @@ void checkAudio(const TxFrame& frame, const Word& expected) {
     job.frames.push_back(frame);
     auto audio = renderJob(job, kPeak, 0);
     const auto chirp = sync::dualChirp(sync::kWideChirp, kPeak, sync::ChirpOrder::UpDown);
-    CHECK(audio.size() == chirp.size() + 14 * phy::kSpreadBlockSamples + kPeakControlTailSamples);
+    CHECK(audio.size() ==
+          chirp.size() + 14 * phy::kWideSpread.blockSamples() + kPeakControlTailSamples);
     CHECK(audio.size() == 101'632);
     if (audio.size() < chirp.size()) return;
     CHECK(std::equal(chirp.begin(), chirp.end() - kPeakControlTailSamples, audio.begin()));
@@ -64,7 +65,7 @@ void checkAudio(const TxFrame& frame, const Word& expected) {
     const auto heard = phy::test::receiveSpread(std::move(audio), {.snr_db = 25.0}, 71);
     const phy::RobustFrameRead read{.first = heard.first + static_cast<double>(chirp.size()),
                                     .cfo_hz = heard.cfo_hz};
-    phy::SpreadDemodulator reader(kBits);
+    phy::SpreadDemodulator reader(phy::kWideSpread, kBits);
     std::array<float, kBits> llrs{};
     reader.demodulate(read, heard.analytic, llrs);
     CHECK(phy::test::acquiredPaths(kBits, read, heard.analytic).significant);

@@ -11,6 +11,7 @@
 #include <span>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "dsp/fft.hpp"
 #include "phy/soft_bits.hpp"
@@ -125,10 +126,15 @@ struct RobustModem {
 // modem's modulator sends.
 std::vector<std::uint8_t> airBitsOf(std::span<const std::uint8_t> air, std::size_t air_bits);
 
-// The family, one entry per robust modulation: DQPSK and spread.
-std::span<const RobustModem> robustModems();
-// `modulation`'s entry; it must be one of the family's.
-const RobustModem& robustModem(Modulation modulation);
+// A band's family, one entry per robust modulation: DQPSK and spread wideband, spread alone at 500
+// Hz.
+std::span<const RobustModem> robustModems(Band band);
+// `modulation`'s entry; it must be one of the band's.
+const RobustModem& robustModem(Band band, Modulation modulation);
+// The wideband entry, for the callers that do not carry a call's band yet.
+inline const RobustModem& robustModem(Modulation modulation) {
+    return robustModem(Band::Wide, modulation);
+}
 
 // Shorthands for a modulation's entry: its frame sizes and its modulator.
 inline std::size_t robustAirBits(Modulation modulation, std::size_t min_air_bits) {

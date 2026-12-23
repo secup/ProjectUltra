@@ -7,7 +7,9 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <vector>
 
+#include "base/band.hpp"
 #include "base/units.hpp"
 #include "phy/robust.hpp"
 #include "phy/spread.hpp"
@@ -18,7 +20,8 @@ namespace {
 
 class Reader final : public RobustReader {
    public:
-    explicit Reader(std::size_t air_bits) : demodulator_(air_bits) {}
+    Reader(const SpreadGeometry& geometry, std::size_t air_bits)
+        : demodulator_(geometry, air_bits) {}
     Reader(const Reader&) = delete;
     Reader& operator=(const Reader&) = delete;
     Reader(Reader&&) = delete;
@@ -41,22 +44,32 @@ class Reader final : public RobustReader {
     SpreadDemodulator demodulator_;
 };
 
-std::unique_ptr<RobustReader> makeReader(std::size_t air_bits) {
-    return std::make_unique<Reader>(air_bits);
+// The table's operations at one band's geometry: plain functions, as every entry's.
+template <Band kBand>
+RobustModem modemOf() {
+    constexpr const SpreadGeometry& kGeometry = spreadOf(kBand);
+    return {.modulation = Modulation::Spread,
+            .air_bits = spreadAirBits,
+            .frame_samples =
+                [](std::size_t air_bits) { return spreadFrameSamples(kGeometry, air_bits); },
+            .modulate =
+                [](std::span<const std::uint8_t> air, std::size_t air_bits, double amplitude,
+                   std::vector<float>& audio) {
+                    spreadModulate(kGeometry, air, air_bits, amplitude, audio);
+                },
+            .low_hz = kChannelCentreHz - kGeometry.bandHz() / 2.0,
+            .high_hz = kChannelCentreHz + kGeometry.bandHz() / 2.0,
+            .shaped = std::nullopt,
+            .decode = {.rereads = true, .residual_rule = false},
+            .make_reader = [](std::size_t air_bits) -> std::unique_ptr<RobustReader> {
+                return std::make_unique<Reader>(kGeometry, air_bits);
+            }};
 }
 
 }  // namespace
 
-RobustModem spreadModem() {
-    return {.modulation = Modulation::Spread,
-            .air_bits = spreadAirBits,
-            .frame_samples = spreadFrameSamples,
-            .modulate = spreadModulate,
-            .low_hz = kChannelCentreHz - kSpreadBandHz / 2.0,
-            .high_hz = kChannelCentreHz + kSpreadBandHz / 2.0,
-            .shaped = std::nullopt,
-            .decode = {.rereads = true, .residual_rule = false},
-            .make_reader = makeReader};
+RobustModem spreadModem(Band band) {
+    return band == Band::Narrow ? modemOf<Band::Narrow>() : modemOf<Band::Wide>();
 }
 
 }  // namespace ultra::phy

@@ -28,9 +28,9 @@ namespace ultra::phy::test {
 // Inspect the paths found by the same acquisition that feeds the demodulator.
 inline spread::Paths acquiredPaths(std::size_t bits, const RobustFrameRead& read,
                                    std::span<const dsp::Complex> analytic) {
-    const auto code = spread::makeCode(bits);
+    const auto code = spread::makeCode(kWideSpread, bits);
     spread::Baseband frame;
-    spread::mixFrame(analytic, read, spread::frameReach(read, code.slots), code.slots, frame);
+    spread::mixFrame(code, analytic, read, spread::frameReach(code, read), frame);
     spread::Paths paths;
     spread::acquire(code, frame, read, paths);
     return paths;

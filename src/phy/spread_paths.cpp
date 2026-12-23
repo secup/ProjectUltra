@@ -22,27 +22,28 @@ namespace {
 
 // A noise-only delay passes for a path at most this often per frame (the 3-sigma convention).
 constexpr double kFalseAlarm = 0.0027;
-// The design delay holds 1 + 96 / 48 pulse widths: at most that many resolvable paths.
-static_assert(kSpreadMaxPaths == 1 + kDesignDelaySamples / kPulseSamples);
 
 using Column = std::vector<std::complex<double>>;  // one delay's block sums
 
 struct PathSet {
-    std::vector<double> delays_samples;
-    std::vector<Column> columns;
+    SpreadGeometry geometry;
+    std::vector<double> delays_samples{};
+    std::vector<Column> columns{};
 };
 
 // J's increment for a delay that holds no path: per block, the innovation's |.|^2 over its
-// variance's share, sigma_y^2 kBlockPilots Exp(1); over B blocks sigma_y^2 kBlockPilots Gamma(B).
+// variance's share, sigma_y^2 Q Exp(1), Q the block's pilots; over B blocks sigma_y^2 Q Gamma(B).
 // The value it exceeds with probability p.
-double incrementThreshold(double noise, std::size_t blocks, double p) {
-    return noise * static_cast<double>(kBlockPilots) * dsp::gammaTailQuantile(blocks, p);
+double incrementThreshold(const Code& code, double noise, std::size_t blocks, double p) {
+    return noise * static_cast<double>(code.geometry.blockPilots()) *
+           dsp::gammaTailQuantile(blocks, p);
 }
 
 // J of a set; minus infinity for a set too coupled to solve.
 double projected(const PathSet& set) {
     std::vector<double> inverse;
-    if (!resolvePaths(set.delays_samples, inverse)) return -std::numeric_limits<double>::infinity();
+    if (!resolvePaths(set.geometry, set.delays_samples, inverse))
+        return -std::numeric_limits<double>::infinity();
     const std::size_t n = set.delays_samples.size();
     double sum = 0.0;
     for (std::size_t i = 0; i < n; ++i) {
@@ -210,9 +211,9 @@ void findPaths(const Code& code, const Baseband& frame, const NarrowSearch& sear
     const std::vector<Column> columns = gridColumns(search);
     const std::size_t blocks = columns.empty() ? 0 : columns.front().size();
     const double threshold = incrementThreshold(
-        paths.noise, blocks, kFalseAlarm / static_cast<double>(search.grid.points));
-    PathSet set;
-    pursue(columns, search.grid, threshold, kSpreadMaxPaths, set);
+        code, paths.noise, blocks, kFalseAlarm / static_cast<double>(search.grid.points));
+    PathSet set{.geometry = code.geometry};
+    pursue(columns, search.grid, threshold, code.geometry.maxPaths(), set);
     paths.significant = !set.delays_samples.empty();
     if (paths.significant) {
         ascend(columns, search.grid, set);

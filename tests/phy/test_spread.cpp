@@ -36,13 +36,13 @@ int airBit(const std::vector<std::uint8_t>& air, std::size_t n) {
 
 std::vector<float> modulated(const std::vector<std::uint8_t>& air, std::size_t air_bits) {
     std::vector<float> audio;
-    spreadModulate(air, air_bits, kSpreadAmplitude, audio);
+    spreadModulate(kWideSpread, air, air_bits, kSpreadAmplitude, audio);
     return audio;
 }
 
 std::vector<float> demodulate(const test::SpreadReception& reception, const RobustFrameRead& read,
                               std::size_t air_bits) {
-    SpreadDemodulator demodulator(air_bits);
+    SpreadDemodulator demodulator(kWideSpread, air_bits);
     std::vector<float> llrs(air_bits);
     demodulator.demodulate(read, reception.analytic, llrs);
     return llrs;
@@ -59,7 +59,7 @@ std::size_t wrongBits(const std::vector<float>& llrs, const std::vector<std::uin
 // 4 ms slot Es/N0 = SNR x 3000 Hz x 4 ms.
 double coherentBitErrors(double snr_db) {
     const double es_n0 = powerRatioFromDb(snr_db) * kSnrNoiseBandwidthHz *
-                         static_cast<double>(kSpreadSlotSamples) / kSampleRateHz;
+                         static_cast<double>(kWideSpread.slotSamples()) / kSampleRateHz;
     return 0.5 * std::erfc(std::sqrt(es_n0));
 }
 
@@ -68,8 +68,9 @@ double coherentBitErrors(double snr_db) {
 ULTRA_TEST(spreadFrameIsWholeRobustSymbols) {
     CHECK(spreadAirBits(1) == kSpreadBlockAirBits);
     CHECK(spreadAirBits(2240) == 2240);
-    CHECK(spreadFrameSamples(2240) == 480 * kRobustSymbolSamples);
-    CHECK(modulated(randomAir(kShortBits, 1), kShortBits).size() == spreadFrameSamples(kShortBits));
+    CHECK(spreadFrameSamples(kWideSpread, 2240) == 480 * kRobustSymbolSamples);
+    CHECK(modulated(randomAir(kShortBits, 1), kShortBits).size() ==
+          spreadFrameSamples(kWideSpread, kShortBits));
 }
 
 // A short frame is a whole number of carrier cycles and its chip train is cyclic: the audio is
@@ -132,7 +133,7 @@ ULTRA_TEST(spreadRoundTripsThroughTwoPathsAndAnOffsetChirp) {
     RobustFrameRead read = test::spreadReadOf(reception, 0.0);
     read.first += 30.0;
     read.cfo_hz += 4.0;
-    SpreadDemodulator demodulator(kShortBits);
+    SpreadDemodulator demodulator(kWideSpread, kShortBits);
     std::vector<float> llrs(kShortBits);
     demodulator.demodulate(read, reception.analytic, llrs);
     CHECK(wrongBits(llrs, air) == 0);
@@ -203,7 +204,7 @@ ULTRA_TEST(spreadGivesNoEvidenceFromSilence) {
         test::receiveSpread(modulated(air, kShortBits), {.snr_db = 10.0}, 6);
     const RobustFrameRead read = test::spreadReadOf(reception, 0.0);
     const auto half =
-        static_cast<std::size_t>(reception.first) + spreadFrameSamples(kShortBits) / 2;
+        static_cast<std::size_t>(reception.first) + spreadFrameSamples(kWideSpread, kShortBits) / 2;
     std::fill(reception.analytic.begin() + static_cast<std::ptrdiff_t>(half),
               reception.analytic.end(), dsp::Complex{});
     std::vector<float> llrs = demodulate(reception, read, kShortBits);

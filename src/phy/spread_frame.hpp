@@ -18,36 +18,34 @@
 
 namespace ultra::phy::spread {
 
-// A chip's half-sine spans two chips; a slot's reference spans its chips' pulses.
-inline constexpr std::size_t kPulseSamples = 2 * kSpreadChipSamples;
-inline constexpr std::size_t kReferenceSamples = kSpreadSlotSamples + kSpreadChipSamples;
-inline constexpr double kSlotSeconds = static_cast<double>(kSpreadSlotSamples) / kSampleRateHz;
-
 // The chip code of one frame size: each slot's reference (its chips sent as +1: the matched
 // filter), the pilot and data slots, and the reference energy, the same for every slot.
 struct Code {
+    SpreadGeometry geometry{};
     std::size_t air_bits = 0;
     std::size_t slots = 0;
     std::vector<std::size_t> pilots;       // ascending
     std::vector<std::size_t> data;         // in air-bit order
-    std::vector<dsp::Complex> references;  // kReferenceSamples per slot
+    std::vector<dsp::Complex> references;  // geometry.referenceSamples() per slot
     double reference_energy = 0.0;         // sum |reference|^2 of any slot
 };
-Code makeCode(std::size_t air_bits);
+Code makeCode(const SpreadGeometry& geometry, std::size_t air_bits);
 
 // The half-sine pulse's autocorrelation over its energy at a lag, 0 past the pulse.
-double pulseCorrelation(double lag_samples);
+double pulseCorrelation(const SpreadGeometry& geometry, double lag_samples);
 
 // The share of a path's slot energy (E^2 |g|^2) a slot's reference reads from the path's other
 // chips at a lag of offset_samples, the chip signs random: (1 / chips) x the sum of the pulse
 // correlation squared at the lag plus whole chips (the same chip's overlap, the coherent part, is
-// R's). 0.143-0.150 a pulse or more away, by the lag's place within a chip.
-double chipInterference(double offset_samples);
+// R's). 0.143-0.150 a pulse or more away wideband, by the lag's place within a chip; 4 times that
+// on 2 chips.
+double chipInterference(const SpreadGeometry& geometry, double offset_samples);
 
 // Resolving paths apart multiplies path i's estimate noise by (R^-1)_ii, R their pulse
 // correlations. A set resolves while no path's noise more than doubles (spread_frame.cpp); then
 // `inverse` holds R^-1, n x n.
-bool resolvePaths(std::span<const double> delays_samples, std::vector<double>& inverse);
+bool resolvePaths(const SpreadGeometry& geometry, std::span<const double> delays_samples,
+                  std::vector<double>& inverse);
 
 // The frame mixed to baseband at the read's CFO, around its first sample. A slot's reference at
 // delay d (receiver samples) and drift (fraction) lies at first + d + slot start x scale x
@@ -58,12 +56,12 @@ struct Baseband {
     double origin = 0.0;              // the read's first sample, as an index of `samples`
     double scale = 1.0;
 };
-void mixFrame(std::span<const dsp::Complex> analytic, const RobustFrameRead& read,
-              std::array<double, 2> reach, std::size_t slots, Baseband& out);
+void mixFrame(const Code& code, std::span<const dsp::Complex> analytic, const RobustFrameRead& read,
+              std::array<double, 2> reach, Baseband& out);
 dsp::Complex correlate(const Code& code, const Baseband& frame, std::size_t slot,
                        double delay_samples, double drift);
 // A slot's centre in seconds from the frame's first sample, on the receiver's clock.
-double slotSeconds(const Baseband& frame, std::size_t slot, double drift);
+double slotSeconds(const Code& code, const Baseband& frame, std::size_t slot, double drift);
 
 // The acquisition (spread_search.cpp): the residual CFO, the drift, the paths and the noise of
 // one correlation (sigma_y^2), from the pilots.
@@ -90,18 +88,13 @@ struct DelayGrid {
     }
 };
 
-// The pilots summed coherently per block: within half the design channel's coherence time,
-// 1 / (2 pi sigma_f) with ITU Poor's sigma_f = spread / 2 = 0.5 Hz: 0.159 s, 4 pilots of 32 ms.
-inline constexpr double kPilotSeconds = static_cast<double>(kSpreadPilotPeriod) * kSlotSeconds;
-inline constexpr std::size_t kBlockPilots = static_cast<std::size_t>(
-    1.0 / (4.0 * std::numbers::pi * (kItuPoor.spread_hz / 2.0)) / kPilotSeconds);
-static_assert(kBlockPilots == 4);
 // How far a decoded frame's CFO may lie from the search's: half a block's resolution, where a block
 // summed at the wrong CFO has lost 3.9 dB (sinc^2(1/2)) to the same block at the right one, so the
 // search would have taken that one. 3.9 Hz: it holds the design channel's Doppler, which the whole
 // frame's finer resolution does not.
-inline constexpr double kCfoReadBoundHz =
-    1.0 / (2.0 * static_cast<double>(kBlockPilots) * kPilotSeconds);
+constexpr double cfoReadBoundHz(const SpreadGeometry& geometry) {
+    return 1.0 / (2.0 * static_cast<double>(geometry.blockPilots()) * geometry.pilotSeconds());
+}
 
 // The pilots' correlations on `points` delays: pilots x points.
 struct PilotOutputs {
@@ -126,7 +119,7 @@ void findPaths(const Code& code, const Baseband& frame, const NarrowSearch& sear
 double pathSpanSamples(const RobustFrameRead& read);
 // How far before the read's first sample, and after the frame's nominal end, the acquisition
 // reads: the widest delay at the widest drift, and the noise delays past it.
-std::array<double, 2> frameReach(const RobustFrameRead& read, std::size_t slots);
+std::array<double, 2> frameReach(const Code& code, const RobustFrameRead& read);
 void acquire(const Code& code, const Baseband& frame, const RobustFrameRead& read, Paths& paths);
 
 // The channel's tracking (spread_track.cpp). Per path, every slot's raw gain (the joint

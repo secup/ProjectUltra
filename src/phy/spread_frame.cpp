@@ -41,9 +41,9 @@ dsp::Complex axis(std::size_t chip) {
 }
 
 // The rising half of a chip's pulse at sample u of its chip (the falling half is cos).
-double risingHalf(std::size_t u) {
+double risingHalf(const SpreadGeometry& geometry, std::size_t u) {
     return std::sin(std::numbers::pi * static_cast<double>(u) /
-                    static_cast<double>(spread::kPulseSamples));
+                    static_cast<double>(geometry.pulseSamples()));
 }
 
 std::size_t slotsOf(std::size_t air_bits) {
@@ -53,9 +53,10 @@ std::size_t slotsOf(std::size_t air_bits) {
 
 // Every chip's complex value: its axis, its PN sign and its slot's symbol (pilots +1; air bit 0
 // sends +1).
-std::vector<dsp::Complex> chipValues(std::span<const std::uint8_t> air, std::size_t air_bits) {
+std::vector<dsp::Complex> chipValues(const SpreadGeometry& geometry,
+                                     std::span<const std::uint8_t> air, std::size_t air_bits) {
     const std::size_t slots = slotsOf(air_bits);
-    const std::vector<std::int8_t> signs = chipSigns(slots * kSpreadSlotChips);
+    const std::vector<std::int8_t> signs = chipSigns(slots * geometry.slot_chips);
     std::vector<dsp::Complex> chips(signs.size());
     std::size_t bit = 0;
     for (std::size_t slot = 0; slot < slots; ++slot) {
@@ -64,8 +65,8 @@ std::vector<dsp::Complex> chipValues(std::span<const std::uint8_t> air, std::siz
             symbol = bitOf(air, bit) != 0 ? -1.0F : 1.0F;
             ++bit;
         }
-        for (std::size_t c = 0; c < kSpreadSlotChips; ++c) {
-            const std::size_t n = slot * kSpreadSlotChips + c;
+        for (std::size_t c = 0; c < geometry.slot_chips; ++c) {
+            const std::size_t n = slot * geometry.slot_chips + c;
             chips[n] = axis(n) * (symbol * static_cast<float>(signs[n]));
         }
     }
@@ -79,24 +80,24 @@ std::size_t spreadAirBits(std::size_t min_air_bits) {
     return blocks * kSpreadBlockAirBits;
 }
 
-std::size_t spreadFrameSamples(std::size_t air_bits) {
-    return slotsOf(air_bits) * kSpreadSlotSamples;
+std::size_t spreadFrameSamples(const SpreadGeometry& geometry, std::size_t air_bits) {
+    return slotsOf(air_bits) * geometry.slotSamples();
 }
 
-// Sample t lies in chip n = t / 24 at u = t mod 24: chip n's rising half and chip n-1's falling
+// Sample t lies in chip n at its sample u: chip n's rising half and chip n-1's falling
 // half, on orthogonal axes, so |s|^2 = sin^2 + cos^2 = 1. Chip -1 is the last chip (cyclic).
-void spreadModulate(std::span<const std::uint8_t> air, std::size_t air_bits, double amplitude,
-                    std::vector<float>& audio) {
-    const std::vector<dsp::Complex> chips = chipValues(air, air_bits);
-    const std::size_t samples = spreadFrameSamples(air_bits);
+void spreadModulate(const SpreadGeometry& geometry, std::span<const std::uint8_t> air,
+                    std::size_t air_bits, double amplitude, std::vector<float>& audio) {
+    const std::vector<dsp::Complex> chips = chipValues(geometry, air, air_bits);
+    const std::size_t samples = spreadFrameSamples(geometry, air_bits);
     const double step = 2.0 * std::numbers::pi * kChannelCentreHz / kSampleRateHz;
     audio.reserve(audio.size() + samples);
     for (std::size_t t = 0; t < samples; ++t) {
-        const std::size_t n = t / kSpreadChipSamples;
-        const std::size_t u = t % kSpreadChipSamples;
+        const std::size_t n = t / geometry.chip_samples;
+        const std::size_t u = t % geometry.chip_samples;
         const std::size_t previous = (n + chips.size() - 1) % chips.size();
-        const double rise = risingHalf(u);
-        const double fall = risingHalf(u + kSpreadChipSamples);
+        const double rise = risingHalf(geometry, u);
+        const double fall = risingHalf(geometry, u + geometry.chip_samples);
         const std::complex<double> s =
             std::complex<double>(chips[n]) * rise + std::complex<double>(chips[previous]) * fall;
         const std::complex<double> carrier = std::polar(1.0, step * static_cast<double>(t));
@@ -106,40 +107,43 @@ void spreadModulate(std::span<const std::uint8_t> air, std::size_t air_bits, dou
 
 namespace spread {
 
-double pulseCorrelation(double lag_samples) {
-    const double x = std::abs(lag_samples) / static_cast<double>(kPulseSamples);
+double pulseCorrelation(const SpreadGeometry& geometry, double lag_samples) {
+    const double x = std::abs(lag_samples) / static_cast<double>(geometry.pulseSamples());
     if (x >= 1.0) return 0.0;
     // The continuous half-sine's autocorrelation over its energy.
     return (1.0 - x) * std::cos(std::numbers::pi * x) +
            std::sin(std::numbers::pi * x) / std::numbers::pi;
 }
 
-// Slot k's reference is its 8 chips' pulses sent as +1: kReferenceSamples from the slot's start.
-Code makeCode(std::size_t air_bits) {
+// Slot k's reference is its chips' pulses sent as +1, from the slot's start.
+Code makeCode(const SpreadGeometry& geometry, std::size_t air_bits) {
     Code code;
+    code.geometry = geometry;
     code.air_bits = air_bits;
     code.slots = slotsOf(air_bits);
     const std::vector<std::uint8_t> zeros((air_bits + 7) / 8, 0);
-    const std::vector<dsp::Complex> chips = chipValues(zeros, air_bits);
-    code.references.assign(code.slots * kReferenceSamples, dsp::Complex{});
+    const std::vector<dsp::Complex> chips = chipValues(geometry, zeros, air_bits);
+    code.references.assign(code.slots * code.geometry.referenceSamples(), dsp::Complex{});
     for (std::size_t slot = 0; slot < code.slots; ++slot) {
         (spreadPilotSlot(slot) ? code.pilots : code.data).push_back(slot);
-        dsp::Complex* reference = code.references.data() + slot * kReferenceSamples;
-        for (std::size_t c = 0; c < kSpreadSlotChips; ++c) {
-            const dsp::Complex chip = chips[slot * kSpreadSlotChips + c];
-            for (std::size_t m = 0; m < kPulseSamples; ++m)
-                reference[c * kSpreadChipSamples + m] += chip * static_cast<float>(risingHalf(m));
+        dsp::Complex* reference = code.references.data() + slot * code.geometry.referenceSamples();
+        for (std::size_t c = 0; c < code.geometry.slot_chips; ++c) {
+            const dsp::Complex chip = chips[slot * code.geometry.slot_chips + c];
+            for (std::size_t m = 0; m < code.geometry.pulseSamples(); ++m)
+                reference[c * code.geometry.chip_samples + m] +=
+                    chip * static_cast<float>(risingHalf(code.geometry, m));
         }
     }
-    for (std::size_t m = 0; m < kReferenceSamples; ++m)
+    for (std::size_t m = 0; m < code.geometry.referenceSamples(); ++m)
         code.reference_energy += std::norm(code.references[m]);
     return code;
 }
 
-void mixFrame(std::span<const dsp::Complex> analytic, const RobustFrameRead& read,
-              std::array<double, 2> reach, std::size_t slots, Baseband& out) {
+void mixFrame(const Code& code, std::span<const dsp::Complex> analytic, const RobustFrameRead& read,
+              std::array<double, 2> reach, Baseband& out) {
+    const std::size_t slots = code.slots;
     out.scale = read.stride / static_cast<double>(kRobustSymbolSamples);
-    const double length = static_cast<double>(slots * kSpreadSlotSamples) * out.scale;
+    const double length = static_cast<double>(slots * code.geometry.slotSamples()) * out.scale;
     const auto start = static_cast<std::ptrdiff_t>(std::floor(read.first - reach[0]));
     const auto end = static_cast<std::ptrdiff_t>(std::ceil(read.first + length + reach[1]));
     out.origin = read.first - static_cast<double>(start);
@@ -154,9 +158,9 @@ void mixFrame(std::span<const dsp::Complex> analytic, const RobustFrameRead& rea
     }
     out.heard.assign(slots, 0);
     for (std::size_t slot = 0; slot < slots; ++slot) {
-        const auto first = static_cast<std::ptrdiff_t>(
-            std::lround(out.origin + static_cast<double>(slot * kSpreadSlotSamples) * out.scale));
-        for (std::size_t m = 0; m < kReferenceSamples && out.heard[slot] == 0; ++m) {
+        const auto first = static_cast<std::ptrdiff_t>(std::lround(
+            out.origin + static_cast<double>(slot * code.geometry.slotSamples()) * out.scale));
+        for (std::size_t m = 0; m < code.geometry.referenceSamples() && out.heard[slot] == 0; ++m) {
             const std::ptrdiff_t at = first + static_cast<std::ptrdiff_t>(m);
             out.heard[slot] = at >= 0 && at < static_cast<std::ptrdiff_t>(out.samples.size()) &&
                               out.samples[static_cast<std::size_t>(at)] != dsp::Complex{};
@@ -166,14 +170,16 @@ void mixFrame(std::span<const dsp::Complex> analytic, const RobustFrameRead& rea
 
 dsp::Complex correlate(const Code& code, const Baseband& frame, std::size_t slot,
                        double delay_samples, double drift) {
-    const double at = frame.origin + delay_samples +
-                      static_cast<double>(slot * kSpreadSlotSamples) * frame.scale * (1.0 + drift);
+    const double at =
+        frame.origin + delay_samples +
+        static_cast<double>(slot * code.geometry.slotSamples()) * frame.scale * (1.0 + drift);
     const auto first = static_cast<std::ptrdiff_t>(std::lround(at));
-    const dsp::Complex* reference = code.references.data() + slot * kReferenceSamples;
+    const dsp::Complex* reference =
+        code.references.data() + slot * code.geometry.referenceSamples();
     const auto size = static_cast<std::ptrdiff_t>(frame.samples.size());
     const std::ptrdiff_t low = std::max<std::ptrdiff_t>(0, -first);
-    const std::ptrdiff_t high =
-        std::min<std::ptrdiff_t>(static_cast<std::ptrdiff_t>(kReferenceSamples), size - first);
+    const std::ptrdiff_t high = std::min<std::ptrdiff_t>(
+        static_cast<std::ptrdiff_t>(code.geometry.referenceSamples()), size - first);
     float re = 0.0F;
     float im = 0.0F;
     for (std::ptrdiff_t m = low; m < high; ++m) {
@@ -185,22 +191,24 @@ dsp::Complex correlate(const Code& code, const Baseband& frame, std::size_t slot
     return {re, im};
 }
 
-double slotSeconds(const Baseband& frame, std::size_t slot, double drift) {
-    return (static_cast<double>(slot) + 0.5) * static_cast<double>(kSpreadSlotSamples) *
+double slotSeconds(const Code& code, const Baseband& frame, std::size_t slot, double drift) {
+    return (static_cast<double>(slot) + 0.5) * static_cast<double>(code.geometry.slotSamples()) *
            frame.scale * (1.0 + drift) / kSampleRateHz;
 }
 
-double chipInterference(double offset_samples) {
-    const auto chip = static_cast<double>(kSpreadChipSamples);
-    const auto reach = static_cast<std::ptrdiff_t>(kPulseSamples / kSpreadChipSamples) + 1;
+double chipInterference(const SpreadGeometry& geometry, double offset_samples) {
+    const auto chip = static_cast<double>(geometry.chip_samples);
+    const auto reach =
+        static_cast<std::ptrdiff_t>(geometry.pulseSamples() / geometry.chip_samples) + 1;
     const std::ptrdiff_t own = std::lround(-offset_samples / chip);
     double sum = 0.0;
     for (std::ptrdiff_t k = own - reach; k <= own + reach; ++k) {
         // Only the chip that lines up with itself (lag 0 at offset 0) is coherent.
         if (k == 0) continue;
-        sum += std::pow(pulseCorrelation(offset_samples + static_cast<double>(k) * chip), 2);
+        sum +=
+            std::pow(pulseCorrelation(geometry, offset_samples + static_cast<double>(k) * chip), 2);
     }
-    return sum / static_cast<double>(kSpreadSlotChips);
+    return sum / static_cast<double>(geometry.slot_chips);
 }
 
 // Two paths 14 samples apart reach the bound (their pulse correlation squared is 1/2): closer,
@@ -210,7 +218,8 @@ double chipInterference(double offset_samples) {
 // at -11 and -10 dB (200 frames each, paired seeds).
 constexpr double kMostNoiseGain = 2.0;
 
-bool resolvePaths(std::span<const double> delays_samples, std::vector<double>& inverse) {
+bool resolvePaths(const SpreadGeometry& geometry, std::span<const double> delays_samples,
+                  std::vector<double>& inverse) {
     const std::size_t n = delays_samples.size();
     inverse.assign(n * n, 0.0);
     std::vector<double> coupling(n * n);
@@ -218,7 +227,8 @@ bool resolvePaths(std::span<const double> delays_samples, std::vector<double>& i
     for (std::size_t c = 0; c < n; ++c) {
         for (std::size_t i = 0; i < n; ++i)
             for (std::size_t j = 0; j < n; ++j)
-                coupling[i * n + j] = pulseCorrelation(delays_samples[i] - delays_samples[j]);
+                coupling[i * n + j] =
+                    pulseCorrelation(geometry, delays_samples[i] - delays_samples[j]);
         std::ranges::fill(column, 0.0);
         column[c] = 1.0;
         dsp::solveSpd(coupling, column);
@@ -233,15 +243,15 @@ bool resolvePaths(std::span<const double> delays_samples, std::vector<double>& i
 void blockSums(const Code& code, const Baseband& frame, PilotOutputs outputs,
                std::array<double, 2> cfo_drift, std::vector<dsp::Complex>& sums) {
     const auto [cfo_hz, drift] = cfo_drift;
-    const std::size_t blocks = code.pilots.size() / kBlockPilots;
+    const std::size_t blocks = code.pilots.size() / code.geometry.blockPilots();
     const std::size_t points = outputs.points;
     sums.assign(blocks * points, dsp::Complex{});
-    for (std::size_t q = 0; q < blocks * kBlockPilots; ++q) {
+    for (std::size_t q = 0; q < blocks * code.geometry.blockPilots(); ++q) {
         const double phase =
-            -2.0 * std::numbers::pi * cfo_hz * slotSeconds(frame, code.pilots[q], drift);
+            -2.0 * std::numbers::pi * cfo_hz * slotSeconds(code, frame, code.pilots[q], drift);
         const dsp::Complex turn(static_cast<float>(std::cos(phase)),
                                 static_cast<float>(std::sin(phase)));
-        dsp::Complex* row = sums.data() + (q / kBlockPilots) * points;
+        dsp::Complex* row = sums.data() + (q / code.geometry.blockPilots()) * points;
         for (std::size_t g = 0; g < points; ++g)
             row[g] += outputs.values[q * points + g] * turn;
     }

@@ -25,9 +25,11 @@ constexpr double kWidthRatio = 1.189207115002721;  // 2^(1/4)
 // The Doppler read back from a width, 40 steps a decade (half a step: 0.125 dB of sigma_f). From a
 // channel at rest for a frame (1 mHz turns a gain 0.06 rad in 10.24 s) to the widest spectrum the
 // pilots sample unaliased: +-4 sigma_f (all but 6e-5 of its power) inside their +-15.6 Hz
-// (31.25 pilots a second), 3.9 Hz.
+// (31.25 pilots a second), 3.9 Hz, wideband; 2.9 Hz at 500 Hz.
 constexpr double kLowestSigmaHz = 1e-3;
-constexpr double kHighestSigmaHz = 1.0 / (2.0 * kPilotSeconds) / 4.0;
+double highestSigmaHz(const Code& code) {
+    return 1.0 / (2.0 * code.geometry.pilotSeconds()) / 4.0;
+}
 constexpr double kSigmaRatio = 1.0592537251772889;  // 10^(1/40)
 
 // The points of the geometric grid first x ratio^k from first to last.
@@ -36,7 +38,7 @@ std::size_t gridPoints(double first, double last, double ratio) {
 }
 
 double frameSeconds(const Code& code) {
-    return static_cast<double>(code.slots) * kSlotSeconds;
+    return static_cast<double>(code.slots) * code.geometry.slotSeconds();
 }
 
 // The squared error a Gaussian kernel of std width_s leaves on a Gaussian Doppler spectrum of std
@@ -50,12 +52,14 @@ double smoothingBias(double width_s, double sigma_hz, double power) {
 // The width minimising bias + noise / (rate 2 sqrt(pi) width), the kernel's effective count of
 // observations at rate_hz, on a grid from a slot to four frames: there the kernel weighs the
 // frame's far end exp(-1/32) = 0.97 of its near end, a plain mean (a channel at rest).
-double optimalWidth(double sigma_hz, double power, double noise, double rate_hz, double frame_s) {
-    double best = kSlotSeconds;
+double optimalWidth(const Code& code, double sigma_hz, double power, double noise, double rate_hz) {
+    double best = code.geometry.slotSeconds();
     double best_error = std::numeric_limits<double>::infinity();
-    const std::size_t points = gridPoints(kSlotSeconds, 4.0 * frame_s, kSigmaRatio);
+    const std::size_t points =
+        gridPoints(code.geometry.slotSeconds(), 4.0 * frameSeconds(code), kSigmaRatio);
     for (std::size_t k = 0; k < points; ++k) {
-        const double width_s = kSlotSeconds * std::pow(kSigmaRatio, static_cast<double>(k));
+        const double width_s =
+            code.geometry.slotSeconds() * std::pow(kSigmaRatio, static_cast<double>(k));
         const double count = std::max(1.0, rate_hz * 2.0 * std::sqrt(std::numbers::pi) * width_s);
         const double error = smoothingBias(width_s, sigma_hz, power) + noise / count;
         if (error < best_error) {
@@ -75,7 +79,7 @@ void kernelSpectra(const Code& code, double width_s, Track& track) {
         const double lag = n < length / 2 ? static_cast<double>(n)
                                           : static_cast<double>(n) - static_cast<double>(length);
         if (std::abs(lag) >= static_cast<double>(code.slots)) continue;
-        const double t = lag * kSlotSeconds;
+        const double t = lag * code.geometry.slotSeconds();
         const double w = std::exp(-t * t / (2.0 * width_s * width_s));
         track.kernel[n] = static_cast<float>(w);
         track.kernel_squared[n] = static_cast<float>(w * w);
@@ -161,11 +165,13 @@ double heldOutError(const Code& code, std::size_t path, const Track& track) {
 
 // The width whose held-out error over every path is least.
 double crossValidatedWidth(const Code& code, Track& track) {
-    double best = kPilotSeconds;
+    double best = code.geometry.pilotSeconds();
     double best_error = std::numeric_limits<double>::infinity();
-    const std::size_t points = gridPoints(kPilotSeconds, frameSeconds(code), kWidthRatio);
+    const std::size_t points =
+        gridPoints(code.geometry.pilotSeconds(), frameSeconds(code), kWidthRatio);
     for (std::size_t k = 0; k < points; ++k) {
-        const double width_s = kPilotSeconds * std::pow(kWidthRatio, static_cast<double>(k));
+        const double width_s =
+            code.geometry.pilotSeconds() * std::pow(kWidthRatio, static_cast<double>(k));
         kernelSpectra(code, width_s, track);
         weightSums(code, track);
         double error = 0.0;
@@ -195,14 +201,15 @@ std::size_t fftLengthFor(std::size_t slots) {
 // Every slot's path outputs de-rotated by the residual CFO, and their least-squares gains.
 void readSlots(const Code& code, const Baseband& frame, const Paths& paths, Track& track) {
     // The search keeps only sets that resolve (findPaths): a subset of one resolves too.
-    [[maybe_unused]] const bool resolved = resolvePaths(paths.delays_samples, track.inverse);
+    [[maybe_unused]] const bool resolved =
+        resolvePaths(code.geometry, paths.delays_samples, track.inverse);
     assert(resolved);
     const std::size_t n = track.paths;
     const double energy = code.reference_energy;
     for (std::size_t k = 0; k < code.slots; ++k) {
         if (frame.heard[k] == 0) continue;
         const double phase =
-            -2.0 * std::numbers::pi * paths.cfo_hz * slotSeconds(frame, k, paths.drift);
+            -2.0 * std::numbers::pi * paths.cfo_hz * slotSeconds(code, frame, k, paths.drift);
         const dsp::Complex turn(static_cast<float>(std::cos(phase)),
                                 static_cast<float>(std::sin(phase)));
         for (std::size_t i = 0; i < n; ++i)
@@ -275,7 +282,7 @@ void modelNoise(const Code& code, const Baseband& frame, const Paths& paths, Tra
             const double power = std::max(
                 0.0, energies.mean[j] - track.thermal_noise * track.inverse[j * n + j] / e2);
             const double lag_samples = paths.delays_samples[i] - paths.delays_samples[j];
-            track.interference[i] += chipInterference(lag_samples) * e2 * power;
+            track.interference[i] += chipInterference(code.geometry, lag_samples) * e2 * power;
         }
     track.raw_noise.assign(n, 0.0);
     track.power.assign(n, 0.0);
@@ -297,7 +304,7 @@ void startTrack(const Code& code, const Baseband& frame, const Paths& paths, Tra
     for (std::size_t i = 0; i < n; ++i)
         for (std::size_t j = 0; j < n; ++j)
             track.coupling[i * n + j] =
-                pulseCorrelation(paths.delays_samples[i] - paths.delays_samples[j]);
+                pulseCorrelation(code.geometry, paths.delays_samples[i] - paths.delays_samples[j]);
     track.outputs.assign(code.slots * n, dsp::Complex{});
     track.raw.assign(code.slots * n, dsp::Complex{});
     readSlots(code, frame, paths, track);
@@ -319,11 +326,11 @@ void fitDoppler(const Code& code, Track& track) {
         static_cast<std::size_t>(std::ranges::max_element(track.power) - track.power.begin());
     const double rate_hz = observationRate(code, track);
     double best_mismatch = std::numeric_limits<double>::infinity();
-    const std::size_t points = gridPoints(kLowestSigmaHz, kHighestSigmaHz, kSigmaRatio);
+    const std::size_t points = gridPoints(kLowestSigmaHz, highestSigmaHz(code), kSigmaRatio);
     for (std::size_t k = 0; k < points; ++k) {
         const double sigma = kLowestSigmaHz * std::pow(kSigmaRatio, static_cast<double>(k));
-        const double fitted = optimalWidth(sigma, track.power[strongest],
-                                           track.raw_noise[strongest], rate_hz, frameSeconds(code));
+        const double fitted =
+            optimalWidth(code, sigma, track.power[strongest], track.raw_noise[strongest], rate_hz);
         const double mismatch = std::abs(std::log(fitted / width_s));
         if (mismatch < best_mismatch) {
             best_mismatch = mismatch;
@@ -335,8 +342,8 @@ void fitDoppler(const Code& code, Track& track) {
 void smooth(const Code& code, Track& track) {
     const double rate_hz = observationRate(code, track);
     for (std::size_t path = 0; path < track.paths; ++path) {
-        const double width_s = optimalWidth(track.doppler_sigma_hz, track.power[path],
-                                            track.raw_noise[path], rate_hz, frameSeconds(code));
+        const double width_s = optimalWidth(code, track.doppler_sigma_hz, track.power[path],
+                                            track.raw_noise[path], rate_hz);
         kernelSpectra(code, width_s, track);
         weightSums(code, track);
         estimatePath(code, path, track);

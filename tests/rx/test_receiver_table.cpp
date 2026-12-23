@@ -28,7 +28,7 @@ using test::Transmission;
 // that fec codes (a whole number of bytes).
 std::vector<RobustShape> tableShapes() {
     std::vector<RobustShape> shapes;
-    for (const phy::RobustModem& modem : phy::robustModems()) {
+    for (const phy::RobustModem& modem : phy::robustModems(Band::Wide)) {
         std::size_t air_bits = modem.air_bits(648);
         while (air_bits % 8 != 0)
             air_bits = modem.air_bits(air_bits + 1);
