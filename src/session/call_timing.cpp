@@ -28,8 +28,8 @@ SampleTime CallControl::peerFreeAfter(SampleTime heard_end) const {
     return link::replyNotBefore(heard_end, peer_deaf_after_);
 }
 
-SampleTime CallControl::missedAnswerOver(SampleTime deadline) const {
-    return link::replyNotBefore(deadline + longFrameSamples(settings_.band), kMaxDeafAfter);
+SampleTime CallControl::missedAnswerOver(Band band, SampleTime deadline) const {
+    return link::replyNotBefore(deadline + longFrameSamples(band), kMaxDeafAfter);
 }
 
 SampleTime CallControl::replyLatest(const Sent& sent, SampleTime announced) const {
@@ -42,8 +42,9 @@ SampleTime CallControl::replyLatest(const Sent& sent, SampleTime announced) cons
 // failed short attempt (shortTimeOut) starts within it. After a lost frame 3 or 4 its caller waits
 // out frame 4, after an answer signature it never heard only that signature, both as late as the
 // protocol allows; the caller then bounds the unheard callee's deaf-after by the wire's longest.
-SampleTime CallControl::connectPatience(SampleTime caller_deaf, SampleTime callee_deaf) const {
-    const SampleTime frame = shortFrameSamples(settings_.band);
+SampleTime CallControl::connectPatience(Band band, SampleTime caller_deaf,
+                                        SampleTime callee_deaf) const {
+    const SampleTime frame = shortFrameSamples(band);
     const auto fourth = link::replyWindow(frame, caller_deaf, settings_.reply_slack);
     const SampleTime keyed = settings_.reply_slack + link::kRoundTrip;
     return keyed + std::max(link::afterLatestAnswer(fourth, frame, callee_deaf),
@@ -54,19 +55,37 @@ SampleTime CallControl::connectPatience(SampleTime caller_deaf, SampleTime calle
 // Allow the same bounded keying delay as a reply. Only a caller that keys again after a failed
 // short attempt waits for this, and its first full Connect does not: the callee listens for it.
 // `cap` is the first burst the answer offered: that callee may listen longer still.
-SampleTime CallControl::calleeIdentOver(SampleTime answer_end, SampleTime deaf_after,
+SampleTime CallControl::calleeIdentOver(Band band, SampleTime answer_end, SampleTime deaf_after,
                                         std::optional<RungCode> cap) const {
     const auto third = link::replyWindow(answer_end, deaf_after, settings_.reply_slack);
     const SampleTime listens =
-        third.latest + firstBurstPatience(cap) +
-        connectPatience(samplesFromMs(wire::deafAfterClassMs(deafClass())), deaf_after);
-    const auto closing = link::replyWindow(missedAnswerOver(listens), 0, settings_.reply_slack);
-    return link::afterLatestAnswer(closing, longFrameSamples(settings_.band), deaf_after);
+        third.latest + firstBurstPatience(band, cap) +
+        connectPatience(band, samplesFromMs(wire::deafAfterClassMs(deafClass())), deaf_after);
+    const auto closing =
+        link::replyWindow(missedAnswerOver(band, listens), 0, settings_.reply_slack);
+    return link::afterLatestAnswer(closing, longFrameSamples(band), deaf_after);
 }
 
 void CallControl::leaveReplyTurn() {
-    if (deadline_) holdJobsUntil(missedAnswerOver(*deadline_));
+    if (deadline_) holdJobsUntil(missedAnswerOver(band_, *deadline_));
     holdJobsUntil(callee_ident_until_);
+}
+
+bool CallControl::airFreeBy(SampleTime due, bool names_me) const {
+    const bool committed = std::ranges::any_of(jobs_, [names_me](const Queued& q) {
+        return q.teardown && (!names_me || q.kind != ControlJob::Ident);
+    });
+    const bool on_air = std::ranges::any_of(taken_, [this](const Taken& job) {
+        return job.exchange != exchange_ || state_ == CallState::Idle;
+    });
+    return !committed && !on_air && airFreeAt() <= due;
+}
+
+// The Ident awaited after a Disconnect is that peer's alone, and its Connect carries its callsign
+// in the Ident's place (queue): the wait ends where the Connect's answer may start.
+// Its callsign, not its address: two stations can share one.
+void CallControl::endReturnIdentWait(const wire::Callsign& caller, SampleTime due) {
+    if (return_ident_.from == caller) return_ident_.until = std::min(return_ident_.until, due);
 }
 
 // A crossed caller may still owe a different short callee time to identify.
@@ -75,8 +94,9 @@ void CallControl::leaveReplyTurn() {
 bool CallControl::canAnswerCrossed(const Heard& heard) const {
     const auto deaf = std::get<wire::Connect>(heard.frame.body).deaf_after_ms;
     const auto due = link::replyNotBefore(heard.start + heard.samples, samplesFromMs(deaf));
-    if (air_free_at_ > due || callee_ident_until_ > due) return false;
-    if (short_ != ShortStep::None && deadline_ && missedAnswerOver(*deadline_) > due) return false;
+    if (!airFreeBy(due, true) || callee_ident_until_ > due) return false;
+    if (short_ != ShortStep::None && deadline_ && missedAnswerOver(band_, *deadline_) > due)
+        return false;
     // An outstanding short report can put that limit later still, even after a redial.
     return std::ranges::none_of(taken_, [](const Taken& job) {
         return !job.answered &&
@@ -135,11 +155,11 @@ void CallControl::waitForCrossedAnswer(const Heard& heard) {
 // (the higher out of attempts), its own deadline runs out and it retries as any caller does.
 void CallControl::withholdCrossedAnswer(SampleTime heard_end, SampleTime envelope) {
     const SampleTime start = std::max(
-        {peer_free_at_, heard_end + envelope + kReplyGuard, air_free_at_, callee_ident_until_});
-    const SampleTime frame = longFrameSamples(settings_.band);
+        {peer_free_at_, heard_end + envelope + kReplyGuard, airFreeAt(), callee_ident_until_});
+    const SampleTime frame = longFrameSamples(band_);
     const SampleTime peer_deadline =
         link::replyWindow(heard_end, peer_deaf_after_, settings_.reply_slack).latest;
-    const SampleTime peer_retry = missedAnswerOver(peer_deadline);
+    const SampleTime peer_retry = missedAnswerOver(band_, peer_deadline);
     if (start + frame + link::kRoundTrip + kReplyGuard <= peer_retry) {
         sendConnect(start);
         return;
@@ -150,8 +170,8 @@ void CallControl::withholdCrossedAnswer(SampleTime heard_end, SampleTime envelop
 }
 
 SampleTime CallControl::exchangeSamples(SampleTime deaf_after) const {
-    return 2 * longFrameSamples(settings_.band) + 2 * deaf_after + 2 * kReplyGuard +
-           settings_.reply_slack + link::kRoundTrip;
+    return 2 * longFrameSamples(band_) + 2 * deaf_after + 2 * kReplyGuard + settings_.reply_slack +
+           link::kRoundTrip;
 }
 
 }  // namespace ultra::session

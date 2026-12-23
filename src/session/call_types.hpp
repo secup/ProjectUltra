@@ -23,6 +23,7 @@ namespace ultra::session {
 // assumed from its kind.
 struct Heard {
     wire::ControlFrame frame;
+    Band band;  // its chirp's
     SampleTime start;
     SampleTime samples;
     // Both call lengths use the request's chirp SNR for the first DATA rung. A nonfinite
@@ -53,6 +54,7 @@ struct AwaitedAsk {
 // an answer (rate's pick from the signature's reading; the engine's).
 struct HeardSignature {
     wire::Signature signature;
+    Band band;  // its chirp's
     SampleTime start;
     SampleTime samples;
     wire::ControlCode named;
@@ -144,7 +146,7 @@ struct DataSetup {
     std::uint16_t seq;
     // Changes with every exchange: a later setup, or an event of a later call, supersedes this.
     std::uint32_t generation;
-    Band band;  // the call's (CallSettings::band): every DATA burst and ACK of the call is on it
+    Band band;  // the call's (CallControl::band): every DATA burst and ACK of the call is on it
     RungCode first_rung;
     SampleTime deaf_after;       // this station's, as its frames announced it (whole 10 ms)
     SampleTime peer_deaf_after;  // the peer's, as its latest frame announced it

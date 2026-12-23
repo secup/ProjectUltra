@@ -80,10 +80,10 @@ ULTRA_TEST(aPublicIdentNamesTheCallerOnlyForItsOwnAddressee) {
     if (!other || !right) return;
     CHECK(!accepts(wire::ident_vector::kToK1abc, code));
     const SampleTime at = x.accept.end + kDeafAfter;
-    b.control.heard(Heard{*other, at, CallControl::longFrameSamples(Band::Wide)});
+    b.control.heard(Heard{*other, Band::Wide, at, CallControl::longFrameSamples(Band::Wide)});
     CHECK(!b.control.peerIdentified());
     CHECK(accepts(wire::ident_vector::kToW1aw, code));
-    b.control.heard(Heard{*right, at, CallControl::longFrameSamples(Band::Wide)});
+    b.control.heard(Heard{*right, Band::Wide, at, CallControl::longFrameSamples(Band::Wide)});
     CHECK(b.control.peerIdentified());
 }
 

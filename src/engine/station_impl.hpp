@@ -31,7 +31,7 @@
 #include "link/file_stream.hpp"
 #include "link/queued_content.hpp"
 #include "rx/ack_receiver.hpp"
-#include "rx/robust_receiver.hpp"
+#include "rx/band_receiver.hpp"
 #include "session/call_control.hpp"
 #include "tx/ofdm_render_cache.hpp"
 
@@ -121,6 +121,7 @@ struct StationCore::Impl {
     // Short prior while it holds).
     void requestDataExpectation(SampleTime from, rx::FirstBurstId first = rx::kNoFirstBurst);
     void request(ReceiverRequest&& request);
+    std::optional<Band> callBand() const;
 
     // The data path (station_data.cpp).
     void installSetups(SampleTime from, rx::FirstBurstId first = rx::kNoFirstBurst);
@@ -226,18 +227,21 @@ struct StationCore::Impl {
     StationSettings settings;
     wire::StationHash me;
     audio::Playout playout;
-    std::vector<rx::RobustShape> shapes;
     // The process's shared set (built here by the first station), which outlives every reader
     // that borrows one.
     const DataReducers& reducers = DataReducers::shared();
-    rx::RobustReceiver receiver;
+    rx::BandReceiver receiver;
     std::unique_ptr<session::CallControl> calls;  // built once the period size is known
-    rx::AckReceiver acks;                         // the receiver side's, beside `receiver`
-    std::deque<KeyedJob> keyed;                   // handed to Playout, not yet reported
+    // The receiver side's, beside `receiver`: one a band (indexOf), so a call on either starts with
+    // its history.
+    std::array<rx::AckReceiver, kBands.size()> acks{rx::AckReceiver(Band::Wide),
+                                                    rx::AckReceiver(Band::Narrow)};
+    std::deque<KeyedJob> keyed;  // handed to Playout, not yet reported
     // The data path: the call's generation and its one side (M3 sends one way), the CFO of the
     // peer frame its setup rests on, the file queued for the next call, the ACKs to key, and the
     // air time of the peer's latest qualifying evidence.
     std::optional<std::uint32_t> data_generation;
+    Band data_band = Band::Wide;  // that call's, kept while it closes behind a redial
     std::unique_ptr<DataSender> data_tx;
     // OFDM bursts' frames rendered alone and kept: a resend reuses its members, and the next
     // burst's new members and head render while this burst is on the air (station_render.cpp).
@@ -309,12 +313,15 @@ struct StationCore::Impl {
     // ours keys in it (tx.md, The safe stop).
     SampleTime turn_held_until = 0;
     std::uint32_t rx_ack_turn = 0;    // the receiver side's: the window it holds
+    Band rx_ack_band = Band::Wide;    // and its band: the other's receiver answers nothing
+    bool rx_in_call = false;          // the receiver side's: the last request had a call's band
     bool reapply_acceptance = false;  // the receiver holds a data expectation control dropped
     SampleTime step_from = 0;         // the control step's `from`
     // Received files, kept until the frontend's queue takes them (FileReceived then).
     std::deque<ReceivedItem> files_waiting;
     audio::SpscQueue<ReceivedItem> files_out{4};  // control -> frontend
     AcceptanceRequest applied{};                  // the acceptance last handed to the receiver
+    std::optional<Band> applied_band;             // and the band it was to follow
     SampleTime period_size = 0;                   // the first period's; every period has it
 
     audio::SpscQueue<Command> commands{64};  // frontend -> control
@@ -329,6 +336,7 @@ struct StationCore::Impl {
     // The receive step's, touched only by the receiving side.
     std::vector<rx::RxEvent> fresh;
     std::vector<rx::AckEvent> fresh_acks;
+    std::vector<rx::AckEvent> stale_acks;  // an ended call's, on the other band
     std::vector<RxItem> step;
     SampleTime rx_consumed = 0;  // the stream position of the receiver's next sample
 
@@ -371,7 +379,7 @@ struct StationCore::Impl {
 
 // The most a short-call station's chirp detector may lag a signature (session::maxReportLag of
 // the call's length): rx's bound, none while short calls are off (it costs the detector work).
-std::optional<SampleTime> shortCallReportLag(const StationSettings& settings);
+std::optional<SampleTime> shortCallReportLag(const StationSettings& settings, Band band);
 std::vector<rx::RobustShape> controlShapes();
 std::vector<rx::RobustShape> shortCallShapes();
 std::vector<rx::RobustShape> stationShapes(Band band);

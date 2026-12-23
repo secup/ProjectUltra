@@ -18,14 +18,16 @@ namespace ultra::engine {
 
 namespace {
 
-// The burst's last frame decoded and accepted, as a peer frame a name is read from: its air start,
-// CFO and span. None when no frame of the burst decoded (a descriptor's event is no frame).
-std::optional<HeardChirp> lastDecoded(ClosedBurst burst) {
+// The last frame decoded of a burst on `band` and accepted, as a peer frame a name is read from:
+// its air start, CFO and span. None when no frame of the burst decoded (a descriptor's event is no
+// frame).
+std::optional<HeardChirp> lastDecoded(Band band, ClosedBurst burst) {
     const std::vector<rx::RxEvent>& events = *burst.events;
     for (std::size_t i = events.size(); i-- > 0;) {
         const rx::RxEvent& event = events[i];
         if (event.kind != rx::RxEventKind::FrameDecoded || (*burst.refused)[i]) continue;
-        return HeardChirp{.start = event.evidence.start - burst.input_latency,
+        return HeardChirp{.band = band,
+                          .start = event.evidence.start - burst.input_latency,
                           .cfo_hz = event.evidence.cfo_hz,
                           .span_hz = event.evidence.cfo_span_hz};
     }
@@ -69,13 +71,13 @@ BurstSettled settlementOf(ClosedBurst burst, std::uint32_t rx_burst) {
 
 std::optional<HeardChirp> nextBurstNamedFrom(Band band, const link::PeerTiming& timing,
                                              ClosedBurst burst, RungCode rung, SampleTime ack_end) {
-    const std::optional<HeardChirp> frame = lastDecoded(burst);
+    const std::optional<HeardChirp> frame = lastDecoded(band, burst);
     if (!frame) return std::nullopt;
     // The burst's chirp reading: its first event's (none on a burst found without a chirp, which
     // names Full).
     const session::PeerReading reading{
         .channel_snr_db = burst.events->front().evidence.channel_snr_db,
-        .prior_bound_hz = namedChirpPrior(band, *frame, ack_end).bound_hz};
+        .prior_bound_hz = namedChirpPrior(*frame, ack_end).bound_hz};
     const SampleTime retry =
         missedTurnSamples(band, rung, timing.peer_deaf_after, timing.my_deaf_after);
     if (session::dataChirpFor(band, rung, reading, retry) != sync::ChirpLength::Short)

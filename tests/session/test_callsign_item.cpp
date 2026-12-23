@@ -94,7 +94,8 @@ ULTRA_TEST(aPublicIdentCanConstrainTheCallsignItemButCannotReleaseData) {
     CHECK(wire::hashCallsign(twin) == a.hash && twin != caller);
     const wire::ControlFrame ident{setup->seq, a.hash, b.hash,
                                    wire::Ident{caller, callsignOf("VE2ABC")}};
-    b.control.heard(Heard{ident, ack.end + kDeafAfter, CallControl::longFrameSamples(setup->band)});
+    b.control.heard(Heard{ident, setup->band, ack.end + kDeafAfter,
+                          CallControl::longFrameSamples(setup->band)});
     CHECK(!b.control.identifyCaller(setup->generation, twin));
     CHECK(!b.control.peerIdentified() && b.control.identifications() == 0);
     CHECK(b.control.identifyCaller(setup->generation, caller));

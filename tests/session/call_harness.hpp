@@ -50,6 +50,7 @@ inline CallSettings settingsFor(const char* callsign, std::uint64_t seed) {
 // A key-down on the air: its first frame as the receiver decoded it, the Idents behind it on the
 // same key-down (a Disconnect's), and its timing.
 struct OnAir {
+    Band band = Band::Wide;
     bool decoded = false;
     wire::ControlFrame frame{};
     std::vector<wire::ControlFrame> idents_behind{};
@@ -80,6 +81,7 @@ inline std::optional<wire::ControlFrame> decodeAs(const tx::TxFrame& f, const fe
 inline OnAir airOf(const tx::TxJob& job, SampleTime start, std::uint32_t key) {
     const tx::TxFrame& f = job.frames.front();
     OnAir air;
+    air.band = job.band;
     for (const std::size_t bytes : {wire::kLongContentBytes, wire::kShortContentBytes}) {
         if (const auto frame = decodeAs(f, tx::controlCode(f.modulation, bytes), bytes, key)) {
             air.decoded = true;
@@ -155,7 +157,7 @@ inline Station shortStation(const char* callsign, std::uint64_t seed, RungCode r
 }
 
 inline Heard heardOf(const OnAir& air) {
-    return Heard{air.frame, air.start, air.first_end - air.start};
+    return Heard{air.frame, air.band, air.start, air.first_end - air.start};
 }
 
 inline constexpr double kNoReading = -std::numeric_limits<double>::infinity();
@@ -191,7 +193,7 @@ inline std::optional<HeardSignature> signatureOf(const OnAir& air, wire::Signatu
     if (outcome.stop != fec::DecodeStop::Accepted) return std::nullopt;
     const auto signature = wire::parseSignature(info, kind);
     if (!signature) return std::nullopt;
-    return HeardSignature{*signature, air.start, air.end - air.start, named};
+    return HeardSignature{*signature, air.band, air.start, air.end - air.start, named};
 }
 
 // The station hears a signature it awaits, as the engine hands rx's event to session.

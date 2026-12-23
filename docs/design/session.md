@@ -302,6 +302,12 @@ event, so the engine compares the generation after every step and drops what it 
 older one (Codex on #143). A take is the irrevocable hand-off to the transmitter: exactly one
 report follows it, in order; nothing revokes a taken job.
 
+**The call's band.** A call runs on its caller's band, Connect to closing Ident. A station calls on
+its own (`CallSettings::band`); an answerer takes the band of the chirp that called it (`Heard::band`:
+the call signature's, or the Connect's) until its next call (`CallControl::band`). Every length, wait,
+rung and price of the exchange reads that one band; the engine's price functions take it as their
+first argument.
+
 **The connect pick.** The answerer names the call's first data rung in its ConnectAck, always a
 rung the caller receives (the Connect's waveform mask): the first of the caller's forced rung
 (its `data_rung`, riding the Connect), this station's own `data_rung`, and, when this station is
@@ -585,7 +591,9 @@ an Ident with a full Connect, changing peers and starting another signature all 
 - Hearing a Disconnect reserves its trailing Ident through the closer's recovery and guard.
   Sending one reserves the possible return Ident through its latest start, one long frame and
   the longest recovery and guard. A missed ACK may have left the peer owing an Ident. Even
-  when playout cuts the key-down, the peer may use its planned end, so the retry waits too.
+  when playout cuts the key-down, the peer may use its planned end, so the retry waits too. That
+  peer's own Connect ends the wait: it carries the callsign in the Ident's place. It is known by
+  its callsign, since another station can share its address.
 - Leaving an exchange with a reply pending reserves through `missedAnswerOver` of the reply's
   deadline. An outstanding report supplies that deadline even after hang-up. A whole callsign
   clears the debt, while an unreported signature can still require an Ident.
@@ -598,6 +606,12 @@ an Ident with a full Connect, changing peers and starting another signature all 
   Connect tens of seconds, so there an Ident can meet a later Connect. From there allow a reply window for keying its Ident, one
   long frame, its recovery and the guard. Frame 3 and the first full Connect after the attempt go
   before that; everything later waits for it.
+
+An idle station takes a call only if these reservations end by its answer's first legal start
+(`airFreeBy`) and nothing already committed goes first: a Disconnect, a closing Ident ahead of an
+answer signature (a ConnectAck replaces it), or a key-down not yet reported. Else the answer could
+pass the caller's reply window. The call opens nothing
+then, and a retry heard once the air is free is answered.
 
 This bound assumes a station meeting the reply envelope. Before setup, a candidate at the
 deadline can need at most one long frame to read. The short-call detector's `maxReportLag`
@@ -682,4 +696,4 @@ station is doing, and a limit, where the rig calls for one, says when the settin
   the fallback for any future short call.
 - `C_max` measured on a Pi 5 (until then the simulator's `decode_bound` is a placeholder).
 - The VOX attack bound in `K_max`.
-- 500 Hz: the narrow chirp is 2.2 s, and a station answers on its own band's chirp alone.
+- 500 Hz: the narrow chirp is 2.2 s.

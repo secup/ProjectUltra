@@ -95,6 +95,7 @@ struct Station {
     std::optional<sim::Keying> vox;
 
     explicit Station(const StationSettings& settings) : core(settings), keying(settings.keying) {
+        CHECK(validStationSettings(settings, kPeriod));  // the core only asserts it
         if (keying.method == audio::KeyingMethod::Vox)
             vox.emplace(sim::KeyingConfig{
                 .mode = sim::KeyingMode::Vox,

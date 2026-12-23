@@ -126,9 +126,12 @@ struct StationSettings {
     // The session's back-off and seq draws: a simulated run replays exactly. A real station seeds
     // it from its clock: a restart on the same seed repeats its calls' seqs, and so their ACK keys.
     std::uint64_t seed = 0;
-    // The operator's band (session::CallSettings::band): every call this station makes or answers
-    // runs on it (engine.md, The call's band).
+    // The operator's band (session::CallSettings::band): this station calls on it (engine.md, The
+    // call's band).
     Band band = Band::Wide;
+    // Whether an idle station also takes calls on the other band, answering on its caller's. It
+    // costs a second chirp search while no call is up. Off: it listens on its own band alone.
+    bool answers_both_bands = false;
     // The operator's data rung (session::CallSettings::data_rung), kNoRung or a catalog rung: a
     // call's Connect forces it on the answerer; with kNoRung, the default, it picks on its reading.
     RungCode data_rung = kNoRung;
@@ -174,6 +177,11 @@ SampleTime renderAllowance(const StationSettings& settings, SampleTime period);
 // no term negative and the sum within it, each term compared with what is left before it is
 // added, so settings far beyond it cannot wrap. A frontend checks it before it builds the station.
 bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period);
+
+// The bands an idle station hears calls on.
+constexpr bool listensOn(const StationSettings& settings, Band band) {
+    return band == settings.band || settings.answers_both_bands;
+}
 
 // Whether `settings` can build a station: decode costs not negative, a decode bound that covers
 // one read of either kind (rx always runs an OFDM member's primary read and a robust frame's first

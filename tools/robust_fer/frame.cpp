@@ -198,7 +198,8 @@ FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint
     if (own == nullptr) return result;
     result.found = true;
     if (result.decoded)
-        result.heard = engine::HeardChirp{.start = own->evidence.start,
+        result.heard = engine::HeardChirp{.band = own->evidence.band,
+                                          .start = own->evidence.start,
                                           .cfo_hz = own->evidence.cfo_hz,
                                           .span_hz = own->evidence.cfo_span_hz};
     result.iterations = own->outcome.iterations;
@@ -302,7 +303,7 @@ std::optional<sync::CfoPrior> FrameRunner::previousPrior(std::uint64_t seed) con
     const Reception heard = hear(draw, block, sync::ChirpLength::Full, {});
     const FrameResult before = judge(heard.events, block, heard.chirp_start, call_, shape_);
     if (!before.heard) return std::nullopt;
-    return engine::namedChirpPrior(setup_.band, *before.heard,
+    return engine::namedChirpPrior(*before.heard,
                                    before.heard->start + samplesFromSeconds(kShortPriorAgeS));
 }
 

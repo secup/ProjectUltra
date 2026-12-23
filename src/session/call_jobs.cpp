@@ -27,7 +27,7 @@ bool CallControl::queue(ControlJob kind, std::initializer_list<wire::FrameBody> 
                         SampleTime not_before, std::optional<wire::ControlCode> code,
                         sync::ChirpLength chirp) {
     tx::TxJob job;
-    job.band = settings_.band;
+    job.band = band_;
     job.not_before = not_before;
     job.chirp = chirp;
     // A short callee that never heard frame 3 identifies to every station.
@@ -54,8 +54,9 @@ bool CallControl::queue(ControlJob kind, std::initializer_list<wire::FrameBody> 
     if (names_me)
         std::erase_if(jobs_,
                       [](const Queued& q) { return q.teardown && q.kind == ControlJob::Ident; });
-    jobs_.push_back(
-        Queued{kind, exchange_, std::move(job), code, to, kind == ControlJob::Disconnect});
+    jobs_.push_back(Queued{kind, exchange_, std::move(job), code, to,
+                           kind == ControlJob::Disconnect,
+                           kind == ControlJob::Disconnect ? peer_callsign_ : std::nullopt});
     return true;
 }
 
@@ -75,7 +76,7 @@ bool CallControl::closingWork() const {
 
 std::optional<SampleTime> CallControl::nextJobAt() const {
     if (jobs_.empty()) return std::nullopt;
-    return std::max(jobs_.front().job.not_before, air_free_at_);
+    return std::max(jobs_.front().job.not_before, airFreeAt());
 }
 
 std::optional<ControlJobInfo> CallControl::nextJob() const {
@@ -90,7 +91,7 @@ std::optional<tx::TxJob> CallControl::takeJob() {
     Queued queued = std::move(jobs_.front());
     queued.job.not_before = *due;
     jobs_.pop_front();
-    taken_.push_back(Taken{queued.kind, queued.exchange});
+    taken_.push_back(Taken{queued.kind, queued.exchange, queued.peer, queued.job.band});
     // Taken is on the air: the caller may key DATA as soon as it ends.
     const bool answer =
         queued.kind == ControlJob::ConnectAck || queued.kind == ControlJob::ShortConnectAck;
@@ -110,7 +111,7 @@ void CallControl::publishSetup(CallRole role, std::uint16_t payload_bytes) {
                        .peer = peer_,
                        .seq = seq_,
                        .generation = exchange_,
-                       .band = settings_.band,
+                       .band = band_,
                        .first_rung = first_rung_,
                        .deaf_after = announced_,
                        .peer_deaf_after = peer_deaf_after_,

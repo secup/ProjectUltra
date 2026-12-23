@@ -75,9 +75,9 @@ ULTRA_TEST(anIdentHeardFromThePeerIsEvidenceOfIt) {
     const SampleTime later = ack.end + 48'000;
     wire::ControlFrame stale = ident;
     stale.seq = static_cast<std::uint16_t>(ident.seq + 1);
-    b.control.heard(Heard{stale, later, 1'000});
+    b.control.heard(Heard{stale, Band::Wide, later, 1'000});
     CHECK(b.control.lastPeerStart() == connect.start);
-    b.control.heard(Heard{ident, later, 1'000});
+    b.control.heard(Heard{ident, Band::Wide, later, 1'000});
     CHECK(b.control.lastPeerStart() == later);
 }
 
@@ -154,7 +154,7 @@ ULTRA_TEST(theStationHearingADisconnectIdentifiesIfItKeyedSince) {
         if (!ident) continue;
         CHECK(isIdent(ident->frame, "W1AW", callsignOf("VE2ABC")));
         // The closer's Ident follows its Disconnect: B waits until A hears again after both.
-        CHECK(c.b.control.disconnectKeyDownEnd(bye.first_end) == bye.end);
+        CHECK(c.b.control.disconnectKeyDownEnd(Band::Wide, bye.first_end) == bye.end);
         CHECK(ident->start >= bye.end + kDeafAfter);
     }
 }
@@ -184,7 +184,7 @@ ULTRA_TEST(aDisconnectCutShortKeysItsIdentAgainOnce) {
     const SampleTime cut = c.ack.end + 300'000;
     // The Disconnect was heard. Its peer still waits out the promised Ident before returning
     // its own. The retry must leave room for that entire turn.
-    const SampleTime planned = c.b.control.disconnectKeyDownEnd(cut - 12'000);
+    const SampleTime planned = c.b.control.disconnectKeyDownEnd(Band::Wide, cut - 12'000);
     c.a.control.sent(Sent{
         .frame_end = cut, .hears_again = cut + kDeafAfter, .whole = false, .planned_end = planned});
     const auto next = c.a.control.nextJob();
@@ -228,13 +228,13 @@ ULTRA_TEST(anIdentFromAHashTwinDoesNotRenewTheCall) {
     wire::ControlFrame frame{c.ack.frame.seq, c.b.hash, c.a.hash,
                              wire::Ident{twin, callsignOf("VE2ABC")}};
     const SampleTime start = c.ack.end + kDeafAfter;
-    c.a.control.heard(Heard{frame, start, CallControl::longFrameSamples(Band::Wide)});
+    c.a.control.heard(Heard{frame, Band::Wide, start, CallControl::longFrameSamples(Band::Wide)});
     CHECK(c.a.control.lastPeerStart() == c.ack.start);
     frame.body = wire::Ident{callsignOf("W1AW"), callsignOf("K1ABC")};
-    c.a.control.heard(Heard{frame, start, CallControl::longFrameSamples(Band::Wide)});
+    c.a.control.heard(Heard{frame, Band::Wide, start, CallControl::longFrameSamples(Band::Wide)});
     CHECK(c.a.control.lastPeerStart() == c.ack.start);
     frame.body = wire::Ident{callsignOf("W1AW"), callsignOf("VE2ABC")};
-    c.a.control.heard(Heard{frame, start, CallControl::longFrameSamples(Band::Wide)});
+    c.a.control.heard(Heard{frame, Band::Wide, start, CallControl::longFrameSamples(Band::Wide)});
     CHECK(c.a.control.lastPeerStart() == start);
 }
 

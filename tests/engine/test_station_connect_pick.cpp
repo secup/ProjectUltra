@@ -112,6 +112,7 @@ ULTRA_TEST(theConnectReferenceUsesTheAnswerersAnnouncedRecovery) {
                              .from = wire::hashCallsign(request.caller),
                              .to = wire::hashCallsign(answerer.callsign),
                              .body = request},
+                   .band = Band::Wide,
                    .start = 0,
                    .samples = session::CallControl::longFrameSamples(Band::Wide),
                    .channel_snr_db = snr_db});
@@ -138,6 +139,7 @@ void checkFailedChirp(SampleTime start, bool in_call) {
     request.forced_rung = RungCode{1};
     const session::Heard connect{.frame = {1, wire::hashCallsign(request.caller),
                                            wire::hashCallsign(settings.callsign), request},
+                                 .band = settings.band,
                                  .start = samplesFromMs(2000),
                                  .samples = session::CallControl::longFrameSamples(settings.band)};
     CHECK(ReceiverGate::answer(station.core, connect, kDataFrom));

@@ -31,8 +31,8 @@
 
 namespace ultra::engine {
 
-sync::CfoPrior namedChirpPrior(Band band, const HeardChirp& frame, SampleTime from) {
-    const SampleTime latest = from + session::CallControl::longFrameSamples(band) +
+sync::CfoPrior namedChirpPrior(const HeardChirp& frame, SampleTime from) {
+    const SampleTime latest = from + session::CallControl::longFrameSamples(frame.band) +
                               session::kMaxDeafAfter + session::kMaxAnswerLateness;
     const double span = std::isfinite(frame.span_hz) ? frame.span_hz : sync::kMaxChirpCfoHz;
     const double age_s = secondsFromSamples(latest - frame.start);
@@ -113,15 +113,9 @@ rx::Expectation callExpectation(const AcceptanceRequest& request, const ReadingS
     return expectation;
 }
 
-void applyAcceptance(rx::RobustReceiver& receiver, const AcceptanceRequest& request,
-                     const ReadingStation& station) {
-    receiver.setExpectation(callExpectation(request, station), request.from);
-    if (request.kind == session::Acceptance::FromPeer) receiver.newSession(request.from);
-}
-
-bool applyRequest(rx::RobustReceiver& receiver, rx::AckReceiver& acks,
-                  const ReceiverRequest& request, const ReadingStation& station,
-                  SampleTime consumed) {
+bool applyRequest(rx::BandReceiver& receiver, rx::AckReceiver& acks, const ReceiverRequest& request,
+                  const ReadingStation& station, SampleTime consumed) {
+    receiver.follow(request.band);
     switch (request.kind) {
         case ReceiverRequest::Kind::Acceptance:
             applyAcceptance(receiver, request.acceptance, station);

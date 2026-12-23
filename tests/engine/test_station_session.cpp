@@ -18,6 +18,7 @@
 #include "fec/codec.hpp"
 #include "phy/robust_family.hpp"
 #include "rx/ack_receiver.hpp"
+#include "rx/band_receiver.hpp"
 #include "rx/read_budget.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sync/chirp.hpp"
@@ -120,9 +121,9 @@ ULTRA_TEST(anAckWindowIsSetUntilTheStreamPassesItsHistory) {
     // Judged where the receiver applies it, on its own stream position. A window the stream passed
     // by kIdleHistory exactly is still searched whole; one sample more is not set, and its burst's
     // answer is a miss.
-    rx::RobustReceiver receiver(
-        Band::Wide, std::span(&kMember, 1),
-        [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; });
+    const std::array listening{rx::BandListening{.band = Band::Wide, .shapes = {kMember}}};
+    rx::BandReceiver receiver(
+        listening, [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; });
     rx::AckReceiver acks{Band::Wide};
     ReceiverRequest window{};
     window.kind = ReceiverRequest::Kind::AckWindow;

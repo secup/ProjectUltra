@@ -31,8 +31,8 @@ Station burstStation(const char* callsign, std::uint64_t seed) {
     CallSettings settings = settingsFor(callsign, seed);
     settings.short_attempts = 1;
     settings.data_rung = kNoRung;
-    settings.first_burst_cap = [](double, SampleTime) { return std::optional(kCap); };
-    settings.first_burst_rung = [](const FirstBurstOffer& offer) {
+    settings.first_burst_cap = [](Band, double, SampleTime) { return std::optional(kCap); };
+    settings.first_burst_rung = [](Band, const FirstBurstOffer& offer) {
         return std::optional(offer.cap);
     };
     return Station{CallControl(settings), wire::hashCallsign(settings.me)};
@@ -96,13 +96,13 @@ ULTRA_TEST(aFirstBurstOutsideTheOfferMakesNoCall) {
 namespace {
 
 // How long B, deaf for `deaf_after`, holds its offer when a lost burst at `rung` costs `retry`.
-SampleTime offerHeld(const std::function<SampleTime(RungCode, SampleTime)>& retry,
+SampleTime offerHeld(const std::function<SampleTime(Band, RungCode, SampleTime)>& retry,
                      SampleTime deaf_after = samplesFromMs(170)) {
     CallSettings settings = settingsFor("W1AW", 2);
     settings.deaf_after = deaf_after;
     settings.short_attempts = 1;
     settings.data_rung = kNoRung;
-    settings.first_burst_cap = [](double, SampleTime) { return std::optional(kFastCap); };
+    settings.first_burst_cap = [](Band, double, SampleTime) { return std::optional(kFastCap); };
     settings.first_burst_retry = retry;
     Station a = burstStation("VE2ABC", 1);
     Station b{CallControl(settings), wire::hashCallsign(settings.me)};
@@ -125,11 +125,11 @@ SampleTime offerHeld(const std::function<SampleTime(RungCode, SampleTime)>& retr
 // outlasts the costliest retry it allows, not the cap's own.
 ULTRA_TEST(anOfferOutlastsTheSlowestBurstItAllows) {
     const auto all = [](SampleTime cost) {
-        return offerHeld([cost](RungCode, SampleTime) { return cost; });
+        return offerHeld([cost](Band, RungCode, SampleTime) { return cost; });
     };
     const SampleTime slow = all(480'000);
     CHECK(slow > all(240'000));
-    CHECK(offerHeld([](RungCode rung, SampleTime) {
+    CHECK(offerHeld([](Band, RungCode rung, SampleTime) {
               return rung == kOfdmRungCodes.front() ? SampleTime{480'000} : SampleTime{240'000};
           }) == slow);
 }
@@ -139,7 +139,7 @@ ULTRA_TEST(anOfferOutlastsTheSlowestBurstItAllows) {
 ULTRA_TEST(anOfferCountsTheDeafAfterItsSignatureGave) {
     const auto held = [](std::uint16_t deaf_ms) {
         const SampleTime deaf_after = samplesFromMs(deaf_ms);
-        return offerHeld([deaf_after](RungCode, SampleTime) { return 240'000 + deaf_after; },
+        return offerHeld([deaf_after](Band, RungCode, SampleTime) { return 240'000 + deaf_after; },
                          deaf_after);
     };
     CHECK(wire::deafAfterClass(18) == wire::deafAfterClass(34));

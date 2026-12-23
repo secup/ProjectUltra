@@ -162,8 +162,9 @@ ULTRA_TEST(aCrossedFullCallRetiresEvenAnUnreportedSignature) {
 }
 
 ULTRA_TEST(aStaleReportChangesNothing) {
-    // B answers A, hangs up before the answer's report, then answers C: A's late report must not
-    // connect B to C. The answer to A was on the air, so A gets its Disconnect first.
+    // B answers A and hangs up before the answer's report: A's late report must connect B to no
+    // one. The answer to A was on the air, so A gets its Disconnect. C, calling meanwhile, would be
+    // answered late behind it: B takes C's call again once the air is free.
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
     Station c = stationOf("K1ABC", 3);
@@ -176,17 +177,20 @@ ULTRA_TEST(aStaleReportChangesNothing) {
     const std::optional<tx::TxJob> answer_a = b.control.takeJob();  // taken, not yet reported
     CHECK(answer_a.has_value());
     b.control.hangUp();
-    b.control.heard(heardOf(from_c));
-    CHECK(b.control.state() == CallState::Answered && b.control.peer() == c.hash);
     (void)eventsOf(b.control);
+    b.control.heard(heardOf(from_c));
+    CHECK(b.control.state() == CallState::Idle);
     b.control.sent(Sent{from_c.end, from_c.end + kDeafAfter});  // A's answer's report
-    CHECK(b.control.state() == CallState::Answered);
+    CHECK(b.control.state() == CallState::Idle);
     CHECK(eventsOf(b.control).empty());
     const OnAir bye = b.transmit(from_c.end, a.hash).value_or(OnAir{});
     CHECK(bye.decoded && std::holds_alternative<wire::Disconnect>(bye.frame.body));
-    CHECK(bye.frame.to == a.hash && b.control.state() == CallState::Answered);
-    // C's own answer still connects, its report in order behind A's.
-    const OnAir to_c = b.transmit(bye.end, c.hash).value_or(OnAir{});
+    CHECK(bye.frame.to == a.hash && !b.control.nextJob());
+    Heard again = heardOf(from_c);
+    again.start = bye.end + samplesFromMs(30'000);
+    b.control.heard(again);
+    CHECK(b.control.state() == CallState::Answered && b.control.peer() == c.hash);
+    const OnAir to_c = b.transmit(again.start + again.samples, c.hash).value_or(OnAir{});
     CHECK(to_c.decoded && b.control.state() == CallState::Connected);
 }
 

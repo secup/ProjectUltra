@@ -89,9 +89,9 @@ class CallControl {
     // Frame 3's or 4's, at the longer code behind the Full chirp.
     static SampleTime shortFrameSamples(Band band);
     // When the key-down of a Disconnect heard ending at `end` ends: its sender's Ident follows it,
-    // on the call's band.
-    SampleTime disconnectKeyDownEnd(SampleTime end) const {
-        return end + longFrameSamples(settings_.band);
+    // on the band it was heard on.
+    static SampleTime disconnectKeyDownEnd(Band band, SampleTime end) {
+        return end + longFrameSamples(band);
     }
     // When the peer hears again after the latest frame heard from it (its end, its announced
     // deaf-after, the guard): link's first data burst after Connected keys no earlier.
@@ -146,6 +146,8 @@ class CallControl {
     std::optional<std::uint32_t> setupGeneration() const;
 
     CallState state() const { return state_; }
+    // The band of the call, and after it until the next: every frame of it is on this one.
+    Band band() const { return band_; }
     Acceptance acceptance() const;
     // The short call's frame awaited, at its code: frame 3 (with FirstContact) or frame 4 (with
     // FromPeer). ControlCheck admits a short kind only at it.
@@ -190,10 +192,13 @@ class CallControl {
         std::optional<wire::ControlCode> code;
         wire::StationHash to;
         bool teardown = false;  // a Disconnect or a closing Ident: survives its exchange's end
+        std::optional<wire::Callsign> peer{};  // a Disconnect's, if its callsign is known
     };
     struct Taken {
         ControlJob kind;
         std::uint32_t exchange;
+        std::optional<wire::Callsign> peer;  // a Disconnect's, if its callsign is known
+        Band band;              // it went out on: its reply comes there, whatever call follows
         bool answered = false;  // frame 4 reached control ahead of frame 3's report
     };
 
@@ -201,12 +206,18 @@ class CallControl {
     void sendConnect(SampleTime not_before);
     void onConnect(const Heard& heard);
     bool canAnswerCrossed(const Heard& heard) const;
+    // Whether an answer may start at `due`, its first legal moment: every reservation of the air is
+    // over, and nothing committed goes first or, on the air, may still extend one. An answer that
+    // `names_me` takes a closing Ident's place (queue).
+    bool airFreeBy(SampleTime due, bool names_me) const;
+    SampleTime airFreeAt() const { return std::max(air_free_at_, return_ident_.until); }
+    void endReturnIdentWait(const wire::Callsign& caller, SampleTime due);
     void waitForCrossedAnswer(const Heard& heard);
     void answerAgain(const Heard& heard);
     void queueAck();
-    // The offered waveforms (a caller's mask) that this station's band carries too.
-    std::uint8_t servable(std::uint8_t mask) const {
-        return static_cast<std::uint8_t>(mask & catalogWaveformMask(settings_.band));
+    // The offered waveforms (a caller's mask) that the band it called on carries.
+    static std::uint8_t servable(Band band, std::uint8_t mask) {
+        return static_cast<std::uint8_t>(mask & catalogWaveformMask(band));
     }
     // The call's first data rung, long or short (call_pick.cpp): `offered` the caller's servable
     // mask, `forced` its forced rung (kNoRung: none).
@@ -250,17 +261,17 @@ class CallControl {
     void replaceFirstBurst(SampleTime not_before);
     void requestShort(const HeardSignature& heard, sync::ChirpLength reply);
     void askedAfterBurst(const Heard& heard);
-    SampleTime firstBurstPatience(std::optional<RungCode> cap) const;
+    SampleTime firstBurstPatience(Band band, std::optional<RungCode> cap) const;
     void onShortConnect(const Heard& heard);
     void onShortConnectAck(const Heard& heard);
     void endShort();
-    void becomeAnswerer();
+    void becomeAnswerer(Band band);
     void identify(const wire::Callsign& peer);
     wire::Ident ident() const { return wire::Ident{settings_.me, peer_callsign_}; }
     void drawSeq();
     void shortSent(const Taken& taken, const Sent& sent);
-    SampleTime connectPatience(SampleTime caller_deaf, SampleTime callee_deaf) const;
-    SampleTime calleeIdentOver(SampleTime answer_end, SampleTime deaf_after,
+    SampleTime connectPatience(Band band, SampleTime caller_deaf, SampleTime callee_deaf) const;
+    SampleTime calleeIdentOver(Band band, SampleTime answer_end, SampleTime deaf_after,
                                std::optional<RungCode> cap) const;
     void leaveReplyTurn();
     // The latest start of the peer's reply to a frame this station sent (link::replyWindow): past
@@ -280,7 +291,7 @@ class CallControl {
     // When an answer this station may have missed, started by `deadline`, has surely ended and
     // its sender hears again: a long frame, then the wire's longest deaf-after (the sender's is
     // unknown, unheard).
-    SampleTime missedAnswerOver(SampleTime deadline) const;
+    SampleTime missedAnswerOver(Band band, SampleTime deadline) const;
 
     CallSettings settings_;
     wire::StationHash me_;
@@ -301,6 +312,7 @@ class CallControl {
     // The peer has met this exchange's identification requirement.
     bool identified_ = false;
     std::uint32_t identifications_ = 0;
+    Band band_;  // the call's, the last one's after it: the operator's, or the one its caller chose
     CallState state_ = CallState::Idle;
     std::uint32_t exchange_ = 0;  // a call or an answer; reports of earlier ones change nothing
     wire::StationHash peer_ = wire::kNoStation;
@@ -312,8 +324,14 @@ class CallControl {
     SampleTime last_peer_start_ = -1;     // the latest frame heard from the peer this exchange
     double last_peer_snr_db_ =
         -std::numeric_limits<double>::infinity();  // and its chirp's channel SNR
-    SampleTime peer_free_at_ = 0;            // the peer hears again (its last frame + deaf-after)
-    SampleTime air_free_at_ = 0;             // independent of the current peer, exchange and queue
+    SampleTime peer_free_at_ = 0;  // the peer hears again (its last frame + deaf-after)
+    SampleTime air_free_at_ = 0;   // independent of the current peer, exchange and queue
+    // The Ident a station sent a Disconnect may still owe, and by when it is over.
+    struct ReturnIdent {
+        std::optional<wire::Callsign> from;  // unknown: no Connect ends the wait
+        SampleTime until = 0;
+    };
+    ReturnIdent return_ident_;
     SampleTime callee_ident_until_ = 0;      // only if abandoning a short attempt
     SampleTime peer_deaf_after_ = 0;         // as the peer's latest frame announced it
     bool setup_published_ = false;           // this exchange's DataSetup

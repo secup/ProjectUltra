@@ -67,7 +67,8 @@ Capture captureCall(const StationSettings& settings, ChirpOrder order, int ppm, 
 // Neither may borrow samples from the next callback or a recording's finish().
 void checkReport(const StationSettings& settings, const Capture& heard, ChirpOrder order,
                  SampleTime period) {
-    sync::ChirpDetector detector(sync::kWideChirp, 1.0, shortCallReportLag(settings));
+    sync::ChirpDetector detector(sync::kWideChirp, 1.0,
+                                 shortCallReportLag(settings, settings.band));
     std::vector<sync::ChirpDetection> found;
     StationCore station(settings);
     std::vector<float> played(static_cast<std::size_t>(period));
@@ -107,9 +108,9 @@ void checkReport(const StationSettings& settings, const Capture& heard, ChirpOrd
 ULTRA_TEST(shortCallChirpsReachTheStationWithinTheAnalyticAllowance) {
     auto settings = station_pair::settingsFor("W1AW", 14);
     settings.decode_bound = 0;  // no simulated CPU hold after the input is available
-    CHECK(!shortCallReportLag(settings));
+    CHECK(!shortCallReportLag(settings, settings.band));
     settings.short_attempts = 1;
-    CHECK(shortCallReportLag(settings).has_value());
+    CHECK(shortCallReportLag(settings, settings.band).has_value());
     for (const auto lead : {sync::test::kLead, kReceiverStep + 1})
         for (const auto order : sync::test::kOrders)
             for (const int ppm : {-100, 0, 100}) {

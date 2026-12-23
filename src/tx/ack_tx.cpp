@@ -33,7 +33,7 @@ using PerBand = std::array<AckShape, kBands.size()>;
 PerBand perBand(std::size_t air_bits) {
     PerBand shapes{};
     for (const Band band : kBands)
-        shapes.at(static_cast<std::size_t>(band)) = makeAckShape(band, air_bits);
+        shapes.at(indexOf(band)) = makeAckShape(band, air_bits);
     return shapes;
 }
 
@@ -43,13 +43,13 @@ const AckShape& ackShapeFor(Band band, RungCode acknowledged) {
     static const PerBand full = perBand(phy::kAckAirBits);
     if (std::ranges::find(kShortAckRungs, acknowledged) != kShortAckRungs.end())
         return shortAckShape(band);
-    return full.at(static_cast<std::size_t>(band));
+    return full.at(indexOf(band));
 }
 
 const AckShape& shortAckShape(Band band) {
     // Half the coded symbols at four bits per tone. The sync and the sealed word stay whole.
     static const PerBand half = perBand(phy::kAckAirBits / 2);
-    return half.at(static_cast<std::size_t>(band));
+    return half.at(indexOf(band));
 }
 
 std::vector<float> renderAck(Band band, const wire::AckWord& word, std::uint32_t key,

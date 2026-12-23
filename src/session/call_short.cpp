@@ -41,26 +41,25 @@ sync::ChirpLength CallControl::nameChirp(wire::ControlCode code, PeerReading rea
     const std::optional<fec::CodeSpec> spec = tx::shortCallCode(code);
     if (!spec) return sync::ChirpLength::Full;
     const SampleTime latest = link::replyWindow(0, peer_deaf_after_, settings_.reply_slack).latest;
-    const SampleTime retry =
-        link::replyNotBefore(latest + shortFrameSamples(settings_.band), announced_) +
-        exchangeSamples(std::max(announced_, peer_deaf_after_));
+    const SampleTime retry = link::replyNotBefore(latest + shortFrameSamples(band_), announced_) +
+                             exchangeSamples(std::max(announced_, peer_deaf_after_));
     // Frames 3 and 4 are control frames at their named code: the shape the chirp heads.
-    return chirpFor(settings_.band, {tx::kControlModulation, *spec}, reading, retry);
+    return chirpFor(band_, {tx::kControlModulation, *spec}, reading, retry);
 }
 
 // A lost first burst costs the sender's ACK wait and the burst again (the engine's turn), and the
 // Short anchor saves it the two chirps' difference, as on any frame it heads (dataChirpFor).
 sync::ChirpLength CallControl::nameDataChirp(RungCode rung, PeerReading reading) const {
     if (!settings_.first_burst_retry) return sync::ChirpLength::Full;
-    return dataChirpFor(settings_.band, rung, reading,
-                        settings_.first_burst_retry(rung, peer_deaf_after_));
+    return dataChirpFor(band_, rung, reading,
+                        settings_.first_burst_retry(band_, rung, peer_deaf_after_));
 }
 
 // A peer's request for the Short chirp, honoured where the call's band has one: the wire carries
 // the bit on every band, and a 500 Hz call has only the Full chirp (sync::hasShortChirp).
 sync::ChirpLength CallControl::requested(bool named_short) const {
-    return named_short && sync::hasShortChirp(settings_.band) ? sync::ChirpLength::Short
-                                                              : sync::ChirpLength::Full;
+    return named_short && sync::hasShortChirp(band_) ? sync::ChirpLength::Short
+                                                     : sync::ChirpLength::Full;
 }
 
 bool CallControl::takesSignatureCalls() const {
@@ -70,7 +69,7 @@ bool CallControl::takesSignatureCalls() const {
 void CallControl::queueSignature(ControlJob kind, const wire::Signature& signature,
                                  SampleTime not_before) {
     tx::TxJob job;
-    job.band = settings_.band;
+    job.band = band_;
     job.not_before = not_before;
     std::optional<tx::TxFrame> frame = tx::signatureTxFrame(signature);
     assert(frame.has_value());  // session's own fields: a valid signature
@@ -99,8 +98,13 @@ void CallControl::heardSignature(const HeardSignature& heard) {
 // The callee answers a call to it at once: the caller is unknown until frame 3.
 void CallControl::onCallSignature(const HeardSignature& heard) {
     if (!takesSignatureCalls() || heard.signature.station != me_) return;
+    // Its caller takes no late answer, and is no known peer whose awaited Ident it could replace.
+    if (!airFreeBy(link::replyNotBefore(heard.start + heard.samples,
+                                        classSamples(heard.signature.deaf_after_class)),
+                   false))
+        return;
     endExchange();
-    becomeAnswerer();
+    becomeAnswerer(heard.band);
     short_ = ShortStep::Answering;
     peer_ = wire::kNoStation;
     last_peer_start_ = heard.start;
@@ -135,7 +139,7 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
     last_peer_snr_db_ = heard.channel_snr_db;
     peer_deaf_after_ = classSamples(heard.signature.deaf_after_class);
     peer_free_at_ = peerFreeAfter(heard.start + heard.samples);
-    callee_ident_until_ = calleeIdentOver(heard.start + heard.samples, peer_deaf_after_,
+    callee_ident_until_ = calleeIdentOver(band_, heard.start + heard.samples, peer_deaf_after_,
                                           heard.signature.first_burst_cap);
     if (heard.signature.first_burst_cap && startFirstBurst(heard)) return;
     requestShort(heard, nameChirp(heard.named, {heard.channel_snr_db, heard.prior_bound_hz}));
@@ -149,8 +153,8 @@ void CallControl::requestShort(const HeardSignature& heard, sync::ChirpLength re
     short_code_ = heard.named;  // frame 4's
     awaited_chirp_ = reply;
     const wire::ShortConnect request{
-        .waveform_mask = catalogWaveformMask(settings_.band),  // as the long Connect
-        .forced_rung = settings_.data_rung,  // as the Connect: kNoRung, the answerer picks
+        .waveform_mask = catalogWaveformMask(band_),  // as the long Connect
+        .forced_rung = settings_.data_rung,           // as the Connect: kNoRung, the answerer picks
         .forced_codewords = 0,
         .deaf_after_ms = static_cast<std::uint16_t>(announced_ / kSamplesPerMs),
         .answer_code = heard.named,
@@ -173,7 +177,7 @@ void CallControl::onShortConnect(const Heard& heard) {
     if (!taking_calls_) return;  // switched off since the answer: no new call
     const wire::ControlFrame& frame = heard.frame;
     const auto& request = std::get<wire::ShortConnect>(frame.body);
-    const std::uint8_t offered = servable(request.waveform_mask);
+    const std::uint8_t offered = servable(band_, request.waveform_mask);
     if (!mostRobustHeld(offered)) return;                 // no rung offered: as the Connect
     assert(tx::shortCallCode(*short_code_).has_value());  // frame 3's code, as the answer named
     peer_ = frame.from;
@@ -203,7 +207,7 @@ void CallControl::onShortConnectAck(const Heard& heard) {
     const wire::ControlFrame& frame = heard.frame;
     if (short_ != ShortStep::Requesting || frame.from != peer_ || frame.seq != seq_) return;
     const auto& ack = std::get<wire::ShortConnectAck>(frame.body);
-    if (lacks(settings_.band, ack.rung)) return;
+    if (lacks(band_, ack.rung)) return;
     // The answer signature chose a code, but a queued frame 3 cannot have a reply.
     // Its report opens the deadline. Until then only a taken request can be answered.
     if (!deadline_) {
@@ -262,12 +266,13 @@ void CallControl::shortSent(const Taken& taken, const Sent& sent) {
     const SampleTime closing =
         kind == ControlJob::CallSignature
             ? calleeIdentOver(
-                  deadline + tx::signatureSamples(settings_.band, wire::SignatureKind::Answer),
+                  taken.band,
+                  deadline + tx::signatureSamples(taken.band, wire::SignatureKind::Answer),
                   kMaxDeafAfter, std::nullopt)  // its offer, if any, is unknown
             : 0;
     if (taken.exchange != exchange_) {
         if (signature || kind == ControlJob::ShortConnect)
-            holdJobsUntil(std::max(closing, missedAnswerOver(deadline)));
+            holdJobsUntil(std::max(closing, missedAnswerOver(taken.band, deadline)));
         return;
     }
     if (kind == ControlJob::CallSignature && short_ == ShortStep::Calling) {
@@ -276,8 +281,8 @@ void CallControl::shortSent(const Taken& taken, const Sent& sent) {
         deadline_ = deadline;
     }
     if (kind == ControlJob::AnswerSignature && short_ == ShortStep::Answering)
-        deadline_ = deadline + firstBurstPatience(offered_burst_) +
-                    connectPatience(peer_deaf_after_, announced);
+        deadline_ = deadline + firstBurstPatience(taken.band, offered_burst_) +
+                    connectPatience(taken.band, peer_deaf_after_, announced);
     if (kind == ControlJob::ShortConnect && short_ == ShortStep::Requesting) deadline_ = deadline;
     if (kind == ControlJob::ShortConnectAck && state_ == CallState::Answered) {
         state_ = CallState::Connected;
@@ -299,16 +304,15 @@ void CallControl::shortTimeOut(SampleTime deadline, SampleTime decided_through) 
     if (short_ == ShortStep::Answering) {
         endExchange();
         state_ = CallState::Idle;
-        identifyAtEnd(std::max(decided_through, missedAnswerOver(deadline)));
+        identifyAtEnd(std::max(decided_through, missedAnswerOver(band_, deadline)));
         return;
     }
     if (unanswered && short_attempt_ < settings_.short_attempts) {
-        sendCallSignature(std::max(decided_through, missedAnswerOver(deadline)));
+        sendCallSignature(std::max(decided_through, missedAnswerOver(band_, deadline)));
         return;
     }
-    const SampleTime missed =
-        unanswered ? tx::signatureSamples(settings_.band, wire::SignatureKind::Answer)
-                   : shortFrameSamples(settings_.band);
+    const SampleTime missed = unanswered ? tx::signatureSamples(band_, wire::SignatureKind::Answer)
+                                         : shortFrameSamples(band_);
     const SampleTime hears_again =
         link::replyNotBefore(deadline + missed, unanswered ? kMaxDeafAfter : peer_deaf_after_);
     if (by_burst_) {

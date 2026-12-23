@@ -36,15 +36,18 @@ constexpr std::size_t kControlCfoKept = 8;
 // The receiver side's half (the receiver thread's, or control's Inline): a window set tags the ACK
 // events after it; one set too late answers its turn with a miss.
 std::optional<RxItem> StationCore::Impl::receiverApply(const ReceiverRequest& request) {
-    const bool set = applyRequest(receiver, acks, request,
+    const Band band = request.band.value_or(settings.band);
+    rx_in_call = request.band.has_value();
+    const bool set = applyRequest(receiver, acks[indexOf(band)], request,
                                   {.me = me,
                                    .budget = readBudget(settings),
-                                   .band = settings.band,
-                                   .reducer = reducers.reducerFor(phy::ofdmOf(settings.band))},
+                                   .band = band,
+                                   .reducer = reducers.reducerFor(phy::ofdmOf(band))},
                                   rx_consumed);
     if (request.kind != ReceiverRequest::Kind::AckWindow) return std::nullopt;
     if (set) {
         rx_ack_turn = request.turn;
+        rx_ack_band = band;
         return std::nullopt;
     }
     RxItem miss{std::nullopt, rx::AckEvent{}, 0, 0, 0};
@@ -53,8 +56,17 @@ std::optional<RxItem> StationCore::Impl::receiverApply(const ReceiverRequest& re
     return miss;
 }
 
+// The band the receiver follows: the call's, from the frame that made it to the end of its closing.
+// A redial queued behind that closing has its own already.
+std::optional<Band> StationCore::Impl::callBand() const {
+    if (data_rx || data_tx) return data_band;
+    if (calls->state() == session::CallState::Idle) return std::nullopt;
+    return calls->band();
+}
+
 // Inline applies it now; Threads queues it, in order, for the receiver's next push.
 void StationCore::Impl::request(ReceiverRequest&& next) {
+    next.band = callBand();
     if (settings.threading == Threading::Inline) {
         const std::optional<RxItem> miss = receiverApply(next);
         if (miss && miss->ack) deliverAck(*miss->ack, miss->ack_turn, step_from);
@@ -89,6 +101,7 @@ void StationCore::Impl::installSetups(SampleTime from, rx::FirstBurstId first) {
         first_burst_ack.reset();
         open_turn.reset();
         data_generation = setup->generation;
+        data_band = setup->band;
         data_peer = setup->peer;
         file_received = false;
         file_unidentified.reset();
@@ -103,7 +116,7 @@ void StationCore::Impl::installSetups(SampleTime from, rx::FirstBurstId first) {
         data_cfo_hz = frame != control_cfo.end() ? frame->cfo_hz : 0.0;
         named_data_short.reset();
         if (setup->first_chirp == sync::ChirpLength::Short && frame != control_cfo.end())
-            named_data_short = namedChirpPrior(settings.band, *frame, from);
+            named_data_short = namedChirpPrior(*frame, from);
         last_evidence = setup->peer_frame_start;
         if (setup->role == session::CallRole::Caller) {
             installSender(*setup);
@@ -296,7 +309,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
             key_down = keyDownAt(ack.not_before, take_until);
             std::vector<float> audio = tx::voxLeadIn(key_down.lead_in, settings.peak);
             const std::vector<float> ack_audio =
-                tx::renderAck(settings.band, ack.word, ack.key, *ack.shape, settings.peak);
+                tx::renderAck(data_band, ack.word, ack.key, *ack.shape, settings.peak);
             audio.insert(audio.end(), ack_audio.begin(), ack_audio.end());
             key_down.audio = std::make_unique<audio::KeyDownAudio>(std::move(audio));
             acks_due.pop_front();

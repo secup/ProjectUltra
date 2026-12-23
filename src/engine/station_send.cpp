@@ -186,8 +186,7 @@ void StationCore::Impl::reportAck(const KeyedJob& job, const audio::KeyDownRepor
     if (job.kind != KeyedJob::Kind::Ack || !data_rx || job.generation != data_generation) return;
     const bool was_named = named_data_short.has_value();
     named_data_short.reset();
-    if (job.named_from)
-        named_data_short = namedChirpPrior(settings.band, *job.named_from, report.planned_end);
+    if (job.named_from) named_data_short = namedChirpPrior(*job.named_from, report.planned_end);
     if (job.word.anchor_optional) {
         data_rx->ackSent(report.planned_end, settings.keying.input_latency);
         requestDataExpectation(step_from);
