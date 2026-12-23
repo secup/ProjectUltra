@@ -22,7 +22,7 @@ PeakControl constantEnvelopeControl(Band band) {
 
 PeakControl robustPeakControl(Band band, Modulation modulation) {
     PeakControl control = constantEnvelopeControl(band);
-    control.clip_ratio = robustClip(modulation);
+    control.clip_ratio = robustClip(band, modulation);
     return control;
 }
 
@@ -35,12 +35,13 @@ std::vector<float> robustFrame(Band band, Modulation modulation, std::span<const
 std::vector<float> robustBurst(Modulation modulation,
                                std::span<const std::vector<std::uint8_t>> members,
                                std::size_t air_bits, double peak, RobustAnchor anchor) {
-    assert(air_bits % phy::robustBitsPerSymbol(modulation) == 0 && !members.empty());
+    const phy::RobustModem& modem = phy::robustModem(anchor.band, modulation);
+    assert(modem.air_bits(air_bits) == air_bits && !members.empty());
     const sync::ChirpGeometry& chirp = sync::chirpOf(anchor.band, anchor.length);
     std::vector<float> audio = sync::dualChirp(chirp, peak, anchor.order);
     std::vector<float> payload;
     for (const std::vector<std::uint8_t>& air : members)
-        phy::robustModulate(modulation, air, air_bits, 1.0, payload);
+        modem.modulate(air, air_bits, 1.0, payload);
     const Controlled controlled =
         controlPeak(payload, robustPeakControl(anchor.band, modulation), peak);
     // The lead-in lies on the chirp's closing gap, so the first symbol starts where it did.

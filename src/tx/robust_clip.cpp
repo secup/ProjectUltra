@@ -98,7 +98,7 @@ RobustClipEffect measureEffect(Modulation modulation, std::size_t air_bits, doub
     std::vector<float> clean;
     std::vector<dsp::Complex> x(cells);
     std::vector<dsp::Complex> y(cells);
-    // The robust modems are wideband only so far: their clip is the wide band's.
+    // Only the wide band has a shaped modem.
     PeakControl control = robustPeakControl(Band::Wide, modulation);
     control.clip_ratio = clip_ratio;
     Sums sums = carrierCellSums(carriers.carrier_hz.size());
@@ -159,8 +159,8 @@ RobustClipChoice robustClipChoice(Modulation modulation,
     return choice;
 }
 
-double robustClip(Modulation modulation) {
-    if (!phy::robustModem(modulation).shaped) return 1.0;
+double robustClip(Band band, Modulation modulation) {
+    if (!phy::robustModem(band, modulation).shaped) return 1.0;
     // The rule's picks, held (theRobustClipIsTheRulesPick re-derives them).
     constexpr std::array kHeld{std::pair{Modulation::Dqpsk, 1.2}};
     const auto held = std::ranges::find(kHeld, modulation, &std::pair<Modulation, double>::first);

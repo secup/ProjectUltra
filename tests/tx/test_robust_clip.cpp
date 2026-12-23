@@ -4,6 +4,7 @@
 #include <optional>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "phy/robust.hpp"
@@ -63,11 +64,12 @@ ULTRA_ISOLATED_TEST(theRobustClipIsTheRulesPick) {
         const RobustClipChoice choice = robustClipChoice(modulation, frames);
         double held_db = std::numeric_limits<double>::infinity();
         for (std::size_t i = 0; i < kRobustClipRatios.size(); ++i)
-            if (kRobustClipRatios[i] == robustClip(modulation)) held_db = choice.required_db[i];
+            if (kRobustClipRatios[i] == robustClip(Band::Wide, modulation))
+                held_db = choice.required_db[i];
         const bool kept = held_db - choice.least_db <= kPickToleranceDb;
         if (!kept) {
             std::printf("modulation %d: held C %.1f needs %.3f dB, the rule's C %.1f %.3f; needs",
-                        static_cast<int>(modulation), robustClip(modulation), held_db,
+                        static_cast<int>(modulation), robustClip(Band::Wide, modulation), held_db,
                         choice.clip_ratio, choice.least_db);
             for (const double need : choice.required_db)
                 std::printf(" %.3f", need);
@@ -91,7 +93,8 @@ ULTRA_ISOLATED_TEST(everyRobustClipKeepsTheMask) {
 // A constant envelope has nothing above its RMS to clip.
 ULTRA_TEST(aConstantEnvelopeClipsAtOne) {
     CHECK(!phy::robustModem(Modulation::Spread).shaped);
-    CHECK(robustClip(Modulation::Spread) == 1.0);
+    for (const Band band : kBands)
+        CHECK(robustClip(band, Modulation::Spread) == 1.0);
 }
 
 }  // namespace ultra::tx

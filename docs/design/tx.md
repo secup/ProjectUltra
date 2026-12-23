@@ -9,9 +9,10 @@ that, and `tx` makes it audio.
 ## Interface
 
 - **`tx/robust_frame.hpp`:**
-  - `robustFrame(modulation, air, air_bits, peak)`: the dual chirp, then the air bits on spread or
-    DQPSK.
-  - `robustBurst(modulation, members, air_bits, peak, order)`: one dual chirp in `order` (the
+  - `robustFrame(band, modulation, air, air_bits, peak)`: the band's dual chirp, then the air bits
+    on its modem of `modulation` (wideband spread or DQPSK, spread alone at 500 Hz).
+  - `robustBurst(modulation, members, air_bits, peak, anchor)`: one dual chirp, `anchor`'s band,
+    length and order (the
     mark, `sync::ChirpOrder`, `UpDown` by default; link sets it, docs/design/sync.md), then every member's air
     bits back to back, each DQPSK member with its own reference, peak-controlled as one payload (one
     lead-in on the chirp's closing gap, one tail), so member k starts exactly k frames after the
@@ -39,9 +40,9 @@ that, and `tx` makes it audio.
     Invalid combinations return no code.
   - `controlTxFrame(frame, modulation, selection)` uses that same check before packing,
     sealing with `wire::pairKey(from, to)` and encoding. A refused frame never enters a job.
-  - `robustFrameSamples(modulation, air_bits)`: the frame's length on the air (chirp, symbols,
+  - `robustFrameSamples(band, modulation, air_bits)`: the frame's length on the air (chirp, symbols,
     peak control's tail), equal to `robustFrame`'s size. session times exchanges with it.
-  - `robustBurstSamples(modulation, air_bits, members)`: a robust burst's length (one chirp, every
+  - `robustBurstSamples(band, modulation, air_bits, members)`: a robust burst's length (one chirp, every
     member's symbols with its own reference, one tail), equal to `robustBurst`'s size. link sizes
     its window with it.
 - **`tx/signature_tx.hpp`** sends each of the first two short-call frames as a single
@@ -104,13 +105,15 @@ transition is not narrowed below 100 Hz.
   the audio's analytic envelope, held at PEP by its ALC, so that is the peak `tx` controls; the
   real samples' peak sits below it.
 - **Every robust payload is peak-controlled** (`tx/peak_control.hpp`): clip the analytic
-  envelope at a multiple of its RMS, take the result back to the modem's passband (300-2700 Hz,
-  the chirp's), four times, then scale the envelope's largest value to the peak. An OFDM frame is
+  envelope at a multiple of its RMS, take the result back to the band's passband (its chirp's:
+  300-2700 Hz, 1250-1750 Hz at 500 Hz), four times, then scale the envelope's largest value to the peak. An OFDM frame is
   peak-controlled its own way (The OFDM frame on the air, below): its carriers reach past
   300-2700 Hz, and no 1024-sample lead or tail can sit between its LTS pair and its data.
   - DQPSK's eight carriers gain average power. PAPR falls from 9.8 to 3.5 dB
     (64 frames' mean, each 3.3-3.6). The matched read's distortion is 11.9 dB
     below the signal at the chosen clip ratio.
+  - The 500 Hz spread payload leaves with its neighbours at -60.6 dB of its power, its chirp left
+    out (`test_narrow_robust.cpp`; the mask asks -50 with the margin).
   - The tone ACK needs peak control too. Its tone jumps are not narrowband, so its analytic envelope overshoots
     its level by up to 29 % at symbol boundaries; a radio's ALC and PA would act on those spikes
     (and splatter). Controlled: PAPR 0.85 dB.
