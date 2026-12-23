@@ -20,12 +20,26 @@
 #include "rate/ofdm_anchors.hpp"
 #include "rate/ofdm_controller.hpp"
 #include "rate/ofdm_reducer.hpp"
+#include "rate/reading_law.hpp"
 
 namespace ultra::rate {
 
 // The controller works in log odds. Its AWGN anchors specify ordinary probabilities.
 inline double decodeProbability(const OfdmAnchor& anchor, double x_db) {
     return 1.0 / (1.0 + std::exp(-decodeLogit(anchor, x_db)));
+}
+
+inline OfdmReadingLaws lawsOf(const phy::OfdmGeometry& geometry) {
+    const std::optional<OfdmReadingLaws> laws = ofdmReadingLaws(geometry);
+    if (!laws) std::abort();
+    return *laws;
+}
+
+// The share decoded of sends all read at x dB, in a window of `members` readings all the same.
+inline double steadyShare(std::size_t i, double x_db, std::size_t members) {
+    const ReadingLaw law = lawsOf(phy::kWideOfdm)[i];
+    const std::vector<double> readings(members, x_db);
+    return decodedShare(law, std::span(readings).first(1), fadingShare(law, readings), members);
 }
 
 inline constexpr double kInf = std::numeric_limits<double>::infinity();

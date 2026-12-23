@@ -51,6 +51,22 @@ inline constexpr OfdmAnchors kNarrowOfdmAnchors = {{
     {15.799231, 15.9692},
 }};
 
+// The same against the mean reading of a steady channel, and one reading's variance there in dB^2.
+inline constexpr OfdmAnchors kWideSteadyAnchors = {{
+    {-2.78, -2.44},
+    {0.70, 0.89},
+    {2.85, 3.02},
+    {3.95, 4.14},
+    {6.66, 6.84},
+    {8.73, 8.85},
+    {10.14, 10.36},
+    {12.23, 12.43},
+    {13.77, 13.94},
+    {15.35, 15.56},
+}};
+inline constexpr std::array<double, kOfdmRungCodes.size()> kWideReadingNoiseDb2 = {
+    0.22, 0.12, 0.09, 0.07, 0.05, 0.05, 0.07, 0.04, 0.05, 0.04};
+
 // A geometry's anchors; nullopt for a geometry they were not measured on.
 inline std::optional<OfdmAnchors> ofdmAnchors(const phy::OfdmGeometry& geometry) {
     if (geometry == phy::kWideOfdm) return kWideOfdmAnchors;

@@ -35,10 +35,6 @@ double decibels(double ratio) {
     return 10.0 * std::log10(ratio);
 }
 
-double odds(double logit) {
-    return 1.0 / (1.0 + std::exp(-logit));
-}
-
 // The member's AWGN-equivalent SNR in dB at every OFDM rung; nullopt when any is invalid.
 std::optional<PerOfdmRung> memberSnrDb(const OfdmReducer& reducer,
                                        const phy::MemberInformation& member) {
@@ -74,34 +70,16 @@ struct Mean {
 
 }  // namespace
 
-std::optional<PerOfdmRung> memberLogits(const OfdmReducer& reducer, const OfdmAnchors& anchors,
-                                        const phy::MemberInformation& member) {
-    std::optional<PerOfdmRung> z = memberSnrDb(reducer, member);
-    if (!z) return std::nullopt;
-    for (std::size_t i = 0; i < kOfdmRungs; ++i)
-        (*z)[i] = decodeLogit(anchors[i], (*z)[i]);
-    return z;
-}
-
-std::optional<PerOfdmRung> memberOdds(const OfdmReducer& reducer, const OfdmAnchors& anchors,
-                                      const phy::MemberInformation& member) {
-    std::optional<PerOfdmRung> p = memberLogits(reducer, anchors, member);
-    if (!p) return std::nullopt;
-    for (double& z : *p)
-        z = odds(z);
-    return p;
-}
-
 std::optional<OfdmController> OfdmController::make(const OfdmReducer& reducer,
                                                    const OfdmControllerConfig& config) {
-    const std::optional<OfdmAnchors> anchors = ofdmAnchors(config.geometry);
-    if (!anchors || !isOfdm(config.first) || !usable(config)) return std::nullopt;
-    return OfdmController(reducer, config, *anchors);
+    const std::optional<OfdmReadingLaws> laws = ofdmReadingLaws(config.geometry);
+    if (!laws || !isOfdm(config.first) || !usable(config)) return std::nullopt;
+    return OfdmController(reducer, config, *laws);
 }
 
 OfdmController::OfdmController(const OfdmReducer& reducer, const OfdmControllerConfig& config,
-                               const OfdmAnchors& anchors)
-    : reducer_(&reducer), config_(config), anchors_(anchors), settled_(config.first) {}
+                               const OfdmReadingLaws& laws)
+    : reducer_(&reducer), config_(config), laws_(laws), settled_(config.first) {}
 
 OfdmController::Weighed OfdmController::weigh(const OfdmBurstView& burst) const {
     Weighed weighed;
@@ -156,31 +134,41 @@ void OfdmController::remember(Weighed weighed) {
         sends_[i] = sends(i);
 }
 
-std::optional<double> OfdmController::joinedOdds(std::size_t index, const Copy& a,
-                                                 const Copy* b) const {
-    const RungCode rung = kRungs[index].code;
-    const std::optional<RobustCurves> robust = robustCurves(rung);
-    if (robust && (!a.robust_vote || (b != nullptr && !b->robust_vote))) return std::nullopt;
-    const double power = a.power[index] + (b != nullptr ? b->power[index] : 0.0);
-    if (power <= 0.0) return 0.0;
-    if (robust) return robust->carrier_snr_db.at(decibels(power));
-    const std::optional<std::size_t> ofdm = ofdmRungIndex(rung);
-    return ofdm ? odds(decodeLogit(anchors_[*ofdm], decibels(power))) : 0.0;
-}
-
 // 1 + F1 + F2 + F3 + ...: Fk, the chance that k joined copies still fail, over the window's
 // members (F2 over its pairs), the rest estimated from their ratio (rate.md, Sends a frame takes).
 FrameSends OfdmController::sends(std::size_t index) const {
-    Mean once;
-    Mean twice;
-    for (auto burst = window_.begin(); burst != window_.end(); ++burst)
-        for (auto a = burst->begin(); a != burst->end(); ++a) {
-            once.add(joinedOdds(index, *a, nullptr));
-            for (auto other = burst; other != window_.end(); ++other)
-                for (auto b = other == burst ? a : other->begin(); b != other->end(); ++b)
-                    twice.add(joinedOdds(index, *a, &*b));
-        }
-    return frameSends(1.0 - once.value(), 1.0 - twice.value());
+    const RungCode rung = kRungs[index].code;
+    const std::optional<RobustCurves> robust = robustCurves(rung);
+    std::vector<double> power;  // the members with a vote, 0 where nothing arrived
+    for (const std::vector<Copy>& burst : window_)
+        for (const Copy& copy : burst)
+            if (!robust || copy.robust_vote) power.push_back(copy.power[index]);
+    std::vector<double> once;
+    std::vector<double> twice;
+    for (std::size_t a = 0; a < power.size(); ++a) {
+        if (power[a] > 0.0) once.push_back(decibels(power[a]));
+        for (std::size_t b = a; b < power.size(); ++b)
+            if (power[a] + power[b] > 0.0) twice.push_back(decibels(power[a] + power[b]));
+    }
+    if (once.empty()) return frameSends(1.0, 1.0);
+    const auto members = static_cast<double>(power.size());
+    const double one_reads = static_cast<double>(once.size()) / members;
+    const double two_read = static_cast<double>(twice.size()) / (members * (members + 1.0) / 2.0);
+    if (robust) {
+        const auto share = [&](std::span<const double> readings_db) {
+            Mean odds;
+            for (const double x : readings_db)
+                odds.add(robust->carrier_snr_db.at(x));
+            return odds.value();
+        };
+        return frameSends(1.0 - one_reads * share(once), 1.0 - two_read * share(twice));
+    }
+    const std::optional<std::size_t> ofdm = ofdmRungIndex(rung);
+    if (!ofdm) return frameSends(1.0, 1.0);
+    const ReadingLaw& law = laws_[*ofdm];
+    const double fading = fadingShare(law, once);
+    return frameSends(1.0 - one_reads * decodedShare(law, once, fading, once.size()),
+                      1.0 - two_read * decodedShare(law, twice, fading, once.size()));
 }
 
 double OfdmController::recutBytes(const OfdmBurstView& burst) const {
