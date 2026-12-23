@@ -69,7 +69,8 @@ BurstCopies::BurstCopies(const MemberCopies& call, FrameCut cut, SampleTime star
     : call_(&call), cut_(cut), start_(start), cleared_(call.cleared_) {}
 
 bool MemberCopies::standsBefore(const Held& held, SampleTime start) {
-    return confirmed(held) || (!withdrawn(held) && held.provisional->end <= start);
+    return !held.provisional ||
+           (!held.provisional->reading.expired() && held.provisional->end <= start);
 }
 
 bool MemberCopies::withdrawn(const Held& held) {

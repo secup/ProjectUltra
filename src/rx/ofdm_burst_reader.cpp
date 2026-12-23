@@ -334,6 +334,7 @@ void OfdmBurstReader::keepCopy(OfdmDecision& decision, std::span<const std::uint
     } else if (!decision.member_llrs.empty() && (sent_ == 0 || member_ < sent_)) {
         copies_->failed(std::move(decision.member_llrs));
     }
+    if (member_ + 1 == members_) pool_->copies().offer(*copies_, burstEnd());
 }
 
 void OfdmBurstReader::close() {
@@ -373,7 +374,6 @@ RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
         commitPrior(decision, decision.accepted.has_value());
         keepCopy(decision, event.info);
         ++member_;
-        if (done() && copies_) pool_->copies().offer(*copies_, burstEnd());
     } else {
         std::optional<FirstBurst> burst;
         if (decision.accepted) burst = decoder_->parse(event.info, anchor_.has_value());
