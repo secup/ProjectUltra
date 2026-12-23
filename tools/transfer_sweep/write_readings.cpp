@@ -64,7 +64,7 @@ bool writeReadings(std::ostream& out, std::string_view call,
             continue;
         const auto& row = receiver[i];
         out << call << row.rx_burst << ',' << static_cast<unsigned>(burst->rung.value) << ','
-            << row.slot << ',' << (row.slot + 1U == burst->count + burst->failed) << ','
+            << row.slot << ',' << (row.slot + 1 == burst->count + burst->failed) << ','
             << row.alone;
         for (const double x : db)
             out << ',' << x;
