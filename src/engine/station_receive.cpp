@@ -236,6 +236,7 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     if (data_rx->callerWentOn()) {
         calls->callerWentOn();
         first_burst_ack.reset();
+        closing_ask.reset();
         std::erase_if(acks_due, [](const AckJob& ack) { return ack.again; });
     }
     identifyPrefix(outcome, at);

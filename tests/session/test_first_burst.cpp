@@ -258,6 +258,34 @@ ULTRA_TEST(aCalleeItsCallerWentOnWithIsNotAsked) {
     CHECK(!b.control.takeAckRequest() && b.control.lastPeerStart() == heard);
 }
 
+// Frame 3 answers once, of this call and stream and no older than what was heard since: the rule a
+// closing call goes by too.
+ULTRA_TEST(onlyTheCallsOwnFrame3AsksAndOnce) {
+    Station a = burstStation("VE2ABC", 1);
+    Station b = burstStation("W1AW", 2);
+    SampleTime free_at = 0;
+    const Heard ask = heardOf(askedAt(a, b, true, free_at));
+    const auto awaited = b.control.awaitedAsk();
+    CHECK(awaited && awaited->isIn(ask));
+    if (!awaited) return;
+    Heard other = ask;
+    ++std::get<wire::ShortConnect>(other.frame.body).payload_bytes;
+    CHECK(!awaited->isIn(other));
+    other = ask;
+    ++other.frame.seq;
+    CHECK(!awaited->isIn(other));
+    other = ask;
+    other.frame.from = b.hash;
+    CHECK(!awaited->isIn(other));
+    other = ask;
+    other.start = b.control.lastPeerStart();
+    CHECK(!awaited->isIn(other));
+    b.control.heard(other);
+    CHECK(!b.control.takeAckRequest() && b.control.awaitedAsk());
+    b.control.heard(ask);
+    CHECK(b.control.takeAckRequest() && !b.control.awaitedAsk());
+}
+
 // Calls switched off while frame 3 was on the air: no call from it, but one already up still
 // answers its caller.
 ULTRA_TEST(frame3MakesNoCallOnceCallsAreOff) {

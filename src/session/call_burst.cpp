@@ -130,13 +130,10 @@ void CallControl::dataUnanswered(SampleTime peer_free_at) {
 // The callee of a first burst whose ACK was lost: its caller asks with frame 3, and the engine keys
 // that ACK again. Once: the caller asks no second time.
 void CallControl::askedAfterBurst(const Heard& heard) {
-    const auto& request = std::get<wire::ShortConnect>(heard.frame.body);
-    const bool same_call = state_ == CallState::Connected && by_burst_ &&
-                           heard.frame.from == peer_ && heard.frame.seq == seq_ &&
-                           request.payload_bytes == accepted_bytes_;
-    if (!same_call || !may_be_asked_ || heard.start <= last_peer_start_) return;
+    const std::optional<AwaitedAsk> awaited = awaitedAsk();
+    if (!awaited || !awaited->isIn(heard)) return;
     may_be_asked_ = false;
-    notePeer(heard, request.deaf_after_ms);
+    notePeer(heard, std::get<wire::ShortConnect>(heard.frame.body).deaf_after_ms);
     ack_asked_ = true;
 }
 

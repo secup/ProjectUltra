@@ -290,6 +290,7 @@ ULTRA_TEST(aCalleeThatHungUpAnswersFrame3WithClose) {
         pair.stepUntil(120, [&] { return controlsOf(pair.a).back() == Job::Disconnect; });
         CHECK(std::ranges::count(controlsOf(pair.a), Job::Connect) == 0);
         CHECK(dataSent(pair.a) == 1 && !pair.a.saw(StationEventKind::FileSent));
+        CHECK(pair.a.failed_why.size() == 1);
     }
 }
 

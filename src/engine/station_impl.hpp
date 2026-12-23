@@ -295,6 +295,7 @@ struct StationCore::Impl {
     bool closing = false;
     std::uint16_t closing_seq = 0;  // the closing call's seq: its Disconnect's
     SampleTime closing_until = 0;   // the sender surely gave up (air time; fixed at the hang-up)
+    std::optional<session::AwaitedAsk> closing_ask;  // the closing call still answers this frame 3
     // Recent control frames heard from a peer, what a data setup's CFO and a Short chirp this
     // station named are read at.
     std::deque<HeardChirp> control_cfo;

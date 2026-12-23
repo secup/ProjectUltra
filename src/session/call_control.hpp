@@ -120,6 +120,12 @@ class CallControl {
     // The caller asked with frame 3 for this callee's last ACK: true once, for the engine to key it
     // again from peerFreeAt().
     bool takeAckRequest();
+    // The request it still answers so, none once asked: a hang-up passes it on to the closing call,
+    // which answers with Close.
+    std::optional<AwaitedAsk> awaitedAsk() const {
+        if (!may_be_asked_) return std::nullopt;
+        return AwaitedAsk{peer_, seq_, accepted_bytes_, last_peer_start_};
+    }
     // This callee read more DATA after its caller's first burst: the caller had its answer.
     void callerWentOn() { may_be_asked_ = false; }
     // This call sends anew the stream of the first burst of `generation`, whose callee held none of
