@@ -30,8 +30,15 @@ struct TurboTables {
     std::uint64_t digest;
 };
 
-// The tables of a code with K up to kMaxTurboInfoBits and K + 12 <= N <= 6K + 12 (the rate
-// matching's range; whole bytes are the codec's requirement, not the tables').
+// Whether (K, N) has tables: K from 1 to kMaxTurboInfoBits and K + 12 <= N <= 6K + 12, the rate
+// matching's range (whole bytes are the codec's requirement, not the tables').
+constexpr bool hasTurboTables(std::size_t info_bits, std::size_t air_bits) {
+    return info_bits > 0 && info_bits <= kMaxTurboInfoBits && air_bits >= info_bits + kTailBits &&
+           air_bits <= 6 * info_bits + kTailBits;
+}
+
+// The tables of a code that has them. Asserted, not refused: a spec from outside the program goes
+// through the codec's isValid first.
 TurboTables buildTurboTables(std::size_t info_bits, std::size_t air_bits);
 
 }  // namespace ultra::fec

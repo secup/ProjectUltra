@@ -75,9 +75,9 @@ struct DecodeOutcome {
     std::optional<double> margin{};
 };
 
-// A spec a Codec can be built from. Turbo: info_bits and air_bits whole bytes, and info_bits + 12
-// <= air_bits <= 6 info_bits + 12. The lower end sends no parity beyond the 12 tail bits; the
-// upper sends every systematic and parity bit (rate 1/3) and then one more copy of each.
+// A spec a Codec can be built from. Turbo: info_bits, up to 65536, and air_bits whole bytes, and
+// info_bits + 12 <= air_bits <= 6 info_bits + 12. The lower end sends no parity beyond the 12 tail
+// bits; the upper sends every systematic and parity bit (rate 1/3) and then one more copy of each.
 // ReedSolomon16: isValidRs16.
 bool isValid(const CodeSpec& spec);
 

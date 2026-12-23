@@ -15,8 +15,8 @@
 
 namespace ultra::fec {
 
-// A Turbo spec: info_bits and air_bits whole bytes, and info_bits + 12 <= air_bits <=
-// 6 info_bits + 12 (codec.hpp's isValid).
+// A Turbo spec: info_bits and air_bits whole bytes, and a code that has tables (hasTurboTables;
+// codec.hpp's isValid).
 bool isValidTurbo(const CodeSpec& spec);
 
 // Codec's calls, for a turbo spec (codec.hpp says what each does).

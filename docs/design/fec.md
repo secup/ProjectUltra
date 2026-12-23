@@ -88,7 +88,7 @@ multiple of 7 apart return an encoder to state zero.
 
 - **A pair** 7m apart whose places are 7n apart: short in both parities.
 - **Two pairs that are two pairs** in the other encoder as well, four distances in all.
-- **One bit near both ends,** ended by the two tails before it has built any parity.
+- **One bit near both ends,** ended by the two tails before it has built much parity.
 
 An S-random draw alone holds hundreds. This one refuses:
 
@@ -102,36 +102,42 @@ It fills the places from the end, where the last rule leaves the fewest values, 
 value of a shuffled pool that the places filled so far allow. Each block in use has its rules, spread
 and attempt frozen, picked by the weights below among those searched, so a station builds one draw.
 Any other length takes the strongest of a few rules that a draw completes, down to a plain
-permutation. The largest block builds in 13 ms on a desktop core, and a sender
-keeps its encoder from burst to burst.
+permutation. The largest block in use, 11664 bits, built in 12 to 13 ms on a desktop core (Release,
+best of five builds); a slow station's time is not measured. A sender keeps its encoder from burst to
+burst.
 
-Weight on the air of the lightest known word, before and after, at the block's highest code rate in
-use:
+Weight on the air of the lightest known word of the three families, before and after, one code per
+block:
 
 | Block | Before | After | | Block | Before | After |
 | --- | --- | --- | --- | --- | --- | --- |
-| 56/240, tone ACK | 14 | 22 | | 3888/5184, rung 7 | 4 | 9 |
-| 160/648, descriptor | 16 | 20 | | 5184/7776, rung 8 | 8 | 13 |
-| 320/1344, Connect | 17 | 33 | | 6912/10368, rung 9 | 8 | 13 |
-| 480/1120, rung 2 | 11 | 27 | | 7776/10368, rung 10 | 5 | 9 |
-| 1296/5184, rung 4 | 19 | 30 | | 8640/12960, rung 11 | 8 | 14 |
-| 2592/5184, rung 5 | 12 | over 26 | | 10368/15552, rung 12 | 7 | 13 |
-| 3456/5184, rung 6 | 7 | 13 | | 11664/15552, rung 13 | 5 | 9 |
+| 56/240, tone ACK | 14 | 22 | | 3456/5184, rung 6 | 7 | 13 |
+| 160/224, short call | 3 | 5 | | 3888/5184, rung 7 | 4 | 9 |
+| 160/336, short call | 8 | 14 | | 5184/7776, rung 8 | 8 | 13 |
+| 160/648, descriptor | 16 | 20 | | 6912/10368, rung 9 | 8 | 13 |
+| 320/1344, Connect | 17 | 33 | | 7776/10368, rung 10 | 5 | 9 |
+| 480/1120, rung 2 | 11 | 27 | | 8640/12960, rung 11 | 8 | 14 |
+| 1296/5184, rung 4 | 19 | 30 | | 10368/15552, rung 12 | 7 | 13 |
+| 2592/5184, rung 5 | 12 | over 26 | | 11664/15552, rung 13 | 5 | 9 |
 
 Frames lost of the same payloads and noise on ideal cells, by a second decoder written apart from
 this one (log-MAP, 16 iterations):
 
-| Block | Es/N0 per air bit | Frames | Before | After |
-| --- | ---: | ---: | ---: | ---: |
-| 1296/5184, rung 4 | -2.0 dB | 16,000 | 155 | 28 |
-| 320/1344, Connect | -4.5 dB | 80,000 | 254 | 132 |
-| 160/672, short control | -4.4 dB | 60,000 | 485 | 451 |
-| 56/240, tone ACK | -3.94 dB | 100,000 | 1,157 | 1,001 |
+| Block | Es/N0 per air bit | Frames | Before | After | Only before | Only after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1296/5184, rung 4 | -2.0 dB | 16,000 | 155 | 28 | | |
+| 320/1344, Connect | -4.5 dB | 80,000 | 254 | 132 | 236 | 114 |
+| 160/672, short control | -4.4 dB | 60,000 | 485 | 451 | 432 | 398 |
+| 56/240, tone ACK | -3.94 dB | 100,000 | 1,157 | 1,001 | 959 | 803 |
 
-The short control's difference is within noise, as were rungs 6 to 8 and 11 to 13 at 10 and 1 %
-loss. The receiver's own decoder is max-log and stops early, and a real channel is not ideal cells:
-what these counts show is that the short words are gone, not what a call gains. The decoder's work is
-unchanged.
+"Only before" are the frames the old draw lost and this one did not, "only after" the reverse. Their
+difference is 6.5 standard errors for the Connect, 3.7 for the tone ACK and 1.2 for the short
+control, which shows nothing; rung 4's is at least 9. Rungs 6 to 8 and 11 to 13 showed nothing
+either, at 10 and 1 % loss of 2,000 and 5,000 frames. The short call's 160/224 and 160/336 were
+counted only during the search, where no draw stood out.
+
+These are losses on ideal cells. The receiver's own decoder is max-log and stops early, and a real
+channel is not ideal cells, so they do not say what a call gains. The algorithm is unchanged.
 
 ## What v2 drops
 

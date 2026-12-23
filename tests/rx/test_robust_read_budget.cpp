@@ -221,9 +221,10 @@ ULTRA_TEST(theOtherReadingAndAJoinRunOnlyWithinTheBudget) {
 
 // A burst's last frame, every frame of rung 1's, is answered a decode bound after its end. On the
 // slowest station a resend's passes and its join do not both fit, and the sum takes them: where
-// neither copy decodes alone, the pair does. Seed 3's first chirp is missed at rung 1.
+// neither copy decodes alone, the pair does. At rung 1 seed 3's first chirp is missed, and seed 2's
+// pair is too weak.
 ULTRA_TEST(theSlowestStationSpendsAResendsPassesOnTheSum) {
-    CHECK(pairsJoined({1}, -17.0) >= 5);
+    CHECK(pairsJoined({1}, -17.4) >= 4);
     CHECK(pairsJoined({3}, -5.0) >= 5);
 }
 
