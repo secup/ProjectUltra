@@ -37,13 +37,14 @@ class ChirpDetector {
    public:
     // false_alarms_per_hour sets the nominal sweep threshold. See docs/design/sync.md
     // for the measured cluster and pair rates.
-    // Given max_report_lag, the correlator's matched filters are as short-blocked as it needs;
-    // the bound must be reachable (reportLagWithin).
+    // Given max_report_lag, the correlator's matched filters are as short-blocked as it needs, and
+    // where that is not enough a pair is decided on the rivals known by then; the bound must be
+    // reachable (reportLagWithin).
     ChirpDetector(const ChirpGeometry& geometry, double false_alarms_per_hour,
                   std::optional<SampleTime> max_report_lag = std::nullopt);
 
-    // The report lag a detector bounded by max_report_lag would have, or nothing where its
-    // matched filters' taps cannot meet the bound.
+    // The report lag a detector bounded by max_report_lag would have, or nothing where the bound
+    // comes before a pair's second sweep is known.
     static std::optional<SampleTime> reportLagWithin(const ChirpGeometry& geometry,
                                                      SampleTime max_report_lag);
 
@@ -59,7 +60,8 @@ class ChirpDetector {
 
     // The most input samples between a chirp's start and the push that reports it: its second
     // sweep one spacing on, that sweep's own partner window after it (pairs are decided once
-    // every competing pair is known), the trackers' closing and the correlator's lag.
+    // every competing pair is known; under a bound, by the bound), the trackers' closing and the
+    // correlator's lag.
     SampleTime reportLag() const;
 
    private:
@@ -92,6 +94,8 @@ class ChirpDetector {
 
     ChirpGeometry geometry_;
     ChirpCorrelator correlator_;
+    SampleTime
+        decision_delay_;  // from a chirp's start, on the correlator's statistic, to its report
     double threshold_;
     SampleTime window_;  // how far the pair's spacing may move: CFO range, a path, the clocks
     SweepTracker up_tracker_;

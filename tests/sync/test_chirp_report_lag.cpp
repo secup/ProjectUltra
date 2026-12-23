@@ -27,9 +27,10 @@ namespace {
 
 // The detector fed a sample at a time and never finished; every chirp must come out within
 // reportLag() of its start.
-std::vector<ChirpDetection> detectOnTime(const std::vector<float>& audio,
+std::vector<ChirpDetection> detectOnTime(const ChirpGeometry& geometry,
+                                         const std::vector<float>& audio,
                                          std::optional<SampleTime> max_report_lag) {
-    ChirpDetector detector(kWideChirp, 1.0, max_report_lag);
+    ChirpDetector detector(geometry, 1.0, max_report_lag);
     std::vector<ChirpDetection> found;
     for (std::size_t at = 0; at < audio.size(); ++at) {
         const std::size_t before = found.size();
@@ -56,7 +57,7 @@ void checkChain(const Chain& chain, ChirpOrder order,
         slots.push_back(
             {.up = (n % 2 == 0) == (order == ChirpOrder::UpDown), .level = chain.levels[n]});
     const std::vector<ChirpDetection> found =
-        detectOnTime(slotsReceived(slots, {.snr_db = 20.0}), max_report_lag);
+        detectOnTime(kWideChirp, slotsReceived(slots, {.snr_db = 20.0}), max_report_lag);
     CHECK(found.size() == chain.pairs.size());
     const auto spacing = static_cast<double>(sweepSpacingSamples(kWideChirp));
     for (std::size_t n = 0; n < std::min(found.size(), chain.pairs.size()); ++n) {
@@ -102,8 +103,7 @@ void checkSameChirps(const std::vector<float>& audio, SampleTime bounded) {
 }  // namespace
 
 // A report bound below the default lag shortens the matched filters' FFT blocks: the wide chirp's
-// 24,000 taps go from 65,536-point to 32,768-point blocks, the shortest that holds them, so a
-// bound below that lag is out of reach and a caller learns so before it builds one. The chirps
+// 24,000 taps go from 65,536-point to 32,768-point blocks, the shortest that holds them. The chirps
 // found are the same - at -12 dB, on ITU Poor, and in rival chains fed a sample at a time, within
 // the shorter lag - their timing, CFO and strength equal to the filters' rounding.
 ULTRA_TEST(aBoundedReportLagFindsTheSameChirpsSooner) {
@@ -116,7 +116,6 @@ ULTRA_TEST(aBoundedReportLagFindsTheSameChirpsSooner) {
     CHECK(bounded == unbounded - 32768);  // a block of 41,537 samples becomes 8,769
     CHECK(ChirpDetector(kWideChirp, 1.0, bounded).reportLag() == bounded);
     CHECK(ChirpDetector::reportLagWithin(kWideChirp, bounded) == within);
-    CHECK(!ChirpDetector::reportLagWithin(kWideChirp, bounded - 1).has_value());
     CHECK(ChirpDetector::reportLagWithin(kWideChirp, unbounded) == unbounded);
     const std::vector<Air> airs{
         {.snr_db = -12.0, .cfo_hz = 23.0},
@@ -134,6 +133,51 @@ ULTRA_TEST(aBoundedReportLagFindsTheSameChirpsSooner) {
     const Chain rising{.levels = {0.4, 0.6, 0.8, 1.0}, .pairs = {2}};
     for (const ChirpOrder order : kOrders)
         checkChain(rising, order, bounded);
+}
+
+namespace {
+
+// A 500 Hz chirp of each order through `air`: reported within `bound` of its start, and as the
+// unbounded detector reads it.
+void checkOnTimeAt500Hz(Air air, SampleTime bound) {
+    air.geometry = &kNarrowChirp;
+    air.quiet_samples = ChirpDetector(kNarrowChirp, 1.0).reportLag() + 1;
+    for (const ChirpOrder order : kOrders) {
+        air.order = order;
+        const std::vector<float> audio = received(air);
+        const std::vector<ChirpDetection> all = detect(audio, std::nullopt, kNarrowChirp);
+        const std::vector<ChirpDetection> found = detectOnTime(kNarrowChirp, audio, bound);
+        CHECK(all.size() == 1 && found.size() == 1);
+        if (all.size() != 1 || found.size() != 1) continue;
+        CHECK(found[0].order == order);
+        CHECK_NEAR(startOf(found[0]), startOf(all[0]), 1e-2);
+    }
+}
+
+}  // namespace
+
+// A bound under what every rival takes is met by deciding on the rivals known by then, down to
+// where the chirp's own second sweep is known; below that it is refused. At 500 Hz, at the bound a
+// short call sets (163,968 samples of call and the analytic allowance), every chirp is reported on
+// time: over the CFO range, in both orders, at -12 dB and on Poor, where the unbounded detector
+// puts it.
+ULTRA_TEST(aShortCallsBoundIsMetAt500Hz) {
+    constexpr SampleTime kBound = 165'933;
+    CHECK(ChirpDetector::reportLagWithin(kNarrowChirp, kBound) == kBound);
+    CHECK(ChirpDetector(kNarrowChirp, 1.0, kBound).reportLag() == kBound);
+    SampleTime least = kBound;
+    while (ChirpDetector::reportLagWithin(kNarrowChirp, least - 1000))
+        least -= 1000;
+    CHECK(least < kBound - 20'000);  // room to spare, and an end to it
+    CHECK(least > 2 * sweepSpacingSamples(kNarrowChirp));
+    const std::vector<Air> airs{{.snr_db = -12.0, .cfo_hz = 23.0},
+                                {.snr_db = 0.0, .cfo_hz = 100.0},
+                                {.snr_db = 0.0, .cfo_hz = -100.0},
+                                {.snr_db = 20.0, .cfo_hz = -40.0, .fading = sim::kItuPoor}};
+    for (const Air& air : airs) {
+        checkOnTimeAt500Hz(air, kBound);
+        checkOnTimeAt500Hz(air, least);
+    }
 }
 
 }  // namespace ultra::sync
