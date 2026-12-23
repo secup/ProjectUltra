@@ -1,6 +1,6 @@
-// How long a call its caller's first burst made expects that burst again (rx.md, A burst from a new
-// caller): until a descriptor of the call shows the caller answered. And how many times its one
-// frame goes (link.md, The tail).
+// How long a call its caller's first burst made reads frame 3 (session.md, Frame 3 after an
+// unanswered first burst): until a second burst shows the caller had its answer. And how many times
+// its one frame goes (link.md, The tail).
 
 #include <cstddef>
 #include <cstdint>
@@ -15,6 +15,7 @@
 #include "engine/data_receiver.hpp"
 #include "engine/data_sender.hpp"
 #include "engine/first_burst.hpp"
+#include "engine/receiver_request.hpp"
 #include "rate/first_burst.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
@@ -48,32 +49,32 @@ rx::RxEvent headOf(const wire::ControlFrame& frame, std::uint32_t key, SampleTim
     return event;
 }
 
-bool expectsRepeat(const engine::DataReceiver& receiver) {
+bool mayBeAsked(const engine::DataReceiver& receiver) {
     const rx::Expectation expected = receiver.expectation();
-    return expected.ofdm_burst && expected.ofdm_burst->repeated.has_value();
+    return expected.controls == engine::controlCodes(wire::kDecliningCode);
 }
 
 }  // namespace
 
-ULTRA_TEST(aFirstBurstIsExpectedAgainUntilTheCallsOwnDescriptor) {
+ULTRA_TEST(aFirstBurstsCalleeReadsFrame3UntilASecondBurst) {
     session::DataSetup setup = setupAt(session::CallRole::Answerer, kFirst);
-    CHECK(!expectsRepeat(engine::DataReceiver(setup, kB)));
+    CHECK(!mayBeAsked(engine::DataReceiver(setup, kB)));
     setup.by_burst = true;
     engine::DataReceiver receiver(setup, kB);
-    CHECK(expectsRepeat(receiver));
+    CHECK(mayBeAsked(receiver));
     const std::uint32_t call_key = wire::callPairKey(kA, kB, kKeys.callee);
-    const auto again = receiver.event(
+    const auto first = receiver.event(
         headOf({kSeq, kA, kB, wire::CallBurst{1, kFirst, 100, 40}}, call_key, 100'000), 0);
-    CHECK(!again.expectation_changed && expectsRepeat(receiver));
+    CHECK(!first.expectation_changed && mayBeAsked(receiver));
     const auto own = receiver.event(headOf({0, kA, kB, wire::Descriptor{1, 8, kFirst, true, 0, 0}},
                                            wire::pairKey(kA, kB), 1'000'000),
                                     0);
-    CHECK(own.expectation_changed && !expectsRepeat(receiver));
+    CHECK(own.expectation_changed && !mayBeAsked(receiver));
 }
 
 // Once behind the Short chirp the call named, twice behind a Full one: a resend's, or the first's
 // where this station cannot render the Short one in time. The two copies are the stream's longest
-// burst, so a burst that opens a call with them waits for no later answer, first send or second.
+// burst, so a burst that opens a call waits for no later answer.
 ULTRA_TEST(oneFrameGoesAloneOnlyBehindAShortChirp) {
     using enum sync::ChirpLength;
     session::DataSetup setup = setupAt(session::CallRole::Caller, kFirst);
@@ -92,9 +93,6 @@ ULTRA_TEST(oneFrameGoesAloneOnlyBehindAShortChirp) {
     engine::DataSender opener(setup, kA, stream);
     CHECK(opener.nextJob(0).has_value());
     CHECK(!opener.sent(1'200'000, 0, 0.0).late.has_value());
-    CHECK(!opener.answered(rx::AckEvent{}, 0));
-    CHECK(opener.nextJob(0).has_value());
-    CHECK(!opener.sent(2'400'000, 0, 0.0).late.has_value());
 
     setup.by_burst = false;
     engine::DataSender slow(setup, kA, streamOf(20));

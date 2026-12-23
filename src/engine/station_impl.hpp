@@ -143,6 +143,8 @@ struct StationCore::Impl {
     std::optional<RxItem> receiverApply(const ReceiverRequest& request);
     void reportData(const KeyedJob& job, const audio::KeyDownReport& report, SampleTime from);
     void reportAck(const KeyedJob& job, const audio::KeyDownReport& report);
+    void reportAsk(const audio::KeyDownReport& report);
+    void repeatAck();
     void submitData(SampleTime from, SampleTime take_until);
     void renderStep(SampleTime now);
     void checkLinkLost(SampleTime decided_through);
@@ -270,6 +272,7 @@ struct StationCore::Impl {
     };
     std::optional<Dialled> dialled;
     std::deque<AckJob> acks_due;
+    std::optional<AckJob> last_ack;  // the call's latest, for a caller that asks for it again
     SampleTime last_evidence = 0;
     wire::StationHash data_peer = wire::kNoStation;  // the transfer's, whatever session says now
     bool file_received = false;  // all announced bytes through a complete record

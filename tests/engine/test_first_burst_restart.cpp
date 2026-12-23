@@ -1,5 +1,5 @@
-// A full Connect after two unanswered first bursts starts the stream over (session.md, A first
-// burst) while the callee may still hold what those bursts carried.
+// A full Connect after an unanswered first burst and frame 3 starts the stream over (session.md, A
+// first burst) while the callee may still hold what that burst carried.
 
 #include <algorithm>
 #include <cstddef>
@@ -70,7 +70,7 @@ void restartOver(int held) {
     b.deaf_to_peer = true;
     until(120, [&] { return connectSent(a); });
     CHECK(b.decoded == before + held);
-    CHECK((burstsOf(a) == std::vector<std::uint32_t>(2, kFullWindow)));
+    CHECK((burstsOf(a) == std::vector<std::uint32_t>(1, kFullWindow)));
     a.deaf_to_peer = b.deaf_to_peer = false;
     air.level = kQuiet;
     CHECK(runUntil(a, b, air, 300, [&] {

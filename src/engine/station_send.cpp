@@ -58,7 +58,6 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
         traceLateAck(event, at);
         return;
     }
-    open_turn.reset();
     StationEvent heard{};
     heard.kind = StationEventKind::AckHeard;
     heard.at = at;
@@ -69,6 +68,12 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
     heard.evidence.chirp_strength = event.sync;
     heard.ack_early = event.early;
     heard.ack_attempts = static_cast<std::uint32_t>(event.attempts);
+    // A first burst's turn stays open while frame 3 asks for its answer (reportAsk).
+    if (!event.decoded && calls->asksAfterBurst(data_tx->peerFreeBound())) {
+        emit(heard);
+        return;
+    }
+    open_turn.reset();
     if (event.decoded && pastLinkLost(airOf(event.start))) {
         traceAnswer(turn, at, TraceDisposition::Expired, event);
         emit(heard);
@@ -148,6 +153,17 @@ void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownRepo
     next.turn = turn;
     // Inline may answer a late window inside request().
     traceBurst(data_tx->lastBurst(), report, job.generation, turn);
+    request(std::move(next));
+}
+
+// Frame 3 left the air behind an unanswered first burst: a callee that read the burst keys its ACK
+// again in frame 4's place, for the turn still open.
+void StationCore::Impl::reportAsk(const audio::KeyDownReport& report) {
+    if (!data_tx || !open_turn || !calls->askingAfterBurst()) return;
+    ReceiverRequest next{};
+    next.kind = ReceiverRequest::Kind::AckWindow;
+    next.window = data_tx->asked(report.planned_end, settings.keying.input_latency, data_cfo_hz);
+    next.turn = *open_turn;
     request(std::move(next));
 }
 

@@ -86,6 +86,7 @@ void StationCore::Impl::installSetups(SampleTime from, rx::FirstBurstId first) {
         data_tx.reset();
         data_rx.reset();
         acks_due.clear();
+        last_ack.reset();
         open_turn.reset();
         data_generation = setup->generation;
         data_peer = setup->peer;
@@ -153,6 +154,7 @@ void StationCore::Impl::dropStaleData() {
 // (every answerer holds a receiver from the setup on); one closing reported its own end.
 void StationCore::Impl::peerEndedTransfer(SampleTime at) {
     if (closing || !data_generation || calls->setupGeneration() == data_generation) return;
+    if (calls->resumes(*data_generation)) return;  // the call's own: its batch goes anew
     if (!data_tx && !(data_rx && data_heard && !file_received)) return;
     StationEvent event{};
     event.kind = StationEventKind::TransferFailed;
@@ -233,6 +235,7 @@ void StationCore::Impl::takeReports(SampleTime from) {
                 control_event.control = job.control->kind;
                 control_event.short_code = job.control->code;
                 emit(control_event);
+                if (job.control->kind == session::ControlJob::ShortConnect) reportAsk(report);
             }
         } else {
             calls->keyedWithoutCallsign();  // DATA and ACKs carry no callsign
@@ -298,7 +301,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
             key_down.audio = std::make_unique<audio::KeyDownAudio>(std::move(audio));
             acks_due.pop_front();
         } else if (data_tx) {
-            if (senderEnded(from)) return;
+            if (calls->askingAfterBurst() || senderEnded(from)) return;
             const std::optional<SampleTime> ready = data_tx->readyAt();
             if (!ready || !keysNow(std::max(*ready, from), take_until)) return;
             // Its frames reach the air by this period's decision plus the render allowance

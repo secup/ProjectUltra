@@ -71,10 +71,10 @@ ULTRA_TEST(aStreamThatStartsOverFillsItsWindow) {
     }
 }
 
-// The opening of a call by its first burst is two different frames, sent twice. The callee may have
-// read the first send and lost only the second's header: it answers that from the full window's
-// end, and the caller waits for it. The first send waits for no such answer: nothing answers it.
-ULTRA_TEST(aLongStreamsFirstBurstWaitsForTheLateAnswerOnItsLastSend) {
+// A call's first burst, short of the window, waits for no late answer: a callee that lost its
+// header has no call to answer in. Frame 3's window behind it is the same turn's, as long as the
+// burst's.
+ULTRA_TEST(aLongStreamsFirstBurstWaitsForNoLateAnswer) {
     constexpr RungCode kFirst{5};
     const link::FileStream stream = call_fixture::streamOf(20'000);
     session::DataSetup setup{};
@@ -89,21 +89,14 @@ ULTRA_TEST(aLongStreamsFirstBurstWaitsForTheLateAnswerOnItsLastSend) {
     setup.by_burst = true;
     setup.payload_bytes = static_cast<std::uint16_t>(stream.bytes.size());
     engine::DataSender sender(setup, wire::StationHash{1}, stream);
-    const auto burst = [&](std::size_t slots) {
-        return engine::dataBurstSamples(Band::Wide, kFirst, slots);
-    };
-    for (const bool last : {false, true}) {
-        const auto job = sender.nextJob(0);
-        CHECK(job && job->frames.size() == link::kOpeningSlots);
-        if (!job || job->frames.size() != link::kOpeningSlots) return;
-        CHECK(job->frames[0].air != job->frames[1].air);
-        const rx::AckWindow window = sender.sent(last ? 2'400'000 : 1'200'000, 0, 0.0);
-        CHECK(window.late.has_value() == last);
-        if (window.late)
-            CHECK(window.late->from - window.from ==
-                  burst(engine::dataWindow(Band::Wide, kFirst)) - burst(link::kOpeningSlots));
-        CHECK(!sender.answered(rx::AckEvent{}, 0));
-    }
+    const auto job = sender.nextJob(0);
+    CHECK(job && job->frames.size() == link::kOpeningSlots);
+    if (!job || job->frames.size() != link::kOpeningSlots) return;
+    CHECK(job->frames[0].air != job->frames[1].air);
+    const rx::AckWindow burst = sender.sent(1'200'000, 0, 0.0);
+    const rx::AckWindow asked = sender.asked(1'900'000, 0, 0.0);
+    CHECK(!burst.late && !asked.late);
+    CHECK(asked.from - burst.from == 700'000 && asked.to - burst.to == 700'000);
 }
 
 // The narrow band's window is no longer than the opening.

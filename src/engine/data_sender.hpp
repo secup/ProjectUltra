@@ -98,12 +98,14 @@ class DataSender {
     // searches, in stream positions (`input_latency` later than the air), with the peer's CFO
     // and the call's ACK key. rx times the ACK's sync, which follows peak control's lead-in.
     rx::AckWindow sent(SampleTime frame_end, SampleTime input_latency, double cfo_hz);
+    // The same turn's second window, behind the control frame that asked for its ACK again.
+    rx::AckWindow asked(SampleTime frame_end, SampleTime input_latency, double cfo_hz);
     // The burst's report was not whole (a member missing, or its air cut short): its answer
     // measures no member loss (link::SenderTurns::partlyAired). Before sent.
     void partlyAired() { turns_->partlyAired(); }
     // How much later than its own end the last burst's answer may key: a tail burst shorter than
     // W with a descriptor is answered from where W would have ended by a receiver that lost the
-    // descriptor (link.md, The tail); zero for any other burst and for a first burst's first send
+    // descriptor (link.md, The tail); zero for any other burst and for a call's first burst
     // (a peer that lost that header has no call to answer in). Its window (sent) and a held
     // teardown's Disconnect (the station's) both reach that far.
     SampleTime lateBy() const;
@@ -135,7 +137,7 @@ class DataSender {
         sync::ChirpLength chirp = sync::ChirpLength::Full;
         SampleTime chirp_lead = 0;  // the key-down's frames' first sample to its first frame
         std::vector<SentSlot> slots;
-        int opening = 0;  // which send of a first burst this is, from 1; 0 for any other burst
+        bool opens_call = false;  // a first burst, its head a CallBurst
     };
     const SentBurst& lastBurst() const { return last_burst_; }
     Band band() const { return band_; }  // the call's
@@ -185,6 +187,9 @@ class DataSender {
     Band band_;                    // the call's (session::DataSetup::band)
     std::uint16_t payload_bytes_;  // the call's announced stream (streamWindow)
     double chirpless_floor_db_;
+    rx::AckWindow ackWindow(const link::ReplyWindow& early, SampleTime input_latency,
+                            double cfo_hz) const;
+
     // Until a burst is answered, where the first opens the call (DataSetup::by_burst): its head
     // but for the members and the rung, at the call's seq.
     std::optional<wire::ControlFrame> opening_;

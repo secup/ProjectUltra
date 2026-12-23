@@ -214,7 +214,7 @@ void DataSender::noteBurst(const link::BurstPlan& plan, const std::optional<phy:
     last_burst_.descriptor = shape.has_value();
     last_burst_.anchor = anchor;
     last_burst_.chirp = chirp;
-    last_burst_.opening = opening_ ? last_burst_.opening + 1 : 0;
+    last_burst_.opens_call = opening_.has_value();
     last_burst_.chirp_lead =
         shape ? static_cast<SampleTime>(tx::ofdmBurstLayout(*shape, plan.seqs.size(), true).lead)
               : 0;
@@ -283,12 +283,15 @@ SampleTime DataSender::lateBy() const {
     const std::size_t slots = last_burst_.slots.size();
     const std::size_t window = streamWindow(band_, last_burst_.rung, payload_bytes_);
     if (!last_burst_.descriptor || slots >= window) return 0;
-    const int opening = last_burst_.opening;
-    if (opening > 0 && opening < session::kFirstBurstSends) return 0;
+    if (last_burst_.opens_call) return 0;  // a callee that lost its header answers nothing
     const bool anchored = last_burst_.anchor != TraceAnchor::Omitted;
     const sync::ChirpLength chirp = last_burst_.chirp;
     return dataBurstSamples(band_, last_burst_.rung, window, anchored, chirp) -
            dataBurstSamples(band_, last_burst_.rung, slots, anchored, chirp);
+}
+
+rx::AckWindow DataSender::asked(SampleTime frame_end, SampleTime input_latency, double cfo_hz) {
+    return ackWindow(turns_->sent(frame_end), input_latency, cfo_hz);
 }
 
 rx::AckWindow DataSender::sent(SampleTime frame_end, SampleTime input_latency, double cfo_hz) {
@@ -297,6 +300,11 @@ rx::AckWindow DataSender::sent(SampleTime frame_end, SampleTime input_latency, d
     const SampleTime late_by = lateBy();
     const link::ReplyWindow early = turns_->sent(
         frame_end, late_by > 0 ? std::optional<SampleTime>(frame_end + late_by) : std::nullopt);
+    return ackWindow(early, input_latency, cfo_hz);
+}
+
+rx::AckWindow DataSender::ackWindow(const link::ReplyWindow& early, SampleTime input_latency,
+                                    double cfo_hz) const {
     const auto starts = [input_latency](const link::ReplyWindow& w) {
         return rx::AckStarts{.from = tx::ackSyncOfAudioStart(w.earliest) + input_latency,
                              .to = tx::ackSyncOfAudioStart(w.latest) + input_latency};

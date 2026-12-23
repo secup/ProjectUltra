@@ -91,7 +91,9 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
       peer_(setup.peer),
       band_(setup.band),
       payload_bytes_(setup.payload_bytes),
-      control_(session::Acceptance::FromPeer, me, setup.peer, std::nullopt, setup.keys),
+      // A first burst's caller may ask after its ACK with frame 3, at the declining code.
+      asked_code_(setup.by_burst ? std::optional(wire::kDecliningCode) : std::nullopt),
+      control_(session::Acceptance::FromPeer, me, setup.peer, asked_code_, setup.keys),
       data_key_(wire::dataKey(wire::callPairKey(setup.peer, me, setup.keys.callee), setup.seq)),
       ack_key_(wire::ackKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq)),
       timing_{.my_deaf_after = setup.deaf_after, .peer_deaf_after = setup.peer_deaf_after},
@@ -112,10 +114,6 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
       reducer_(reducer),
       read_budget_(read_budget) {
     assert(setup.role == session::CallRole::Answerer);
-    if (setup.by_burst)
-        first_head_ = {
-            .known = wire::knownCallBurst(setup.seq, setup.peer, me, setup.keys.callee),
-            .opens = firstBurstOpener(setup.band, setup.first_rung, {me, setup.keys.callee})};
 }
 
 bool DataReceiver::isData(const rx::RxEvent& event) {
@@ -157,9 +155,9 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
     refused_.push_back(refused);
     if (event.last) {
         const auto before = marks();
-        const bool head_expected = first_head_.has_value();
+        const bool may_be_asked = asked_code_.has_value();
         outcome.ack = close(input_latency, outcome);
-        outcome.expectation_changed = marks() != before || head_expected != first_head_.has_value();
+        outcome.expectation_changed = marks() != before || may_be_asked != asked_code_.has_value();
     }
     return outcome;
 }
@@ -220,8 +218,7 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     const ClosedBurst closed{
         .events = &events, .refused = &refused, .input_latency = input_latency};
     outcome.settled = settlementOf(closed, ++bursts_closed_);
-    if (first_head_ && events.front().descriptor && !first_head_->opens(events.front().info))
-        first_head_.reset();
+    if (bursts_closed_ > 1) asked_code_.reset();  // the caller has gone on: it had an answer
     // An OFDM burst opens with its descriptor's verdict; the rung is its members' (M5 S3).
     const auto first_member = std::find_if(events.begin(), events.end(),
                                            [](const rx::RxEvent& e) { return !isDescriptor(e); });
@@ -339,7 +336,7 @@ std::pair<std::optional<RungCode>, std::optional<RungCode>> DataReceiver::marks(
 rx::Expectation DataReceiver::expectation() const {
     rx::Expectation expected;
     expected.read_budget = read_budget_;
-    expected.controls = controlCodes(std::nullopt);  // control_'s: no short call's
+    expected.controls = controlCodes(asked_code_);  // control_'s
     const std::uint32_t data = data_key_;
     // A DATA block of any rung under the call's data key (an OFDM call's rung moves with its
     // descriptor). A control frame still needs the code for its kind.
@@ -368,7 +365,6 @@ rx::Expectation DataReceiver::expectation() const {
             expected.ofdm_burst->window = streamWindow(band_, *rung, payload_bytes_);
             expected.ofdm_burst->reply_window = reply_window_;
             expected.ofdm_burst->accepts = expected.accepts;
-            expected.ofdm_burst->repeated = first_head_;
         }
     }
     if (expected.ofdm_burst) {

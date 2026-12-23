@@ -58,9 +58,8 @@ SampleTime CallControl::calleeIdentOver(SampleTime answer_end, SampleTime deaf_a
                                         std::optional<RungCode> cap) const {
     const auto third = link::replyWindow(answer_end, deaf_after, settings_.reply_slack);
     const SampleTime listens =
-        third.latest +
-        std::max(firstBurstPatience(cap),
-                 connectPatience(samplesFromMs(wire::deafAfterClassMs(deafClass())), deaf_after));
+        third.latest + firstBurstPatience(cap) +
+        connectPatience(samplesFromMs(wire::deafAfterClassMs(deafClass())), deaf_after);
     const auto closing = link::replyWindow(missedAnswerOver(listens), 0, settings_.reply_slack);
     return link::afterLatestAnswer(closing, longFrameSamples(settings_.band), deaf_after);
 }

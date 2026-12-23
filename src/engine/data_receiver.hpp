@@ -187,6 +187,9 @@ class DataReceiver {
     wire::StationHash peer_;
     Band band_;                    // the call's (session::DataSetup::band)
     std::uint16_t payload_bytes_;  // the call's announced stream (streamWindow)
+    // A call its caller's first burst made: frame 3's code, until a second burst shows the caller
+    // had its answer.
+    std::optional<wire::ControlCode> asked_code_;
     session::ControlCheck control_;
     std::uint32_t data_key_;
     std::uint32_t ack_key_;
@@ -201,9 +204,6 @@ class DataReceiver {
     bool commands_;  // RateSetup::commands: the controllers' wishes reach the ACK
     OfdmWishes wishes_;
     const rate::OfdmReducer* reducer_;
-    // A call its caller's first burst made: that burst's header, until a descriptor of the call
-    // shows the caller answered.
-    std::optional<rx::RepeatedHead> first_head_;
     std::optional<rx::ReadBudget> read_budget_;
     bool closing_ = false;
     double burst_clock_ratio_ = 1.0;  // the closing burst's, read by the commander's BurstLength
