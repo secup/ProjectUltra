@@ -223,7 +223,7 @@ ULTRA_TEST(shortOfdmBurstsMeetTheReplyWindowAtTheLongestVoxLead) {
         const auto file = station_pair::fileOf(frames * payload - link::kFileHeaderBytes, 5);
         const auto price = link::deliveryCost(
             frames * payload, senderRungs(Band::Wide, kRung), full, {deaf, deaf},
-            {.full_turn = turnSamples(Band::Wide, kRung, deaf, deaf), .member_loss = 0.0});
+            {.full_turn = turnSamples(Band::Wide, kRung, deaf, deaf), .member = {.loss = 0.0}});
         const auto slots = price.last_slots;
         CHECK(price.rounds == 1 && slots < full);
         CHECK(frames == 1 ? slots == kWideOfdmLastFrameFloor : slots >= kWideOfdmTailFloor);

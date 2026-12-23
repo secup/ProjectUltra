@@ -57,8 +57,9 @@ std::size_t firstBurstSlots(Band band, RungCode rung, const session::FirstBurstO
                             SampleTime caller_deaf_after) {
     const std::size_t window = streamWindow(band, rung, offer.bytes);
     const link::PeerTiming timing{caller_deaf_after, offer.callee_deaf_after};
-    const link::DeliveryCost burst = link::deliveryCost(
-        offer.bytes, senderRungs(band, rung), window, timing, {.full_turn = 0, .member_loss = 0.0});
+    const link::DeliveryCost burst =
+        link::deliveryCost(offer.bytes, senderRungs(band, rung), window, timing,
+                           {.full_turn = 0, .member = {.loss = 0.0}});
     return burst.rounds > 1 ? openingSlots(band, rung, offer.channel_snr_db, timing)
                             : burst.last_slots;
 }

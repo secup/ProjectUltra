@@ -8,6 +8,7 @@
 #include <optional>
 
 #include "base/rung.hpp"
+#include "rate/frame_sends.hpp"
 #include "rate/ladder_rate.hpp"
 
 namespace ultra::rate {
@@ -23,5 +24,9 @@ std::optional<RungCode> connectPick(double connect_chirp_snr_db, const LadderRat
 // reading, or for a rung without a carrier curve or chirp shift. A payload that fits one burst is
 // picked on these against the burst it needs (rate.md, The connect pick).
 std::optional<double> connectOdds(double connect_chirp_snr_db, RungCode rung);
+
+// The sends one frame takes at `rung` on the same reading, its failed copies joined: two copies
+// read twice the power. nullopt where connectOdds is.
+std::optional<FrameSends> connectSends(double connect_chirp_snr_db, RungCode rung);
 
 }  // namespace ultra::rate

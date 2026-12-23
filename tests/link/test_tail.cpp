@@ -61,7 +61,7 @@ link::SenderRungs wideRungs() {
     return rungs;
 }
 
-constexpr link::DeliveryInputs kEstimate{.full_turn = 1'000'000, .member_loss = 0.25};
+constexpr link::DeliveryInputs kEstimate{.full_turn = 1'000'000, .member = {.loss = 0.25}};
 // The retry adds both deaf times, two reply guards and the answer envelope to burst and ACK.
 constexpr SampleTime kWait =
     kAckSamples + kA.my_deaf_after + kA.peer_deaf_after + SampleTime{2} * 480 + 72000;

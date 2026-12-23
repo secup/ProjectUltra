@@ -1128,10 +1128,9 @@ The callee reads the caller's `payload_bytes`, the compressed stream with its he
 - **The reference** is `connectPick`'s own rung, priced for every burst of the stream.
 - **The candidates** are offered rungs that carry the stream in one burst. On either call length,
   session takes the estimated member loss `p = 1 - rate::connectOdds` at that rung from the
-  request's chirp SNR. The estimate below charges at most one retry per burst. A challenger must
-  therefore at least have one member's success as likely as loss. Otherwise an independently
-  retried member alone expects more than one retry, `p / (1 - p) > 1`. This is a provisional
-  limit of the model. It gives no guarantee of success for a burst with several members. The
+  request's chirp SNR, and the sends a lost member still takes, s, from the same reading. A
+  challenger must have one member's success at least as likely as its loss: a reading several dB
+  high would otherwise name a rung the channel does not carry. The
   reference remains available on any reading, and keeps an exact tie.
 - **The short and long calls share a pick.** Both offer the catalog and the caller's configured
   rung. The answerer applies `connectRung` to the request's chirp SNR and offered mask. It
@@ -1158,17 +1157,17 @@ Let `P(d, n) = tailLoss(d, n, {p, p})` for independent member losses. A retry co
 The tail, with its floor bounded by W. The full turn T includes the wait to start another
 burst. Delivery ends at the final burst, so the estimate charges that wait only between bursts.
 
-`f × (T + P(W, W) × R(W)) + burst(n) + P(d, n) × R(d) + p^n × (burst(W) - burst(n))`, R(d) at the
-floor for d frames due.
+`f × (T + P(W, W) × s × R(W)) + burst(n) + P(d, n) × s × R(d) + p^n × (burst(W) - burst(n))`, R(d) at
+the floor for d frames due, W the stream's own (`streamWindow`, The tail).
 
-The last term is the wait for a late answer: a burst lost whole is taken to have lost its descriptor,
-and both stations then wait for W's end (The tail). Without it a 40-byte message at 0 dB went at rung
-4, whose one member decodes 8 % of the time there, instead of rung 2: 45 s against 29 on AWGN and 49
-to 54 against 33 to 36 on fading (transfer_sweep `--rung 4` and `--rung 2`, 40 bytes, 40 seeds from
-12199301).
-Paired over -3 to 8 dB on the four channels (#368, 40 bytes, 48 seeds a cell from 12202001) the term
-saves 3.20 s a call (standard error 0.29), 7 to 19 s at 0 dB; AWGN at 2 dB is 1.2 s (0.5) slower,
-where a low reading takes spread.
+- **s, the resends.** A lost member's copies are joined with its resends, so s is what is left of the
+  sends connectPick counts (`rate::FrameSends::after_failure`, rate.md, Sends a frame takes):
+  `1 / (1 - F2 / F1)` for the chance F1 that one copy fails and F2 that two joined do. Charging one
+  certain resend priced a 40-byte message at 0 dB and rung 4, whose one member decodes 8 % of the
+  time there, below rung 2's.
+- **The last term** is the wait for a late answer: a burst lost whole is taken to have lost its
+  descriptor, and both stations then wait for W's end (The tail). It is zero where the burst
+  fills the stream's window, as one frame's two slots do.
 
 With each frame sent once, every member must survive and `P(W, W) = 1 - (1 - p)^W`.
 The loss calculation follows that single path without allocating a table of received subsets.

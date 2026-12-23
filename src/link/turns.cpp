@@ -38,7 +38,8 @@ TailPlan planTail(RungCode rung, const TailCosts& costs, PeerTiming timing, Tail
 DeliveryCost deliveryCost(std::size_t stream_bytes, const SenderRungs& rungs, std::size_t window,
                           PeerTiming timing, DeliveryInputs inputs) {
     assert(stream_bytes > 0 && window >= 1 && window <= kMaxWindow);
-    assert(inputs.member_loss >= 0.0 && inputs.member_loss <= 1.0);
+    const MemberOdds member = inputs.member;
+    assert(member.loss >= 0.0 && member.loss <= 1.0 && member.resends >= 1.0);
     const RungCode rung = rungs.first;
     const TailCosts& costs = rungs.tail;
     const std::size_t capacity = rungs.capacity(rung);
@@ -52,11 +53,11 @@ DeliveryCost deliveryCost(std::size_t stream_bytes, const SenderRungs& rungs, st
         MemberLoss{}.chain(window));
     // The caller chooses slots at its own prior. The receiver prices that exact burst using
     // its independent member loss estimate. Only preceding bursts wait for the next turn.
-    const LossChain loss{.p = inputs.member_loss, .q = inputs.member_loss};
-    const double retry = static_cast<double>(tail.retry);
+    const LossChain loss{.p = member.loss, .q = member.loss};
+    const double retry = member.resends * static_cast<double>(tail.retry);
     // A burst lost whole is taken to have lost its descriptor: a receiver without its count answers
     // from W's end, and the sender waits that out before the resend (DataSender::lateBy).
-    const double lost_whole = std::pow(inputs.member_loss, static_cast<double>(tail.slots));
+    const double lost_whole = std::pow(member.loss, static_cast<double>(tail.slots));
     const auto late =
         static_cast<double>(costs.burst(rung, window) - costs.burst(rung, tail.slots));
     double samples = static_cast<double>(costs.burst(rung, tail.slots)) +
@@ -65,9 +66,9 @@ DeliveryCost deliveryCost(std::size_t stream_bytes, const SenderRungs& rungs, st
     const SampleTime full_retry =
         retryCost(rung, costs, timing, std::min(costs.floor(rung, window, false), window));
     if (full > 0)
-        samples += static_cast<double>(full) *
-                   (static_cast<double>(inputs.full_turn) +
-                    tailLoss(window, window, loss) * static_cast<double>(full_retry));
+        samples += static_cast<double>(full) * (static_cast<double>(inputs.full_turn) +
+                                                tailLoss(window, window, loss) * member.resends *
+                                                    static_cast<double>(full_retry));
     return {.rounds = full + 1, .last_slots = tail.slots, .samples = samples};
 }
 

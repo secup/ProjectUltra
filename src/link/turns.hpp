@@ -97,10 +97,16 @@ struct SenderRungs {
 };
 
 // The receiver's estimate at one rung (link.md, The first rung). A full turn runs from one
-// burst's start to the next. The request's chirp gives the loss probability of one DATA frame.
+// burst's start to the next. The request's chirp gives the rest: the chance one DATA frame is lost,
+// and the sends a lost one still takes, its copies joined (rate::FrameSends::after_failure).
+struct MemberOdds {
+    double loss;
+    double resends = 1.0;
+};
+
 struct DeliveryInputs {
     SampleTime full_turn;
-    double member_loss;
+    MemberOdds member;
 };
 
 struct DeliveryCost {

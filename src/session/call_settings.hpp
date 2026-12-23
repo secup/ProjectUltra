@@ -57,7 +57,7 @@ struct CallSettings {
     std::function<double(RungCode, SampleTime caller_deaf_after)> full_rate = nullptr;
     // The engine prices the announced stream with the caller's geometry and both announced
     // deaf-afters. Omit when only the full-rate estimate is available.
-    std::function<link::DeliveryCost(RungCode, std::size_t, link::PeerTiming, double)>
+    std::function<link::DeliveryCost(RungCode, std::size_t, link::PeerTiming, link::MemberOdds)>
         delivery_cost = nullptr;
     // What a lost first DATA burst on a rung costs the call (the engine's: the sender's wait for
     // the ACK that never comes, then the burst again), given the caller's deaf-after: what the

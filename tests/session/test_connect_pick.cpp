@@ -130,7 +130,7 @@ void checkReferencePick(int attempts, std::uint8_t mask) {
     auto settings = configured("W1AW", 2, kNoRung, attempts);
     const auto reference = expectedPick(kClean, mask);
     settings.delivery_cost = [=](RungCode rung, std::size_t bytes, link::PeerTiming,
-                                 double) -> link::DeliveryCost {
+                                 link::MemberOdds) -> link::DeliveryCost {
         CHECK(maskHolds(mask, rung));
         CHECK(bytes == (attempts == 0 ? 1024 : 1024 + link::kCallsignItemBytes));
         if (isRobust(rung)) return {4, 1, rung == reference ? 10.0 : 1.0};
@@ -156,11 +156,13 @@ ULTRA_TEST(bothCallsPriceThePromisedBytesOnTheCallersClock) {
         CHECK(reference != kSingle && reference != kSeveral);
         bool priced_reference = false;
         settings.delivery_cost = [&](RungCode rung, std::size_t bytes, link::PeerTiming timing,
-                                     double loss) -> link::DeliveryCost {
+                                     link::MemberOdds member) -> link::DeliveryCost {
             CHECK(bytes == (attempts == 0 ? 108 : 108 + link::kCallsignItemBytes));
             CHECK(timing.my_deaf_after == kDeafAfter);
             CHECK(timing.peer_deaf_after == announcedDeafAfter(kDeafAfter + 1));
-            CHECK(loss == 1.0 - rate::connectOdds(kClean, rung).value_or(-1.0));
+            CHECK(member.loss == 1.0 - rate::connectOdds(kClean, rung).value_or(-1.0));
+            const auto sends = rate::connectSends(kClean, rung);
+            CHECK(sends && member.resends == sends->after_failure);
             if (rung == reference) priced_reference = true;
             if (rung == kSeveral) return {2, 1, 1.0};
             if (rung == kSingle) return {1, 5, 2.0};
@@ -181,7 +183,7 @@ ULTRA_TEST(sizingPreservesTheReferenceOnTiesOrWithoutASingleBurst) {
 
 ULTRA_TEST(anUnknownOrSaturatedCountOrAFixedRungNeverRunsTheSizeComparison) {
     auto settings = configured("W1AW", 2, kNoRung, 0);
-    settings.delivery_cost = [](RungCode, std::size_t, link::PeerTiming, double) {
+    settings.delivery_cost = [](RungCode, std::size_t, link::PeerTiming, link::MemberOdds) {
         CHECK(false);
         return link::DeliveryCost{};
     };
@@ -210,7 +212,7 @@ ULTRA_TEST(aCheapButUnlikelyRungCannotWinOnAWeakReading) {
     CHECK(reference != unlikely && rate::connectOdds(kWeak, unlikely).value_or(1.0) < 0.5);
     auto settings = configured("W1AW", 2, kNoRung, 1);
     settings.delivery_cost = [=](RungCode rung, std::size_t, link::PeerTiming,
-                                 double) -> link::DeliveryCost {
+                                 link::MemberOdds) -> link::DeliveryCost {
         if (rung == unlikely) return {1, 5, 1.0};
         return {3, 1, 10.0};
     };

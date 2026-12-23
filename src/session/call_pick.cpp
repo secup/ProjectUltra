@@ -23,8 +23,8 @@ struct Request {
 };
 
 // Charge the reference for all its turns. A challenger must fit one burst and beat that
-// price outright. The one-retry model cannot justify switching to a rung where a member
-// expects more retries than originals (loss / success > 1).
+// price outright, and only at a rung where a member is as likely read as lost: the reading that
+// names it can be several dB high.
 RungCode sizedPick(const CallSettings& settings, RungCode reference, const Request& request) {
     if (!settings.delivery_cost || request.bytes == 0 ||
         request.bytes == std::numeric_limits<std::uint16_t>::max())
@@ -32,7 +32,10 @@ RungCode sizedPick(const CallSettings& settings, RungCode reference, const Reque
     const auto odds = rate::connectOdds(request.snr_db, reference);
     if (!odds) return reference;
     const auto cost = [&](RungCode rung, double success) {
-        return settings.delivery_cost(rung, request.bytes, request.sender, 1.0 - success);
+        const auto sends = rate::connectSends(request.snr_db, rung);
+        return settings.delivery_cost(
+            rung, request.bytes, request.sender,
+            {.loss = 1.0 - success, .resends = sends ? sends->after_failure : 1.0});
     };
     RungCode best = reference;
     double shortest = cost(reference, *odds).samples;

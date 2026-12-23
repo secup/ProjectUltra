@@ -120,10 +120,10 @@ void StationCore::Impl::startSession(SampleTime period) {
         return fullRate(band, rung, caller_deaf_after, acker);
     };
     call.delivery_cost = [band = settings.band](RungCode rung, std::size_t bytes,
-                                                link::PeerTiming timing, double loss) {
+                                                link::PeerTiming timing, link::MemberOdds member) {
         const auto full = turnSamples(band, rung, timing.my_deaf_after, timing.peer_deaf_after);
-        return link::deliveryCost(bytes, senderRungs(band, rung), dataWindow(band, rung), timing,
-                                  {.full_turn = full, .member_loss = loss});
+        return link::deliveryCost(bytes, senderRungs(band, rung), streamWindow(band, rung, bytes),
+                                  timing, {.full_turn = full, .member = member});
     };
     // A first burst lost whole: the sender waits out an unread ACK, then sends it again.
     call.first_burst_retry = [band = settings.band, acker](RungCode rung,

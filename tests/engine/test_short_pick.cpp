@@ -17,21 +17,24 @@ constexpr link::PeerTiming kTiming{.my_deaf_after = 14'400, .peer_deaf_after = 1
 
 double priceAt(RungCode rung, double snr_db) {
     const double odds = rate::connectOdds(snr_db, rung).value_or(0.0);
+    const auto sends = rate::connectSends(snr_db, rung);
+    if (!sends) return -1.0;
     const SampleTime turn =
         engine::turnSamples(Band::Wide, rung, kTiming.my_deaf_after, kTiming.peer_deaf_after);
-    return link::deliveryCost(kMessageBytes, engine::senderRungs(Band::Wide, rung),
-                              engine::dataWindow(Band::Wide, rung), kTiming,
-                              {.full_turn = turn, .member_loss = 1.0 - odds})
+    return link::deliveryCost(
+               kMessageBytes, engine::senderRungs(Band::Wide, rung),
+               engine::streamWindow(Band::Wide, rung, kMessageBytes), kTiming,
+               {.full_turn = turn, .member = {.loss = 1.0 - odds, .resends = sends->after_failure}})
         .samples;
 }
 
 }  // namespace
 
-// At 0 dB rung 4 loses most first bursts whole, header included, and its resend waits for W's end:
-// spread's rung 2 is cheaper. From 3 dB rung 4 is.
+// Rung 4 needs several bursts at -1 dB, its copies joined: spread's rung 2 is cheaper. At 2 dB
+// rung 4 is.
 ULTRA_TEST(aWeakMessageGoesOnSpreadAndAStrongerOneOnOfdm) {
-    CHECK(priceAt(RungCode{2}, 0.0) < priceAt(RungCode{4}, 0.0));
-    CHECK(priceAt(RungCode{4}, 3.0) < priceAt(RungCode{2}, 3.0));
+    CHECK(priceAt(RungCode{2}, -1.0) < priceAt(RungCode{4}, -1.0));
+    CHECK(priceAt(RungCode{4}, 2.0) < priceAt(RungCode{2}, 2.0));
 }
 
 }  // namespace ultra

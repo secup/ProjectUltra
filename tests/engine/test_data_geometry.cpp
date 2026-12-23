@@ -254,7 +254,7 @@ ULTRA_TEST(theSenderReceiverAndRateUseTheSameFullOfdmWindow) {
         const auto price = [&](std::size_t bytes) {
             return link::deliveryCost(bytes, engine::senderRungs(peer.band, rung), window,
                                       {peer.peer_deaf_after, peer.deaf_after},
-                                      {.full_turn = turn, .member_loss = 0.0});
+                                      {.full_turn = turn, .member = {.loss = 0.0}});
         };
         const auto full = price(stream.bytes.size());
         CHECK(full.rounds == 1 && full.last_slots == window);
