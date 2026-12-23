@@ -73,6 +73,7 @@ SenderTurns::SenderTurns(ArqSender& arq, PeerTiming timing, SenderRungs rungs,
                          WindowRule window_for, SampleTime peer_free_at)
     : arq_(arq),
       timing_(timing),
+      band_(rungs.band),
       rung_(rungs.first),
       capacity_(std::move(rungs.capacity)),
       tail_(std::move(rungs.tail)),
@@ -235,7 +236,7 @@ bool SenderTurns::changeRung(RungCode rung, MoveCause cause) {
 
 void SenderTurns::unheard() {
     // No usable answer twice in a row: no command can reach this sender, so it steps down one
-    // rung on its own (link.md, Timeouts and failure), from the lowest OFDM rung across to rung 3
+    // rung on its own (link.md, Timeouts and failure), from the lowest OFDM rung across to the
     // and on to the slowest. Its flipped mark tells the receiver, which tries every robust data
     // shape. On probation the step goes back to the rung it left.
     ++unheard_;
@@ -255,15 +256,15 @@ void SenderTurns::unheard() {
 void SenderTurns::stepDownUnheard() {
     const bool last_change = arq_.openEpochs() + 1 == kMaxOpenEpochs;
     if (isOfdm(rung_) && (stepped_unheard_ || last_change))
-        (void)changeRung(kRobustRungCodes.back(), MoveCause::Unheard);
+        (void)changeRung(robustRungsOf(band_).back(), MoveCause::Unheard);
     else
         stepDown(MoveCause::Unheard);
     stepped_unheard_ = true;
 }
 
 void SenderTurns::stepDown(MoveCause cause) {
-    if (rung_ == kRungs.front().code) return;
-    (void)changeRung(RungCode{static_cast<std::uint8_t>(rung_.value - 1)}, cause);
+    if (const std::optional<RungCode> below = rungBelow(band_, rung_))
+        (void)changeRung(*below, cause);
 }
 
 void SenderTurns::missed(SampleTime ack_samples) {

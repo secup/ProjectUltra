@@ -122,7 +122,7 @@ struct StationAudit {
                 if (sender && by(event.at, limit)) request(event);
                 break;
             case Kind::Connected:
-                if (event.peer != peer || !engine::bandCarries(Band::Wide, event.data_rung) ||
+                if (event.peer != peer || !carries(Band::Wide, event.data_rung) ||
                     (event.short_code && !event.short_call))
                     throw std::runtime_error("wrong v2 connection");
                 // A lost frame 4 can renew the answerer's setup under a different seq.
@@ -200,8 +200,7 @@ struct StationAudit {
         }
         if (row.kind == TraceKind::DataKeyDown) {
             if (!span || span->at != row.at || span->call != row.call || span->begin < 0 ||
-                row.at < span->begin || row.count == 0 ||
-                !engine::bandCarries(Band::Wide, row.rung) ||
+                row.at < span->begin || row.count == 0 || !carries(Band::Wide, row.rung) ||
                 row.count > engine::dataWindow(Band::Wide, row.rung))
                 throw std::runtime_error("missing or inconsistent v2 DATA span");
             const bool anchored = row.anchor != engine::TraceAnchor::Omitted;

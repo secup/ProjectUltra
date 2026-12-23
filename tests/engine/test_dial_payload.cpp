@@ -58,7 +58,7 @@ Transmission sendAutomatically(const Bytes& content, int attempts) {
         const auto slots = a.data_frames_sent[i];
         if (slots == 0) continue;
         if (result.bursts.empty()) CHECK(a.rungs_sent[i] == first);
-        CHECK(bandCarries(caller.band, a.rungs_sent[i]) &&
+        CHECK(carries(caller.band, a.rungs_sent[i]) &&
               slots <= dataWindow(caller.band, a.rungs_sent[i]));
         std::printf("DATA rung %u slots %u\n", static_cast<unsigned>(a.rungs_sent[i].value),
                     static_cast<unsigned>(slots));

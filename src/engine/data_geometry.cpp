@@ -27,10 +27,10 @@ std::size_t capacityOf(Band band, RungCode rung) {
     return wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(band, rung)));
 }
 
-// A robust rung's catalog entry, on the one band its modems exist for.
+// A robust rung's catalog entry, on a band that carries it.
 const Rung& robustRung(Band band, RungCode code) {
     const Rung* rung = rungOfCode(code);
-    assert(rung != nullptr && !isOfdm(*rung) && band == Band::Wide);
+    assert(rung != nullptr && !isOfdm(*rung) && carries(band, *rung));
     (void)band;
     return *rung;
 }
@@ -45,18 +45,6 @@ std::optional<rx::OfdmDataShape> ofdmData(Band band, RungCode rung) {
 }
 
 }  // namespace
-
-bool bandCarries(Band band, RungCode rung) {
-    const Rung* entry = rungOfCode(rung);
-    if (entry == nullptr) return false;
-    switch (band) {
-        case Band::Wide:
-            return true;
-        case Band::Narrow:
-            return isOfdm(*entry);
-    }
-    return false;
-}
 
 std::size_t dataBlockBytes(Band band, RungCode rung) {
     if (const std::optional<rx::OfdmDataShape> data = ofdmData(band, rung))
@@ -114,7 +102,7 @@ rx::ReplyWindow chirplessWindow(Band band, SampleTime ack_end, SampleTime deaf_a
 }
 
 std::size_t dataWindow(Band band, RungCode rung) {
-    assert(bandCarries(band, rung) && dataBurstSamples(band, rung, 1) <= kMaxBurstSamples);
+    assert(carries(band, rung) && dataBurstSamples(band, rung, 1) <= kMaxBurstSamples);
     std::size_t window = 1;
     while (window < link::kMaxWindow &&
            dataBurstSamples(band, rung, window + 1) <= kMaxBurstSamples)
@@ -154,6 +142,7 @@ link::SenderRungs senderRungs(Band band, RungCode first) {
                              band, rung, due,
                              short_chirp ? sync::ChirpLength::Short : sync::ChirpLength::Full);
                      }},
+        .band = band,
     };
 }
 
@@ -206,7 +195,7 @@ const tx::AckShape* unprovenAckShape(Band band, RungCode highest) {
     const tx::AckShape& shape = tx::ackShapeFor(highest);
     const SampleTime end = chirpToEndSamples(band, highest);
     for (const Rung& rung : kRungs)
-        if (rung.code.value < highest.value && bandCarries(band, rung.code) &&
+        if (rung.code.value < highest.value && carries(band, rung) &&
             (tx::ackShapeFor(rung.code).code != shape.code ||
              chirpToEndSamples(band, rung.code) != end))
             return nullptr;
@@ -219,6 +208,7 @@ double frameBytes(Band band, RungCode rung) {
 
 double fullRate(Band band, RungCode rung, SampleTime sender_deaf_after,
                 SampleTime acker_deaf_after) {
+    if (!carries(band, rung)) return 0.0;
     const std::size_t frame_bytes = capacityOf(band, rung);
     const double bytes = static_cast<double>(dataWindow(band, rung) * frame_bytes);
     return bytes * kSampleRateHz /

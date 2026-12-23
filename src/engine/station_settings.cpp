@@ -73,8 +73,8 @@ bool validStationSettings(const StationSettings& settings) {
         !validDuty(settings))
         return false;
     if (!validScriptedWishes(settings.scripted_ofdm_wishes)) return false;
-    // The pick (kNoRung) or a rung of the catalog: a session publishes its call's first rung.
-    if (settings.data_rung != kNoRung && rungOfCode(settings.data_rung) == nullptr) return false;
+    // The pick (kNoRung) or a rung the band carries: a session publishes its call's first rung.
+    if (settings.data_rung != kNoRung && !carries(settings.band, settings.data_rung)) return false;
     // A 500 Hz call is not built: its robust family, ACK and data path are wideband only.
     if (settings.band != Band::Wide) return false;
     if (!membersReadInTheirAir(c.ofdm, settings.band)) return false;

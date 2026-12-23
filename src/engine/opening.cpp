@@ -16,9 +16,7 @@ std::size_t openingSlots(Band band, RungCode first, double peer_snr_db, link::Pe
     const std::size_t window = dataWindow(band, first);
     if (!isOfdm(first)) return window;
     const auto full = [&](RungCode rung) {
-        return bandCarries(band, rung)
-                   ? fullRate(band, rung, timing.my_deaf_after, timing.peer_deaf_after)
-                   : 0.0;
+        return fullRate(band, rung, timing.my_deaf_after, timing.peer_deaf_after);
     };
     const std::optional<RungCode> next = rate::connectPick(peer_snr_db, rate::ladderOf(full));
     if (!next) return window;
