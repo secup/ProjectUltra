@@ -108,7 +108,7 @@ constexpr double kCfoErrorHz = 0.6;  // the reading's error: DPSK's residual rea
 // The frame's soft bits through its modem's reader, read at the CFO given.
 FrameQuality readFrame(Modulation modulation, const test::Received& received, double cfo_hz,
                        std::span<float> llrs) {
-    return robustModem(modulation)
+    return robustModem(Band::Wide, modulation)
         .make_reader(llrs.size())
         ->read({.first = static_cast<double>(kLead) + received.delay, .cfo_hz = cfo_hz},
                received.analytic, llrs);
@@ -119,8 +119,8 @@ FrameQuality readFrame(Modulation modulation, const test::Received& received, do
 SoftPins softPins(const Frame& frame, double es_n0_db, std::uint64_t seed) {
     const double noise_sigma = 16.0 * kAmplitude / std::sqrt(powerRatioFromDb(es_n0_db));
     std::vector<float> audio(kLead, 0.0F);
-    robustModulate(frame.modulation, airBytes(frame.air_bits, seed), frame.air_bits, kAmplitude,
-                   audio);
+    robustModem(Band::Wide, frame.modulation)
+        .modulate(airBytes(frame.air_bits, seed), frame.air_bits, kAmplitude, audio);
     audio.resize(audio.size() + kLead, 0.0F);
     sim::PathConfig path;
     path.dial_offset_hz = kDialHz;
@@ -174,9 +174,9 @@ ULTRA_TEST(theRobustAudioIsPinned) {
                                    {0.0, 495615.99982171954, 53.070167651845622}};
     for (std::size_t f = 0; f < std::size(kFrames); ++f) {
         std::vector<float> audio;
-        robustModulate(kFrames[f].modulation,
-                       airBytes(kFrames[f].air_bits, 8000 + kFrames[f].seed_offset),
-                       kFrames[f].air_bits, 1.0, audio);
+        robustModem(Band::Wide, kFrames[f].modulation)
+            .modulate(airBytes(kFrames[f].air_bits, 8000 + kFrames[f].seed_offset),
+                      kFrames[f].air_bits, 1.0, audio);
         CHECK(audio.size() == kSamples[f]);
         CHECK(audioMatches(audio, kSums[f]));
     }

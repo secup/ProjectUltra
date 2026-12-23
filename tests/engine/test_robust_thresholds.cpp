@@ -14,7 +14,7 @@ namespace ultra::engine {
 ULTRA_TEST(everyShapedFrameAStationKeysHasAThreshold) {
     std::size_t shaped = 0;
     for (const rx::RobustShape& shape : stationShapes(Band::Wide)) {
-        if (!phy::robustModem(shape.modulation).shaped) continue;
+        if (!phy::robustModem(Band::Wide, shape.modulation).shaped) continue;
         ++shaped;
         const bool held = std::ranges::any_of(
             test::kRobustAwgnThresholds, [&](const test::RobustAwgnThreshold& row) {

@@ -251,7 +251,7 @@ void RobustReceiver::timeMember(Candidate& candidate, const RxEvent& decoded, st
     std::vector<std::uint8_t> air(fec::airBytes(shape.code));
     codecs_[candidate.member_shape].encode(decoded.info, air);
     reference_.clear();
-    phy::robustModulate(shape.modulation, air, shape.code.air_bits, 1.0, reference_);
+    phy::robustModem(band_, shape.modulation).modulate(air, shape.code.air_bits, 1.0, reference_);
     const SampleTime before = static_cast<SampleTime>(member) * frameSamples(band_, shape);
     const double reach =
         kDelaySpreadSamples + sync::ClockTracker::kMaxPlausibleSlope *

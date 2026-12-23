@@ -36,7 +36,7 @@ ULTRA_TEST(everyRobustRungCarriesOneDataBlock) {
         const RobustShape shape = robustDataShape(rung);
         CHECK(shape.modulation == rung.modulation && shape.code.info_bits == kDataInfoBits);
         CHECK(fec::isValid(shape.code));
-        CHECK(shape.code.air_bits % phy::robustBitsPerSymbol(shape.modulation) == 0);
+        CHECK(shape.code.air_bits % phy::robustBitsPerSymbol(Band::Wide, shape.modulation) == 0);
         CHECK(shape.code.info_bits * rung.rate.denominator ==
               shape.code.air_bits * rung.rate.numerator);
         if (robust < kAir.size()) {

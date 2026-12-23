@@ -300,8 +300,7 @@ ULTRA_TEST(aRungTheBandDoesNotCarryIsSteppedOver) {
 ULTRA_TEST(theCrossingComesWhereJoinedCopiesMakeRungFourWorthMore) {
     for (const auto& [carrier, wanted] : {std::pair{4.5, 4}, std::pair{3.5, 3}}) {
         RobustRate rate(RungCode{3}, kEngineRate);
-        std::vector<FrameReading> frames = burstAt(3, 0.50, carrier, true);
-        frames.insert(frames.end(), frames.begin(), frames.begin() + 3);
+        const std::vector<FrameReading> frames(6, burstAt(3, 0.50, carrier, true).front());
         CHECK(rate.burst(RungCode{3}, frames).value == wanted);
     }
 }

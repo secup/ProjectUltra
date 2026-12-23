@@ -324,7 +324,8 @@ bool aJoinsAfterLostFirsts(std::size_t between, bool long_shape) {
     Transmission sent;
     const auto chirp = static_cast<std::size_t>(2 * sync::sweepSpacingSamples(sync::kWideChirp));
     const std::size_t member =
-        phy::robustSymbols(shape.modulation, shape.code.air_bits) * phy::kRobustSymbolSamples;
+        phy::robustSymbols(Band::Wide, shape.modulation, shape.code.air_bits) *
+        phy::kRobustSymbolSamples;
     const auto append_burst = [&](const std::vector<std::uint8_t>& first, std::uint64_t seed) {
         test::appendMarkedBurst(sent, shape, 1.0, {first, info(seed)}, sync::ChirpOrder::UpDown);
         const std::size_t member0 = sent.frame_starts.back() + chirp;

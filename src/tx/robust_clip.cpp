@@ -7,6 +7,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <tuple>
 #include <utility>
 
@@ -90,8 +91,9 @@ RobustClipEffect effectOf(double clip_ratio, const std::vector<double>& carrier_
 
 // One clip ratio's effect on `air_bits` frames of a shaped modem.
 RobustClipEffect measureEffect(Modulation modulation, std::size_t air_bits, double clip_ratio) {
-    const phy::RobustModem& modem = phy::robustModem(modulation);
-    assert(modem.shaped && modem.air_bits(air_bits) == air_bits);
+    const phy::RobustModem& modem = phy::robustModem(Band::Wide, modulation);
+    assert(modem.air_bits(air_bits) == air_bits);
+    if (!modem.shaped) throw std::invalid_argument("a constant envelope has no clip");
     const phy::ShapedEnvelope& shaped = *modem.shaped;
     const CellCarriers carriers = cellCarriers(shaped, air_bits);
     const std::size_t cells = carriers.carrier_of.size();
@@ -130,7 +132,8 @@ const RobustClipEffect& robustClipEffect(Modulation modulation, std::size_t air_
 
 RobustClipChoice robustClipChoice(Modulation modulation,
                                   std::span<const RobustFrameThreshold> frames) {
-    const std::optional<phy::ShapedEnvelope>& shaped = phy::robustModem(modulation).shaped;
+    const std::optional<phy::ShapedEnvelope>& shaped =
+        phy::robustModem(Band::Wide, modulation).shaped;
     assert(shaped && !frames.empty());
     RobustClipChoice choice{.clip_ratio = kRobustClipRatios.front(),
                             .required_db = std::vector<double>(

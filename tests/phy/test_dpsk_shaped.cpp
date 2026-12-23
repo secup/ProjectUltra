@@ -65,14 +65,15 @@ Information measured(double cell_sinr, std::size_t frames, std::uint64_t seed) {
 
 // A constant envelope declares no clip-rule inputs; DPSK, whose carriers sum, does.
 ULTRA_TEST(onlyDpskDeclaresAShapedEnvelope) {
-    CHECK(!robustModem(Modulation::Spread).shaped);
-    CHECK(robustModem(Modulation::Dqpsk).shaped);
+    CHECK(!robustModem(Band::Wide, Modulation::Spread).shaped);
+    CHECK(robustModem(Band::Wide, Modulation::Dqpsk).shaped);
 }
 
 // The matched read of a clean DPSK frame is every symbol's carrier bins: each reads A N / 2, at
 // its carrier's frequency, and the two signs of a DQPSK step recover its Gray label.
 ULTRA_TEST(theMatchedReadIsEachSymbolsCarrierBins) {
-    const std::optional<ShapedEnvelope>& declared = robustModem(Modulation::Dqpsk).shaped;
+    const std::optional<ShapedEnvelope>& declared =
+        robustModem(Band::Wide, Modulation::Dqpsk).shaped;
     CHECK(declared.has_value());
     if (!declared) return;
     const ShapedEnvelope& shaped = *declared;
@@ -101,7 +102,7 @@ ULTRA_TEST(theMatchedReadIsEachSymbolsCarrierBins) {
 
 // The curve is information: 0 without signal, rising, at most one bit.
 ULTRA_TEST(theDpskBitInformationRisesToOneBit) {
-    const std::optional<ShapedEnvelope>& shaped = robustModem(Modulation::Dqpsk).shaped;
+    const std::optional<ShapedEnvelope>& shaped = robustModem(Band::Wide, Modulation::Dqpsk).shaped;
     CHECK(shaped.has_value());
     if (!shaped) return;
     const auto information = shaped->bit_information;
@@ -118,7 +119,7 @@ ULTRA_TEST(theDpskBitInformationRisesToOneBit) {
 // The tabulated curve is the one-pass demapper's: measured again at every fifth point, on other
 // frames, it agrees within four standard errors and the table's own (under 0.002).
 ULTRA_TEST(theDpskBitInformationIsTheOnePassDemappers) {
-    const std::optional<ShapedEnvelope>& shaped = robustModem(Modulation::Dqpsk).shaped;
+    const std::optional<ShapedEnvelope>& shaped = robustModem(Band::Wide, Modulation::Dqpsk).shaped;
     CHECK(shaped.has_value());
     if (!shaped) return;
     const auto information = shaped->bit_information;

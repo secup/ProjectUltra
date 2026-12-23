@@ -129,7 +129,7 @@ ULTRA_TEST(decisionLagBoundsWhenAFrameIsDecided) {
             const std::size_t frame_end =
                 sent.frame_starts[0] +
                 2 * static_cast<std::size_t>(sync::sweepSpacingSamples(sync::kWideChirp)) +
-                phy::robustSymbols(shape.modulation, shape.code.air_bits) *
+                phy::robustSymbols(Band::Wide, shape.modulation, shape.code.air_bits) *
                     phy::kRobustSymbolSamples;
             sent.audio.resize(sent.audio.size() + static_cast<std::size_t>(2.0 * kSampleRateHz),
                               0.0F);

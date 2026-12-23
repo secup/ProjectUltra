@@ -131,26 +131,18 @@ std::vector<std::uint8_t> airBitsOf(std::span<const std::uint8_t> air, std::size
 std::span<const RobustModem> robustModems(Band band);
 // `modulation`'s entry; it must be one of the band's.
 const RobustModem& robustModem(Band band, Modulation modulation);
-// The wideband entry, for the callers that do not carry a call's band yet.
-inline const RobustModem& robustModem(Modulation modulation) {
-    return robustModem(Band::Wide, modulation);
-}
 
-// Shorthands for a modulation's entry: its frame sizes and its modulator.
-inline std::size_t robustAirBits(Modulation modulation, std::size_t min_air_bits) {
-    return robustModem(modulation).air_bits(min_air_bits);
+// Shorthands for a modulation's frame sizes.
+inline std::size_t robustAirBits(Band band, Modulation modulation, std::size_t min_air_bits) {
+    return robustModem(band, modulation).air_bits(min_air_bits);
 }
 // The air bits of one symbol: the shortest frame's.
-inline std::size_t robustBitsPerSymbol(Modulation modulation) {
-    return robustAirBits(modulation, 1);
+inline std::size_t robustBitsPerSymbol(Band band, Modulation modulation) {
+    return robustAirBits(band, modulation, 1);
 }
 // The symbols a frame of `air_bits` puts on the air.
-inline std::size_t robustSymbols(Modulation modulation, std::size_t air_bits) {
-    return robustModem(modulation).frame_samples(air_bits) / kRobustSymbolSamples;
-}
-inline void robustModulate(Modulation modulation, std::span<const std::uint8_t> air,
-                           std::size_t air_bits, double amplitude, std::vector<float>& audio) {
-    robustModem(modulation).modulate(air, air_bits, amplitude, audio);
+inline std::size_t robustSymbols(Band band, Modulation modulation, std::size_t air_bits) {
+    return robustModem(band, modulation).frame_samples(air_bits) / kRobustSymbolSamples;
 }
 
 }  // namespace ultra::phy

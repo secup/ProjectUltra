@@ -101,7 +101,9 @@ bool shortFrameSurvives(double snr_db, sim::Random& random) {
     const phy::RobustFrameRead read{
         .first = static_cast<double>(chirp + transmitter.latencySamples() + filter.delaySamples())};
     std::vector<float> llrs(spec.air_bits);
-    phy::robustModem(kControlModulation).make_reader(spec.air_bits)->read(read, analytic, llrs);
+    phy::robustModem(Band::Wide, kControlModulation)
+        .make_reader(spec.air_bits)
+        ->read(read, analytic, llrs);
     std::vector<std::uint8_t> info(block.size());
     codec.decode(llrs, {acceptsExpected, &block}, info);
     return info == block;

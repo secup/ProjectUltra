@@ -40,7 +40,7 @@ inline std::size_t robustFrameSamples(RungCode code) {
     const auto* rung = rungOfCode(code);
     if (!rung) throw std::logic_error("test needs a catalogued rung");
     const auto shape = rx::robustDataShape(*rung);
-    return phy::robustModem(shape.modulation).frame_samples(shape.code.air_bits);
+    return phy::robustModem(Band::Wide, shape.modulation).frame_samples(shape.code.air_bits);
 }
 
 // A whole burst of `members` at `rung` from sample 0 behind the `chirp` (an OFDM anchor, a robust

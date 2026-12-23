@@ -103,7 +103,7 @@ void checkFullTemplate(double snr_db, std::uint8_t changed) {
     const std::size_t early =
         sent.frame_starts[0] + heard.delay +
         2 * static_cast<std::size_t>(sync::sweepSpacingSamples(sync::kWideChirp)) +
-        phy::robustSymbols(kAlternate.modulation, kAlternate.code.air_bits) *
+        phy::robustSymbols(Band::Wide, kAlternate.modulation, kAlternate.code.air_bits) *
             phy::kRobustSymbolSamples +
         static_cast<std::size_t>(receiver.decisionLag()) + static_cast<std::size_t>(kSampleRateHz);
     std::vector<RxEvent> events;
