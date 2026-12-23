@@ -132,6 +132,7 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
 void StationCore::Impl::repeatAck() {
     if (!first_burst_ack) return;
     AckJob again = *first_burst_ack;
+    again.again = true;
     again.word.anchor_optional = false;
     again.word.next_short = false;
     again.named_from.reset();
@@ -233,6 +234,7 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     if (data_rx->callerWentOn()) {
         calls->callerWentOn();
         first_burst_ack.reset();
+        std::erase_if(acks_due, [](const AckJob& ack) { return ack.again; });
     }
     identifyPrefix(outcome, at);
     // Timed when control decided it, as FrameHeard and FileReceived are: `air` is the burst's

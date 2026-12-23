@@ -89,8 +89,8 @@ void CallControl::waitForCrossedAnswer(const Heard& heard) {
     if (short_ != ShortStep::None) {
         leaveReplyTurn();
         // What a first burst carried may have arrived: it goes in no call of another seq, and the
-        // engine reports it.
-        const std::size_t bytes = by_burst_ ? 0 : stream_bytes_;
+        // engine reports it. A setup it has not taken sent nothing.
+        const std::size_t bytes = by_burst_ && !setup_ ? 0 : stream_bytes_;
         endExchange();  // revoke queued short jobs and retire their playout reports
         stream_bytes_ = bytes;
         drawSeq();

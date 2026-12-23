@@ -50,6 +50,7 @@ struct AckJob {
     // The word names the next burst's anchor Short (next_short): the burst's last decoded frame,
     // whose CFO the receiver reads that chirp at once this ACK is on the air (namedChirpPrior).
     std::optional<HeardChirp> named_from = std::nullopt;
+    bool again = false;  // the first burst's, asked for again: dropped once the caller goes on
 };
 
 // A burst the receiver closed, answered or not (the call trace's Settled): its descriptor lost

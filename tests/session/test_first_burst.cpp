@@ -294,4 +294,22 @@ ULTRA_TEST(aCrossedCallAfterAFirstBurstPromisesNoBytes) {
     CHECK(connect && connect->payload_bytes == 0 && !connect->callsign_item);
 }
 
+// The same crossing before the engine took the burst's setup: nothing went out, so the whole
+// stream is announced again.
+ULTRA_TEST(aCrossedCallBeforeTheBurstsSetupIsTakenKeepsItsStream) {
+    Station a = burstStation("VE2DDD", 1);
+    Station b = burstStation("W1AW", 2);
+    const OnAir answer = offer(a, b);
+    Station redialled = stationOf("W1AW", 4);
+    CHECK(redialled.control.call(callsignOf("VE2DDD"), 0x5678));
+    const OnAir crossing = redialled.transmit(answer.end, a.hash).value_or(OnAir{});
+    CHECK(crossing.decoded);
+    a.control.heard(heardOf(crossing));
+    CHECK(!a.control.takeSetup());
+    const auto next = nextFrame(a, crossing.end, b.hash);
+    const auto* connect =
+        next && next->decoded ? std::get_if<wire::Connect>(&next->frame.body) : nullptr;
+    CHECK(connect && connect->payload_bytes == kBytes && !connect->callsign_item);
+}
+
 }  // namespace ultra::session

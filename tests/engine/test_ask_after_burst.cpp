@@ -250,6 +250,13 @@ ULTRA_TEST(aCrossedCallAfterAFirstBurstReportsItsItemsOnce) {
     CHECK(runUntil(a, b, air, 30, [&] { return false; }) < 0);
     CHECK(!a.saw(StationEventKind::FileSent) && !b.saw(StationEventKind::FileReceived));
     CHECK(a.failed_why.size() == 1 && b.failed_why.empty());
+    // The next dial takes the later item alone.
+    CHECK(a.core.hangUp());
+    CHECK(runUntil(a, b, air, 60, [&] { return b.saw(StationEventKind::Disconnected); }) >= 0);
+    CHECK(a.core.call(callsignOf("W1AW")));
+    CHECK(runUntil(a, b, air, 300, [&] { return a.saw(StationEventKind::FileSent); }) >= 0);
+    ReceivedItem got;
+    CHECK(b.core.takeItem(got) && got.content.bytes == fileOf(50, 9) && !b.core.takeItem(got));
 }
 
 }  // namespace ultra::engine
