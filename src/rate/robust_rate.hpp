@@ -40,7 +40,9 @@ class RobustRate {
     // as the readings say, up steps one rung.
     RungCode burst(RungCode rung, std::span<const FrameReading> frames);
 
-    // The expected goodput of `rung` on the frames weighed, file bytes per second.
+    // The expected goodput of `rung` on the frames weighed, file bytes per second: its full rate
+    // over the sends a frame takes, a failed copy joined with the next (rate.md, Sends a frame
+    // takes).
     double goodput(RungCode rung) const;
 
     // Active again after the OFDM side (rate.md, The crossing and the connect pick): `rung`, a

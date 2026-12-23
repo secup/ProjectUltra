@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "base/rung.hpp"
+#include "rate/frame_sends.hpp"
 
 namespace ultra::rate {
 
@@ -31,18 +32,21 @@ RobustRate::RobustRate(RungCode first, const LadderRate& full_rate)
 }
 
 double RobustRate::goodput(RungCode rung) const {
-    double odds = 0.0;
-    std::size_t frames = 0;
-    for (const std::vector<FrameReading>& burst : window_) {
-        for (const FrameReading& frame : burst) {
-            odds += decodeOdds(frame, rung);
-            ++frames;
-        }
-    }
+    std::vector<FrameReading> frames;
+    for (const std::vector<FrameReading>& burst : window_)
+        frames.insert(frames.end(), burst.begin(), burst.end());
     const std::size_t index = ladderIndex(rung);
     assert(index < kLadderRungs);
-    if (frames == 0 || index == kLadderRungs) return 0.0;
-    return full_rate_[index] * odds / static_cast<double>(frames);
+    if (frames.empty() || index == kLadderRungs) return 0.0;
+    double once = 0.0;
+    double twice = 0.0;  // each frame's pair with a second copy like it included
+    for (std::size_t a = 0; a < frames.size(); ++a) {
+        once += decodeOdds(frames[a], rung);
+        for (std::size_t b = a; b < frames.size(); ++b)
+            twice += joinedOdds(frames[a], frames[b], rung);
+    }
+    const auto n = static_cast<double>(frames.size());
+    return full_rate_[index] / frameSends(1.0 - once / n, 1.0 - twice / (n * (n + 1.0) / 2.0)).mean;
 }
 
 // A burst at a rung other than the one before: an up step that carried nothing doubles that

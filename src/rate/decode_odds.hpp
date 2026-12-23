@@ -190,4 +190,9 @@ std::optional<double> chirpShiftDb(CarrierScale target);
 // outside the catalog) has odds 0.
 double decodeOdds(const FrameReading& frame, RungCode target);
 
+// The chance that two copies of one codeword, heard like `a` and `b`, decode at `target` when the
+// second is joined with the first: their carrier SNRs' power sum on the target's carrier curve, and
+// never less than two tries apart, which is all a pair without such a reading has.
+double joinedOdds(const FrameReading& a, const FrameReading& b, RungCode target);
+
 }  // namespace ultra::rate
