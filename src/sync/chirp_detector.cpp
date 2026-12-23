@@ -133,7 +133,8 @@ void ChirpDetector::sweep(const SweepPeak& peak, ChirpOrder begins) {
                                                                               : peak.position,
                             .down_position = first.begins == ChirpOrder::DownUp
                                                  ? first.peak.position
-                                                 : peak.position});
+                                                 : peak.position,
+                            .second = {.peak = peak, .begins = begins}});
     }
     const SampleTime reach = sweepSpacingSamples(geometry_) + window_ + 2 * kChirpMargin;
     std::erase_if(sweeps_,
@@ -142,7 +143,8 @@ void ChirpDetector::sweep(const SweepPeak& peak, ChirpOrder begins) {
 }
 
 // Whether `heard` is a cross-response of a stronger opposite sweep heard before it; if not, every
-// weaker opposite sweep it explains is forgotten. Both happen before any pair of theirs is due:
+// weaker opposite sweep it explains is forgotten. Both happen before any pair of theirs is due,
+// a report bound apart (mayAnswerALaterSweep):
 // the later of two sweeps within reach closes before a pair ending in the earlier is decided
 // (reach N + shift + 3 spreads < spacing + window + 2 spreads, the gap being longer than a spread).
 bool ChirpDetector::crossResponse(const Sweep& heard) {
@@ -166,6 +168,14 @@ bool ChirpDetector::crossResponse(const Sweep& heard) {
     });
     heard_.push_back(heard);
     return false;
+}
+
+// Whether `heard`, the second sweep of a pair a report bound decides at `now`, may be the
+// cross-response of a sweep not known yet: one the tracker has not closed, three spreads after it.
+bool ChirpDetector::mayAnswerALaterSweep(const Sweep& heard, SampleTime now) const {
+    const SampleTime earliest = now - 3 * kChirpMargin;
+    return earliest < heard.peak.position + leakage_.reach() &&
+           leakage_.mayBeOfLater(earliest, heard.peak.position, heard.peak.strength);
 }
 
 // A sweep found a cross-response: it begins no pair, and ends none.
@@ -213,6 +223,11 @@ void ChirpDetector::decide(SampleTime now, std::vector<ChirpDetection>& found) {
             continue;
         }
         const Pairing settled = pending_[n];
+        if (mayAnswerALaterSweep(settled.second, settled.due)) {
+            forget(settled.second);
+            n = 0;
+            continue;
+        }
         if (!takenAmongKnown(pending_[n])) {
             pending_.erase(pending_.begin() + static_cast<std::ptrdiff_t>(n));
             continue;

@@ -5,12 +5,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <vector>
 
 #include "base/sample_time.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
+#include "chirp_air.hpp"
 #include "sim/random.hpp"
 #include "sim/receiver.hpp"
 #include "sync/chirp.hpp"
@@ -110,9 +112,9 @@ std::size_t inOrder(const std::vector<ChirpDetection>& found, ChirpOrder order) 
 
 // Digital silence around the chirp, one sample per push, as a capture that ends there: the
 // report comes from the stream itself, never in the other order, and finish() adds nothing.
-void checkNoiseless(const Row& row) {
+void checkNoiseless(const Row& row, std::optional<SampleTime> bound) {
     const std::vector<float> audio = capture(row);
-    ChirpDetector detector(*row.geometry, 1.0);
+    ChirpDetector detector(*row.geometry, 1.0, bound);
     std::vector<ChirpDetection> found;
     for (std::size_t n = 0; n < audio.size(); ++n)
         detector.push(std::span(audio).subspan(n, 1), found);
@@ -143,7 +145,7 @@ void checkNoisy(const Row& row, double sigma, std::uint64_t seed, bool found_as_
 // Every cut of every sweep for one geometry and order: kept shares 0-100 % (a sanitizer build walks
 // the same cuts at four shares).
 void checkGrid(const ChirpGeometry& geometry, ChirpOrder order, std::uint64_t seed) {
-    const std::vector<int> percents = test::kSanitizerSized
+    const std::vector<int> percents = ::ultra::test::kSanitizerSized
                                           ? std::vector<int>{0, 5, 50, 100}
                                           : std::vector<int>{0, 1, 5, 10, 25, 50, 75, 90, 99, 100};
     for (const int percent : percents) {
@@ -152,7 +154,8 @@ void checkGrid(const ChirpGeometry& geometry, ChirpOrder order, std::uint64_t se
             for (const Erase erase : {Erase::Tail, Erase::Head})
                 rows.push_back({&geometry, order, sweep, erase, percent});
         for (const Row& row : rows) {
-            checkNoiseless(row);
+            for (const auto& bound : test::reportBounds(geometry))
+                checkNoiseless(row, bound);
             checkNoisy(row, 0.05, seed, true);
             checkNoisy(row, 0.2, seed + 1, false);
             seed += 2;
@@ -275,12 +278,12 @@ constexpr std::array<std::size_t, 3> kPushSizes{0, 127, 1};
 
 // Every push pattern gives what the capture must, in the chirp's order, from the stream itself:
 // finish() adds nothing.
-void checkOffset(const Offset& row, const Expected& expected) {
+void checkOffset(const Offset& row, const Expected& expected, std::optional<SampleTime> bound) {
     const std::vector<float> audio = offsetCapture(row);
     // A hertz of CFO moves a peak fs / k samples.
     const double hertz = kSampleRateHz / row.geometry->sweepRateHzPerS();
     for (const std::size_t size : kPushSizes) {
-        ChirpDetector detector(*row.geometry, 1.0);
+        ChirpDetector detector(*row.geometry, 1.0, bound);
         std::vector<ChirpDetection> found;
         const std::size_t step = size == 0 ? audio.size() : size;
         for (std::size_t n = 0; n < audio.size(); n += step)
@@ -305,8 +308,9 @@ void checkOffsets(const ChirpGeometry& geometry) {
     const double threshold = ChirpDetector(geometry, 1.0).threshold();
     const double time_bandwidth = ChirpCorrelator(geometry).timeBandwidth();
     const std::vector<double> offsets =
-        test::kSanitizerSized ? std::vector<double>{50.0, 70.0, kMaxChirpCfoHz}
-                              : std::vector<double>{50.0, 60.0, 70.0, 85.0, kMaxChirpCfoHz};
+        ::ultra::test::kSanitizerSized
+            ? std::vector<double>{50.0, 70.0, kMaxChirpCfoHz}
+            : std::vector<double>{50.0, 60.0, 70.0, 85.0, kMaxChirpCfoHz};
     for (const ChirpOrder order : {ChirpOrder::UpDown, ChirpOrder::DownUp})
         for (const Cut cut : {Cut::LateKeyUp, Cut::TailLoss}) {
             std::vector<Offset> rows;
@@ -318,7 +322,8 @@ void checkOffsets(const ChirpGeometry& geometry) {
             for (const int percent : {0, 10, 100})
                 rows.push_back({&geometry, order, inward, cut, percent});
             for (const Offset& row : rows)
-                checkOffset(row, expectation(row, threshold, time_bandwidth));
+                for (const auto& bound : test::reportBounds(geometry))
+                    checkOffset(row, expectation(row, threshold, time_bandwidth), bound);
         }
 }
 

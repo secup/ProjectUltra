@@ -77,10 +77,12 @@ class ChirpDetector {
         SampleTime due;
         SampleTime up_position;
         SampleTime down_position;
+        Sweep second;
     };
 
     void sweep(const SweepPeak& peak, ChirpOrder begins);
     bool crossResponse(const Sweep& heard);
+    bool mayAnswerALaterSweep(const Sweep& heard, SampleTime now) const;
     void forget(const Sweep& gone);
     void decide(SampleTime now, std::vector<ChirpDetection>& found);
     bool takenAmongKnown(const Pairing& pairing) const;

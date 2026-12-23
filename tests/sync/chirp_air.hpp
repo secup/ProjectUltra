@@ -74,6 +74,16 @@ inline std::vector<ChirpDetection> detect(const std::vector<float>& audio,
     return found;
 }
 
+// The report lag a 500 Hz short call sets: its signature's samples and the analytic allowance.
+inline constexpr SampleTime kNarrowCallBound = 165'933;
+
+// The report bounds a detector of `geometry` runs under: none, and the short call's where that is
+// sooner than every rival allows (docs/design/sync.md).
+inline std::vector<std::optional<SampleTime>> reportBounds(const ChirpGeometry& geometry) {
+    if (&geometry == &kNarrowChirp) return {std::nullopt, kNarrowCallBound};
+    return {std::nullopt};
+}
+
 inline double startOf(const ChirpDetection& detection) {
     return static_cast<double>(detection.start) + detection.start_fraction;
 }
