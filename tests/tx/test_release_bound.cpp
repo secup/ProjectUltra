@@ -174,4 +174,14 @@ ULTRA_TEST(theSpreadIsTheSameAppendedInPiecesAndRefusesPastTheAllowance) {
     CHECK(limited.spread() == before && limited.appended() == 1);
 }
 
+// The limiter's own top, lifted by a stop's fade, still certifies at the B designed for.
+ULTRA_TEST(theReserveHoldsAStopAtTheLimitersTop) {
+    for (const phy::OfdmGeometry* geometry : {&phy::kWideOfdm, &phy::kNarrowOfdm}) {
+        const double top = limitLevel(*geometry, 1.0) * (1.0 + kLimitTolerance);
+        ReleaseBound bound(1.0);
+        bound.noteCore(top + 1.2e-4, certifiedFactor(), 1e-11);
+        CHECK(bound.allowance() >= spreadDesign(*geometry));
+    }
+}
+
 }  // namespace ultra::tx

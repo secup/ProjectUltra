@@ -38,7 +38,13 @@ double finiteTransformFactor(std::size_t full_length, std::size_t burst_samples)
 // stops, never whether the PEP holds.
 double spreadDesign(const phy::OfdmGeometry& geometry);
 
-// The level reserve the certified read needs: spreadDesign times the certified read's C. The
+// The room a stop needs over the level the joins are limited to: its fade moves the envelope by up
+// to 1.2e-4 of the PEP where the audio is already at the limiter's top (tx.md, The reserve). A
+// design, as spreadDesign is: a stop past it ends a burst, never the PEP.
+inline constexpr double kStopRise = 2e-4;
+
+// The level reserve the certified read needs: spreadDesign times the certified read's C, and
+// kStopRise, since a core is released only with a stop that certifies after it. The
 // burst's limit level is the PEP times (1 - this), so a core its own read takes to within
 // kLimitTolerance of that certifies within kLimitTolerance of the PEP.
 double releaseReserve(const phy::OfdmGeometry& geometry);

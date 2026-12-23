@@ -650,7 +650,7 @@ and 5 reserve 0.0033, worst core 1.0017, B 43.6-43.9, production PEP 1.0016; 500
 0.0009, worst core 1.0031, B 11.9, PEP 1.0032. Every core certifies within 1 + kLimitTolerance.
 
 **The reserve (release_bound.hpp).** A burst is limited to the PEP times (1 - `releaseReserve`),
-`releaseReserve = spreadDesign x C`, C the certified read's factor against the radio's true envelope
+`releaseReserve = spreadDesign x C + kStopRise`, C the certified read's factor against the radio's true envelope
 (the infinite kernel: `1/J + 2 D_J(L + G) + 2/(pi G)`, J = 65,536, L = G = 16,384; no burst-length
 term, which only a finite whole-burst read adds, `finiteTransformFactor`). `spreadDesign` is
 derived from the held band (`ofdmBand`): the B of a tone at the PEP at each edge, 1/sin(pi f_low/fs) for the ordinary sums plus
@@ -658,12 +658,17 @@ derived from the held band (`ofdmBand`): the B of a tone at the PEP at each edge
 (1250 Hz). It replaced a measured maximum (45 and 12, from thirteen-member bursts over every rung,
 seeds 7, 11, 23 and 31: B at most 44.1 and 11.9) that a station's own data burst exceeded (B 45.5 on
 a 13-member wideband burst in an engine test, which then stopped streaming at its 48th core). The
-cost is level: the reserve is 131 x C = 0.97 % (0.085 dB) wideband, 0.098 % at 500 Hz. It is a
+cost is level: the reserve is 0.99 % (0.086 dB) wideband, 0.118 % at 500 Hz. It is a
 design, not a bound (a sum of carriers can beat the edge tone's range), and safe only because the
 certificate does not rest on it: a core certifies against the burst's own B, and an append that
 would take B past the allowance is refused, so a burst whose B exceeds the design stops streaming
 (the safe stop) and never releases an uncertified sample. spreadDesign sets how often a burst
 stops, never whether the PEP holds.
+`kStopRise` (2e-4, 0.002 dB) is the stop's own room. A core goes out only with a stop that certifies
+after it, and a fade that starts at a peak already at the limiter's top (1.0040 of the PEP at
+500 Hz) lifts it a little: at most 1.2e-4 over 97,000 armed stops. Without that room a 500 Hz burst
+whose own cores all certified ended in its first member, on a stop nobody needed that read 2.4e-5
+over; its B was 13.08 of the 13.3 designed for.
 
 **The safe stop (stop_tail.hpp, agreed with Mac).** A streamed burst can end after any released
 core: its next core refused (B past the allowance, or its own read past the tolerance) or its
