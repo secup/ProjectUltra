@@ -634,7 +634,7 @@ add_test(NAME transfer_sweep_dial_swing
                  aRobustCallKeepsItsFileThroughAFourHertzStep aWidebandCallKeepsItsFileThroughADrift)
 add_test(NAME transfer_sweep_paired_calls
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_paired_calls.py)
-foreach(study IN ITEMS s5a s5a_report air_picture)
+foreach(study IN ITEMS s5a s5a_report air_picture fit_rung_curves)
   add_test(NAME transfer_sweep_${study}
            COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_${study}.py)
 endforeach()

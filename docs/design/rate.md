@@ -864,8 +864,9 @@ same f; a member that left nothing decodes nothing, and its pairs count what the
 
 A few members in short fades raise V and can make a steady window pass for a fading one. Reading them
 by themselves was tried and dropped: past a hard limit the share jumps, by 0.1 at rung 6 as one of 13
-readings crosses it, and on held-out calls (seeds 23000211-215) neither that nor a gradual limit had
-a clearly smaller error than the plain law, on AWGN or on fading.
+readings crosses it, and on calls kept for comparing such rules (seeds 23000211-215, also half of the
+common fit) neither that nor a gradual limit had a clearly smaller error than the plain law, on AWGN
+or on fading.
 
 | Rung | Steady 50% | 10% | v (dB²) |
 | ---: | ---: | ---: | ---: |

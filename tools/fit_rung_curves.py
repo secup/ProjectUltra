@@ -64,6 +64,12 @@ def readings(runs):
 
 def logistic(points):
     """The 50 % and 10 % loss points of a weighted logistic fit to (x, decoded, weight)."""
+    held = [x for x, decoded, _ in points if decoded]
+    lost = [x for x, decoded, _ in points if not decoded]
+    if not held or not lost:
+        sys.exit("a curve needs members that decoded and members that did not")
+    if min(held) >= max(lost):  # no overlap, one x included: any slope fits
+        sys.exit("a curve's decoded and lost members do not overlap")
     total = sum(w for *_, w in points)
     centre = sum(x * w for x, _, w in points) / total
     a = b = 0.0
@@ -114,6 +120,8 @@ def steady_curve(levels):
         mean = statistics.fmean(x for x, _ in kept)
         points += [(mean, decoded, 1.0) for _, decoded in kept]
         variances.append(statistics.pvariance([x for x, _ in kept]))
+    if len(variances) < 2:
+        sys.exit("a steady curve needs two levels of more than 20 members")
     return *logistic(points), statistics.median(variances)
 
 
