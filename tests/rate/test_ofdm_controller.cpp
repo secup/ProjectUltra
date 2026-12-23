@@ -44,33 +44,14 @@ ULTRA_TEST(aFlatChannelRoundTripsToItsOwnOdds) {
     auto controller = controllerFor(config(kSix));
     const Burst burst(kSix, 6.0, true);
     (void)controller.burst(burst.view);
+    const std::size_t members = burst.view.slots.size();
     for (std::size_t i = 0; i < kOfdmRungs; ++i) {
         const double x = reducer.equivalent(flat(6.0), kOfdmRungCodes[i]).db;
         CHECK(std::abs(x - 6.0) < 1e-6);
-        const double expected =
-            rateOf(kOfdmRungCodes[i], decodeProbability(kWideOfdmAnchors[i], 6.0),
-                   decodeProbability(kWideOfdmAnchors[i], 6.0 + kTwoCopiesDb));
+        const double expected = rateOf(kOfdmRungCodes[i], steadyShare(i, 6.0, members),
+                                       steadyShare(i, 6.0 + kTwoCopiesDb, members));
         CHECK(std::abs(controller.expected(kOfdmRungCodes[i]) - expected) < 1e-9 * (1 + expected));
     }
-}
-
-ULTRA_TEST(memberOddsIsTheAnchorsCurveOrNothing) {
-    const auto odds = memberOdds(wideReducer(), kWideOfdmAnchors, flat(4.0));
-    CHECK(odds.has_value());
-    for (std::size_t i = 0; odds && i < kOfdmRungs; ++i)
-        CHECK(std::abs((*odds)[i] - decodeProbability(kWideOfdmAnchors[i], 4.0)) < 1e-6);
-    CHECK(!memberOdds(wideReducer(), kWideOfdmAnchors, phy::MemberInformation{}).has_value());
-    CHECK(!memberLogits(wideReducer(), kWideOfdmAnchors, phy::MemberInformation{}).has_value());
-    // Far above the anchors the probability rounds to exactly 1; the logit stays finite (a
-    // saturated reading is the curve's bounded top, CurveLimit::High).
-    const auto strong = memberLogits(wideReducer(), kWideOfdmAnchors, flat(30.0));
-    CHECK(strong.has_value());
-    for (std::size_t i = 0; strong && i < kOfdmRungs; ++i) {
-        const double x = wideReducer().equivalent(flat(30.0), kOfdmRungCodes[i]).db;
-        CHECK(std::isfinite((*strong)[i]));
-        CHECK(std::abs((*strong)[i] - decodeLogit(kWideOfdmAnchors[i], x)) < 1e-9);
-    }
-    CHECK(decodeProbability(kWideOfdmAnchors.front(), 30.0) == 1.0);
 }
 
 // The burst reads every rung alike: it climbs to the best at once, however far.

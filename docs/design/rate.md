@@ -843,6 +843,50 @@ anchors are therefore fitted to the readings themselves:
   within 0.5 dB at rungs 4 to 9 and 0.9 at 10: Poor's lowest, AWGN's highest.
 * 500 Hz is not fitted and keeps its AWGN table.
 
+### The share of a window that decodes
+
+The curve above is the chance that a member decodes **given its own noisy reading**. A reading on a
+steady channel has an error of 0.2 to 0.5 dB, more than the code's own step from 90 % lost to 10 %,
+so the curve is flat. Averaged over a window on a steady channel it is too flat: the noise averages
+out, and rung 6 loses 88 % at a mean reading of 2.68 dB and 1 % at 3.16, where the member curve says
+53 and 17 %. The controller therefore takes both (`rate/reading_law.hpp`):
+
+    p = f × mean of p_member(x_i) + (1 − f) × p_steady(mean x),   f = max(0, 1 − v / V),
+
+V the readings' variance in the window and v one reading's on a steady channel, so that f is the
+share of the spread that is the channel's. V has a weak prior (1 dB² with a quarter of a reading's
+say): one reading alone is taken as fading. p_steady is widened by v / n, what is still unknown of
+a mean of n. A pair of joined copies reads its power sum through the same law and the same f.
+
+| Rung | Steady 50% | 10% | v (dB²) |
+| ---: | ---: | ---: | ---: |
+| 4 | −2.78 | −2.44 | 0.22 |
+| 5 | 0.70 | 0.89 | 0.12 |
+| 6 | 2.85 | 3.02 | 0.09 |
+| 7 | 3.95 | 4.14 | 0.07 |
+| 8 | 6.66 | 6.84 | 0.05 |
+| 9 | 8.73 | 8.85 | 0.05 |
+| 10 | 10.14 | 10.36 | 0.07 |
+| 11 | 12.23 | 12.43 | 0.04 |
+| 12 | 13.77 | 13.94 | 0.05 |
+| 13 | 15.35 | 15.56 | 0.04 |
+
+* Fitted to the AWGN calls of the section above: a level's members all at its mean reading, v the
+  median of the levels' variances. Members five deviations off their level's median are left out.
+* Predicting the next six members from the last 13 of the same calls, the squared error of the
+  share falls from 0.061 to 0.024 on AWGN and stays 0.056 on the fading three; from the last 39,
+  0.065 to 0.025 and 0.051; from the last 2, 0.069 to 0.060 and 0.086 to 0.089.
+* The same calls gave the curves and the score. Calls of other seeds are the test of the choice.
+* 500 Hz is not measured this way: v = 0 leaves its member curve alone.
+* A single dB of the grid can sit on the tie of two rungs, where two readings' noise picks and half
+  the picks lose. Rungs 5 and 6 on AWGN against the rule before the anchors moved, 12 paired calls a
+  point, change in seconds a call (exploratory, seeds 23000801-812):
+
+  | Bytes | 6.6 dB | 6.8 | 7.0 | 7.2 | 7.4 | 7.6 | 7.8 | all |
+  | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | 5,000 | +1.4 | +0.1 | −0.5 | −4.7 | −6.7 | −4.8 | −1.0 | −2.3 ± 0.6 |
+  | 16,000 | +1.7 | +1.2 | +2.2 | −7.8 | −16.2 | −2.7 | +0.8 | −3.0 ± 1.0 |
+
 ### The low-error tail of the AWGN anchors
 
 Check the two-anchor prediction at 392 and 396 decodes with the same estimator
@@ -973,8 +1017,8 @@ sequence wrap before changing rate in a station.
       E[N] = 1 + F1 + F2 + F3 + ... ~ 1 + F1 + F2 / (1 - F2 / F1),
 
   Fk the chance that k joined copies still fail. The later terms are an estimate, taken to go on
-  falling by F2 / F1 each (0.4 % low on rung 1's curve at its x50). F1 is the mean over the window's members and F2 over its pairs: joined copies add
-  their power ratios (one codeword, sent again), read through the same anchors or, at a robust
+  falling by F2 / F1 each (0.4 % low on rung 1's curve at its x50). F1 is over the window's members and F2 over its pairs (The share of a window that decodes):
+  joined copies add their power ratios (one codeword, sent again), read through the same law or, at a robust
   rung, its carrier curve. An announced member never reported fails and leaves no copy (power 0).
   The rule it replaces, R_r x mean p_r, is what U_r would be if copies were never joined, and it
   held calls one or two rungs low. The window's pairs stand for a frame and its resend a turn

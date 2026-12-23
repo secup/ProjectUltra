@@ -24,8 +24,8 @@
 #include "rate/finish_time.hpp"
 #include "rate/frame_sends.hpp"
 #include "rate/ladder_rate.hpp"
-#include "rate/ofdm_anchors.hpp"
 #include "rate/ofdm_reducer.hpp"
+#include "rate/reading_law.hpp"
 
 namespace ultra::rate {
 
@@ -79,19 +79,6 @@ using SurplusBound = std::array<double, kOfdmWindowBursts>;
 
 inline constexpr std::size_t kOfdmRungs = kOfdmRungCodes.size();
 using PerOfdmRung = std::array<double, kOfdmRungs>;  // in kOfdmRungCodes order
-
-// One member's decode probability at every rung: its equivalent SNR per target
-// (OfdmReducer::equivalent; a limit reads the bounded value) through that rung's anchors with no
-// margin. nullopt when any target's reading is invalid: missing evidence, no vote. The one
-// definition the controller and the calibration replay share.
-std::optional<PerOfdmRung> memberOdds(const OfdmReducer& reducer, const OfdmAnchors& anchors,
-                                      const phy::MemberInformation& member);
-
-// The same member's decode log odds at every rung (decodeLogit), nullopt exactly when memberOdds
-// is: what a scorer takes a log loss from, since a probability rounds to exactly 1 where the
-// logit is still finite.
-std::optional<PerOfdmRung> memberLogits(const OfdmReducer& reducer, const OfdmAnchors& anchors,
-                                        const phy::MemberInformation& member);
 
 // The controller's measured policy: H, C_sr and the climb bound (rate.md, Measured before the
 // switch turns on). No defaults exist in src: a station without one holds its first rung, and the
@@ -151,15 +138,12 @@ class OfdmController {
     };
 
     OfdmController(const OfdmReducer& reducer, const OfdmControllerConfig& config,
-                   const OfdmAnchors& anchors);
+                   const OfdmReadingLaws& laws);
 
     Weighed weigh(const OfdmBurstView& burst) const;
     void settle(RungCode rung, bool accepted);
     void remember(Weighed weighed);
     RungCode choose(bool may_climb);
-    // The chance a frame decodes at the ladder's `index` from `a` and `b` joined; nullopt with no
-    // vote there.
-    std::optional<double> joinedOdds(std::size_t index, const Copy& a, const Copy* b) const;
     FrameSends sends(std::size_t index) const;
     double meanRate(std::size_t index) const {  // index: ladderIndex
         return config_.full_rate[index] / sends_[index].mean;
@@ -173,7 +157,7 @@ class OfdmController {
 
     const OfdmReducer* reducer_;
     OfdmControllerConfig config_;
-    OfdmAnchors anchors_;
+    OfdmReadingLaws laws_;
     RungCode settled_;
     RungCode failed_ =
         kNoRung;  // the lowest rung a climb failed at, until one from there up carries
