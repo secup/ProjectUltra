@@ -177,8 +177,14 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
     ++decision_.fec_attempts;
     // The named DATA member's primary keeps its decoder's posterior for a soft re-read.
     std::vector<float> posterior(rereadable(candidate, which) ? llrs.size() : 0);
+    // Time for one decode: the frame's copies together when any are held, not this one alone.
+    std::optional<JoinedMember> joined;
+    if (which == OfdmDecode::Primary && candidate == named_ && copies_ != nullptr &&
+        !allowance_.affords(pass() + joinCost()))
+        joined = copies_->join(llrs);
     const fec::DecodeOutcome outcome =
-        CheckedDecoder{codec, accepts_}.decode(llrs, info, candidates_[candidate].known, posterior);
+        CheckedDecoder{codec, accepts_}.decode(joined ? std::span<const float>(joined->llrs) : llrs,
+                                               info, candidates_[candidate].known, posterior);
     if (!posterior.empty() || (which == OfdmDecode::Primary && candidate == named_ &&
                                !candidates_[candidate].otherwise_known.mask.empty()))
         named_llrs_ = llrs;
@@ -199,6 +205,11 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
                 frame.reducer->reduce(tables.shape.geometry, frame.data_rung, tables, soft);
     }
     if (outcome.stop != fec::DecodeStop::Accepted) return false;
+    if (joined) {
+        decision_.copies = joined->copies;
+        acceptAsPrimary(OfdmDecode::Joined, std::move(info), outcome);
+        return true;
+    }
     decision_.accepted = index_[candidate];
     decision_.reported = index_[candidate];
     decision_.info = std::move(info);
@@ -213,6 +224,11 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
 // One pass over the candidates on one grid: the primary's, or the alternate's.
 SampleTime OfdmFrameReader::pass() const {
     return costs_.read * static_cast<SampleTime>(candidates_.size());
+}
+
+// One decode of soft bits at hand: a part of a read and of a re-read, so no dearer than either.
+SampleTime OfdmFrameReader::joinCost() const {
+    return std::min(costs_.read, costs_.reread);
 }
 
 // The named candidate's primary decode of a DATA member: the one a soft re-read may follow.
@@ -278,9 +294,7 @@ void OfdmFrameReader::acceptAsPrimary(OfdmDecode decode, std::vector<std::uint8_
 bool OfdmFrameReader::joinCopies() {
     if (copies_ == nullptr || named_llrs_.empty()) return false;
     const OfdmCandidate& frame = candidates_[named_];
-    // One decode of soft bits at hand: a part of a read and of a re-read, so no dearer than either.
-    // Not searched for when it could not run.
-    const SampleTime cost = std::min(costs_.read, costs_.reread);
+    const SampleTime cost = joinCost();  // not searched for when it could not run
     if (!allowance_.affords(cost)) return false;
     const std::optional<JoinedMember> joined = copies_->join(named_llrs_);
     if (!joined || !allowance_.trySpend(cost)) return false;
@@ -300,7 +314,7 @@ bool OfdmFrameReader::joinCopies() {
 bool OfdmFrameReader::decodeOtherwise() {
     const OfdmCandidate& frame = candidates_[named_];
     if (frame.otherwise_known.mask.empty() || named_llrs_.empty()) return false;
-    if (!allowance_.trySpend(std::min(costs_.read, costs_.reread))) return false;
+    if (!allowance_.trySpend(joinCost())) return false;
     std::vector<std::uint8_t> info(fec::infoBytes(frame.codec->spec()));
     ++decision_.fec_attempts;
     const fec::DecodeOutcome outcome =

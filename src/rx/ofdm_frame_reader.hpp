@@ -164,6 +164,7 @@ class OfdmFrameReader {
     bool decodeAt(Grid& grid, std::size_t candidate, OfdmDecode which);
     bool rereadable(std::size_t candidate, OfdmDecode which) const;
     bool joinCopies();
+    SampleTime joinCost() const;
     bool reread();
     bool decodeOtherwise();
     void acceptAsPrimary(OfdmDecode decode, std::vector<std::uint8_t> info,
