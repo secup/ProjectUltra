@@ -1005,7 +1005,7 @@ sequence wrap before changing rate in a station.
     since the channel is not trusted that far, so the price has no step where H ends.
 
   The surplus is the time saved less C_sr, at U_s in bytes, so that rungs rank by time. It costs
-  1.5 ms a burst on an Apple M4.
+  1.5 ms a burst on an Apple M4, on the control step; the Pi 5's figure is an estimate so far, 10 ms.
 - **What is still owed.** The bytes owed are the announced stream's less those placed and those the ACK claims, a byte in both counted
   once (after a re-cut a claimed piece may lie over bytes already placed); an announcement that
   names no end leaves the steady rates over H. The sender may owe more: what it cut again without knowing that it
