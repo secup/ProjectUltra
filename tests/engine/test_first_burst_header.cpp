@@ -87,8 +87,9 @@ ULTRA_TEST(oneFrameGoesAloneOnlyBehindAShortChirp) {
     CHECK(again && again->chirp == Full && again->frames.size() == 2);
 
     setup.by_burst = true;
-    setup.payload_bytes = 20;
-    engine::DataSender opener(setup, kA, streamOf(20));
+    const link::FileStream stream = streamOf(20);
+    setup.payload_bytes = static_cast<std::uint16_t>(stream.bytes.size());
+    engine::DataSender opener(setup, kA, stream);
     CHECK(opener.nextJob(0).has_value());
     CHECK(!opener.sent(1'200'000, 0, 0.0).late.has_value());
     CHECK(!opener.answered(rx::AckEvent{}, 0));

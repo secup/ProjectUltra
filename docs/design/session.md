@@ -440,7 +440,10 @@ signature. Wideband only.
   one frame at the lowest rung. After a second send shorter than that the caller waits for the
   late answer too, as for any burst shorter than its window, and that answer can still connect the
   call. If it is missed, the Connect ends the burst's turn: an answer to a burst is dropped once
-  the peer has sent a control frame since.
+  the peer has sent a control frame since. The wait is longest for a long stream that opens with
+  two frames (link.md, The opening): 11 members of its 13, so 14 s more before the Connect when
+  both sends are missed. A Connect at once would be read before a late answer there, between
+  stations that hear again within 0.17 s, but would throw that answer away.
 - **Unanswered,** the burst goes once more under the same seq (`kFirstBurstSends` = 2), then the
   full Connect, still under that seq. A callee that had read the burst takes this Connect as a
   repeat of its own call and keeps what it received; one that never heard it starts the call from

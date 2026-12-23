@@ -95,6 +95,9 @@ void lostHeaderIsAnswered(std::size_t bytes, std::size_t slots) {
     CHECK(std::ranges::count(b.frames_heard, rx::RxEventKind::DescriptorLost,
                              &StationEvent::frame_kind) == 1);
     CHECK(connectsSent(a) == 0);
+    CHECK(std::ranges::count(a.controls_sent, Job::ShortConnect, &StationEvent::control) == 0);
+    CHECK(std::ranges::count(a.data_frames_sent, std::max(slots, kWideOfdmLastFrameFloor)) ==
+          (slots < kWideOfdmLastFrameFloor ? 1 : 2));
     std::vector<std::uint8_t> got;
     CHECK(b.core.takeFile(got) && got == file && !b.core.takeFile(got));
     checkNoOverlap(a, b);
