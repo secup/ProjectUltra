@@ -126,7 +126,7 @@ enum class AckFate : std::uint8_t {
 // Why a sender tried a rung change.
 enum class MoveCause : std::uint8_t {
     Command,     // the word's command, obeyed
-    Unheard,     // its own: unheard turns, or one on probation
+    Unheard,     // its own: unheard turns
     SendsSpent,  // its own: a frame had kMaxSends sends at the rung, heard or not
 };
 
@@ -201,8 +201,8 @@ class SenderTurns {
     // on its own, to the slowest rung at the lowest (kUnheardTurnsToStepDown): only a fault no
     // command can reach. Two more at an OFDM rung step it to rung 3, and so do the first two when
     // the epoch bound allows one change only. An up-crossing is on probation (link.md, The
-    // crossing): until a usable word answers a burst at the new waveform, one window with none
-    // steps the sender back to the rung it left. A frame's sends spent at the rung, whatever the
+    // crossing): until a usable word answers a burst at the new waveform, two windows with none
+    // step the sender back to the rung it left. A frame's sends spent at the rung, whatever the
     // answers, step it down too, and fail the transfer only at the slowest. `missed`: none decoded
     // (`ack_samples`: an ACK's length, which one sent at the window's latest start would have).
     // `acked` returns whether the word answered the burst (ArqSender took it): the only ACK that

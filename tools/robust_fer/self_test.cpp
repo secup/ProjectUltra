@@ -74,8 +74,8 @@ rx::RxEvent event(rx::RxEventKind kind, std::vector<std::uint8_t> info, SampleTi
 std::vector<std::uint8_t> dataBlock(std::uint8_t fill, std::uint32_t key, std::uint8_t flags = 0) {
     std::vector<std::uint8_t> content(wire::contentBytes(rx::kDataInfoBits / 8));
     const std::vector<std::uint8_t> payload(wire::dataCapacityBytes(content.size()), fill);
-    wire::packData({.seq = 7, .offset = 0, .epoch_rebase = false, .move_epoch = 0}, payload,
-                   content);
+    wire::packData({.seq = 7, .offset = 0, .from_origin = wire::kFarFromOrigin, .move_epoch = 0},
+                   payload, content);
     content[0] = flags;
     std::vector<std::uint8_t> block(rx::kDataInfoBits / 8);
     wire::sealInfoBlock(content, key, block);

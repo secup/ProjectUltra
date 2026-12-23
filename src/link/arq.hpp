@@ -194,7 +194,7 @@ class ArqReceiver {
     bool receiveIn(std::uint8_t epoch, std::uint16_t seq, const StreamPiece& piece);
 
     // A new epoch from its first seq: `base_field` is that seq's low `bits` bits (the descriptor's
-    // 13, a robust epoch_rebase frame's whole 16), expanded to the seq nearest next in
+    // 13, a member's whole 16), expanded to the seq nearest next in
     // next .. next + kMaxSpan. Only an epoch other than the adopted one is adopted (a repeat is
     // idempotent, its base only compared: atOrigin); false if not adopted. On adoption the seqs
     // below the base are abandoned: frames held among them give their bytes up (placed by offset),

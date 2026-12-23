@@ -16,11 +16,9 @@ namespace {
 
 constexpr std::uint16_t kDataKeyDomain = 0x444B;  // "DK"
 
-// Byte 0: bit 1 epoch rebase, bit 2 partial, bits 6-7 move epoch; bits 0 and 3-5 zero (bit 0
-// was the turn flag, bit-for-bit the old layout's other flags).
-constexpr std::uint8_t kEpochRebase = 0x02;
-constexpr std::uint8_t kPartial = 0x04;
-constexpr std::uint8_t kReservedBits = 0x39;
+// Byte 0: bits 0-4 the distance from the epoch's first seq, bit 5 partial, bits 6-7 move epoch.
+constexpr std::uint8_t kFromOrigin = 0x1F;
+constexpr std::uint8_t kPartial = 0x20;
 constexpr int kEpochShift = 6;
 constexpr std::uint8_t kPadMark = 0x80;
 
@@ -34,12 +32,12 @@ void packData(const DataHeader& header, std::span<const std::uint8_t> payload,
               std::span<std::uint8_t> content) {
     assert(content.size() >= kDataHeaderBytes);
     assert(payload.size() <= dataCapacityBytes(content.size()));
-    assert(header.move_epoch < kEpochs);
+    assert(header.move_epoch < kEpochs && header.from_origin <= kFarFromOrigin);
     assert(header.offset < kStreamLimit && payload.size() <= kStreamLimit - header.offset);
     const bool partial = payload.size() < dataCapacityBytes(content.size());
-    content[0] = static_cast<std::uint8_t>(
-        (header.epoch_rebase ? kEpochRebase : 0U) | (partial ? kPartial : 0U) |
-        (static_cast<unsigned>(header.move_epoch) << kEpochShift));
+    content[0] =
+        static_cast<std::uint8_t>(header.from_origin | (partial ? kPartial : 0U) |
+                                  (static_cast<unsigned>(header.move_epoch) << kEpochShift));
     content[1] = static_cast<std::uint8_t>(header.seq >> 8);
     content[2] = static_cast<std::uint8_t>(header.seq);
     content[3] = static_cast<std::uint8_t>(header.offset >> 16);
@@ -56,11 +54,10 @@ void packData(const DataHeader& header, std::span<const std::uint8_t> payload,
 std::optional<DataFrame> parseData(std::span<const std::uint8_t> content) {
     if (content.size() < kDataHeaderBytes) return std::nullopt;
     const std::uint8_t flags = content[0];
-    if ((flags & kReservedBits) != 0) return std::nullopt;
     const DataHeader header{
         .seq = static_cast<std::uint16_t>((content[1] << 8) | content[2]),
         .offset = (std::uint32_t{content[3]} << 16) | (std::uint32_t{content[4]} << 8) | content[5],
-        .epoch_rebase = (flags & kEpochRebase) != 0,
+        .from_origin = static_cast<std::uint8_t>(flags & kFromOrigin),
         .move_epoch = static_cast<std::uint8_t>(flags >> kEpochShift)};
     std::span<const std::uint8_t> payload = content.subspan(kDataHeaderBytes);
     if ((flags & kPartial) != 0) {

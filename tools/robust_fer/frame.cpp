@@ -53,7 +53,7 @@ std::vector<std::uint8_t> drawBlock(std::uint64_t seed, std::uint32_t key) {
     const wire::DataHeader header{.seq = static_cast<std::uint16_t>(random.next() >> 48U),
                                   .offset = static_cast<std::uint32_t>(
                                       random.next() % (wire::kStreamLimit - payload.size() + 1)),
-                                  .epoch_rebase = (random.next() >> 63U) != 0,
+                                  .from_origin = static_cast<std::uint8_t>(random.next() >> 59U),
                                   .move_epoch = static_cast<std::uint8_t>(random.next() >> 62U)};
     for (std::uint8_t& byte : payload)
         byte = static_cast<std::uint8_t>(random.next() >> 56U);

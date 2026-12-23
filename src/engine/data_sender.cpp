@@ -260,16 +260,14 @@ tx::TxFrame DataSender::frameOf(std::uint16_t seq, const Rung& rung,
     std::vector<std::uint8_t> content(wire::contentBytes(block_bytes));
     std::vector<std::uint8_t> block(block_bytes);
     const link::StreamPiece& piece = arq_.piece(seq);
-    // Every sent frame is of the newest epoch (a re-cut abandons the old sent seqs). An OFDM
-    // burst's descriptor announces where the epoch starts, and only it moves an OFDM epoch; a
-    // robust burst has none, so on a robust rung the epoch's first frame says it on every send of
-    // it, and the receiver adopts the epoch from that frame (link.md, The receiver adopts a
-    // re-cut): a crossing down re-cuts into a robust epoch.
-    const wire::DataHeader header{
-        .seq = seq,
-        .offset = piece.offset,
-        .epoch_rebase = rung.waveform != Waveform::Ofdm && seq == arq_.origin(),
-        .move_epoch = arq_.epoch()};
+    // Every sent frame is of the newest epoch (a re-cut abandons the old sent seqs) and says how
+    // far it lies from the epoch's first, the same on every send of it: any one that decodes lets
+    // the receiver adopt the epoch, a burst's descriptor lost or none (link.md, The receiver adopts
+    // a re-cut).
+    const wire::DataHeader header{.seq = seq,
+                                  .offset = piece.offset,
+                                  .from_origin = wire::fromOrigin(seq, arq_.origin()),
+                                  .move_epoch = arq_.epoch()};
     wire::packData(header, piece.bytes, content);
     wire::sealInfoBlock(content, data_key_, block);
     tx::TxFrame frame{.modulation = rung.modulation,

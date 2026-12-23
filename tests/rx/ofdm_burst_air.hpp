@@ -167,7 +167,7 @@ inline Burst render(const phy::OfdmGeometry& g, sync::ChirpOrder order, std::siz
             test::randomInfo(wire::dataCapacityBytes(content.size()), 52001 + index);
         wire::DataHeader fields{};
         fields.seq = static_cast<std::uint16_t>(8191 + index);
-        fields.epoch_rebase = true;
+        fields.from_origin = 0;
         fields.move_epoch = 3;
         wire::packData(fields, payload, content);
         wire::sealInfoBlock(content, data_key, block);

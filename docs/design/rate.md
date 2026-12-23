@@ -1299,7 +1299,7 @@ call start at a measured rung.
   carried: the next 1, 2, 4 .. 16 robust bursts settled, the return burst first, may not cross
   again. Holding that window with an accepted DATA member in it clears the wait; four bursts
   without one do not.
-- **A crossing that never settles fails too** (Codex on #328): the first OFDM burst lost whole,
+- **A crossing that never settles fails too** (Codex on #328): its two OFDM bursts lost whole,
   probation steps the sender back, and no OFDM rung ever settles. The engine tracks the pending
   crossing until the next proof. Hearing only the flipped chirp can make link request the
   previous rung even though the receiver has no proof and sends no ACK. The attempt stays
@@ -1397,12 +1397,11 @@ call start at a measured rung.
   (the pick) and the crossing cells in the S5a plan.
 - **Windows (engine, link, session):** `DataReceiver` owning both controllers with an active
   side and the failed-climb carry-over, `DataSender` with no call-type floor (rung 1) and any
-  catalog rung obeyable, probation (the first missing ACK after a crossing up steps back, its count
-  traced), `RungCommander`'s mark and parity at a crossing (the mark flips at a change touching a
+  catalog rung obeyable, probation (two missing ACKs after a crossing up step back), `RungCommander`'s mark and parity at a crossing (the mark flips at a change touching a
   robust rung, already the rule), the pick in ConnectAck in place of `CallSettings::data_rung`.
   The anchor after a crossing up is written and tested as a trace fact now; every OFDM burst
   carries the anchor until S7, so it bites from S7.
 - Tests before a station changes: a crossing down and back on a level step, a lost crossing
-  command, a lost first OFDM burst after a crossing up (probation), a pick lost in the ConnectAck,
+  command, lost first OFDM bursts after a crossing up (probation), a pick lost in the ConnectAck,
   and on a stationary channel clearly on one side of the boundary at most one crossing per call
   (near it, no more tries than the robust back-off allows).
