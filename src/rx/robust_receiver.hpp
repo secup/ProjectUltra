@@ -357,8 +357,7 @@ class RobustReceiver {
     sync::ChirpDetector detector_;
     std::optional<sync::ChirpDetector> short_detector_;
     dsp::AnalyticFilter analytic_;
-    // Each shape's reader, from its modem's entry (phy::robustModem), in shapes_' order.
-    std::vector<std::unique_ptr<phy::RobustReader>> readers_;
+    std::vector<std::unique_ptr<phy::RobustReader>> readers_;  // one per shape
     CopyCombiner combiner_;
     sync::ClockTracker clock_;
     SampleTime session_from_ = std::numeric_limits<SampleTime>::min();  // newSession's `from`
@@ -375,18 +374,19 @@ class RobustReceiver {
     std::vector<sync::ChirpDetection> short_found_;
     std::vector<dsp::Complex> block_;
     std::vector<float> llrs_;  // the frame's soft bits as read: every decode's first pass
-    // The pass loop's workspace (reserveDemapping), air bits each: the a-posteriori LLRs of the
-    // free and the pinned chain, a pass's soft bits and the next's; the joined receptions' passes.
+    // The pass loop's workspace (reserveDemapping): the free and the pinned chain's a-posteriori
+    // LLRs, a pass's soft bits and the next's; the joined receptions' passes.
     std::vector<float> posterior_;
     std::vector<float> pinned_posterior_;
     std::vector<float> input_;
     std::vector<float> next_input_;
     phy::SymbolReread joined_reread_{0};
-    SampleTime join_reserve_ = 0;  // what the frame's own later passes leave for its join
-    phy::FrameQuality quality_{};  // the last frame demodulated (decodeAt)
-    DecodeWork work_{};            // the current push's or finish's (work())
-    // The frame being tried's decodes against its read budget (startAllowance), at these costs.
-    FrameAllowance allowance_;
+    std::optional<std::size_t> copies_epoch_{};  // a first reading's: where to seek its copies
+    bool no_copies_ = false;                     // sought, none held
+    SampleTime pass_reserve_ = 0;                // what later passes leave free
+    phy::FrameQuality quality_{};                // the last frame demodulated (decodeAt)
+    DecodeWork work_{};                          // the current push's or finish's (work())
+    FrameAllowance allowance_;  // the frame being tried's (startAllowance), at costs_
     RobustReadCosts costs_{};
 };
 
