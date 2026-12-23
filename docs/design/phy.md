@@ -1129,8 +1129,9 @@ the full PEP.
     | ITU Good | -12: 31, -8: 7.5, -4: 1.8 |
     | ITU Poor | -14: 19, -12: 3.2, -10: 0.2 |
 
-    `ack_probe fer --band narrow --if-filter 1250,1750 --dial-hz 3 --cfo-error-hz 1 --trials 400
-    --seed 24000001`.
+    `ack_probe fer --band narrow --if-filter 1250,1750 --snr-db -17,-16,-15,-14 --dial-hz 3
+    --cfo-error-hz 1 --trials 400 --seed 24000001 --jobs 8`; the fading rows with `--fading good
+    --snr-db -12,-8,-4` and `--fading poor --snr-db -14,-12,-10`.
 - **Why this size.** A scratch design study (not kept) compared shorter words: 12 + 56/192
   (1.28 s) and 8 + 48/176 (1.11 s) lost about 10 % at -12 dB AWGN where 56/240 lost 2 %, and
   four Hamming (15,11) copies of 60 bits, with the timing given, lost 15 % at -12 dB AWGN and kept

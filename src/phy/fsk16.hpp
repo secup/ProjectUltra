@@ -95,7 +95,7 @@ class Fsk16Demodulator {
     dsp::Fft fft_;
     std::vector<dsp::Complex> work_;
     std::vector<double> energies_;  // kFsk16Tones per symbol
-    std::vector<double> order_;     // noiseOfTones' workspace
+    std::vector<double> order_;     // every heard symbol's, for noiseOfTones to order
     SoftSymbols symbols_;
 };
 

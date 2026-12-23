@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -158,6 +159,23 @@ ULTRA_TEST(fsk16GivesNoEvidenceFromSilenceOrBeyondTheSpan) {
 // A frame cut by digital silence (its receiver fed zeros once its own station keyed) reads as its
 // heard part alone: there the soft bits and the carrier ratio of the whole frame, within the law's
 // estimate from half the symbols, and no soft bits after the cut.
+ULTRA_TEST(fsk16NoiseOnTheTonesCountsAnEmptyBin) {
+    // One tone on its bin exactly, straight into the demodulator: the 15 empty bins say the noise
+    // is nothing. Bin 0's tone is a constant, whose other bins the FFT leaves at exactly 0.
+    const auto samples = kNarrowTones.symbol_samples;
+    const std::vector<dsp::Complex> tone(4 * samples, dsp::Complex(1.0F, 0.0F));
+    ToneBank bank = kNarrowTones;
+    bank.first_bin = 0;
+    constexpr std::array<std::size_t, 1> kOnTheTones{0};
+    bank.noise_bins = kOnTheTones;
+    CHECK(bank.noiseOnTones());
+    std::vector<float> llrs(std::size_t{4} * kFsk16BitsPerSymbol);
+    const FrameQuality quality = Fsk16Demodulator(bank).demodulate(
+        tone, {.first = 0.0, .stride = static_cast<double>(samples), .count = 4}, 0.0, llrs);
+    CHECK(quality.signal_per_bin > 1e6 * quality.noise_per_bin);
+    CHECK(std::ranges::all_of(llrs, [](float llr) { return std::abs(llr) > 10.0F; }));
+}
+
 ULTRA_TEST(fsk16ReadsACutFrameAsItsHeardPart) {
     Frame frame = receive(0.0, 4);
     std::vector<float> whole(frame.bits.size());

@@ -5,7 +5,6 @@
 #include <cassert>
 #include <cmath>
 #include <complex>
-#include <iterator>
 #include <limits>
 #include <numbers>
 
@@ -116,8 +115,6 @@ FrameQuality Fsk16Demodulator::demodulate(std::span<const dsp::Complex> analytic
 // The noise per bin from the heard symbols' tones, 15 of 16 of them noise alone, the 16th mostly
 // above them all: the energy at 15/32 of their order is the noise's median, whatever the signal.
 double Fsk16Demodulator::noiseOfTones() {
-    order_.clear();
-    std::ranges::copy_if(energies_, std::back_inserter(order_), [](double e) { return e > 0.0; });
     if (order_.empty()) return 0.0;
     const auto middle = order_.begin() + static_cast<std::ptrdiff_t>(order_.size() * 15 / 32);
     std::ranges::nth_element(order_, middle);
@@ -128,6 +125,7 @@ double Fsk16Demodulator::noiseOfTones() {
 double Fsk16Demodulator::measure(std::span<const dsp::Complex> analytic, const SymbolGrid& grid,
                                  double cfo_hz) {
     energies_.assign(grid.count * kFsk16Tones, 0.0);
+    order_.clear();
     double noise = 0.0;
     std::size_t noise_count = 0;
     for (std::size_t k = 0; k < grid.count; ++k) {
@@ -144,9 +142,10 @@ double Fsk16Demodulator::measure(std::span<const dsp::Complex> analytic, const S
                                     static_cast<float>(std::sin(phase)));
         }
         fft_.forward(work_);
+        const std::span<double> tones = std::span(energies_).subspan(k * kFsk16Tones, kFsk16Tones);
         for (std::size_t tone = 0; tone < kFsk16Tones; ++tone)
-            energies_[k * kFsk16Tones + tone] =
-                std::norm(std::complex<double>(work_[bank_.bin(tone)]));
+            tones[tone] = std::norm(std::complex<double>(work_[bank_.bin(tone)]));
+        if (bank_.noiseOnTones()) order_.insert(order_.end(), tones.begin(), tones.end());
         for (const std::size_t bin : bank_.noise_bins)
             noise += std::norm(std::complex<double>(work_[bin]));
         noise_count += bank_.noise_bins.size();
