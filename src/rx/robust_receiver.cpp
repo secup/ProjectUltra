@@ -346,6 +346,7 @@ FrameEvidence RobustReceiver::measure(const Candidate& candidate, const phy::Fra
         .cfo_hz = chirp.cfo_hz,
         .order = chirp.order};
     return {.start = chirp.start,
+            .band = band_,
             .end = history_start_ + static_cast<SampleTime>(std::ceil(end)) -
                    static_cast<SampleTime>(analytic_.delaySamples()),
             .cfo_hz = chirp.cfo_hz + quality.residual_cfo_hz,

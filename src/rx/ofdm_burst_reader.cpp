@@ -23,8 +23,7 @@ namespace ultra::rx {
 
 namespace {
 
-// The burst's places after an anchor of `length`: a short anchor only on a decoder that has them
-// (RobustReceiver::armBurst checks).
+// The places after an anchor of `length`: a short one only on a decoder that has them (armBurst).
 const sync::OfdmBurstPlaces* anchoredPlaces(const OfdmBurstDecoder& decoder,
                                             sync::ChirpLength length) {
     if (length == sync::ChirpLength::Short && decoder.short_places) return &*decoder.short_places;
@@ -348,26 +347,26 @@ void OfdmBurstReader::close() {
 RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
     const auto& format = decoder_->format(rung_);
     noteCfo(decision);
-    const FrameEvidence evidence{.start = burstStart(),
-                                 .end = frameEnd(),
-                                 .cfo_hz = decision.read_cfo_hz,
-                                 .channel_snr_db = channel_snr_db_,
-                                 .carrier_snr_db = decision.carrier_snr_db,
-                                 .chirp_strength = anchor_ ? anchor_->strength : kOfdmNaN,
-                                 .chirp_order = order_,
-                                 .bit_information = decision.bit_information,
-                                 .clock_ratio = ratio_,
-                                 .data_evidence = decision.data_evidence,
-                                 .reread_attempted = rung_ && decision.reread_attempted,
-                                 .reread_accepted = rung_ && decision.reread_accepted,
-                                 .acquired = anchor_ ? Acquired::Chirp : Acquired::Structure,
-                                 .chirp_length = anchor_length_,
-                                 .cfo_span_hz = cfoSpanHz(decision, prior_)};
     RxEvent event{.kind = decision.accepted ? RxEventKind::FrameDecoded : RxEventKind::FrameFailed,
                   .modulation = format.tables.shape.modulation,
                   .code = format.codec.spec(),
                   .info = std::move(decision.info),
-                  .evidence = evidence,
+                  .evidence = {.start = burstStart(),
+                               .band = sync::ofdmChirpBand(format.tables.shape.geometry),
+                               .end = frameEnd(),
+                               .cfo_hz = decision.read_cfo_hz,
+                               .channel_snr_db = channel_snr_db_,
+                               .carrier_snr_db = decision.carrier_snr_db,
+                               .chirp_strength = anchor_ ? anchor_->strength : kOfdmNaN,
+                               .chirp_order = order_,
+                               .bit_information = decision.bit_information,
+                               .clock_ratio = ratio_,
+                               .data_evidence = decision.data_evidence,
+                               .reread_attempted = rung_ && decision.reread_attempted,
+                               .reread_accepted = rung_ && decision.reread_accepted,
+                               .acquired = anchor_ ? Acquired::Chirp : Acquired::Structure,
+                               .chirp_length = anchor_length_,
+                               .cfo_span_hz = cfoSpanHz(decision, prior_)},
                   .outcome = decision.outcome,
                   .copies = decision.copies,
                   .member = member_};
