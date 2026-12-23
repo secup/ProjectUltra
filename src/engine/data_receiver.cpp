@@ -127,6 +127,8 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
         outcome.read = read;
         outcome.read->slot = static_cast<std::uint16_t>(std::count_if(
             burst_.begin(), burst_.end(), [](const rx::RxEvent& e) { return !isDescriptor(e); }));
+        outcome.read->alone = read.reading == MemberReading::Decoded && event.copies == 1;
+        outcome.read->information = event.evidence.data_evidence.information;
     }
     const bool refused = read.reading == MemberReading::Refused;
     outcome.evidence =

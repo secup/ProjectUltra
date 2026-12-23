@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Measure and fit the OFDM rungs' curves (docs/design/rate.md, The reading's own anchors).
+
+  fit_rung_curves.py run SWEEP DIR [--seed N] [--jobs N]   calls held at every rung, DIR/RUNG-CHANNEL
+  fit_rung_curves.py fit DIR [DIR ...]                     the tables of src/rate/ofdm_anchors.hpp
+
+`run` holds calls at each rung on AWGN around its threshold and at four levels each on Good, Moderate
+and Poor: about 1,000 calls. `fit` pools runs of different seeds and takes a member as decoded only if
+it decoded alone.
+"""
+
+import argparse
+import csv
+import itertools
+import math
+import pathlib
+import statistics
+import subprocess
+import sys
+
+# Where a held call loses about half its members on AWGN, dial dB. Only the levels follow from it.
+CENTRE_DB = {4: 1.6, 5: 5.0, 6: 7.1, 7: 8.4, 8: 11.3, 9: 13.6, 10: 15.0, 11: 17.8, 12: 19.6, 13: 21.6}
+AWGN_DB = (-0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.5)
+FADING_DB = (2, 5, 8, 11)
+SWEEP_DB = 25.0  # the sweep's own top
+FADING = ("good", "moderate", "poor")
+LN9 = math.log(9.0)
+
+
+def run(sweep, out, first_seed, jobs):
+    out.mkdir()
+    for rung, centre in CENTRE_DB.items():
+        for channel in ("awgn", *FADING):
+            offsets = AWGN_DB if channel == "awgn" else FADING_DB
+            levels = [centre + d for d in offsets if centre + d <= SWEEP_DB]
+            command = [sweep, "--arm", "hold", "--rung", str(rung), "--fading", channel,
+                       "--snr-db", ",".join(f"{x:.2f}" for x in levels), "--seeds", "5",
+                       "--seed", str(first_seed), "--file-bytes", "6000", "--dial-hz", "7.3",
+                       "--timeout-s", "150", "--jobs", str(jobs), "--readings", "1",
+                       "--out", str(out / f"{rung}-{channel}")]
+            done = subprocess.run(command, capture_output=True, text=True, check=False)
+            if done.returncode not in (0, 3):  # 3: a held rung that did not deliver every file
+                sys.exit(f"{' '.join(command)}\n{done.stderr[-500:]}")
+
+
+def burst(row):
+    return row["cell"], row["seed"], row["rx_burst"]
+
+
+def readings(runs):
+    """{rung: {channel: {level: [(x_db, decoded alone)]}}}, a held call's members at its rung
+    but each burst's last."""
+    data = {}
+    for out, rung in itertools.product(runs, CENTRE_DB):
+        for channel in ("awgn", *FADING):
+            levels = data.setdefault(rung, {}).setdefault(channel, {})
+            with open(out / f"{rung}-{channel}" / "readings.csv", newline="") as rows:
+                held = [row for row in csv.DictReader(rows) if int(row["rung"]) == rung]
+            # A burst's last member may be decoded with its copies at once (rx.md, An OFDM member's
+            # copies): whether it decodes alone is then never tried.
+            last = {burst(row): row["slot"] for row in held}  # slots go up within a burst
+            for row in held:
+                if row["slot"] != last[burst(row)]:
+                    levels.setdefault(int(row["cell"]), []).append(
+                        (float(row[f"x_db_r{rung}"]), row["alone"] == "1"))
+    return data
+
+
+def logistic(points):
+    """The 50 % and 10 % loss points of a weighted logistic fit to (x, decoded, weight)."""
+    total = sum(w for *_, w in points)
+    centre = sum(x * w for x, _, w in points) / total
+    a = b = 0.0
+    for _ in range(100):
+        g0 = g1 = h00 = h01 = h11 = 0.0
+        for x, decoded, w in points:
+            z = max(-35.0, min(35.0, a + b * (x - centre)))
+            p = 1.0 / (1.0 + math.exp(-z))
+            error, curve = w * (decoded - p), w * p * (1.0 - p) + 1e-12
+            g0 += error
+            g1 += error * (x - centre)
+            h00 += curve
+            h01 += curve * (x - centre)
+            h11 += curve * (x - centre) ** 2
+        det = h00 * h11 - h01 * h01
+        da, db = (h11 * g0 - h01 * g1) / det, (h00 * g1 - h01 * g0) / det
+        step = min(1.0, 2.0 / max(abs(da), abs(db) / 4.0, 1e-9))
+        a, b = a + step * da, b + step * db
+        if abs(da) + abs(db) < 1e-8:
+            break
+    return centre - a / b, centre + (LN9 - a) / b
+
+
+def member_curve(channels):
+    """One curve over one member's reading, the channels weighted alike."""
+    points = []
+    for levels in channels.values():
+        members = [m for level in levels.values() for m in level]
+        points += [(x, decoded, 1000.0 / len(members)) for x, decoded in members]
+    return logistic(points)
+
+
+def steady_curve(levels):
+    """AWGN: every member at its level's mean reading; and one reading's variance there."""
+    points, variances = [], []
+    for members in levels.values():
+        if len(members) <= 20:
+            continue
+        middle = statistics.median(x for x, _ in members)
+        spread = 1.4826 * statistics.median(abs(x - middle) for x, _ in members)
+        kept = [(x, d) for x, d in members if abs(x - middle) < 5.0 * max(spread, 0.1)]
+        mean = statistics.fmean(x for x, _ in kept)
+        points += [(mean, decoded, 1.0) for _, decoded in kept]
+        variances.append(statistics.pvariance([x for x, _ in kept]))
+    return *logistic(points), statistics.median(variances)
+
+
+def fit(runs):
+    print("rung members | member 50 % 10 % | steady 50 % 10 % | variance")
+    count = 0
+    for rung, channels in readings(runs).items():
+        members = sum(len(level) for levels in channels.values() for level in levels.values())
+        count += members
+        a, b = member_curve(channels)
+        c, d, noise = steady_curve(channels["awgn"])
+        print(f"{rung:4} {members:7} | {a:7.3f} {b:7.3f} | {c:6.2f} {d:6.2f} | {noise:.2f}")
+    print(f"{count} members")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    measure = commands.add_parser("run")
+    measure.add_argument("sweep")
+    measure.add_argument("dir", type=pathlib.Path)
+    measure.add_argument("--seed", type=int, default=23000201)
+    measure.add_argument("--jobs", type=int, default=5)
+    commands.add_parser("fit").add_argument("dirs", type=pathlib.Path, nargs="+")
+    options = parser.parse_args()
+    if options.command == "run":
+        run(options.sweep, options.dir, options.seed, options.jobs)
+    else:
+        fit(options.dirs)
+
+
+if __name__ == "__main__":
+    main()

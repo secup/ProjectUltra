@@ -498,6 +498,7 @@ add_library(transfer_sweep_calls STATIC transfer_sweep/accounting.cpp transfer_s
                                         transfer_sweep/air_cost.cpp transfer_sweep/member_outcomes.cpp
                                         transfer_sweep/audit.cpp transfer_sweep/sent_data.cpp
                                         transfer_sweep/sent_path.cpp transfer_sweep/write_timeline.cpp
+                                        transfer_sweep/write_readings.cpp
                                         transfer_sweep/cells.cpp transfer_sweep/run.cpp
                                         transfer_sweep/scene.cpp transfer_sweep/study.cpp
                                         transfer_sweep/trace.cpp)

@@ -8,6 +8,7 @@
 #include <iostream>
 #include <limits>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -23,15 +24,16 @@
 #include "transfer_sweep/cells.hpp"
 #include "transfer_sweep/jobs.hpp"
 #include "transfer_sweep/trace.hpp"
+#include "transfer_sweep/write_readings.hpp"
 
 namespace ultra::sweep {
 
 namespace {
 
 // The options of whole calls alone.
-constexpr std::array<const char*, 10> kCallOptions{"rung",      "geometry", "out",      "snr-ba-db",
+constexpr std::array<const char*, 11> kCallOptions{"rung",      "geometry", "out",      "snr-ba-db",
                                                    "direction", "level",    "level-ba", "slow-fade",
-                                                   "wish",      "timeline"};
+                                                   "wish",      "timeline", "readings"};
 
 std::optional<std::vector<engine::ScriptedWish>> wishesOf(const std::string& text) {
     const auto items = parseList(text);
@@ -85,6 +87,7 @@ struct CallDetail {
     bool first_burst = false;  // DATA went out before the caller connected
     std::string histogram;
     std::string sent_path;
+    std::string readings;  // readings.csv's rows, with --readings
     Climbs climbs;
     std::string level = "none";
     double shannon_bps = 0.0;
@@ -168,6 +171,14 @@ void measureSeed(const Plan& plan, std::size_t row, std::size_t i, CallSample& s
         sample.delivered_bytes = cell.file_bytes;
         sample.transfer_s = run.sent_s - run.connected_s;
     }
+    if (plan.readings) {
+        std::ostringstream rows;
+        rows << std::setprecision(17);
+        const auto first = std::to_string(row) + "," + std::to_string(seed) + ",";
+        if (!writeReadings(rows, first, run.receiver_trace))
+            throw std::runtime_error("cannot write the readings");
+        detail.readings = rows.str();
+    }
     if (!plan.timeline) return;
     std::ofstream log(plan.output / name);
     if (!writeRecords(log, events, detail.stream)) throw std::runtime_error("invalid call log");
@@ -175,7 +186,8 @@ void measureSeed(const Plan& plan, std::size_t row, std::size_t i, CallSample& s
     if (!log) throw std::runtime_error("incomplete call log");
 }
 
-std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::ostream& detail) {
+std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::ostream& detail,
+                                      std::ostream& readings) {
     const TransferCell& cell = plan.cells[row];
     auto limits = ceilingsOf(cell);
     if (!limits) return std::nullopt;
@@ -189,6 +201,8 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
         limits->shannon_bps =
             std::ranges::max_element(details, {}, &CallDetail::shannon_bps)->shannon_bps;
     writeCalls(detail, plan, row, samples, details);
+    for (const CallDetail& call : details)
+        readings << call.readings;
     CellResult result{*limits, *summary};
     for (std::size_t i = 0; i < details.size(); ++i) {
         const auto& audit = details[i].audit;
@@ -259,7 +273,8 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
         if (stray)
             return Refusal{
                 "--rung, --geometry, --out, --snr-ba-db, --direction, --level, --level-ba, "
-                "--slow-fade, --wish and --timeline belong to whole calls: they need --arm"};
+                "--slow-fade, --wish, --timeline and --readings belong to whole calls: they need "
+                "--arm"};
         return std::nullopt;
     }
     if (!options.contains("rung") || !options.contains("out") || options.at("out").empty())
@@ -274,6 +289,10 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
     if (const auto found = options.find("timeline"); found != options.end()) {
         if (found->second != "0" && found->second != "1") return Refusal{"--timeline 0|1"};
         plan.timeline = found->second == "1";
+    }
+    if (const auto found = options.find("readings"); found != options.end()) {
+        if (found->second != "0" && found->second != "1") return Refusal{"--readings 0|1"};
+        plan.readings = found->second == "1";
     }
     if (plan.arm != "hold" && plan.arm != "commands") return Refusal{"--arm hold|commands"};
     if (!options.contains("jobs")) plan.jobs = defaultJobs();
@@ -324,15 +343,24 @@ int measureCalls(const Plan& plan) {
            << ",geometry,level_trace,picked_rung,first_sent_rung,short_done,fallback,"
               "stream_bytes,header_bytes,item_bytes,sent_path,later_short_bursts,first_burst\n"
            << std::setprecision(17);
+    std::ofstream readings;
+    if (plan.readings) {
+        readings.open(plan.output / "readings.csv");
+        writeReadingColumns(readings);
+    }
     bool short_row = false;
     for (std::size_t i = 0; i < plan.cells.size(); ++i) {
-        const auto row = measureCell(plan, i, detail);
-        if (!row || !detail) return 2;
+        const auto row = measureCell(plan, i, detail, readings);
+        if (!row || !detail || (plan.readings && !readings)) return 2;
         rows.push_back(*row);
         short_row = short_row || plan.seeds - row->summary.failures < plan.required;
     }
     detail.close();
     if (!detail) return 2;
+    if (plan.readings) {
+        readings.close();
+        if (!readings) return 2;
+    }
     std::ofstream summary(plan.output / "summary.csv");
     report(plan, rows, summary);
     summary.close();

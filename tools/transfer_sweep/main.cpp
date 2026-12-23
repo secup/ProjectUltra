@@ -16,7 +16,8 @@
 //   Whole calls accept --short-attempts C,R and require --contention none.
 //   [--slow-fade SIGMA_DB:TAU_S] instead of level scripts, [--wish BURST:RUNG[,...]] at
 //   the receiver (hold only), [--timeline 1] (each call's records too, <row>-<seed>.csv; by
-//   default only summary.csv and calls.csv, the climbs in calls.csv). The commands arm runs the
+//   default only summary.csv and calls.csv, the climbs in calls.csv), [--readings 1] (what every
+//   OFDM member read, readings.csv; tools/fit_rung_curves.py). The commands arm runs the
 //   provisional controller. Whole calls default to seeds 1001-1005 and half the logical cores.
 //   Reserve 54201-55400 (rate.md). Whole calls also take [--snr-ba-db S[,S...]] (B to A;
 //   default each cell's --snr-db),
@@ -337,11 +338,11 @@ int sweep(const Plan& plan) {
 
 int run(const std::vector<std::string>& args) {
     static const std::set<std::string> known{
-        "snr-db",   "fading",         "dial-hz",      "clock-ppm",   "vox",       "file-bytes",
-        "seeds",    "seed",           "jobs",         "timeout-s",   "require",   "arm",
-        "rung",     "geometry",       "out",          "snr-ba-db",   "direction", "level",
-        "level-ba", "short-attempts", "contention",   "cell",        "outcomes",  "slow-fade",
-        "wish",     "timeline",       "frame3-chirp", "frame4-chirp"};
+        "snr-db",   "fading",         "dial-hz",    "clock-ppm",    "vox",         "file-bytes",
+        "seeds",    "seed",           "jobs",       "timeout-s",    "require",     "arm",
+        "rung",     "geometry",       "out",        "snr-ba-db",    "direction",   "level",
+        "level-ba", "short-attempts", "contention", "cell",         "outcomes",    "slow-fade",
+        "wish",     "timeline",       "readings",   "frame3-chirp", "frame4-chirp"};
     const std::optional<Options> options = parseOptions(args, known);
     const std::variant<Plan, Refusal> plan =
         options ? planOf(*options)

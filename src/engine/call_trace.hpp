@@ -12,6 +12,7 @@
 #include "base/sample_time.hpp"
 #include "engine/scripted_outcome.hpp"
 #include "link/turns.hpp"
+#include "phy/ofdm_evidence.hpp"
 #include "sync/chirp.hpp"
 #include "wire/ack_word.hpp"
 
@@ -116,6 +117,8 @@ struct CallTrace {
     sync::ChirpLength chirp = sync::ChirpLength::Full;
     std::optional<ScriptedOutcome> scripted;  // a scripted wish's
     TraceRead read = TraceRead::None;         // MemberRead
+    bool alone = false;                       // MemberRead: decoded from its own soft bits
+    phy::MemberInformation information{};     // MemberRead: an OFDM member's reading
     TraceKey key = TraceKey::None;            // KeyedSpan
     SampleTime begin = kTraceUnsetTime;       // KeyedSpan: its frames' first sample on the air
     // KeyedSpan: where its producer scheduled that sample (audio::KeyDownReport::scheduled_start);

@@ -19,6 +19,7 @@
 #include "link/file_stream.hpp"
 #include "link/rung_command.hpp"
 #include "link/turns.hpp"
+#include "phy/ofdm_evidence.hpp"
 #include "rate/decode_odds.hpp"
 #include "rate/ofdm_controller.hpp"
 #include "rate/ofdm_reducer.hpp"
@@ -73,8 +74,10 @@ enum class MemberReading : std::uint8_t { Failed, Decoded, Refused };
 struct MemberRead {
     std::uint16_t slot = 0;  // its place among the burst's members, the descriptor not counted
     MemberReading reading = MemberReading::Failed;
-    std::uint8_t epoch = 0;  // Decoded: its header's
-    std::uint16_t seq = 0;   // Decoded: as on the wire
+    std::uint8_t epoch = 0;                // Decoded: its header's
+    std::uint16_t seq = 0;                 // Decoded: as on the wire
+    bool alone = false;                    // decoded, and without another copy's soft bits
+    phy::MemberInformation information{};  // what it read (an OFDM member's), decoded or not
 };
 
 struct DataOutcome {
