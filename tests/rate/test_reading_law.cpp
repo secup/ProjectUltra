@@ -66,6 +66,12 @@ ULTRA_TEST(oneLowReadingLeavesTheOthersSteady) {
     CHECK(shares(kLaw, readings).once <= before);
 }
 
+// The highest of four lies 0.45 dB from their median, within three times the 0.3 dB of noise: all
+// four go into the mean and the spread. By hand; read by itself it would leave 0.45.
+ULTRA_TEST(aReadingWithinTheNoiseIsNotTakenApart) {
+    CHECK_NEAR(shares(kLaw, {2.6, 2.7, 2.8, 3.2}).once, 0.4987, 1e-3);
+}
+
 // A member that arrived as nothing decodes nothing, and its pair is what the other brings.
 ULTRA_TEST(aSilentMemberLeavesItsPairTheOther) {
     const std::vector<double> readings = about(2.5, 0.0, 12);

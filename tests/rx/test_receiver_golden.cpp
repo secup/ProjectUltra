@@ -98,6 +98,7 @@ struct Golden {
 // bin, 24-bit mantissas over log2(1024) stages) moved by fused multiply-adds, summed over about
 // a hundred readings.
 constexpr double kSoftTolerance = 1e-4;
+constexpr double kSoftCeiling = 1e-2;
 
 void addReading(Golden& golden, double information, double carrier_snr_db) {
     golden.information += information;
@@ -192,12 +193,13 @@ void printPins(const Hearings& hearings) {
 }
 
 // How far a sum may lie from its pin: what the perturbed hearings move it by, ten times the
-// rounding, and never less than kSoftTolerance.
+// rounding, never less than kSoftTolerance and never more than kSoftCeiling, so that a reading
+// grown more sensitive cannot widen its own limit.
 double toleranceOf(const Hearings& hearings, double Golden::* sum) {
     double most = kSoftTolerance;
     for (const Golden& other : hearings.perturbed)
         most = std::max(most, std::abs(other.*sum - hearings.heard.*sum));
-    return most;
+    return std::min(most, kSoftCeiling);
 }
 
 // The scenario's hearings against their pins, and its soft bits' sums as heard; on a mismatch,

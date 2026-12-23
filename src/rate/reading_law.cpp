@@ -64,17 +64,20 @@ double decodedShare(const ReadingLaw& law, std::span<const double> readings_db, 
     return fading * onMemberCurve(law, readings_db) + (1.0 - fading) * steady;
 }
 
-// The reading furthest from the median: one member in a short fade, or one bad reading. It would
-// pass for a fading channel, so it is read by itself. Too few readings have no outlier.
-std::size_t furthest(std::span<const double> readings_db) {
+// The reading that stands apart, or their count if none does: one member in a short fade, or one
+// bad reading, further from the median than a steady channel's noise puts it. It would pass for a
+// fading channel, so it is read by itself. Of three readings none can be told from the rest.
+std::size_t standingApart(const ReadingLaw& law, std::span<const double> readings_db) {
     constexpr std::size_t kFewest = 4;
+    constexpr double kDeviations = 3.0;
     if (readings_db.size() < kFewest) return readings_db.size();
     std::vector<double> sorted(readings_db.begin(), readings_db.end());
-    const auto middle = sorted.begin() + static_cast<std::ptrdiff_t>(sorted.size() / 2);
-    std::ranges::nth_element(sorted, middle);
-    const auto away = [median = *middle](double x) { return std::abs(x - median); };
-    return static_cast<std::size_t>(std::ranges::max_element(readings_db, {}, away) -
-                                    readings_db.begin());
+    std::ranges::sort(sorted);
+    const double median = (sorted[(sorted.size() - 1) / 2] + sorted[sorted.size() / 2]) / 2.0;
+    const auto away = [median](double x) { return std::abs(x - median); };
+    const auto furthest = std::ranges::max_element(readings_db, {}, away);
+    if (away(*furthest) <= kDeviations * std::sqrt(law.noise_db2)) return readings_db.size();
+    return static_cast<std::size_t>(furthest - readings_db.begin());
 }
 
 }  // namespace
@@ -99,7 +102,7 @@ WindowShares windowShares(const ReadingLaw& law, std::span<const double> powers,
         assert(std::isfinite(power) && power > 0.0);
         readings.push_back(decibels(power));
     }
-    const std::size_t odd = furthest(readings);
+    const std::size_t odd = standingApart(law, readings);
     std::vector<double> once;
     std::vector<double> twice;
     std::vector<double> with_odd;  // the odd one's pairs
