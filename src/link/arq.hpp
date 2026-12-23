@@ -229,10 +229,11 @@ class ArqReceiver {
     // first hole, and the sender's oldest due piece is the epoch's first. False once a repeat of
     // the epoch named another base: one of the two is not this sender's.
     bool atOrigin() const { return next_ == origin_ && !origin_disputed_; }
-    // Whether the adopted epoch is `epoch` with `origin` its first seq.
-    bool opensAt(std::uint8_t epoch, std::uint16_t origin) const {
-        return epoch_ == epoch && origin_ == origin;
-    }
+    // Whether frame `seq` of `epoch` belongs to the stream held, by its header's distance from its
+    // epoch's first seq. A near frame names that first seq as a descriptor does, adopted here. Of
+    // the adopted epoch, the distance must be the one its origin gives; of a later one, too far
+    // from its start to name it, the seq must lie where such an epoch can have sent one.
+    bool belongs(std::uint8_t epoch, std::uint16_t seq, std::uint8_t from_origin);
     // The sequence window's epoch: a data frame of another is not this window's.
     std::uint8_t epoch() const { return epoch_; }
 

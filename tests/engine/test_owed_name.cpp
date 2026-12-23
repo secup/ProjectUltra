@@ -1,6 +1,7 @@
 // The answers of a short call's receiver whose stream still owes its caller's name (link.md, The
 // callsign item): a proven burst is asked for the name again, never credited with it.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -34,6 +35,7 @@ namespace {
 constexpr RungCode kRung = call_fixture::kRung5;
 constexpr std::size_t kSlots = 2;
 constexpr SampleTime kTurn = 1'700'000;
+constexpr std::uint8_t kFar = wire::kFarFromOrigin;
 
 session::DataSetup owedSetup() {
     auto setup = call_fixture::setupAt(session::CallRole::Answerer, kRung);
@@ -44,7 +46,7 @@ session::DataSetup owedSetup() {
 struct Member {
     std::uint16_t seq;
     std::uint32_t offset;
-    std::uint8_t from_origin = wire::kFarFromOrigin;
+    std::uint8_t from_origin = 1;
 };
 
 // One burst of two slots at `start`: its descriptor (none: lost), then each slot's member.
@@ -171,7 +173,7 @@ ULTRA_TEST(aBurstInOrderWithoutTheNameIsNotAnswered) {
         engine::DataReceiver receiver(owedSetup(), call_fixture::kB);
         const auto head = recut ? headAt(1, 2) : headAt(0, 0);
         const auto origin = static_cast<std::uint16_t>(recut ? 2 : 0);
-        CHECK(!answerTo(receiver, kTurn, {.head = head, .first = Member{origin, 152}}));
+        CHECK(!answerTo(receiver, kTurn, {.head = head, .first = Member{origin, 152, 0}}));
         CHECK(!receiver.caller() && !receiver.mustClose());
     }
 }
@@ -204,16 +206,24 @@ ULTRA_TEST(aMemberOfAnotherStreamIsRefused) {
                                   call_fixture::kB);
     checkOwns(answerTo(receiver, kTurn, {.second = Member{11, 152, 1}, .epoch = 2}), 2, 10, 2);
     // A frame waits for epoch 3, whose start it is too far from to name.
-    checkOwns(answerTo(receiver, 2 * kTurn, {.second = Member{60, 152}, .epoch = 3}), 2, 10, 2);
+    checkOwns(answerTo(receiver, 2 * kTurn, {.second = Member{43, 152, kFar}, .epoch = 3}), 2, 10,
+              2);
     // Epoch 1, left behind: its start lies before what the receiver expects.
     CHECK(!answerTo(receiver, 3 * kTurn, {.second = Member{6, 0, 1}, .epoch = 1}));
+    // Marked far: a late frame of an epoch left behind, one too near and one too far for a later
+    // epoch to have sent, and one of this epoch whose start is near.
+    int turns = 3;
+    const auto turn = [&] { return ++turns * kTurn; };
+    for (const std::uint16_t seq : std::array<std::uint16_t, 3>{9, 40, 73})
+        CHECK(!answerTo(receiver, turn(), {.second = Member{seq, 0, kFar}, .epoch = 1}));
+    CHECK(!answerTo(receiver, turn(), {.second = Member{12, 304, kFar}, .epoch = 2}));
     // This epoch with another start, alone and beside the descriptor that names the right one.
-    CHECK(!answerTo(receiver, 4 * kTurn, {.second = Member{12, 304, 0}, .epoch = 2}));
-    checkOwns(answerTo(receiver, 5 * kTurn, {.head = headAt(2, 10), .second = Member{12, 304, 0}}),
-              2, 10, 2);
-    checkOwns(answerTo(receiver, 6 * kTurn, {.second = Member{11, 152, 1}, .epoch = 2}), 2, 10, 2);
-    // The waiting frame was not displaced: its epoch's first frame places it.
-    checkOwns(answerTo(receiver, 7 * kTurn, {.head = headAt(3, 58)}), 3, 58, 4);
+    CHECK(!answerTo(receiver, turn(), {.second = Member{12, 304, 0}, .epoch = 2}));
+    checkOwns(answerTo(receiver, turn(), {.head = headAt(2, 10), .second = Member{12, 304, 0}}), 2,
+              10, 2);
+    checkOwns(answerTo(receiver, turn(), {.second = Member{11, 152, 1}, .epoch = 2}), 2, 10, 2);
+    // The next epoch opens where its descriptor says.
+    checkOwns(answerTo(receiver, turn(), {.head = headAt(3, 12)}), 3, 12, 0);
 }
 
 // The sender's own limits end a call whose name never arrives: the receiver, which cannot see

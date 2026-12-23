@@ -60,9 +60,9 @@ session::DataSetup answererSetup() {
 std::vector<std::uint8_t> dataBlock(std::uint16_t seq, std::span<const std::uint8_t> payload,
                                     std::uint8_t epoch = 0, std::uint32_t offset = 0) {
     std::vector<std::uint8_t> content(wire::contentBytes(rx::kDataInfoBits / 8));
-    wire::packData(
-        {.seq = seq, .offset = offset, .from_origin = wire::kFarFromOrigin, .move_epoch = epoch},
-        payload, content);
+    const std::uint8_t distance = wire::fromOrigin(seq, 0);
+    wire::packData({.seq = seq, .offset = offset, .from_origin = distance, .move_epoch = epoch},
+                   payload, content);
     std::vector<std::uint8_t> block(rx::kDataInfoBits / 8);
     wire::sealInfoBlock(content, wire::dataKey(wire::callPairKey(kA, kB, kKeys.callee), kSeq),
                         block);
@@ -150,8 +150,8 @@ ULTRA_TEST(aBurstNothingDecodedIsStillAnswered) {
 // it moves nothing the ACK reports (link.md, Rung changes and crossings).
 ULTRA_TEST(aFrameOfAnUnadoptedEpochIsStagedNotDelivered) {
     engine::DataReceiver receiver(answererSetup(), kB);
-    const engine::DataOutcome outcome =
-        receiver.event(rung1Event(1000000, dataBlock(0, firstPiece(), 1)), kLatency);
+    const engine::DataOutcome outcome = receiver.event(
+        rung1Event(1000000, dataBlock(wire::kFarFromOrigin, firstPiece(), 1)), kLatency);
     CHECK(outcome.evidence && outcome.ack.has_value());
     CHECK(outcome.covered.empty());
     if (!outcome.ack) return;
@@ -201,8 +201,8 @@ link::PreparedBatch queuedPair(const std::vector<std::uint8_t>& first,
 }
 
 // A missing origin can leave a later item staged in an unadopted epoch.
-void checkStagedSuffix(engine::DataReceiver& receiver, SampleTime start, std::uint32_t offset) {
-    const auto block = dataBlock(0, firstPiece(), 1, offset);
+void checkStagedSuffix(engine::DataReceiver& receiver, SampleTime start,
+                       const std::vector<std::uint8_t>& block) {
     const auto staged = receiver.event(rung1Event(start, block), kLatency);
     CHECK(staged.evidence && staged.accepted.empty() && staged.covered.empty());
     CHECK(receiver.status() == Status::Receiving && receiver.finishBurst().empty());
@@ -259,7 +259,9 @@ ULTRA_TEST(aHeldSuffixReopensASaturatedBatchBeforeTheGapCloses) {
     CHECK(final.size() == 1 && final.front().bytes == second &&
           final.front().end == batch.ends.back());
     CHECK(receiver.status() == Status::Complete && sender.done() && receipts->received() == 2);
-    checkStagedSuffix(receiver, start + 4 * span, batch.ends.back());
+    const auto later = static_cast<std::uint16_t>(sender.base() + wire::kFarFromOrigin);
+    const auto block = dataBlock(later, firstPiece(), 1, batch.ends.back());
+    checkStagedSuffix(receiver, start + 4 * span, block);
 }
 
 // Every expectation a call gives rx carries the station's read budget, on a robust call and an OFDM
@@ -297,8 +299,7 @@ ULTRA_TEST(theExpectationAcceptsEachFrameUnderItsKey) {
     CHECK(expected.accepts(dataBlock(3, payload), data));
     // A data block under the control key, or a control block under the data key, fails.
     std::vector<std::uint8_t> content(wire::contentBytes(rx::kDataInfoBits / 8));
-    wire::packData({.seq = 3, .offset = 0, .from_origin = wire::kFarFromOrigin, .move_epoch = 0},
-                   payload, content);
+    wire::packData({.seq = 3, .offset = 0, .from_origin = 3, .move_epoch = 0}, payload, content);
     std::vector<std::uint8_t> block(rx::kDataInfoBits / 8);
     wire::sealInfoBlock(content, wire::callPairKey(kA, kB, kKeys.callee), block);
     CHECK(!expected.accepts(block, data));

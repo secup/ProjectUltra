@@ -49,8 +49,7 @@ struct RobustLink {
         for (std::size_t slot = 0; slot < burst.size(); ++slot) {
             if (!heard(slot)) continue;
             const std::uint8_t distance = wire::fromOrigin(burst[slot], sender.origin());
-            if (distance != wire::kFarFromOrigin)
-                (void)receiver.adopt(epoch, static_cast<std::uint16_t>(burst[slot] - distance), 16);
+            CHECK(receiver.belongs(epoch, burst[slot], distance));
             (void)receiver.receiveIn(epoch, burst[slot], sender.piece(burst[slot]));
         }
         for (const StreamPiece& piece : receiver.takeDelivered())
@@ -89,6 +88,33 @@ ULTRA_TEST(anEpochIsAdoptedFromAnyFrameNearItsStart) {
         CHECK(std::equal(link.data.begin(), link.data.end(), link.file.file().begin(),
                          link.file.file().end()));
     }
+}
+
+// What no frame of the sender's can say is refused, across the seq wrap too: another start for the
+// epoch held, an epoch left behind, a later one where it cannot have sent yet. A frame waiting for
+// a later epoch stays, and that epoch's first burst places it.
+ULTRA_TEST(aFrameThatContradictsTheStreamDoesNotBelong) {
+    constexpr std::uint16_t kOrigin = 65534;
+    constexpr std::uint8_t kFar = wire::kFarFromOrigin;
+    const auto at = [](int distance) { return static_cast<std::uint16_t>(kOrigin + distance); };
+    ArqReceiver receiver;
+    for (std::uint16_t seq = 0; seq != kOrigin; ++seq)
+        CHECK(receiver.receiveIn(0, seq, {.offset = 0, .bytes = {}}));
+    CHECK(receiver.belongs(1, at(0), 0) && receiver.epoch() == 1);
+    CHECK(receiver.belongs(1, at(30), 30) && !receiver.belongs(1, at(30), kFar));
+    CHECK(receiver.belongs(1, at(31), kFar));
+    CHECK(receiver.atOrigin());
+    for (const int distance : {-1, 0, 30, 63})
+        CHECK(!receiver.belongs(2, at(distance), kFar));
+    for (const int distance : {31, 62})
+        CHECK(receiver.belongs(2, at(distance), kFar));
+    CHECK(!receiver.belongs(0, at(-1), 1));
+    CHECK(receiver.receiveIn(2, at(31), {.offset = 0, .bytes = {}}));
+    (void)receiver.takeAccepted();
+    CHECK(receiver.belongs(2, at(1), 1) && receiver.epoch() == 2);
+    const auto placed = receiver.takeAccepted();
+    CHECK(placed.size() == 1 && placed.front().seq == at(31));
+    CHECK(!receiver.belongs(2, at(1), 0) && !receiver.atOrigin());
 }
 
 }  // namespace ultra::link
