@@ -99,6 +99,12 @@ class EvidenceTest(unittest.TestCase):
             with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "disagrees"):
                 evidence.setup(dict(example(), setup=mode), CASE,
                                replace(result(), elapsed_s=20, early=early))
+        # Frame 4 after a first burst: the answerer read none of it, so one burst delivers nothing.
+        again = dict(example(), setup="burst-short", stream_bytes="126")
+        early = replace(result(), elapsed_s=20, early=True)
+        self.assertEqual(evidence.setup(again, CASE, early).mode, "burst-short")
+        with self.assertRaisesRegex(ValueError, "missed first burst"):
+            evidence.setup(dict(again, bursts_r3="1"), CASE, early)
         # Bursts nobody answered: turns, but no connection and no stream.
         lost = replace(result(), elapsed_s=20, connect_s=None, early=True, received=False,
                        delivered=False)

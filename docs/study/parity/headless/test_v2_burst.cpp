@@ -78,7 +78,7 @@ struct Opening {
         auto e = event(Kind::Connected, station.peer, at);
         e.data_rung = kOfdmRungCodes.front();
         e.short_call = brief;
-        if (coded) e.short_code = wire::ControlCode{};
+        if (coded) e.short_code = wire::ControlCode::Bits224;
         station.observe(e, end, kLimit);
     }
 
@@ -188,13 +188,20 @@ ULTRA_TEST(frame4AfterAFirstBurstSendsTheStreamAgain) {
     e.send(Job::ShortConnect, end + 200);
     e.connect(e.peer, e.result.receiver, true, end + 300, true);
     e.connect(e.caller, e.result.sender, true, end + 310, true);
-    const SampleTime last = e.burst(end + 400);
+    Opening silent = e;  // the item again, but no DATA after the burst the answerer missed
+    Opening stale = e;
+    CHECK(rejects([&] { stale.burst(end + 400); }));  // the missed exchange's own generation
+    const SampleTime last = e.burst(end + 400, 2);
     e.take(last + 20);
     e.acknowledge(last + 40);
     e.confirm(last + 60);
     e.check();
     CHECK(e.caller.evidence.setup == "burst-short" && !e.caller.evidence.fallback);
     CHECK(e.caller.evidence.first_data == 100 && e.caller.evidence.stream_bytes == 141);
+    silent.take(last + 20);
+    silent.acknowledge(last + 40);
+    silent.confirm(last + 60);
+    CHECK(rejects([&] { silent.check(); }));
 }
 
 // Frame 4 is lost too: the answerer keeps its short setup through the full Connect.
@@ -208,12 +215,17 @@ ULTRA_TEST(aConnectAfterALostFrame4FindsTheAnswerersShortSetup) {
     e.caller.observe(Opening::event(Kind::PeerIdentified, kPeer, end + 4000), e.result.sender,
                      kLimit);
     e.connect(e.caller, e.result.sender, false, end + 4000);
+    Opening silent = e;
     const SampleTime last = e.burst(end + 5000, 2);
     e.take(last + 20);
     e.acknowledge(last + 40);
     e.confirm(last + 60);
     e.check();
     CHECK(e.caller.evidence.setup == "burst-fallback");
+    silent.take(last + 20);
+    silent.acknowledge(last + 40);
+    silent.confirm(last + 60);
+    CHECK(rejects([&] { silent.check(); }));
     // No frame 3 to have been answered, or another setup than the one kept: refused.
     Opening unasked = e;
     unasked.caller.short_request = false;

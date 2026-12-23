@@ -179,6 +179,8 @@ def setup(row, case, result):
         require(mode != "none" and fallback == int(mode in FALLBACKS), "setup conflict")
         require((mode in EARLY) == result.early, "first burst disagrees with setup")
         require(picked in RUNGS, "missing or invalid negotiated rung")
+        require(mode != "burst-short" or not result.delivered or sum(counts) > 1,
+                "delivered by a missed first burst")
         # One 8-byte item header, a 20-byte metadata item for sample.bin,
         # and the 18-byte caller identity on a short handshake or after a first burst.
         payload = stream - 8 - (20 if case.is_file else 0) - (18 if mode in PREFIXED else 0)
