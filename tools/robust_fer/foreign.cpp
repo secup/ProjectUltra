@@ -136,8 +136,9 @@ void observe(StationReply& out, const Event& event, bool window,
 
 // No caller follows an idle station's answer with frame 3. Allow that frame's whole
 // turn, the first bursts an answer naming a cap waits for, and then the closing Ident, as in
-// CallControl::calleeIdentOver. The maximum announced deaf time bounds every turn. Poll once more
-// for the playout report.
+// CallControl::calleeIdentOver. The wait for a caller's full Connect is shorter than those bursts
+// and runs with them. The maximum announced deaf time bounds every turn. Poll once more for the
+// playout report.
 SampleTime identLimit(SampleTime answer_end, SampleTime period) {
     constexpr auto kDeaf = session::kMaxDeafAfter;
     const auto longest = session::CallControl::longFrameSamples(Band::Wide);
@@ -163,8 +164,11 @@ StationReply listenThrough(sim::Air& air, sweep::Station& station, const Arrival
         air.run(signal.period);
         while (const auto n = station.core.poll(events)) {
             for (const auto& event : std::span(events).first(n)) {
+                // A caller's full redial ends its trial: deaf from its start, and no reply.
+                if (window && event.kind == Kind::ControlSent && event.control == Job::Connect)
+                    return out;
                 observe(out, event, window, signal);
-                if (window) continue;  // Never extend a caller's trial into its full redial.
+                if (window) continue;
                 if (!closing && event.kind == Kind::ControlSent &&
                     event.control == Job::AnswerSignature)
                     closing = identLimit(event.at, signal.period);
