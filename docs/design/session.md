@@ -591,7 +591,8 @@ an Ident with a full Connect, changing peers and starting another signature all 
 - Hearing a Disconnect reserves its trailing Ident through the closer's recovery and guard.
   Sending one reserves the possible return Ident through its latest start, one long frame and
   the longest recovery and guard. A missed ACK may have left the peer owing an Ident. Even
-  when playout cuts the key-down, the peer may use its planned end, so the retry waits too.
+  when playout cuts the key-down, the peer may use its planned end, so the retry waits too. That
+  peer's own Connect ends the wait: it carries the callsign in the Ident's place.
 - Leaving an exchange with a reply pending reserves through `missedAnswerOver` of the reply's
   deadline. An outstanding report supplies that deadline even after hang-up. A whole callsign
   clears the debt, while an unreported signature can still require an Ident.
@@ -604,6 +605,10 @@ an Ident with a full Connect, changing peers and starting another signature all 
   Connect tens of seconds, so there an Ident can meet a later Connect. From there allow a reply window for keying its Ident, one
   long frame, its recovery and the guard. Frame 3 and the first full Connect after the attempt go
   before that; everything later waits for it.
+
+An idle station takes a call only if these reservations end by its answer's first legal start
+(`airFreeBy`): held longer, the answer could pass the caller's reply window. The call opens nothing
+then, and a retry heard once the air is free is answered.
 
 This bound assumes a station meeting the reply envelope. Before setup, a candidate at the
 deadline can need at most one long frame to read. The short-call detector's `maxReportLag`

@@ -71,13 +71,20 @@ void CallControl::leaveReplyTurn() {
     holdJobsUntil(callee_ident_until_);
 }
 
+// The Ident awaited after a Disconnect is that peer's alone, and its Connect carries its callsign
+// in the Ident's place (queue): the wait ends where the Connect's answer may start.
+void CallControl::endReturnIdentWait(const Heard& heard, SampleTime due) {
+    if (heard.frame.from == return_ident_.from)
+        return_ident_.until = std::min(return_ident_.until, due);
+}
+
 // A crossed caller may still owe a different short callee time to identify.
 // The radio can need all the reply slack after not_before. Do not queue an
 // answer that would spend some of it waiting for the old turn to end.
 bool CallControl::canAnswerCrossed(const Heard& heard) const {
     const auto deaf = std::get<wire::Connect>(heard.frame.body).deaf_after_ms;
     const auto due = link::replyNotBefore(heard.start + heard.samples, samplesFromMs(deaf));
-    if (air_free_at_ > due || callee_ident_until_ > due) return false;
+    if (!airFreeBy(due) || callee_ident_until_ > due) return false;
     if (short_ != ShortStep::None && deadline_ && missedAnswerOver(band_, *deadline_) > due)
         return false;
     // An outstanding short report can put that limit later still, even after a redial.
@@ -138,7 +145,7 @@ void CallControl::waitForCrossedAnswer(const Heard& heard) {
 // (the higher out of attempts), its own deadline runs out and it retries as any caller does.
 void CallControl::withholdCrossedAnswer(SampleTime heard_end, SampleTime envelope) {
     const SampleTime start = std::max(
-        {peer_free_at_, heard_end + envelope + kReplyGuard, air_free_at_, callee_ident_until_});
+        {peer_free_at_, heard_end + envelope + kReplyGuard, airFreeAt(), callee_ident_until_});
     const SampleTime frame = longFrameSamples(band_);
     const SampleTime peer_deadline =
         link::replyWindow(heard_end, peer_deaf_after_, settings_.reply_slack).latest;

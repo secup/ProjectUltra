@@ -75,7 +75,7 @@ bool CallControl::closingWork() const {
 
 std::optional<SampleTime> CallControl::nextJobAt() const {
     if (jobs_.empty()) return std::nullopt;
-    return std::max(jobs_.front().job.not_before, air_free_at_);
+    return std::max(jobs_.front().job.not_before, airFreeAt());
 }
 
 std::optional<ControlJobInfo> CallControl::nextJob() const {
@@ -90,7 +90,7 @@ std::optional<tx::TxJob> CallControl::takeJob() {
     Queued queued = std::move(jobs_.front());
     queued.job.not_before = *due;
     jobs_.pop_front();
-    taken_.push_back(Taken{queued.kind, queued.exchange, queued.job.band});
+    taken_.push_back(Taken{queued.kind, queued.exchange, queued.to, queued.job.band});
     // Taken is on the air: the caller may key DATA as soon as it ends.
     const bool answer =
         queued.kind == ControlJob::ConnectAck || queued.kind == ControlJob::ShortConnectAck;

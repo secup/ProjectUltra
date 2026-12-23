@@ -351,9 +351,10 @@ void checkTwinContact(const char* listener, const char* caller, bool awaiting_re
     CHECK(!b.control.takeSetup());
     CHECK(!b.control.takeEvent());
     // The refused frame leaves the wait for frame 3 and the full Connect as it was: it expires.
-    b.control.advance(end + samplesFromMs(60'000));
+    const SampleTime expired = end + samplesFromMs(60'000);
+    b.control.advance(expired);
     CHECK(b.control.state() == CallState::Idle);
-    checkNextCaller(b, settings.me, end);
+    checkNextCaller(b, settings.me, expired);
 }
 
 }  // namespace

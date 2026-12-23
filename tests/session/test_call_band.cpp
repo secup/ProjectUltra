@@ -96,4 +96,46 @@ ULTRA_TEST(aDisconnectWaitsForItsOwnBandsReplyBehindARedial) {
         }
 }
 
+// After its Disconnect a station leaves the air to the peer's Ident. That peer's Connect takes the
+// Ident's place and is answered in time; another station's waits for a retry, and opens nothing.
+ULTRA_TEST(aCallHeardWhileThePeersIdentIsAwaitedIsAnsweredInTimeOrNotAtAll) {
+    for (const auto& [called, own] :
+         {std::pair{Band::Wide, Band::Wide}, std::pair{Band::Narrow, Band::Wide},
+          std::pair{Band::Wide, Band::Narrow}}) {
+        const auto answers_to = [&, called = called, own = own](const char* callsign,
+                                                                SampleTime past_hold) {
+            Station a = stationOn(called, "VE2ABC", 1, 0);
+            Station b = stationOn(own, "W1AW", 2, 0);
+            Station c = stationOn(own, callsign, 3, 0);
+            a.control.takeCalls(true);
+            b.control.takeCalls(true);
+            CHECK(a.control.call(callsignOf("W1AW"), 0));
+            const OnAir answer = connect(a, b, 0);
+            a.control.hangUp();
+            const OnAir bye = a.transmit(answer.end, b.hash).value_or(OnAir{});
+            const SampleTime latest = link::replyWindow(bye.end, kDeafAfter, kReplySlack).latest;
+            const SampleTime hold =
+                link::replyNotBefore(latest + CallControl::longFrameSamples(called), kMaxDeafAfter);
+            CHECK(c.control.call(callsignOf("VE2ABC"), 0));
+            const OnAir connect_heard = c.transmit(bye.end, a.hash).value_or(OnAir{});
+            Heard heard = heardOf(connect_heard);
+            // At the hold's edge its answer's first legal start is `past_hold` after the hold ends.
+            const SampleTime due = link::replyNotBefore(heard.start + heard.samples, kDeafAfter);
+            if (past_hold >= -1) heard.start += hold + past_hold - due;
+            a.control.heard(heard);
+            const SampleTime first = link::replyNotBefore(heard.start + heard.samples, kDeafAfter);
+            const auto at = a.control.nextJobAt();
+            CHECK(!at || *at == first);
+            CHECK(at.has_value() == (a.control.state() == CallState::Answered));
+            CHECK(at || (a.control.state() == CallState::Idle && !a.control.takeSetup()));
+            return at.has_value();
+        };
+        constexpr SampleTime kAtOnce = -2;
+        CHECK(answers_to("W1AW", kAtOnce));
+        CHECK(!answers_to("K1ABC", kAtOnce));
+        CHECK(!answers_to("K1ABC", -1));
+        CHECK(answers_to("K1ABC", 0));
+    }
+}
+
 }  // namespace ultra::session

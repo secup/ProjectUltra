@@ -196,6 +196,7 @@ class CallControl {
     struct Taken {
         ControlJob kind;
         std::uint32_t exchange;
+        wire::StationHash to;
         Band band;              // it went out on: its reply comes there, whatever call follows
         bool answered = false;  // frame 4 reached control ahead of frame 3's report
     };
@@ -204,6 +205,10 @@ class CallControl {
     void sendConnect(SampleTime not_before);
     void onConnect(const Heard& heard);
     bool canAnswerCrossed(const Heard& heard) const;
+    // Every reservation of the air is over by `due`, the first moment an answer may start.
+    bool airFreeBy(SampleTime due) const { return airFreeAt() <= due; }
+    SampleTime airFreeAt() const { return std::max(air_free_at_, return_ident_.until); }
+    void endReturnIdentWait(const Heard& heard, SampleTime due);
     void waitForCrossedAnswer(const Heard& heard);
     void answerAgain(const Heard& heard);
     void queueAck();
@@ -316,8 +321,14 @@ class CallControl {
     SampleTime last_peer_start_ = -1;     // the latest frame heard from the peer this exchange
     double last_peer_snr_db_ =
         -std::numeric_limits<double>::infinity();  // and its chirp's channel SNR
-    SampleTime peer_free_at_ = 0;            // the peer hears again (its last frame + deaf-after)
-    SampleTime air_free_at_ = 0;             // independent of the current peer, exchange and queue
+    SampleTime peer_free_at_ = 0;  // the peer hears again (its last frame + deaf-after)
+    SampleTime air_free_at_ = 0;   // independent of the current peer, exchange and queue
+    // The Ident a station sent a Disconnect may still owe, and by when it is over.
+    struct ReturnIdent {
+        wire::StationHash from = wire::kNoStation;
+        SampleTime until = 0;
+    };
+    ReturnIdent return_ident_;
     SampleTime callee_ident_until_ = 0;      // only if abandoning a short attempt
     SampleTime peer_deaf_after_ = 0;         // as the peer's latest frame announced it
     bool setup_published_ = false;           // this exchange's DataSetup

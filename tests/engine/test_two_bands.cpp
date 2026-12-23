@@ -16,6 +16,7 @@
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
 #include "tx/ack_tx.hpp"
+#include "wire/reply_timing.hpp"
 
 namespace ultra::engine {
 
@@ -116,8 +117,16 @@ std::size_t keyDowns(const Station& station) {
 // Steps until B has keyed down once more and is off the air.
 void untilKeyed(Pair& pair, SampleTime limit) {
     const std::size_t before = keyDowns(pair.b);
-    while ((keyDowns(pair.b) == before || pair.b.core.transmitting()) && pair.air.at < limit)
+    std::size_t seen = pair.b.controls_sent.size() + static_cast<std::size_t>(pair.b.sent);
+    bool keyed = false;
+    while ((!keyed || pair.b.core.transmitting()) && pair.air.at < limit) {
         step(pair.a, pair.b, pair.air, kQuiet);
+        const std::size_t sent =
+            pair.b.controls_sent.size() + static_cast<std::size_t>(pair.b.sent);
+        if (sent == seen) continue;  // the air is scanned once per transmission B reports
+        seen = sent;
+        keyed = keyDowns(pair.b) > before;
+    }
     CHECK(keyDowns(pair.b) == before + 1);
 }
 
@@ -163,6 +172,13 @@ void checkRedialAcrossBands(Band called, Band own, Redial redial) {
         if (first < connect) disconnect_end = last;
     CHECK(disconnect_end > 0 && connect >= disconnect_end + a.keying.rx_recovery);
     CHECK(connect <= disconnect_end + a.keying.rx_recovery + samplesFromMs(100));
+    // A answers that Connect, as soon as B hears again.
+    const SampleTime connect_end = connect + session::CallControl::longFrameSamples(own);
+    SampleTime answer = -1;
+    for (const auto& [first, last] : transmissions(a))
+        if (answer < 0 && first > connect) answer = first;
+    CHECK(answer >= connect_end + b.keying.rx_recovery);
+    CHECK(answer <= connect_end + b.keying.rx_recovery + wire::kMaxAnswerLateness);
 }
 
 }  // namespace

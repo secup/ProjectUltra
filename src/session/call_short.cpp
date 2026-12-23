@@ -98,6 +98,10 @@ void CallControl::heardSignature(const HeardSignature& heard) {
 // The callee answers a call to it at once: the caller is unknown until frame 3.
 void CallControl::onCallSignature(const HeardSignature& heard) {
     if (!takesSignatureCalls() || heard.signature.station != me_) return;
+    // Its caller takes no late answer, and is no known peer whose awaited Ident it could replace.
+    if (!airFreeBy(link::replyNotBefore(heard.start + heard.samples,
+                                        classSamples(heard.signature.deaf_after_class))))
+        return;
     endExchange();
     becomeAnswerer(heard.band);
     short_ = ShortStep::Answering;
