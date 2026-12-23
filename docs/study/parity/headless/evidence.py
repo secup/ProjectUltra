@@ -112,9 +112,10 @@ class Setup:
 
 RUNGS = tuple(range(1, 14))
 # How a caller connected. A first burst is DATA behind the answer signature: its answer connects
-# the caller, or a full Connect follows and sends the same stream.
+# the caller, or frame 3 asks and frame 4 answers, or a full Connect follows. Both send the same
+# stream again.
 FALLBACKS = ("fallback", "burst-fallback")
-EARLY = ("burst", "burst-fallback")
+EARLY = ("burst", "burst-short", "burst-fallback")
 PREFIXED = ("short",) + EARLY  # the stream begins with the caller's 18-byte identity
 MODES = ("none", "full", "fallback") + PREFIXED
 SETUP = ("seed kind bytes policy costs setup fallback stream_bytes picked_rung "

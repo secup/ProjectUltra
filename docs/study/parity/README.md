@@ -136,8 +136,8 @@ the exact set of pair directories and creates a new summary file.
 * For v1, `v1_data.csv` and `levels.csv` record the actual transmit modes and
   playout. A lone OFDM frame may use different coding from the session.
   Padding and unfinished transmissions add no delivered capacity.
-* For v2, `v2.csv` includes setup (`burst`: a first burst made the call; `burst-fallback`: a full
-  Connect after one), fallback, encoded stream size, the selected
+* For v2, `v2.csv` includes setup (`burst`: a first burst made the call; `burst-short`: frame 4
+  after one; `burst-fallback`: a full Connect after one), fallback, encoded stream size, the selected
   and first transmitted rungs and completed DATA bursts by rung.
 * Check the reported physical limits before interpreting goodput. Capacity
   includes repeated transmissions. Application bytes count each delivered
