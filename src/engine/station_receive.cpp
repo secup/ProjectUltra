@@ -72,16 +72,8 @@ SampleTime spanOf(const HeardChirp& chirp, const rx::RxEvent& event) {
                                   event.evidence.chirp_length);
 }
 
-}  // namespace
-
-std::optional<wire::ControlFrame> decodedControl(const rx::RxEvent& event) {
-    if (event.kind != rx::RxEventKind::FrameDecoded || event.modulation != tx::kControlModulation)
-        return std::nullopt;
-    // A DATA block on spread can also pass the peer's key: openControl opens control lengths only.
-    return wire::openControl(event.info);
-}
-
-void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
+// What a monitor or a sweep reads of a frame rx reports, decoded or lost.
+StationEvent frameHeard(const rx::RxEvent& event, SampleTime at) {
     StationEvent heard_event{};
     heard_event.kind = StationEventKind::FrameHeard;
     heard_event.at = at;
@@ -95,6 +87,20 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
         heard_event.data_rung = event.descriptor->rung;
         heard_event.data_frames = event.descriptor->frames;
     }
+    return heard_event;
+}
+
+}  // namespace
+
+std::optional<wire::ControlFrame> decodedControl(const rx::RxEvent& event) {
+    if (event.kind != rx::RxEventKind::FrameDecoded || event.modulation != tx::kControlModulation)
+        return std::nullopt;
+    // A DATA block on spread can also pass the peer's key: openControl opens control lengths only.
+    return wire::openControl(event.info);
+}
+
+void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
+    const StationEvent heard_event = frameHeard(event, at);
     emit(heard_event);
     if (!data_rx && deliverFirstBurst(event)) return deliverData(event, at);
     if (data_rx && DataReceiver::isData(event)) {
