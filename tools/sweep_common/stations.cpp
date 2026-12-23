@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <stdexcept>
 
 #include "base/units.hpp"
 #include "dsp/resampler.hpp"
@@ -106,6 +107,11 @@ engine::StationSettings stationSettings(const char* callsign, const sim::Station
     settings.render_costs = engine::kSlowestStationRenderCosts;
     settings.seed = seed;
     return settings;
+}
+
+Station::Station(const engine::StationSettings& settings) : core(settings) {
+    if (!engine::validStationSettings(settings))
+        throw std::invalid_argument("settings no station may run on");
 }
 
 }  // namespace ultra::sweep

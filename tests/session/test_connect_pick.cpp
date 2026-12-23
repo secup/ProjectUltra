@@ -64,7 +64,7 @@ RungCode expectedPick(double snr_db, std::uint8_t mask) {
     const rate::LadderRate full_rate = rate::ladderOf([mask](RungCode rung) {
         return maskHolds(mask, rung) ? fullRateOf(rung, kDeafAfter) : 0.0;
     });
-    return rate::connectPick(snr_db, full_rate).value_or(kFirstDataRung);
+    return rate::connectPick(Band::Wide, snr_db, full_rate).value_or(kFirstDataRung);
 }
 
 RungCode namedRung(const OnAir& ack) {
@@ -162,7 +162,7 @@ ULTRA_TEST(bothCallsPriceThePromisedBytesOnTheCallersClock) {
             CHECK(bytes == (attempts == 0 ? 108 : 108 + link::kCallsignItemBytes));
             CHECK(timing.my_deaf_after == kDeafAfter);
             CHECK(timing.peer_deaf_after == announcedDeafAfter(kDeafAfter + 1));
-            CHECK(loss == 1.0 - rate::connectOdds(kClean, rung).value_or(-1.0));
+            CHECK(loss == 1.0 - rate::connectOdds(Band::Wide, kClean, rung).value_or(-1.0));
             if (rung == reference) priced_reference = true;
             if (rung == kSeveral) return {2, 1, 1.0};
             if (rung == kSingle) return {1, 5, 2.0};
@@ -209,7 +209,8 @@ ULTRA_TEST(anUnknownOrSaturatedCountOrAFixedRungNeverRunsTheSizeComparison) {
 ULTRA_TEST(aCheapButUnlikelyRungCannotWinOnAWeakReading) {
     const auto reference = expectedPick(kWeak, catalogWaveformMask(Band::Wide));
     const auto unlikely = kOfdmRungCodes.back();
-    CHECK(reference != unlikely && rate::connectOdds(kWeak, unlikely).value_or(1.0) < 0.5);
+    CHECK(reference != unlikely &&
+          rate::connectOdds(Band::Wide, kWeak, unlikely).value_or(1.0) < 0.5);
     auto settings = configured("W1AW", 2, kNoRung, 1);
     settings.delivery_cost = [=](RungCode rung, std::size_t, link::PeerTiming,
                                  double) -> link::DeliveryCost {

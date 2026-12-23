@@ -15,7 +15,7 @@ namespace {
 constexpr FirstBurstTimes kTimes{.setup = 188000, .member = 60960, .failed = 384000};
 
 int capOf(double snr_db, const FirstBurstTimes& times = kTimes) {
-    const std::optional<RungCode> cap = firstBurstCap(snr_db, times);
+    const std::optional<RungCode> cap = firstBurstCap(Band::Wide, snr_db, times);
     return cap ? cap->value : 0;
 }
 
@@ -36,7 +36,7 @@ ULTRA_TEST(aWeakSignatureKeepsTheSetupFramesAndAStrongOneRaisesTheCap) {
 // Each rung is allowed by its own expected loss: the slowest against the setup, the rest against
 // a member.
 ULTRA_TEST(theCapIsWhereTheExpectedLossMeetsTheTimeSaved) {
-    const double loss = 1.0 - firstBurstOdds(10.0, RungCode{4}).value_or(0.0);
+    const double loss = 1.0 - firstBurstOdds(Band::Wide, 10.0, RungCode{4}).value_or(0.0);
     CHECK(loss > 0.0);
     const auto setup = static_cast<double>(kTimes.setup);
     auto times = kTimes;
@@ -45,7 +45,7 @@ ULTRA_TEST(theCapIsWhereTheExpectedLossMeetsTheTimeSaved) {
     times.failed += 2;
     CHECK(capOf(10.0, times) == 0);
     // The next rung, at its own threshold: a member's time.
-    const double faster = 1.0 - firstBurstOdds(15.0, RungCode{5}).value_or(0.0);
+    const double faster = 1.0 - firstBurstOdds(Band::Wide, 15.0, RungCode{5}).value_or(0.0);
     times = kTimes;
     times.failed = static_cast<SampleTime>(static_cast<double>(kTimes.member) / faster) - 1;
     CHECK(capOf(15.0, times) >= 5);
@@ -68,12 +68,13 @@ ULTRA_TEST(theCapIsWhereTheExpectedLossMeetsTheTimeSaved) {
 ULTRA_TEST(theOddsAllowForTheReadingsSpread) {
     const RungCode rung{4};
     for (const double snr : {0.0, 12.0}) {
-        const double sharp = connectOdds(snr, rung).value_or(-1.0);
-        const double spread = firstBurstOdds(snr, rung).value_or(-1.0);
+        const double sharp = connectOdds(Band::Wide, snr, rung).value_or(-1.0);
+        const double spread = firstBurstOdds(Band::Wide, snr, rung).value_or(-1.0);
         CHECK(sharp > 0.5 ? spread < sharp : spread > sharp);
     }
-    CHECK(std::abs(firstBurstOdds(10.0, rung).value_or(0.0) - 0.925477) < 1e-6);
-    CHECK(std::abs(firstBurstOdds(60.0, rung).value_or(0.0) - 1.0) < 1e-9);  // the weights' sum
+    CHECK(std::abs(firstBurstOdds(Band::Wide, 10.0, rung).value_or(0.0) - 0.925477) < 1e-6);
+    CHECK(std::abs(firstBurstOdds(Band::Wide, 60.0, rung).value_or(0.0) - 1.0) <
+          1e-9);  // the weights' sum
 }
 
 ULTRA_TEST(noSignatureReadingNoFirstBurst) {

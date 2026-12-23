@@ -21,23 +21,24 @@ constexpr std::array<Node, 5> kNormal = {{{-2.8569700138728056, 0.01125741132772
 
 }  // namespace
 
-std::optional<double> firstBurstOdds(double signature_chirp_snr_db, RungCode rung) {
+std::optional<double> firstBurstOdds(Band band, double signature_chirp_snr_db, RungCode rung) {
     double mean = 0.0;
     for (const Node& node : kNormal) {
         const std::optional<double> odds =
-            connectOdds(signature_chirp_snr_db + node.sigmas * kReadingSpreadDb, rung);
+            connectOdds(band, signature_chirp_snr_db + node.sigmas * kReadingSpreadDb, rung);
         if (!odds) return std::nullopt;
         mean += node.weight * *odds;
     }
     return mean;
 }
 
-std::optional<RungCode> firstBurstCap(double signature_chirp_snr_db, const FirstBurstTimes& times) {
+std::optional<RungCode> firstBurstCap(Band band, double signature_chirp_snr_db,
+                                      const FirstBurstTimes& times) {
     if (times.setup <= 0 || times.member <= 0 || times.failed <= 0) return std::nullopt;
     std::optional<RungCode> cap;
     for (const Rung& rung : kRungs) {
         if (!isOfdm(rung.code)) continue;
-        const std::optional<double> odds = firstBurstOdds(signature_chirp_snr_db, rung.code);
+        const std::optional<double> odds = firstBurstOdds(band, signature_chirp_snr_db, rung.code);
         const SampleTime saved = cap ? times.member : times.setup;
         if (!odds ||
             (1.0 - *odds) * static_cast<double>(times.failed) >= static_cast<double>(saved))

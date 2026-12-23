@@ -79,7 +79,7 @@ std::optional<bool> fullAnchorOf(const tx::TxJob& job) {
 }
 
 double operatingSnrDb(RungCode rung) {
-    const std::optional<rate::DecodeCurve> curve = rate::carrierCurve(rung);
+    const std::optional<rate::DecodeCurve> curve = rate::carrierCurve(Band::Wide, rung);
     return curve ? curve->x50 + curve->width * std::log(9.0) : std::nan("");
 }
 

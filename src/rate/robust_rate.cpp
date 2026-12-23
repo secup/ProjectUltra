@@ -10,9 +10,9 @@
 
 namespace ultra::rate {
 
-RobustRate::RobustRate(RungCode first, const LadderRate& full_rate)
-    : current_(first), previous_(first), full_rate_(full_rate) {
-    assert(robustCurves(first));
+RobustRate::RobustRate(Band band, RungCode first, const LadderRate& full_rate)
+    : band_(band), current_(first), previous_(first), full_rate_(full_rate) {
+    assert(robustCurves(band_, first));
 }
 
 // The next rung the call carries (its full rate above 0: 500 Hz has no DQPSK rung) below or above
@@ -24,7 +24,8 @@ std::optional<RungCode> RobustRate::neighbour(RungCode rung, Step step) const {
         const RungCode next{static_cast<std::uint8_t>(code)};
         const std::size_t index = ladderIndex(next);
         if (index == kLadderRungs || full_rate_[index] <= 0.0) continue;
-        if (robustCurves(next) || (next == kOfdmRungCodes.front() && carrierCurve(next)))
+        if (robustCurves(band_, next) ||
+            (next == kOfdmRungCodes.front() && carrierCurve(band_, next)))
             return next;
         return std::nullopt;
     }
@@ -89,7 +90,7 @@ std::int64_t RobustRate::waitBefore(RungCode rung) const {
 }
 
 void RobustRate::enter(RungCode rung) {
-    assert(robustCurves(rung));
+    assert(robustCurves(band_, rung));
     current_ = rung;
     previous_ = rung;
     window_.clear();
@@ -107,7 +108,7 @@ void RobustRate::crossingHeld() {
 }
 
 RungCode RobustRate::burst(RungCode rung, std::span<const FrameReading> frames) {
-    assert(robustCurves(rung));
+    assert(robustCurves(band_, rung));
     ++bursts_;
     const bool carried = std::ranges::any_of(
         frames, [&](const FrameReading& f) { return f.decoded && f.rung == rung; });
@@ -133,7 +134,7 @@ RungCode RobustRate::burst(RungCode rung, std::span<const FrameReading> frames) 
     if (!up || !carried || !mayStepUpTo(*up)) return best;
     // Across to OFDM a frame's failed copies are weighed as that side weighs them, joined, on both
     // sides of the comparison (rate.md, The controller). A step down stands before it.
-    if (robustCurves(*up)) return goodput(*up) > best_goodput ? *up : best;
+    if (robustCurves(band_, *up)) return goodput(*up) > best_goodput ? *up : best;
     return best == current_ && joinedGoodput(*up) > joinedGoodput(current_) ? *up : best;
 }
 

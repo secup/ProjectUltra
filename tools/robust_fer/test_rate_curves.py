@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """rate_curves.py on curves of known truth (docs/design/tools.md, Rate's decode curves): a curve
 and an offset come back inside their intervals; a channel's frame count does not move a pooled
-curve; a pair's shift is its channels' mean, AWGN's through the offsets; a curve read through its
+curve; a pair's shift is its channels' mean, each read where the target
+decides; a curve read through its
 shift predicts another where that shift is exact; a frame with a reading and no carrier SNR counts
 at odds 0, as rate::decodeOdds reads it, unless it is an OFDM member (its LTS read none: no vote,
 as rate's OFDM controller counts it); a shift pools every curve of a modem, as rate keys
@@ -28,6 +29,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, os.pardir, "sweep_common")]
 import rate_curves as rc  # noqa: E402
+from curve_inputs import Frame  # noqa: E402
 from sweep_statistics import splitmix64  # noqa: E402
 
 
@@ -140,8 +142,22 @@ def covering(work):
               dial="5.0")
     apart = rc.shift([rc.read([other])["1/s"]], [curves["3/s"]])
     return [(mean is None and set(channels) == {"awgn", "poor"}, "a channel missing, no mean"),
-            (apart is not None and set(apart[0]) == {"awgn"} and apart[1] is None,
-             "frames at another dial do not pair")]
+            (apart is None, "frames at another dial do not pair")]
+
+
+def saturating():
+    """AWGN's shift is read where the target decides: a source whose reading stops at 10 dB above
+    where a target decodes from -2 dB on gives the shift it has there; a target that never decides
+    gives none."""
+    def frames(carrier_of, decoded_from):
+        return [Frame("awgn", float(snr), seed, snr >= decoded_from, 0.5,
+                      float(carrier_of(snr)), "7.3", None)
+                for snr in range(-10, 31, 2) for seed in range(3)]
+    source = frames(lambda snr: min(snr + 17.0, 10.0), -20)
+    channels, _ = rc.shift([source], [frames(lambda snr: snr + 6.0, -8)])
+    return [(abs(channels["awgn"][0] + 11.0) < 1e-9, "AWGN's shift where the target decides"),
+            (rc.shift([source], [frames(lambda snr: snr + 6.0, -20)]) is None,
+             "a target that never fails gives no shift")]
 
 
 def separating(work):
@@ -290,7 +306,7 @@ def main():
     robust_fer, work = (os.path.abspath(a) for a in sys.argv[1:3])
     os.makedirs(work, exist_ok=True)
     checks = (fitting(work) + carrying(work) + modems(robust_fer, work) + covering(work) +
-              separating(work) + deciding(work) + chirping(work) + predicting(work) +
+              saturating() + separating(work) + deciding(work) + chirping(work) + predicting(work) +
               refusing(work))
     failed = [what for ok, what in checks if not ok]
     print("rate_curves: " + ("failed: " + ", ".join(failed) if failed else "passed"))

@@ -87,8 +87,8 @@ ULTRA_TEST(aFrameReadsItsOwnRungThroughItsBitInformation) {
 // information alone, half the time at the other's x50, with or without a carrier SNR. The climb
 // from rung 1 and the drop back to it then need no payload symbol's power heard.
 ULTRA_TEST(rungsOneAndTwoReadEachOtherAtHalfOddsWithoutACarrierSnr) {
-    const std::optional<RobustCurves> found_one = robustCurves(RungCode{1});
-    const std::optional<RobustCurves> found_two = robustCurves(RungCode{2});
+    const std::optional<RobustCurves> found_one = robustCurves(Band::Wide, RungCode{1});
+    const std::optional<RobustCurves> found_two = robustCurves(Band::Wide, RungCode{2});
     CHECK(found_one.has_value() && found_two.has_value());
     if (!found_one || !found_two) return;
     const RobustCurves& one = *found_one;
@@ -113,10 +113,10 @@ ULTRA_TEST(anotherScaleReadsTheCarrierSnrThroughThePairsShift) {
             const std::uint8_t to = to_rung.code.value;
             const std::optional<CarrierScale> source = carrierScale(RungCode{from});
             const std::optional<CarrierScale> aim = carrierScale(RungCode{to});
-            const std::optional<DecodeCurve> curve = carrierCurve(RungCode{to});
+            const std::optional<DecodeCurve> curve = carrierCurve(Band::Wide, RungCode{to});
             CHECK(source && aim);
             if (!source || !aim || !curve || source == aim) continue;
-            const std::optional<double> shift = carrierShiftDb(*source, *aim);
+            const std::optional<double> shift = carrierShiftDb(Band::Wide, *source, *aim);
             if (!shift) continue;
             ++pairs;
             const double carrier = curve->x50 - *shift;
@@ -134,12 +134,12 @@ ULTRA_TEST(anotherScaleReadsTheCarrierSnrThroughThePairsShift) {
 // whatever the chirp says.
 ULTRA_TEST(aPairWithoutACarrierShiftReadsTheChirp) {
     for (const RungCode to : kOfdmRungCodes) {
-        const std::optional<DecodeCurve> curve = carrierCurve(to);
+        const std::optional<DecodeCurve> curve = carrierCurve(Band::Wide, to);
         const std::optional<CarrierScale> scale = carrierScale(to);
         CHECK(curve && scale);
         if (!curve || !scale) continue;
-        const std::optional<double> chirp = chirpShiftDb(*scale);
-        CHECK(chirp.has_value() && !carrierShiftDb(kSpreadScale, *scale));
+        const std::optional<double> chirp = chirpShiftDb(Band::Wide, *scale);
+        CHECK(chirp.has_value() && !carrierShiftDb(Band::Wide, kSpreadScale, *scale));
         if (!chirp) continue;
         FrameReading spread = readAt(2, 0.9, 30.0);
         spread.chirp_snr_db = curve->x50 - *chirp;
@@ -152,10 +152,10 @@ ULTRA_TEST(aPairWithoutACarrierShiftReadsTheChirp) {
     CHECK(decodeOdds(member, RungCode{3}) == 0.0);
     const RungCode four = kOfdmRungCodes.front();
     const std::optional<CarrierScale> scale = carrierScale(four);
-    const std::optional<DecodeCurve> curve = carrierCurve(four);
+    const std::optional<DecodeCurve> curve = carrierCurve(Band::Wide, four);
     CHECK(scale && curve);
     if (!scale || !curve) return;
-    const std::optional<double> across = carrierShiftDb(kDqpskScale, *scale);
+    const std::optional<double> across = carrierShiftDb(Band::Wide, kDqpskScale, *scale);
     CHECK(across.has_value());
     if (!across) return;
     FrameReading dqpsk = readAt(3, 0.9, 5.0);
@@ -184,7 +184,7 @@ ULTRA_TEST(theShiftsAreThePairsOfScalesAcrossTheLadder) {
             const bool across = *source == kDqpskScale && aim->ofdm == kOfdmRungCodes.front();
             const bool drop = ofdm(*source) && *aim == kSpreadScale;
             const bool carried = source != aim && (robust || across || drop);
-            CHECK(carrierShiftDb(*source, *aim).has_value() == carried);
+            CHECK(carrierShiftDb(Band::Wide, *source, *aim).has_value() == carried);
         }
     }
     for (const CarrierShift& shift : kCarrierShiftDb) {
@@ -227,9 +227,10 @@ ULTRA_TEST(theCurvesRiseFromNothingToCertain) {
     for (const RobustCurves& curves : kRobustCurves) {
         rises(curves.information);
         rises(curves.carrier_snr_db);
-        CHECK(rungOfCode(curves.rung) != nullptr && robustCurves(curves.rung).has_value());
+        CHECK(rungOfCode(curves.rung) != nullptr &&
+              robustCurves(Band::Wide, curves.rung).has_value());
     }
-    CHECK(!robustCurves(RungCode{4}).has_value());
+    CHECK(!robustCurves(Band::Wide, RungCode{4}).has_value());
     // Every OFDM rung has a carrier curve: the connect pick reads each.
     CHECK(kOfdmCarrierCurves.size() == kOfdmRungCodes.size());
     for (std::size_t i = 0; i < kOfdmCarrierCurves.size(); ++i) {

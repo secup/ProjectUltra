@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <span>
 
 #include "base/rung.hpp"
 #include "rx/rx_event.hpp"
@@ -30,6 +31,7 @@ struct FrameReading {
     bool decoded;
     double chirp_snr_db = std::numeric_limits<double>::quiet_NaN();
     bool silent = false;
+    Band band = Band::Wide;  // the band it was heard on: its readings are on that band's scales
 };
 
 // The reading of one of rx's frame events under a chirp whose mark names `rung`: only an event read
@@ -67,9 +69,6 @@ inline constexpr std::array<RobustCurves, 3> kRobustCurves = {{
     {{3}, {0.334, 0.015}, {2.34, 0.46}},  // DQPSK R1/4
 }};
 
-// The curves of a robust rung; nullopt for any other code.
-std::optional<RobustCurves> robustCurves(RungCode rung);
-
 // An OFDM rung's decode curve in its members' carrier SNR (rx's LTS reading), measured as the
 // robust curves are on ofdm_fer's frames at the station's held clip and limit (rate.md, The
 // crossing and the connect pick): what a robust frame's or the Connect's carrier SNR, carried over,
@@ -92,9 +91,6 @@ inline constexpr std::array<OfdmCarrierCurve, 10> kOfdmCarrierCurves = {{
     {RungCode{12}, {15.93, 1.41}},
     {RungCode{13}, {18.24, 1.48}},
 }};
-
-// A rung's decode curve in carrier SNR, robust or OFDM; nullopt for any other code.
-std::optional<DecodeCurve> carrierCurve(RungCode rung);
 
 // The scale a rung's carrier SNR is on: a robust modulation's, every rung of it alike; or one
 // OFDM rung's own, whose held clip and limit set where its LTS reads against the PEP.
@@ -155,9 +151,6 @@ inline constexpr std::array<CarrierShift, 13> kCarrierShiftDb = {{
     {ofdmScale(13), kSpreadScale, 17.40},
 }};
 
-// kCarrierShiftDb's entry from `source` to `target`; none for any other pair.
-std::optional<double> carrierShiftDb(CarrierScale source, CarrierScale target);
-
 // The dB added to the Connect's chirp channel SNR (rx's channel_snr_db at the spread control frame:
 // the chirp's power over the floor measured before it) to read it on a carrier scale: one entry
 // per scale a rung reads, spread's own too. Measured as kCarrierShiftDb is, by rate_curves.py's
@@ -183,8 +176,27 @@ inline constexpr std::array<ChirpShift, 12> kChirpShiftDb = {{
     {ofdmScale(13), -7.19},
 }};
 
-// kChirpShiftDb's entry to `target`; none for a scale it does not hold.
-std::optional<double> chirpShiftDb(CarrierScale target);
+// A band's tables: a frame's symbols, its chirp and its noise per bin differ between the bands, and
+// with them every curve and shift. Wideband's are the ones above; 500 Hz's are narrow_curves.hpp's.
+struct RateCurves {
+    std::span<const RobustCurves> robust;  // the rungs the band carries (base's carries)
+    std::span<const OfdmCarrierCurve> ofdm;
+    std::span<const CarrierShift> carrier_shifts;
+    std::span<const ChirpShift> chirp_shifts;
+};
+const RateCurves& rateCurves(Band band);
+
+// The curves of a robust rung; nullopt for one the band has none of.
+std::optional<RobustCurves> robustCurves(Band band, RungCode rung);
+
+// A rung's decode curve in carrier SNR, robust or OFDM; nullopt for one the band has none of.
+std::optional<DecodeCurve> carrierCurve(Band band, RungCode rung);
+
+// The band's carrier shift from `source` to `target`; none for a pair it does not hold.
+std::optional<double> carrierShiftDb(Band band, CarrierScale source, CarrierScale target);
+
+// The band's chirp shift to `target`; none for a scale it does not hold.
+std::optional<double> chirpShiftDb(Band band, CarrierScale target);
 
 // The chance `frame` would have decoded at `target`: from its bit information on a robust rung of
 // its own modulation, from its carrier SNR through the scales' shift on the target's carrier curve

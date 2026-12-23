@@ -16,10 +16,10 @@ namespace ultra::rate {
 ULTRA_TEST(aDeadOfdmBurstDropsAcrossOnItsCarrierSnr) {
     const RungCode four = kOfdmRungCodes.front();
     const std::optional<CarrierScale> scale = carrierScale(four);
-    const std::optional<RobustCurves> spread = robustCurves(RungCode{2});
+    const std::optional<RobustCurves> spread = robustCurves(Band::Wide, RungCode{2});
     CHECK(scale && spread);
     if (!scale || !spread) return;
-    const std::optional<double> shift = carrierShiftDb(*scale, kSpreadScale);
+    const std::optional<double> shift = carrierShiftDb(Band::Wide, *scale, kSpreadScale);
     CHECK(shift.has_value());
     if (!shift) return;
     const double carrier = spread->carrier_snr_db.x50 + 6.0 * spread->carrier_snr_db.width - *shift;
@@ -53,10 +53,10 @@ ULTRA_TEST(aDeadOfdmBurstDropsAcrossOnItsCarrierSnr) {
 ULTRA_TEST(aBurstWithoutAReadingAddsNoRobustEvidence) {
     const RungCode four = kOfdmRungCodes.front();
     const std::optional<CarrierScale> scale = carrierScale(four);
-    const std::optional<RobustCurves> spread = robustCurves(RungCode{2});
+    const std::optional<RobustCurves> spread = robustCurves(Band::Wide, RungCode{2});
     CHECK(scale && spread);
     if (!scale || !spread) return;
-    const std::optional<double> shift = carrierShiftDb(*scale, kSpreadScale);
+    const std::optional<double> shift = carrierShiftDb(Band::Wide, *scale, kSpreadScale);
     CHECK(shift.has_value());
     if (!shift) return;
     const double carrier = spread->carrier_snr_db.x50 + 6.0 * spread->carrier_snr_db.width - *shift;

@@ -68,7 +68,8 @@ engine::StationSettings stationSettings(const char* callsign, const sim::Station
 // A station as the air's card client.
 class Station : public sim::CardClient {
    public:
-    explicit Station(const engine::StationSettings& settings) : core(settings) {}
+    // Throws for settings no station may run on (validStationSettings), in every build.
+    explicit Station(const engine::StationSettings& settings);
     bool period(std::span<const float> heard, std::span<float> played) override {
         const bool more = core.period(heard, played);
         played_samples +=

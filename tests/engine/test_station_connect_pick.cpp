@@ -58,7 +58,7 @@ double spreadBoundary(const rate::LadderRate& rates) {
     double high = -10.0;
     for (int i = 0; i < std::numeric_limits<double>::digits; ++i) {
         const double mid = std::midpoint(low, high);
-        if (rate::connectPick(mid, rates) == RungCode{1})
+        if (rate::connectPick(Band::Wide, mid, rates) == RungCode{1})
             low = mid;
         else
             high = mid;
@@ -97,8 +97,8 @@ ULTRA_TEST(theConnectReferenceUsesTheAnswerersAnnouncedRecovery) {
     const auto raw = ladder(bound);
     const auto actual = ladder(announced);
     const double snr_db = std::midpoint(spreadBoundary(raw), spreadBoundary(actual));
-    CHECK(rate::connectPick(snr_db, raw) == RungCode{1});
-    const auto expected = rate::connectPick(snr_db, actual);
+    CHECK(rate::connectPick(Band::Wide, snr_db, raw) == RungCode{1});
+    const auto expected = rate::connectPick(Band::Wide, snr_db, actual);
     CHECK(expected == RungCode{2});
 
     wire::Connect request{};

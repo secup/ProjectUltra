@@ -135,7 +135,7 @@ void StationCore::Impl::startSession(SampleTime period) {
     // At 500 Hz the first burst is not measured.
     if (settings.band == Band::Wide) {
         call.first_burst_cap = [acker](double channel_snr_db, SampleTime caller_deaf_after) {
-            return rate::firstBurstCap(channel_snr_db,
+            return rate::firstBurstCap(Band::Wide, channel_snr_db,
                                        firstBurstTimes(Band::Wide, caller_deaf_after, acker));
         };
         call.first_burst_rung = [acker](const session::FirstBurstOffer& offer) {
