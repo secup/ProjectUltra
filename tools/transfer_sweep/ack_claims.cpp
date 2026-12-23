@@ -72,12 +72,16 @@ struct Epoch {
     }
 };
 
+// The frames one sender has sent. A call set up again after an unanswered first burst sends its
+// stream from seq 0, under a new generation (session.md, Longer streams).
 struct History {
     std::array<Epoch, wire::kEpochs> epochs{};
     std::uint8_t current = engine::kTraceUnsetEpoch;
     std::size_t next = 0;
+    std::optional<std::uint32_t> call{};
 
     void add(const CallTrace& burst, const CallTrace& member, bool started) {
+        if (call != burst.call) *this = History{.call = burst.call};
         auto& epoch = epochs.at(burst.epoch);
         if (current != burst.epoch) {
             current = burst.epoch;
@@ -96,6 +100,17 @@ struct History {
             throw std::invalid_argument("ambiguous sent sequence");
         // A repeat may be the first attempt to reach the air, or itself be stopped.
         frame.started = frame.started || started;
+    }
+};
+
+// The bytes one receiver holds. Set up under another generation it is a new one, holding nothing.
+struct Holdings {
+    FileCoverage bytes;
+    std::optional<std::uint32_t> call{};
+
+    void under(std::uint32_t generation, const StreamLayout& stream) {
+        if (call && *call != generation) bytes = FileCoverage(stream);
+        call = generation;
     }
 };
 
@@ -188,7 +203,8 @@ AckChecks checkAcks(const AuditCall& call, const SentData& data) {
     result.claims = replies(call);
     checkProof(result, call);
     const auto uses = matchClaims(result, call);
-    FileCoverage held(call.stream);
+    Holdings holdings{FileCoverage(call.stream)};
+    const FileCoverage& held = holdings.bytes;
     History sent;
     std::size_t member = 0;
     std::size_t read = 0;
@@ -203,18 +219,22 @@ AckChecks checkAcks(const AuditCall& call, const SentData& data) {
         }
         while (read < claim.record && call.receiver.records[read].at < claim.begin) {
             const auto& row = call.receiver.records[read++];
-            if (row.kind == TraceKind::Accepted && !held.acknowledge(row.offset, row.length))
+            if (row.kind != TraceKind::Accepted) continue;
+            holdings.under(row.call, call.stream);
+            if (!holdings.bytes.acknowledge(row.offset, row.length))
                 throw std::invalid_argument("invalid accepted range");
         }
+        holdings.under(call.receiver.records[claim.record].call, call.stream);
         const auto& word = call.receiver.records[claim.record].word;
         if (claim.valid && word.type == wire::AckType::Ack) {
             // Once the caller's name arrived, no ACK precedes its acceptance; until then the word
             // must own to the hole at offset zero, which the epoch's check compares with `held`.
+            // Before any DATA there is nothing to claim: the check then asks for exactly that.
             const auto prefix = call.stream.callsignBytes();
             const bool identified = prefix == 0 || !held.holds(0, prefix) ||
                                     (call.identified && call.identified->at < claim.begin);
             claim.valid = identified && word.move_epoch < wire::kEpochs &&
-                          !sent.epochs[word.move_epoch].frames.empty() &&
+                          (sent.next == 0 || !sent.epochs[word.move_epoch].frames.empty()) &&
                           sent.epochs[word.move_epoch].check(word, held, uses[i]);
         }
         if (!claim.valid) fail(result, start);

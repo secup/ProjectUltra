@@ -3,6 +3,7 @@
 #include <span>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "check.hpp"
@@ -148,20 +149,24 @@ ULTRA_TEST(theStationVerdictDoesNotInventAMissingRung) {
 }
 
 // S5a's provisional policy (calls.hpp): one the station accepts, its cost one member's airtime
-// (a full burst's airtime divided by its window) on every wideband rung and in every direction.
+// (a full burst's airtime divided by its window) on every OFDM rung and in every direction.
 ULTRA_TEST(theProvisionalPolicyIsOneMembersCostAndTheStationTakesIt) {
-    const rate::OfdmRatePolicy policy = provisionalOfdmPolicy(Band::Wide);
-    engine::StationSettings settings = stationSettings("N0CALL", {}, 1);
-    settings.ofdm_rate = policy;
-    CHECK(engine::validStationSettings(settings));
-    for (const RungCode rung : kOfdmRungCodes) {
-        const double member_s = secondsFromSamples(engine::fullBurstSamples(Band::Wide, rung)) /
-                                static_cast<double>(engine::dataWindow(Band::Wide, rung));
-        CHECK(std::abs(member_s - policy.cost.up_s) < 1e-9);
+    for (const Band band : kBands) {
+        const rate::OfdmRatePolicy policy = provisionalOfdmPolicy(band);
+        engine::StationSettings settings = stationSettings("N0CALL", {}, 1);
+        settings.band = band;
+        settings.ofdm_rate = policy;
+        CHECK(engine::validStationSettings(settings));
+        for (const RungCode rung : kOfdmRungCodes) {
+            const double member_s = secondsFromSamples(engine::fullBurstSamples(band, rung)) /
+                                    static_cast<double>(engine::dataWindow(band, rung));
+            CHECK(std::abs(member_s - policy.cost.up_s) < 1e-9);
+        }
+        CHECK(policy.cost.down_s == policy.cost.up_s && policy.cost.retry_up_s == policy.cost.up_s);
+        const auto [least, most] = band == Band::Wide ? std::pair{1.0, 2.0} : std::pair{8.0, 9.0};
+        CHECK(policy.cost.up_s > least && policy.cost.up_s < most && policy.horizon_s == 60.0);
+        CHECK(std::ranges::all_of(policy.bound, [](double b) { return b == 0.0; }));
     }
-    CHECK(policy.cost.down_s == policy.cost.up_s && policy.cost.retry_up_s == policy.cost.up_s);
-    CHECK(policy.cost.up_s > 1.0 && policy.cost.up_s < 2.0 && policy.horizon_s == 60.0);
-    CHECK(std::ranges::all_of(policy.bound, [](double b) { return b == 0.0; }));
 }
 
 namespace {

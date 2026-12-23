@@ -156,7 +156,13 @@ TransferResult measuredTransfer(const TransferCell& cell, std::uint64_t seed, Ca
         if (!timeline) throw std::runtime_error("cannot open air timeline");
     }
     RunAudit audit{*limits, path.empty() ? nullptr : &timeline};
-    auto result = runTransfer(cell, seed, &events, &audit);
+    TransferResult result;
+    try {
+        result = runTransfer(cell, seed, &events, &audit);
+    } catch (const std::exception& error) {
+        throw std::runtime_error("seed " + std::to_string(seed) + " at " +
+                                 std::to_string(cell.paths[0].snr_db) + " dB: " + error.what());
+    }
     if (timeline.is_open()) {
         timeline.close();
         if (!timeline) throw std::runtime_error("cannot close air timeline");

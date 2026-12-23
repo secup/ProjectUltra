@@ -64,6 +64,9 @@ ULTRA_TEST(aReadingIsItsEventsEvidenceAtTheMarkedShape) {
     event.kind = rx::RxEventKind::FrameFailed;
     const std::optional<FrameReading> failed = readingOf(event, RungCode{2});
     CHECK(failed && !failed->decoded);
+    event.evidence.band = Band::Narrow;
+    const std::optional<FrameReading> narrow = readingOf(event, RungCode{2});
+    CHECK(failed && failed->band == Band::Wide && narrow && narrow->band == Band::Narrow);
     CHECK(!readingOf(event, RungCode{3}));
     CHECK(!readingOf(event, RungCode{1}));
     event.code = {.info_bits = 160, .air_bits = 648};

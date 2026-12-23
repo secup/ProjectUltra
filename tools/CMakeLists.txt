@@ -567,7 +567,8 @@ endforeach()
 # stations and take 546 s on an unoptimised Windows build, too close to the hang bound.
 add_executable(test_transfer_sweep ../tests/test_main.cpp ../tests/tools/test_accounting.cpp
                                    ../tests/tools/test_jobs.cpp ../tests/tools/test_call_records.cpp
-                                   ../tests/tools/test_ack_claims.cpp ../tests/tools/test_air_timeline.cpp
+                                   ../tests/tools/test_ack_claims.cpp
+               ../tests/tools/test_ack_claims_restart.cpp ../tests/tools/test_air_timeline.cpp
                                    ../tests/tools/test_caller_proof.cpp
                                    ../tests/tools/test_air_cost.cpp ../tests/tools/test_member_outcomes.cpp
                                    ../tests/tools/test_audit.cpp ../tests/tools/test_sent_data.cpp
