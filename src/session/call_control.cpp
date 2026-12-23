@@ -203,8 +203,11 @@ void CallControl::onConnect(const Heard& heard) {
     const bool idle_call = (state_ == CallState::Idle || short_ == ShortStep::Answering) &&
                            taking_calls_ && airFreeBy(due, true);
     // Both called each other: the lower hash answers, the higher waits for that answer.
-    const bool calling_peer = state_ == CallState::Calling && from_peer;
-    const bool crossed = calling_peer && me_.value < peer_.value;
+    const bool calling_peer = state_ == CallState::Calling && request.caller == called_;
+    // On another band it hears nothing of ours: it is answered if ours has not gone out.
+    const bool off_band = heard.band != band_;
+    if (calling_peer && off_band && (!callUnsent() || !canAnswerCrossed(heard))) return;
+    const bool crossed = calling_peer && (off_band || me_.value < peer_.value);
     if (calling_peer && (!crossed || !canAnswerCrossed(heard))) {
         waitForCrossedAnswer(heard);
         return;

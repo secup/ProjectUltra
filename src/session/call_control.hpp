@@ -206,6 +206,7 @@ class CallControl {
     void sendConnect(SampleTime not_before);
     void onConnect(const Heard& heard);
     bool canAnswerCrossed(const Heard& heard) const;
+    bool callUnsent() const;  // Calling: its first frame is still queued
     // Whether an answer may start at `due`, its first legal moment: every reservation of the air is
     // over, and nothing committed goes first or, on the air, may still extend one. An answer that
     // `names_me` takes a closing Ident's place (queue).

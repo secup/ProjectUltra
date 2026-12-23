@@ -1,7 +1,11 @@
-// A crossed call whose own Connect is reported after the peer's is decoded (call_harness.hpp).
+// Crossed calls told apart: by when the own Connect is reported, by the band each went out on and
+// by the callsign (call_harness.hpp).
 
+#include <cstdint>
 #include <optional>
+#include <utility>
 
+#include "base/band.hpp"
 #include "base/sample_time.hpp"
 #include "call_harness.hpp"
 #include "check.hpp"
@@ -47,6 +51,68 @@ ULTRA_TEST(theLowerAnswersInTimeThoughItsConnectIsReportedLate) {
             CHECK(higher.control.state() == CallState::Connected);
             CHECK(lower.control.state() == CallState::Connected);
         }
+}
+
+namespace {
+
+Station dialler(const char* callsign, std::uint64_t seed, Band band) {
+    CallSettings settings = settingsFor(callsign, seed);
+    settings.band = band;
+    settings.attempts = 1;
+    return Station{CallControl(settings), wire::hashCallsign(settings.me)};
+}
+
+}  // namespace
+
+// The peer called on its band before this station's own call on another: heard before ours goes out
+// it is answered, by either hash; with ours on the air no answer could be in time, and ours goes
+// on.
+ULTRA_TEST(aCallCrossedOnAnotherBandIsAnsweredOnlyBeforeOursGoesOut) {
+    for (const auto& [me, peer] : {std::pair{"VE2ABC", "W1AW"}, std::pair{"W1AW", "VE2ABC"}})
+        for (const Band own : kBands)
+            for (const bool taken : {false, true}) {
+                const Band other = own == Band::Wide ? Band::Narrow : Band::Wide;
+                Station caller = dialler(peer, 3, other);
+                Station answerer = dialler(me, 4, own);
+                CHECK(caller.control.call(callsignOf(me)));
+                const OnAir request = caller.transmit(0, answerer.hash).value_or(OnAir{});
+                CHECK(answerer.control.call(callsignOf(peer)));
+                if (taken) CHECK(answerer.control.takeJob().has_value());
+                answerer.control.heard(heardOf(request));
+                CHECK(answerer.control.band() == (taken ? own : other));
+                CHECK(answerer.control.state() ==
+                      (taken ? CallState::Calling : CallState::Answered));
+                CHECK(answerer.control.nextJob().has_value() == !taken);
+                if (taken) continue;
+                const OnAir ack = answerer.transmit(request.end, caller.hash).value_or(OnAir{});
+                caller.control.heard(heardOf(ack));
+                CHECK(caller.control.state() == CallState::Connected);
+                CHECK(answerer.control.state() == CallState::Connected);
+            }
+}
+
+// N15TJZU shares W1AW's address, not its callsign: its call does not cross a call to W1AW, which
+// goes on and is answered.
+ULTRA_TEST(anAddressTwinOfTheStationCalledDoesNotCrossTheCall) {
+    for (const bool taken : {false, true}) {
+        Station me = dialler("VE2ABC", 4, Band::Wide);
+        Station twin = dialler("N15TJZU", 5, Band::Wide);
+        Station called = dialler("W1AW", 6, Band::Wide);
+        called.control.takeCalls(true);
+        CHECK(twin.hash == called.hash);
+        CHECK(twin.control.call(callsignOf("VE2ABC")));
+        const OnAir stray = twin.transmit(0, me.hash).value_or(OnAir{});
+        CHECK(me.control.call(callsignOf("W1AW")));
+        if (!taken) me.control.heard(heardOf(stray));
+        const OnAir request = me.transmit(stray.end, called.hash).value_or(OnAir{});
+        if (taken) me.control.heard(heardOf(stray));
+        CHECK(me.control.state() == CallState::Calling && !me.control.takeSetup());
+        CHECK(!me.control.nextJob());
+        called.control.heard(heardOf(request));
+        const OnAir ack = called.transmit(request.end, me.hash).value_or(OnAir{});
+        me.control.heard(heardOf(ack));
+        CHECK(me.control.state() == CallState::Connected);
+    }
 }
 
 }  // namespace ultra::session
