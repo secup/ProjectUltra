@@ -6,10 +6,12 @@
 
 `run` holds calls at each rung on AWGN around its threshold and at up to four levels each on Good,
 Moderate and Poor, none above the sweep's 25 dB: 880 calls wideband, about 1,050 at 500 Hz. `fit`
-pools runs of different seeds and takes a member as decoded only if it decoded alone.
+pools finished runs of one setting and different seeds, and takes a member as decoded only if it
+decoded alone.
 """
 
 import argparse
+import collections
 import csv
 import itertools
 import math
@@ -56,20 +58,65 @@ def run(sweep, out, band, first_seed, jobs):
                 sys.exit(f"{' '.join(command)}\n{done.stderr[-500:]}")
 
 
+def rows_of(path):
+    try:
+        with open(path, newline="") as rows:
+            return list(csv.DictReader(rows))
+    except OSError as error:
+        sys.exit(f"{path}: {error.strerror}")
+
+
+# What a pooled member's odds may depend on, a summary row's: the same in every run of a fit.
+SETTINGS = ("geometry", "peak", "dial_hz", "clock_ppm", "keying", "timeout_samples", "file_bytes",
+            "ofdm_window")
+
+
+def held_calls(out, rung, channel):
+    """({(cell, seed): (level, seed)}, settings) of one finished sweep whose air audit is clean."""
+    summary = rows_of(out / "summary.csv")
+    calls = rows_of(out / "calls.csv")
+    if not summary:
+        sys.exit(f"{out}: an unfinished sweep")
+    levels = {}
+    for row in summary:
+        if (row["arm"], row["initial_rung"], row["channel"]) != ("hold", str(rung), channel):
+            sys.exit(f"{out}: not calls held at rung {rung} on {channel}")
+        if row["audit_calls"] != row["seeds"] or row["audit_invalid"] != "0":
+            sys.exit(f"{out}: a call without a clean air audit")
+        levels[row["snr_db"]] = int(row["seeds"])
+    settings = {tuple(row[name] for name in SETTINGS) for row in summary}
+    if len(settings) != 1:
+        sys.exit(f"{out}: calls of different settings")
+    named = {(row["cell"], row["seed"]): (float(row["snr_db"]), row["seed"]) for row in calls}
+    counted = collections.Counter(row["snr_db"] for row in calls)
+    if len(levels) != len(summary) or len(named) != len(calls) or counted != levels:
+        sys.exit(f"{out}: its calls are not its summary's")
+    return named, settings.pop()
+
+
 def readings(runs):
     """{rung: {channel: {level: [(x_db, decoded alone)]}}}, a held call's members at its rung
-    but each burst's last."""
-    data = {}
-    for out, rung in itertools.product(runs, RUNGS):
-        for channel in ("awgn", *FADING):
-            levels = data.setdefault(rung, {}).setdefault(channel, {})
-            with open(out / f"{rung}-{channel}" / "readings.csv", newline="") as rows:
-                held = [row for row in csv.DictReader(rows) if int(row["rung"]) == rung]
-            # A burst's last member may be decoded with its copies at once (rx.md, An OFDM member's
-            # copies): whether it decodes alone is then never tried.
-            for row in held:
-                if row["last"] == "0":
-                    levels.setdefault(int(row["cell"]), []).append(
+    but each burst's last. Refuses runs that cannot be pooled: other settings, or a call twice."""
+    data, settings = {}, set()
+    for rung, channel in itertools.product(RUNGS, ("awgn", *FADING)):
+        levels = data.setdefault(rung, {}).setdefault(channel, {})
+        pooled = set()
+        for out in (run / f"{rung}-{channel}" for run in runs):
+            calls, setting = held_calls(out, rung, channel)
+            settings.add(setting)
+            if len(settings) != 1:
+                sys.exit(f"{out}: other settings than the runs before it")
+            if not pooled.isdisjoint(calls.values()):
+                sys.exit(f"{out}: a call given twice")
+            pooled.update(calls.values())
+            for row in rows_of(out / "readings.csv"):
+                if (row["cell"], row["seed"]) not in calls:
+                    sys.exit(f"{out}: a reading of no call")
+                # A burst's last member may be decoded with its copies at once (rx.md, An OFDM
+                # member's copies): whether it decodes alone is then never tried.
+                if int(row["rung"]) == rung and row["last"] == "0":
+                    level, _ = calls[row["cell"], row["seed"]]
+                    levels.setdefault(level, []).append(
                         (float(row[f"x_db_r{rung}"]), row["alone"] == "1"))
     return data
 

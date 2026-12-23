@@ -82,6 +82,7 @@ ChirpDetector::ChirpDetector(const ChirpGeometry& geometry, double false_alarms_
 
 std::optional<SampleTime> ChirpDetector::reportLagWithin(const ChirpGeometry& geometry,
                                                          SampleTime max_report_lag) {
+    if (max_report_lag <= 0) return std::nullopt;
     const SampleTime lag =
         ChirpCorrelator(geometry, correlatorBound(geometry, max_report_lag)).lag();
     const SampleTime report = scheduleOf(geometry, lag, max_report_lag).bounded();

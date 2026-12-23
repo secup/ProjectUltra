@@ -221,6 +221,31 @@ ULTRA_TEST(theCapacityFollowsEachSentRungAndStopsWhereAFrameCouldNotDecode) {
     }
 }
 
+// 480 information bits: spread's 480th data slot starts 548 slots of 192 samples in, its pilots
+// among them, and DQPSK's 30th data symbol follows its reference.
+ULTRA_TEST(aRobustFrameStoppedEarnsCapacityOnceItsDataCouldDecode) {
+    struct Case {
+        RungCode rung;
+        SampleTime last_needed;
+    };
+    for (const Case& c :
+         {Case{RungCode{1}, SampleTime{548} * 192}, Case{RungCode{2}, SampleTime{548} * 192},
+          Case{RungCode{3}, SampleTime{30} * 1024}}) {
+        std::vector<CallTrace> records;
+        send(records, 0, c.rung);
+        const AuditCall call{{records}, {}, {payload(c.rung), link::kFileHeaderBytes}, 60.0};
+        const auto whole = sentData(call, true, limits());
+        CHECK(whole.members.size() == 1);
+        if (whole.members.size() != 1) continue;
+        for (const SampleTime more : {SampleTime{0}, SampleTime{1}}) {
+            for (CallTrace& record : records)
+                record.at = whole.members.front().begin + c.last_needed + more;
+            CHECK(sentData(call, true, limits()).capacity_bytes ==
+                  (more == 0 ? 0 : payload(c.rung)));
+        }
+    }
+}
+
 // The decoder can recover a frame cut short on air: it earns capacity and is no sent member,
 // and even a fully held byte range cannot prove a slot that never started.
 ULTRA_TEST(aStoppedMemberCanBeAcknowledgedWithoutBeingASentMember) {

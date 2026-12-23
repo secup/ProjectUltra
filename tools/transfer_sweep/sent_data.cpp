@@ -15,6 +15,7 @@
 #include "link/arq.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/robust.hpp"
+#include "phy/spread.hpp"
 #include "rx/data_shape.hpp"
 #include "sweep_common/stations.hpp"
 #include "sync/burst_places.hpp"
@@ -60,23 +61,32 @@ MemberLayout layoutOf(Band band, const engine::CallTrace& burst) {
                        static_cast<SampleTime>(tx::kPeakControlTailSamples)};
 }
 
+// The coded bits a robust member's first `samples` can carry: spread sends one per data slot, DQPSK
+// a symbol's after its reference symbol.
+std::size_t robustBitsSent(Band band, const Rung& rung, std::size_t samples) {
+    const auto [modulation, code] = rx::robustDataShape(rung);
+    std::size_t bits = 0;
+    if (modulation == Modulation::Spread) {
+        const std::size_t length = phy::spreadOf(band).slotSamples();
+        for (std::size_t slot = 0; slot * length < samples; ++slot)
+            if (!phy::spreadPilotSlot(slot)) ++bits;
+    } else {
+        bits =
+            (samples - 1) / phy::kRobustSymbolSamples * phy::robustBitsPerSymbol(band, modulation);
+    }
+    return std::min(bits, code.air_bits);
+}
+
 // The most coded bits a member's first `sent` samples can carry: those of its data cells, none of
-// its training or pilots, a symbol begun counted whole. A robust frame's pilots are spread evenly,
-// so its bits are its symbols' share.
+// its training or pilots, a symbol or slot begun counted whole.
 std::size_t codedBitsSent(Band band, const Rung& rung, SampleTime sent) {
     const auto samples = static_cast<std::size_t>(sent);
-    const auto symbols_of = [samples](std::size_t length) {
-        return (samples + length - 1) / length;
-    };
-    if (!isOfdm(rung)) {
-        const auto [modulation, code] = rx::robustDataShape(rung);
-        const std::size_t all = phy::robustSymbols(band, modulation, code.air_bits);
-        return code.air_bits * std::min(symbols_of(phy::kRobustSymbolSamples), all) / all;
-    }
+    if (!isOfdm(rung)) return robustBitsSent(band, rung, samples);
     const phy::OfdmGeometry& geometry = phy::ofdmOf(band);
     const auto data = rx::ofdmDataShape(geometry, rung.code);
     if (!data) throw std::invalid_argument("invalid OFDM shape");
-    const std::size_t symbols = symbols_of(phy::symbolSamples(geometry));
+    const std::size_t length = phy::symbolSamples(geometry);
+    const std::size_t symbols = (samples + length - 1) / length;
     if (symbols <= phy::kLtsSymbols) return 0;
     const std::vector<std::int32_t> roles = phy::cellRoles(data->shape);
     const std::size_t cells =

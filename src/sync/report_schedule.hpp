@@ -22,10 +22,11 @@ class ReportSchedule {
     }
 
     // Chirps starting at `from` or after are held to the bound, or not. `heard`: the samples the
-    // detector has taken. A start already decided keeps the lag it had, so undecidedFrom never
-    // decreases.
+    // detector has taken. A start already decided keeps the lag it had, and so does one whose new
+    // deadline has passed: undecidedFrom never decreases, nor passes a pair still waiting.
     void setBounded(bool bounded, SampleTime from, SampleTime heard) {
-        const SampleTime start = std::max(from, undecidedFrom(heard));
+        const SampleTime start =
+            std::max({from, undecidedFrom(heard), heard - (bounded ? bounded_ : full_)});
         std::erase_if(spans_, [start](const Span& span) { return span.from >= start; });
         if (spans_.empty() || spans_.back().bounded != bounded) spans_.push_back({start, bounded});
         while (spans_.size() > 1 && spans_[1].from <= undecidedFrom(heard))

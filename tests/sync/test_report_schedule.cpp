@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <complex>
 #include <cstddef>
+#include <span>
 #include <vector>
 
 #include "check.hpp"
@@ -107,6 +108,46 @@ ULTRA_TEST(aStartIsDecidedOnceHoweverTheBoundChanges) {
     schedule.setBounded(true, 1500, 1351);
     schedule.setBounded(false, 1400, 1351);
     CHECK(schedule.lagAt(1600) == kFull);
+}
+
+// Held to the bound again from a time already past: a start whose new deadline is gone keeps the
+// longer lag, the later ones take the bound.
+ULTRA_TEST(aStartPastItsNewDeadlineKeepsTheLagItHad) {
+    ReportSchedule schedule(100, 150);
+    schedule.setBounded(false, 0, 0);
+    schedule.setBounded(true, 0, 1000);
+    CHECK(schedule.lagAt(899) == 150 && schedule.lagAt(900) == 100);
+    CHECK(schedule.undecidedFrom(1000) == 850);
+    CHECK(schedule.undecidedFrom(1049) == 899);
+    CHECK(schedule.undecidedFrom(1050) == 950);
+}
+
+// A chirp found and still waiting for its rivals when the bound returns: the detector says it is
+// undecided until it is reported.
+ULTRA_TEST(aWaitingChirpIsUndecidedUntilItIsReported) {
+    const std::vector<float> audio = behindAStray(ChirpOrder::UpDown);
+    ChirpDetector detector(kNarrowChirp, 1.0, test::kNarrowCallBound);
+    detector.holdToBound(false, 0);
+    std::vector<ChirpDetection> found;
+    constexpr SampleTime kHeard = kChirpStart + 180'000;
+    const std::span<const float> all(audio);
+    detector.push(all.first(kHeard), found);
+    CHECK(found.empty());
+    detector.holdToBound(true, 0);
+    for (SampleTime heard = kHeard; heard < static_cast<SampleTime>(audio.size()); ++heard) {
+        if (!found.empty()) break;
+        CHECK(detector.undecidedFrom(heard) <= kChirpStart + 5);
+        detector.push(all.subspan(static_cast<std::size_t>(heard), 1), found);
+    }
+    CHECK(found.size() == 1);
+    if (!found.empty())
+        CHECK_NEAR(test::startOf(found.front()), static_cast<double>(kChirpStart), 5.0);
+}
+
+// No bound at or before the chirp's start can be met.
+ULTRA_TEST(aBoundThatIsNoTimeIsUnreachable) {
+    for (const SampleTime bound : {SampleTime{0}, SampleTime{-1}})
+        CHECK(!ChirpDetector::reportLagWithin(kNarrowChirp, bound));
 }
 
 }  // namespace ultra::sync

@@ -1203,7 +1203,7 @@ audio ended: a Full burst cut short looks like a whole Short one. A crossing can
 change both frame lengths and capacity. Count capacity for complete frames
 through the actual end and the call cutoff, and for a frame stopped once as many coded
 bits went out as it holds information bits, so it can decode: its data cells' bits, none of its
-training or pilots, the symbol it stopped in counted whole.
+training or pilots, the symbol or spread slot it stopped in counted whole.
  Each contributes its rung's stream
 capacity, repeats included. Reproduce each sender's deterministic `link::encodeFile`
 offline, even after a lost handshake. Select the stream by the caller's final

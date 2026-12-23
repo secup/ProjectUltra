@@ -154,7 +154,8 @@ decodes bits. M2 builds the dual chirp.
   That is a short call's: its signatures end at 162,944 samples, its frames 3 and 4 at 171,136 or
   203,904. A call's shortest frame ends at 302,208, so there the wait delays no decode; only the
   verdict that no chirp came is a second later. Wide, every rival is known within the bound. A start decided under one
-  bound stays decided when the next is set (`ReportSchedule`).
+  bound stays decided when the next is set, and one whose new deadline has already passed keeps
+  the lag it had (`ReportSchedule`).
 - **A cross-response is no sweep.** An up sweep read with the down template (or the reverse)
   correlates where their frequencies cross: the product of the two turns at pi (s / L_c)^2, L_c =
   fs / sqrt(2k) the coherent length (490 samples wide, 1518 at 500 Hz). Content of amplitude a in
