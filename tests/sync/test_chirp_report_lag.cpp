@@ -162,7 +162,7 @@ void checkOnTimeAt500Hz(Air air, SampleTime bound) {
 // time: over the CFO range, in both orders, at -12 dB and on Poor, where the unbounded detector
 // puts it.
 ULTRA_TEST(aShortCallsBoundIsMetAt500Hz) {
-    constexpr SampleTime kBound = 165'933;
+    constexpr SampleTime kBound = test::kNarrowCallBound;
     CHECK(ChirpDetector::reportLagWithin(kNarrowChirp, kBound) == kBound);
     CHECK(ChirpDetector(kNarrowChirp, 1.0, kBound).reportLag() == kBound);
     SampleTime least = kBound;

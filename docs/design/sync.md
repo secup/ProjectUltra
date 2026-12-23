@@ -144,7 +144,8 @@ decodes bits. M2 builds the dual chirp.
   rival it can miss is the pair its second sweep would begin, so a stray sweep one spacing before a
   chirp, within the pair window (19,467 samples each way), can take the chirp's first sweep. Noise
   makes 2.7 to 2.8 sweeps an hour in a direction (Longer control), so that is 1 chirp in about 1,600, and a
-  retry recovers it. The cross-response tests' cut 500 Hz chirps pass under this bound too.
+  retry recovers it. The cross-response tests' cut 500 Hz chirps pass under this bound too. The
+  bound can also come before a sweep whose cross-response the pair ends in (below).
 - **A cross-response is no sweep.** An up sweep read with the down template (or the reverse)
   correlates where their frequencies cross: the product of the two turns at pi (s / L_c)^2, L_c =
   fs / sqrt(2k) the coherent length (490 samples wide, 1518 at 500 Hz). Content of amplitude a in
@@ -177,7 +178,12 @@ decodes bits. M2 builds the dual chirp.
   the threshold, and the rule refuses no sweep. Equal sweeps never explain each other. A sweep explained is dropped with
   any pair it is in. The later of X and Y closes before a pair with Y is due (N + shift + 3
   spreads < spacing + window + 2 spreads: the gap is longer than a spread), so `reportLag()` is
-  unchanged. Digital silence holds the arithmetic's error of the loudest block near it (the
+  unchanged. A report bound can come sooner (Codex): the 500 Hz short call's leaves X unknown when
+  its window starts 43,651 samples or more after Y's. There Y is refused when the same bound holds
+  with everything loud in the part of Y's window such an X could reach counted as X's
+  (`mayBeOfLater`). A sweep heard for more than about a tenth of its length is far over it. Before,
+  two 500 Hz sweeps of one direction 96,000 to 104,000 samples apart gave a chirp in 335 of 396
+  runs, 0 to 60 dB, now in none. No frame of ours holds two such sweeps. Digital silence holds the arithmetic's error of the loudest block near it (the
   correlator's rounding share), never 0. Time before the stream's first sample is silence: a check
   of sweeps timed before it reads nothing there (47fcdb98's crossing read cast a negative time to
   a ring index and read later energy; found in review).

@@ -158,6 +158,13 @@ SweepLeakage::Footprint SweepLeakage::footprint(const Grid& grid, SampleTime sou
     return found;
 }
 
+// The most S * TB content with this footprint gives a window of `energy`, noise added.
+double SweepLeakage::mostGiven(const Footprint& content, double energy) const {
+    const double coherent = std::sqrt(response_ * content.pair / energy);
+    const double noise = std::sqrt(noise_ * std::max(1.0 - content.total / energy, 0.0));
+    return (coherent + noise) * (coherent + noise);
+}
+
 bool SweepLeakage::explains(SampleTime source, SampleTime weaker, double strength) const {
     const Grid grid{
         .origin = weaker,
@@ -179,9 +186,30 @@ bool SweepLeakage::explains(SampleTime source, SampleTime weaker, double strengt
     const double noise_block = std::max(background(window), floor);
     if (!contentAtCrossing(source, weaker, noise_block)) return false;
     const Footprint content = footprint(grid, source, blocks, noise_block);
-    const double coherent = std::sqrt(response_ * content.pair / energy);
-    const double noise = std::sqrt(noise_ * std::max(1.0 - content.total / energy, 0.0));
-    return strength <= (coherent + noise) * (coherent + noise);
+    return strength <= mostGiven(content, energy);
+}
+
+bool SweepLeakage::mayBeOfLater(SampleTime earliest, SampleTime weaker, double strength) const {
+    std::vector<double> window;
+    if (!energies({.origin = weaker, .first = 0, .last = blocks_}, window)) return false;
+    double energy = 0.0;
+    for (const double value : window)
+        energy += value;
+    if (energy <= 0.0) return false;
+    const double floor = rounding_ * *std::ranges::max_element(window);
+    const double noise_block = std::max(background(window), floor);
+    Footprint content;
+    double previous = 0.0;
+    for (int block = 0; block < blocks_; ++block) {
+        const double value = window[static_cast<std::size_t>(block)];
+        const bool later = boundary(weaker, block + 1) > earliest - shift_;
+        const double excess =
+            later && value > significance_ * noise_block ? value - noise_block : 0.0;
+        content.total += excess;
+        content.pair = std::max(content.pair, previous + excess);
+        previous = excess;
+    }
+    return strength <= mostGiven(content, energy);
 }
 
 }  // namespace ultra::sync

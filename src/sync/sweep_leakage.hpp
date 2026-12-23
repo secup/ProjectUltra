@@ -45,6 +45,11 @@ class SweepLeakage {
     // gone or not here yet.
     bool explains(SampleTime source, SampleTime weaker, double strength) const;
 
+    // The same for a source not known yet, which starts at `earliest` or later: whether the content
+    // such a sweep could have in the weaker window gives its statistic. A sweep heard for more than
+    // about a tenth of its length is never one.
+    bool mayBeOfLater(SampleTime earliest, SampleTime weaker, double strength) const;
+
    private:
     struct Footprint {
         double pair = 0.0;   // the most energy two neighbouring blocks of it hold
@@ -61,6 +66,7 @@ class SweepLeakage {
     Footprint footprint(const Grid& grid, SampleTime source, const std::vector<double>& blocks,
                         double background) const;
     double background(const std::vector<double>& window) const;
+    double mostGiven(const Footprint& content, double energy) const;
     double significance(SampleTime length) const;
     bool contentAtCrossing(SampleTime source, SampleTime weaker, double background) const;
 
