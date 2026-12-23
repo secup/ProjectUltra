@@ -70,7 +70,9 @@ void contactThroughAFade(Station& caller, Station& callee, const char* called, A
               return caller.count(StationEventKind::Disconnected) == closes + 1 &&
                      callee.count(StationEventKind::Disconnected) == closes + 1;
           }) > 0.0);
-    CHECK(caller.rungs_sent.size() > faded && caller.rungs_sent[faded] == RungCode{1});
+    CHECK(caller.sent_at.size() > faded);
+    if (caller.sent_at.size() <= faded) return;
+    CHECK(caller.rungs_sent[faded] == RungCode{1});
     CHECK(caller.data_frames_sent[faded] > 0 && caller.sent_at[faded] > lost + kFade / 4);
     CHECK(caller.count(StationEventKind::FileSent) == 1);
     CHECK(callee.count(StationEventKind::FileReceived) == 1);
