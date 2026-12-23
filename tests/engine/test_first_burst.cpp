@@ -232,12 +232,18 @@ ULTRA_TEST(aRedialAfterALostDisconnectDeliversBothFiles) {
     // Period by period: the Disconnect keys right behind the last ACK.
     while (!a.saw(StationEventKind::FileSent) && air.at < samplesFromMs(60'000))
         step(a, b, air, kQuiet);
+    CHECK(a.saw(StationEventKind::FileSent) && !a.controls_sent.empty());
+    if (!a.saw(StationEventKind::FileSent) || a.controls_sent.empty()) return;
     b.deaf_to_peer = true;
     CHECK(runUntil(a, b, air, 60, [&] {
-              return controlsOf(a).back() == Job::Disconnect && !a.core.transmitting();
+              return a.controls_sent.back().control == Job::Disconnect && !a.core.transmitting();
           }) >= 0);
     CHECK(!b.saw(StationEventKind::Disconnected));
     b.deaf_to_peer = false;
+    const auto sent = [](const Station& station, Job kind) {
+        return std::ranges::count(station.controls_sent, kind, &StationEvent::control);
+    };
+    CHECK(sent(a, Job::CallSignature) == 1 && sent(a, Job::Connect) == 0);
     CHECK(a.core.sendFile(second));
     CHECK(a.core.call(callsignOf("W1AW")));
     CHECK(runUntil(a, b, air, 120, [&] { return a.count(StationEventKind::FileSent) == 2; }) >= 0);
@@ -246,7 +252,8 @@ ULTRA_TEST(aRedialAfterALostDisconnectDeliversBothFiles) {
     CHECK(b.core.takeFile(got) && got == second);
     CHECK(!b.core.takeFile(got));
     CHECK(b.connected.size() == 2 && !b.connected.back().short_call);
-    CHECK(std::ranges::count(a.controls_sent, Job::Connect, &StationEvent::control) == 1);
+    CHECK(sent(a, Job::CallSignature) == 2 && sent(a, Job::Connect) == 1);
+    CHECK(sent(b, Job::AnswerSignature) == 1);
 }
 
 }  // namespace ultra::engine
