@@ -383,9 +383,11 @@ seed (mean and its 95 % t interval over the 10 seeds): it pairs the seeds the me
   - **It needs link's half.** A crossing carries only if the sender stays for the second copy and the
     receiver credits it (link.md, Rung changes and crossings). With both, files of 5,000 and 16,000
     bytes from -3 to 3 dB on AWGN, Good, Moderate and Poor took 9.0 % less time (standard error 1.4,
-    28 cells of 8 calls, seeds 23000941-948); no cell was slower by 3 % and two standard errors.
-  - **No margin.** Asking rung 4 to beat rung 3 by half took 7.2 % off the same calls, less than no
-    margin did: a crossing that fails comes back after two turns and waits.
+    28 cells of 8 calls, seeds 23000941-948, `parity_call v2` built at 18c0b65b, its margin set
+    to 1, against 6a844c2a); no cell was slower by 3 % and two standard errors.
+  - **No margin.** Asking rung 4 to beat rung 3 by half took 7.2 % off the same calls (standard error
+    1.2), 1.8 points less than no margin did (standard error of that difference 1.0, over the 8
+    seeds): a crossing that fails comes back after two turns and waits.
 - **A failed up step waits longer each time.** An up step whose burst carried nothing makes that
   rung wait 1, 2, 4 .. 16 bursts (`kMaxHoldBursts`) before the next try. A burst that carries at
   the rung clears its wait.

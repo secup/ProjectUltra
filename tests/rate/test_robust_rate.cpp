@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -292,6 +293,17 @@ ULTRA_TEST(aRungTheBandDoesNotCarryIsSteppedOver) {
     CHECK(rate.burst(RungCode{2}, frames) == RungCode{4});
     RobustRate wide(RungCode{2}, kFullRate);
     CHECK(wide.burst(RungCode{2}, frames) == RungCode{3});
+}
+
+// At the engine's rates the crossing's own step: a window of DQPSK frames at 4.5 dB carrier
+// crosses, joined copies counted and no margin asked; at 3.5 dB it stays.
+ULTRA_TEST(theCrossingComesWhereJoinedCopiesMakeRungFourWorthMore) {
+    for (const auto& [carrier, wanted] : {std::pair{4.5, 4}, std::pair{3.5, 3}}) {
+        RobustRate rate(RungCode{3}, kEngineRate);
+        std::vector<FrameReading> frames = burstAt(3, 0.50, carrier, true);
+        frames.insert(frames.end(), frames.begin(), frames.begin() + 3);
+        CHECK(rate.burst(RungCode{3}, frames).value == wanted);
+    }
 }
 
 // A crossing that did not hold keeps rung 4 out of reach for its wait, however strong the frames.
