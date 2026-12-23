@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstddef>
 #include <vector>
 
 #include "base/sample_time.hpp"
@@ -57,6 +58,41 @@ ULTRA_TEST(aLeakageCheckAtTheStreamsStartReadsSilenceBeforeIt) {
     const std::vector<Patch> crossing{content, {.from = 0, .to = 240}};
     CHECK(explainsAfter(0, crossing));
     CHECK(explainsAfter(lead, crossing));
+}
+
+namespace {
+
+// How many sources from `earliest` to the end of the reach explain a weaker sweep whose window is
+// loud in blocks `first` and `second` alone; the check for a source not known yet must refuse each.
+std::size_t explainedLater(const ChirpCorrelator& correlator, int first, int second) {
+    constexpr SampleTime kBlock = 1548;  // 48,000 samples in 31 blocks
+    const SampleTime weaker = 2 * sweepSamples(kNarrowChirp);
+    const SampleTime earliest = weaker + 43'651;  // the 500 Hz short call's
+    SweepLeakage leakage(kNarrowChirp, correlator, kSpread);
+    for (SampleTime n = 0; n < weaker + 2 * sweepSamples(kNarrowChirp) + 15'000; ++n) {
+        const SampleTime at = (n - weaker) / kBlock;
+        leakage.add(n, n >= weaker && (at == first || at == second) ? 1.0 : 1e-6);
+    }
+    std::size_t explained = 0;
+    for (SampleTime source = earliest; source < weaker + leakage.reach(); source += 700) {
+        if (!leakage.explains(source, weaker, kStrength)) continue;
+        ++explained;
+        CHECK(leakage.mayBeOfLater(earliest, weaker, kStrength));
+    }
+    return explained;
+}
+
+}  // namespace
+
+// A second patch of energy beside the source's own, which its footprint leaves out, does not make
+// the early check the milder one: every two blocks of the part such a source can reach.
+ULTRA_TEST(aLaterSourceIsNeverUnderrated) {
+    const ChirpCorrelator correlator(kNarrowChirp);
+    std::size_t explained = 0;
+    for (int first = 22; first <= 30; ++first)
+        for (int second = first; second <= 30; ++second)
+            explained += explainedLater(correlator, first, second);
+    CHECK(explained > 0);
 }
 
 }  // namespace ultra::sync

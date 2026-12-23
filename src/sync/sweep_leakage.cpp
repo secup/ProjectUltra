@@ -198,18 +198,21 @@ bool SweepLeakage::mayBeOfLater(SampleTime earliest, SampleTime weaker, double s
     if (energy <= 0.0) return false;
     const double floor = rounding_ * *std::ranges::max_element(window);
     const double noise_block = std::max(background(window), floor);
-    Footprint content;
+    double pair = 0.0;
     double previous = 0.0;
     for (int block = 0; block < blocks_; ++block) {
         const double value = window[static_cast<std::size_t>(block)];
         const bool later = boundary(weaker, block + 1) > earliest - shift_;
         const double excess =
             later && value > significance_ * noise_block ? value - noise_block : 0.0;
-        content.total += excess;
-        content.pair = std::max(content.pair, previous + excess);
+        pair = std::max(pair, previous + excess);
         previous = excess;
     }
-    return strength <= mostGiven(content, energy);
+    // Which of these blocks are the source's is not known: the most that any of them give, its two
+    // loudest neighbours at most a share p and nothing else of it here (p = R / (R + z^2) is the
+    // maximum of sqrt(R p) + sqrt(z^2 (1 - p))).
+    const double share = std::min(pair / energy, response_ / (response_ + noise_));
+    return strength <= mostGiven({.pair = share, .total = share}, 1.0);
 }
 
 }  // namespace ultra::sync

@@ -127,14 +127,15 @@ void checkNoiseless(const Row& row, std::optional<SampleTime> bound) {
 
 // Under band noise, in one push and then finish(): never the other order, and at most the chirp.
 // At 26 dB in band the chirp is found wherever it is in silence.
-void checkNoisy(const Row& row, double sigma, std::uint64_t seed, bool found_as_in_silence) {
+void checkNoisy(const Row& row, double sigma, std::uint64_t seed, bool found_as_in_silence,
+                std::optional<SampleTime> bound) {
     std::vector<float> audio = capture(row);
     sim::ReceiverConfig config;
     config.noise_sigma = sigma;
     sim::Receiver receiver(config, sim::Random(seed));
     for (float& sample : audio)
         sample = receiver.step(sample, false);
-    ChirpDetector detector(*row.geometry, 1.0);
+    ChirpDetector detector(*row.geometry, 1.0, bound);
     std::vector<ChirpDetection> found;
     detector.push(audio, found);
     detector.finish(found);
@@ -154,10 +155,11 @@ void checkGrid(const ChirpGeometry& geometry, ChirpOrder order, std::uint64_t se
             for (const Erase erase : {Erase::Tail, Erase::Head})
                 rows.push_back({&geometry, order, sweep, erase, percent});
         for (const Row& row : rows) {
-            for (const auto& bound : test::reportBounds(geometry))
+            for (const auto& bound : test::reportBounds(geometry)) {
                 checkNoiseless(row, bound);
-            checkNoisy(row, 0.05, seed, true);
-            checkNoisy(row, 0.2, seed + 1, false);
+                checkNoisy(row, 0.05, seed, true, bound);
+                checkNoisy(row, 0.2, seed + 1, false, bound);
+            }
             seed += 2;
         }
     }
