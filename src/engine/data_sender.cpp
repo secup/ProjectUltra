@@ -287,10 +287,8 @@ SampleTime DataSender::lateBy() const {
     if (opening > 0 && opening < session::kFirstBurstSends) return 0;
     const bool anchored = last_burst_.anchor != TraceAnchor::Omitted;
     const sync::ChirpLength chirp = last_burst_.chirp;
-    const SampleTime late_by = dataBurstSamples(band_, last_burst_.rung, window, anchored, chirp) -
-                               dataBurstSamples(band_, last_burst_.rung, slots, anchored, chirp);
-    if (opening > 0 && connectBeatsLateAnswer(band_, last_burst_.rung, timing(), late_by)) return 0;
-    return late_by;
+    return dataBurstSamples(band_, last_burst_.rung, window, anchored, chirp) -
+           dataBurstSamples(band_, last_burst_.rung, slots, anchored, chirp);
 }
 
 rx::AckWindow DataSender::sent(SampleTime frame_end, SampleTime input_latency, double cfo_hz) {

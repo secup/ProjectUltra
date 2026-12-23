@@ -434,15 +434,13 @@ signature. Wideband only.
   the ordinary tone ACK. A header it cannot read gets no answer.
 - **The wait for the answer.** After each send the caller waits only for an answer timed from that
   burst's own length. A callee that read the header knows the length; one that read neither has no
-  call and answers nothing. One already in the call that loses the second header would answer from
-  where a full burst would have ended. After a second send short enough, the Connect is read before
-  that and ends the burst's turn: an answer to a burst is dropped once the peer has sent a control
-  frame since. If the Connect is lost too, that answer still goes out, and the Connect's retry
-  starts after it. "Short enough" is worked out for the burst's length and both deaf-afters, with
-  both stations as late as the protocol allows (`connectBeatsLateAnswer`): two frames between
-  stations that hear again within about 0.2 s. After any other second send the caller waits for the
+  call and answers nothing. One already in the call has the
+  stream's bytes from the first header, so where it loses the second it answers from where that
+  stream's longest burst would have ended (link.md, A short stream's W): at once for a stream of
+  one frame at the lowest rung. After a second send shorter than that the caller waits for the
   late answer too, as for any burst shorter than its window, and that answer can still connect the
-  call.
+  call. If it is missed, the Connect ends the burst's turn: an answer to a burst is dropped once
+  the peer has sent a control frame since.
 - **Unanswered,** the burst goes once more under the same seq (`kFirstBurstSends` = 2), then the
   full Connect, still under that seq. A callee that had read the burst takes this Connect as a
   repeat of its own call and keeps what it received; one that never heard it starts the call from
