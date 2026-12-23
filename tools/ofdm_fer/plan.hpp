@@ -51,6 +51,7 @@ struct Plan {
     std::string reliability;                // --reliability: resoft's per-frame CSV; none if empty
     std::optional<std::size_t> cp;          // nonstandard wideband prefix, measurement only
     double clock_ppm = 0.0;                 // receiver clock relative to the transmitter
+    double rx_gain_db = 0.0;                // --rx-gain-db: ahead of the card's full scale
     std::vector<float> tx_taps;
 };
 

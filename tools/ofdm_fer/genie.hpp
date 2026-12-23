@@ -1,28 +1,63 @@
 #pragma once
 
 // ofdm_fer --estimate truth: the decoder is handed the channel itself, the ceiling every channel
-// estimate is measured against (docs/design/tools.md, ofdm_fer). The frame is heard twice through
-// the one path, by the receiver and by a noiseless copy of it (the same IF filter and card clock);
-// each cell of the copy over the cell sent is the channel at that cell, everything between the
-// modulator and the FFT included: the path, the filters, the dial's and the clock's phase, and
-// the Doppler's ICI (which the estimate does not model; under -27 dB on ITU Poor, so the ceiling
-// holds to about 25 dB of SNR). The transmitter's own distortion is the twin's too: run the
-// ceiling without --tx-clip, where there is none.
+// estimate is measured against (docs/design/tools.md, ofdm_fer). Two parts make it, neither from
+// the frame being decoded:
+// - Chain: what every frame meets, the transmitter's linear gain, the filters and the dial's and
+//   the grid's phase, a carrier at a time, over noiseless frames of other payloads on a path of
+//   gain 1. What those frames hold beside it is the transmitter's distortion, which is noise to
+//   the decoder and no part of the channel.
+// - PathRecord: the fading path's response while the frame passed, from its taps.
 
-#include <cstdint>
+#include <complex>
+#include <cstddef>
 #include <span>
 #include <vector>
 
 #include "dsp/fft.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_rx.hpp"
+#include "sim/path.hpp"
 
 namespace ultra::ofdmfer {
 
-// The true estimate from the noiseless copy's cells (LTS pair first, as read): each data symbol's
-// cell over the cell sent, its error 0, the power their mean |h|^2. False, the estimate emptied,
-// when the copy does not hold the frame's symbols or a sent cell is 0.
-bool trueEstimate(const phy::OfdmTables& tables, const phy::OfdmCells& clean,
-                  std::span<const dsp::Complex> sent, phy::ChannelEstimate& estimate);
+class Chain {
+   public:
+    // One noiseless frame's cells (the LTS pair first, as read) against its data cells sent.
+    void add(const phy::OfdmCells& heard, std::span<const dsp::Complex> sent);
+
+    std::complex<double> gain(std::size_t carrier) const;
+    double distortion(std::size_t carrier) const;  // its mean power on a data cell
+
+   private:
+    struct Sums {
+        std::complex<double> cross;  // heard times the sent cell's conjugate
+        double sent = 0.0;
+        double heard = 0.0;
+        std::size_t cells = 0;
+    };
+    std::vector<Sums> carriers_;
+};
+
+class PathRecord {
+   public:
+    explicit PathRecord(const phy::OfdmGeometry& geometry);
+
+    // After the path's every step, in order from its first.
+    void step(const sim::Path& path);
+    // The mean response at `carrier` over the `samples` steps from `first`: what an FFT window
+    // there reads of the carrier's own cell.
+    std::complex<double> mean(std::size_t carrier, double first, std::size_t samples) const;
+
+   private:
+    std::vector<double> carrier_hz_;
+    std::size_t steps_ = 0;
+    std::vector<std::complex<double>> response_;  // a row of carriers every kEverySamples
+};
+
+// The channel at every data cell of a frame whose symbol m's window opened at window_starts[m]
+// steps of the path: its error 0, the power their mean |h|^2.
+phy::ChannelEstimate trueEstimate(const phy::OfdmGeometry& geometry, const Chain& chain,
+                                  const PathRecord& path, std::span<const double> window_starts);
 
 }  // namespace ultra::ofdmfer

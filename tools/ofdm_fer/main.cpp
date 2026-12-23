@@ -9,7 +9,7 @@
 //            [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C|station]
 //            [--frame-cells N]
 //            [--cp N] [--clock-ppm P] [--observations N] [--extrinsic-scale A]
-//            [--reliability FILE]
+//            [--reliability FILE] [--rx-gain-db G]
 //
 // --cp N varies the wideband prefix for a measurement only (96..1024 samples).
 // --clock-ppm P sets the receiver clock relative to the transmitter (within +-200 ppm).
@@ -25,12 +25,11 @@
 // bits take as each carrier's noise: truth (the noise and the Doppler's ICI through the IF filter),
 // read (the frame's LTS, phy::noisePerCarrier), flat (the LTS difference's mean over the band) or
 // residual (the pilots' leave-one-out residuals, phy::residualNoise).
-// --estimate truth: the decoder is handed the channel itself (genie.hpp), read from a noiseless
-// copy of the receiver on the same path: the ceiling of every channel estimate. read (the
-// default): the receiver's own estimate. oracle: the receiver's with every data cell known (the
-// bound of any data-aided estimate); redecode: a failed frame read again with its own decode's
-// hard decisions as known data cells; resoft: its bits' extrinsic information as soft symbols
-// (EstimateSource). Run the ceiling without --tx-clip.
+// --estimate truth: the decoder is handed the channel itself (genie.hpp), from the path's taps
+// and the filters: the ceiling of every channel estimate. read (the default): the receiver's own
+// estimate. oracle: the receiver's with every data cell known (the bound of any data-aided
+// estimate); redecode: a failed frame read again with its own decode's hard decisions as known data
+// cells; resoft: its bits' extrinsic information as soft symbols (EstimateSource).
 // --observations N (8..256): each cell's estimate's budget in place of phy's 32, a CPU comparison.
 // --extrinsic-scale A (0 < A <= 4, resoft only): the extrinsic LLRs scaled by A before they make
 // the soft symbols (a max-log decoder's overconfidence), and one line after the row: the scaled
@@ -191,6 +190,7 @@ FrameSetup setupOf(const Plan& plan, const Rung& rung) {
             .lock_error = plan.lock_error.value_or(0.0),
             .data_cells = plan.frame_cells.value_or(kProductionCells),
             .clock_ppm = plan.clock_ppm,
+            .rx_gain_db = plan.rx_gain_db,
             .estimate = plan.estimate,
             .observations = plan.observations.value_or(phy::kEstimateObservations),
             .extrinsic_scale = plan.extrinsic_scale.value_or(1.0)};
@@ -211,6 +211,7 @@ Labels labelsOf(const Plan& plan) {
             std::string(plan.narrow ? "500 Hz" : "wide") +
             (plan.cp ? ", CP " + std::to_string(*plan.cp) : "") +
             (plan.clock_ppm != 0.0 ? ", clock " + exact(plan.clock_ppm) + " ppm" : "") +
+            (plan.rx_gain_db != 0.0 ? ", RX gain " + exact(plan.rx_gain_db) + " dB" : "") +
             (plan.advance ? ", advance " + exact(*plan.advance) : "") +
             (plan.lock_error ? ", lock " + exact(*plan.lock_error) : "") +
             (plan.frame_cells ? ", " + std::to_string(*plan.frame_cells) + " cells" : "") +
@@ -295,6 +296,7 @@ std::optional<double> runArm(const Plan& plan, const Labels& labels, Outcomes& o
         (plan.frame_cells ? "/" + std::to_string(*plan.frame_cells) : "") + "/cp" +
         std::to_string(setup.geometry.cp_samples) +
         (plan.clock_ppm != 0.0 ? "/ppm" + exact(plan.clock_ppm) : "") +
+        (plan.rx_gain_db != 0.0 ? "/gain" + exact(plan.rx_gain_db) : "") +
         (plan.estimate != EstimateSource::Read ? std::string("/est-") + estimateName(plan.estimate)
                                                : "") +
         (plan.observations ? "/obs" + std::to_string(*plan.observations) : "") +

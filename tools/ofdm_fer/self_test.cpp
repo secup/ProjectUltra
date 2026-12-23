@@ -1,5 +1,6 @@
 #include <array>
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <cstdio>
 #include <limits>
@@ -9,6 +10,7 @@
 
 #include "ofdm_fer/decode.hpp"
 #include "ofdm_fer/frame.hpp"
+#include "ofdm_fer/genie.hpp"
 #include "ofdm_fer/recording.hpp"
 #include "phy/ofdm.hpp"
 #include "tx/ofdm_air.hpp"
@@ -82,10 +84,32 @@ void checkReliabilityBins() {
           "the end bins");
 }
 
+// The chain is what the cells sent explain: gain 0.5j here. What they do not, a distortion of power
+// 0.04 uncorrelated with them, is left out of it.
+void checkChain() {
+    constexpr std::size_t kSymbols = 4;
+    constexpr std::array<float, kSymbols> kSent{1.0F, 1.0F, -1.0F, -1.0F};
+    constexpr std::array<float, kSymbols> kDistortion{0.2F, -0.2F, 0.2F, -0.2F};
+    phy::OfdmCells heard;
+    heard.carriers = 1;
+    heard.y.assign(phy::kLtsSymbols, {});
+    std::vector<dsp::Complex> sent;
+    for (std::size_t s = 0; s < kSymbols; ++s) {
+        sent.emplace_back(kSent[s], 0.0F);
+        heard.y.emplace_back(kDistortion[s], 0.5F * kSent[s]);
+    }
+    heard.heard.assign(heard.y.size(), 1);
+    Chain chain;
+    chain.add(heard, sent);
+    check(std::abs(chain.gain(0) - std::complex<double>(0.0, 0.5)) < 1e-6, "the chain's gain");
+    check(std::abs(chain.distortion(0) - 0.04) < 1e-6, "the chain's distortion");
+}
+
 }  // namespace
 
 int recordingSelfTest() {
     checkPlacement();
+    checkChain();
     checkReliabilityBins();
     checkProbe();
     checkRefused({{1, 2, 3, 4}, 2, 2, 0});  // earlier precursor

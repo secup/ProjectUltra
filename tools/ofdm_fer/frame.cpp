@@ -78,12 +78,17 @@ struct FrameRunner::State {
           codec({.info_bits = rx::ofdmDataCode(setup.rung, setup.data_cells).info_bits,
                  .air_bits = rx::ofdmDataCode(setup.rung, setup.data_cells).air_bits}),
           front_end(setup.geometry),
-          filter_power(filterPower(setup)) {}
+          filter_power(filterPower(setup)) {
+        if (setup.estimate == EstimateSource::Truth) learnChain(setup);
+    }
+
+    void learnChain(const FrameSetup& setup);
 
     phy::OfdmTables tables;
     fec::Codec codec;
     phy::OfdmFrontEnd front_end;
     std::vector<double> filter_power;  // per carrier, the IF filter's |H|^2 (1 without one)
+    Chain chain;                       // --estimate truth
 };
 
 FrameRunner::FrameRunner(const FrameSetup& setup)
@@ -97,7 +102,8 @@ namespace {
 struct Received {
     std::vector<std::uint8_t> info;
     std::vector<dsp::Complex> analytic;
-    std::vector<dsp::Complex> clean;  // --estimate truth: the noiseless copy's analytic signal
+    std::optional<PathRecord> path;  // --estimate truth
+    double path_lag = 0.0;           // the analytic signal's position of the path's first step
     double noise_per_bin;
     double first;           // first LTS position predicted with the nominal clock
     double cell_power;      // a data cell's mean power at the receiver's FFT (the ICI's scale)
@@ -170,8 +176,10 @@ double analyticOf(const FrameSetup& setup, std::vector<float>& heard, double fir
     return on_card + static_cast<double>(rx_analytic.delaySamples());
 }
 
+enum class Noise : std::uint8_t { Drawn, None };
+
 Received transmit(const FrameSetup& setup, const phy::OfdmTables& tables, const fec::Codec& codec,
-                  std::uint64_t seed) {
+                  std::uint64_t seed, Noise noise) {
     const phy::OfdmGeometry& g = setup.geometry;
     sim::Random random(seed);
     Received out;
@@ -182,12 +190,15 @@ Received transmit(const FrameSetup& setup, const phy::OfdmTables& tables, const 
     codec.encode(out.info, air);
     OnAir on_air =
         onAir(setup, tables, air, std::pow(cellScale(g), 2) / powerRatioFromDb(setup.snr_db));
-    out.noise_per_bin = 4.0 * static_cast<double>(g.fft_size) * on_air.sigma * on_air.sigma;
-    out.cell_power = on_air.cell_power;
+    const double rx_gain = powerRatioFromDb(setup.rx_gain_db);
+    out.noise_per_bin =
+        rx_gain * 4.0 * static_cast<double>(g.fft_size) * on_air.sigma * on_air.sigma;
+    out.cell_power = rx_gain * on_air.cell_power;
     out.es_n0_db = on_air.es_n0_db;
     out.evm_db = on_air.evm_db;
     sim::ReceiverConfig receiver_config;
-    receiver_config.noise_sigma = on_air.sigma;
+    receiver_config.noise_sigma = noise == Noise::Drawn ? on_air.sigma : 0.0;
+    receiver_config.rx_gain_db = setup.rx_gain_db;
     receiver_config.if_filter = setup.if_filter;
     sim::Receiver receiver(receiver_config, random.child("noise"));
     std::vector<float> audio = std::move(on_air.audio);
@@ -199,18 +210,15 @@ Received transmit(const FrameSetup& setup, const phy::OfdmTables& tables, const 
     tx_analytic.process(audio, sent);
     sim::Path path({.gain = 1.0, .fading = setup.fading, .dial_offset_hz = setup.dial_hz},
                    random.child("path"));
-    receiver_config.noise_sigma = 0.0;
-    sim::Receiver twin(receiver_config, random.child("twin"));
     std::vector<float> heard(audio.size());
-    std::vector<float> clean(setup.estimate == EstimateSource::Truth ? audio.size() : 0);
+    if (setup.estimate == EstimateSource::Truth) out.path.emplace(g);
     for (std::size_t n = 0; n < audio.size(); ++n) {
-        const float arriving = path.step(std::complex<double>(sent[n]));
-        heard[n] = receiver.step(arriving, false);
-        if (!clean.empty()) clean[n] = twin.step(arriving, false);
+        heard[n] = receiver.step(path.step(std::complex<double>(sent[n])), false);
+        if (out.path) out.path->step(path);
     }
     const double first = static_cast<double>(on_air.frame_at + delay + receiver.latencySamples());
     out.first = analyticOf(setup, heard, first, out.analytic);
-    if (!clean.empty()) analyticOf(setup, clean, first, out.clean);
+    out.path_lag = out.first - static_cast<double>(on_air.frame_at + delay);
     return out;
 }
 
@@ -251,6 +259,21 @@ std::vector<double> noiseOf(const FrameSetup& setup, const std::vector<double>& 
     return noise;
 }
 
+// The transmitter's distortion fades with the signal: on each carrier its power through the frame's
+// mean path.
+void addDistortion(const Chain& chain, const phy::ChannelEstimate& truth,
+                   std::vector<double>& noise) {
+    const std::size_t carriers = noise.size();
+    const std::size_t symbols = truth.h.size() / carriers;
+    for (std::size_t c = 0; c < carriers; ++c) {
+        double power = 0.0;
+        for (std::size_t i = c; i < truth.h.size(); i += carriers)
+            power += std::norm(std::complex<double>(truth.h[i]));
+        noise[c] +=
+            chain.distortion(c) * power / static_cast<double>(symbols) / std::norm(chain.gain(c));
+    }
+}
+
 // The tool draws each frame independently, so only this frame informs its prior.
 void chooseFramePrior(const phy::OfdmTables& tables, Heard& heard) {
     const phy::PriorChoice choice = phy::choosePrior(tables, *heard.cells,
@@ -263,16 +286,36 @@ void chooseFramePrior(const phy::OfdmTables& tables, Heard& heard) {
     heard.fit = choice.fit;
 }
 
+phy::OfdmGridRead gridOf(const FrameSetup& setup, const Received& received) {
+    return {.first = received.first + setup.lock_error,
+            .stride = static_cast<double>(phy::symbolSamples(setup.geometry)),
+            .cfo_hz = setup.dial_hz / (1.0 + fractionFromPpm(setup.clock_ppm)),
+            .backoff = windowAdvance(setup)};
+}
+
+std::vector<dsp::Complex> sentCellsOf(const phy::OfdmTables& tables, const fec::Codec& codec,
+                                      std::span<const std::uint8_t> info) {
+    std::vector<std::uint8_t> air((tables.shape.air_bits + 7) / 8);
+    codec.encode(info, air);
+    return phy::sentCells(tables, air);
+}
+
 }  // namespace
 
-bool FrameRunner::readTruth(const phy::OfdmGridRead& grid, std::span<const dsp::Complex> clean,
-                            std::span<const std::uint8_t> info, phy::ChannelEstimate& estimate) {
-    const phy::OfdmTables& tables = state_->tables;
-    phy::OfdmCells cells;
-    state_->front_end.read(grid, clean, phy::kLtsSymbols + phy::dataSymbols(tables.shape), cells);
-    std::vector<std::uint8_t> air((tables.shape.air_bits + 7) / 8);
-    state_->codec.encode(info, air);
-    return trueEstimate(tables, cells, phy::sentCells(tables, air), estimate);
+void FrameRunner::State::learnChain(const FrameSetup& setup) {
+    // 16 frames hold ~700 cells a carrier: the clip's distortion, 15 dB or more under the cells,
+    // is averaged to 40 dB under them.
+    constexpr std::uint64_t kFrames = 16;
+    constexpr std::uint64_t kSeed = 1ULL << 41U;  // past every measured frame's
+    FrameSetup still = setup;
+    still.fading.reset();
+    for (std::uint64_t frame = 0; frame < kFrames; ++frame) {
+        const Received received = transmit(still, tables, codec, kSeed + frame, Noise::None);
+        phy::OfdmCells cells;
+        front_end.read(gridOf(still, received), received.analytic,
+                       phy::kLtsSymbols + phy::dataSymbols(tables.shape), cells);
+        chain.add(cells, sentCellsOf(tables, codec, received.info));
+    }
 }
 
 double windowAdvance(const FrameSetup& setup) {
@@ -282,12 +325,8 @@ double windowAdvance(const FrameSetup& setup) {
 FrameResult FrameRunner::run(std::uint64_t seed) {
     const phy::OfdmGeometry& g = setup_.geometry;
     const phy::OfdmTables& tables = state_->tables;
-    const Received received = transmit(setup_, tables, state_->codec, seed);
-    const phy::OfdmGridRead grid{
-        .first = received.first + setup_.lock_error,
-        .stride = static_cast<double>(phy::symbolSamples(g)),
-        .cfo_hz = setup_.dial_hz / (1.0 + fractionFromPpm(setup_.clock_ppm)),
-        .backoff = windowAdvance(setup_)};
+    const Received received = transmit(setup_, tables, state_->codec, seed, Noise::Drawn);
+    const phy::OfdmGridRead grid = gridOf(setup_, received);
     phy::OfdmCells cells;
     state_->front_end.read(grid, received.analytic,
                            phy::kLtsSymbols + phy::dataSymbols(tables.shape), cells);
@@ -314,9 +353,14 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
         oracle = knownData(tables, state_->codec, received.info);
         heard.data = oracle;
     }
-    if (setup_.estimate == EstimateSource::Truth) {
-        if (!readTruth(grid, received.clean, received.info, truth)) return result;
+    if (received.path) {
+        std::vector<double> windows(phy::dataSymbols(tables.shape));
+        for (std::size_t m = 0; m < windows.size(); ++m)
+            windows[m] =
+                state_->front_end.windowStart(grid, phy::kLtsSymbols + m) - received.path_lag;
+        truth = trueEstimate(g, state_->chain, *received.path, windows);
         heard.given = &truth;
+        if (setup_.noise == NoiseSource::Truth) addDistortion(state_->chain, truth, heard.noise);
     }
     if (setup_.choose_prior) chooseFramePrior(tables, heard);
     if (setup_.noise == NoiseSource::Residual) readResiduals(tables, heard, result);

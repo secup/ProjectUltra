@@ -49,7 +49,7 @@ add_test(NAME ofdm_fer_recording_self_test COMMAND ofdm_fer --self-test)
 add_test(NAME ofdm_fer_smoke COMMAND ofdm_fer --rung 5 --snr-db 12 --fading good --frames 8
                                      --jobs 2 --require-fer 0.01)
 # The true estimate (genie.hpp): 64QAM R3/4 at 24 dB on ITU Poor decodes every frame handed the
-# channel itself. A twin read off its grid, or cells divided by the wrong points, decodes none.
+# channel itself. Taps read off the frame's windows, or a chain at another phase, decode none.
 add_test(NAME ofdm_fer_true_estimate COMMAND ofdm_fer --rung 13 --snr-db 24 --fading poor
                                      --estimate truth --frames 8 --jobs 2 --require-fer 0.01)
 # A command line's exit code and output together: a refusal is the command line's (exit 2 with

@@ -36,11 +36,10 @@ enum class NoiseSource : std::uint8_t {
 const char* noiseName(NoiseSource source);
 
 // The channel estimate the decoder is handed (--estimate): the receiver's own (read); the channel
-// itself from a noiseless copy of the receiver on the same path, the ceiling of every estimate
-// (truth, genie.hpp); the receiver's with every data cell known, the bound of any data-aided
-// estimate (oracle); the receiver's, and on a failure again with the failed decode's own hard
-// decisions as known data cells (redecode) or its bits' extrinsic information as soft symbols
-// (resoft).
+// itself, from the path's taps and the filters, the ceiling of every estimate (truth, genie.hpp);
+// the receiver's with every data cell known, the bound of any data-aided estimate (oracle); the
+// receiver's, and on a failure again with the failed decode's own hard decisions as known data
+// cells (redecode) or its bits' extrinsic information as soft symbols (resoft).
 enum class EstimateSource : std::uint8_t { Read, Truth, Oracle, Redecode, Resoft };
 const char* estimateName(EstimateSource source);
 
@@ -64,7 +63,8 @@ struct FrameSetup {
     double lock_error = 0.0;
     std::optional<TxRender> tx = std::nullopt;  // none: phy's frame as modulated
     std::size_t data_cells = kProductionCells;  // the codeword's data cells
-    double clock_ppm = 0.0;  // rate error of the recording card, nominal grid at the receiver
+    double clock_ppm = 0.0;   // rate error of the recording card, nominal grid at the receiver
+    double rx_gain_db = 0.0;  // the receiver's audio gain, ahead of the card's full scale
     EstimateSource estimate = EstimateSource::Read;
     std::size_t observations = phy::kEstimateObservations;  // each cell's estimate's budget
     double extrinsic_scale = 1.0;  // resoft: the extrinsic LLRs' scale before the soft symbols
@@ -136,11 +136,6 @@ class FrameRunner {
     FrameResult run(std::uint64_t seed);
 
    private:
-    // --estimate truth's estimate: the noiseless copy's cells read on the receiver's grid, over the
-    // cells `info`'s codeword was sent in (genie.hpp). False when it cannot be read.
-    bool readTruth(const phy::OfdmGridRead& grid, std::span<const dsp::Complex> clean,
-                   std::span<const std::uint8_t> info, phy::ChannelEstimate& estimate);
-
     struct State;
     FrameSetup setup_;
     std::unique_ptr<State> state_;

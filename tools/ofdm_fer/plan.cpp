@@ -109,6 +109,7 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
     if (key == "frame-cells") return readFrameCells(value, plan);
     if (key == "frames") return count(1, 1000000, plan.frames);
     if (key == "clock-ppm") return real(plan.clock_ppm) && std::abs(plan.clock_ppm) <= 200.0;
+    if (key == "rx-gain-db") return real(plan.rx_gain_db) && std::abs(plan.rx_gain_db) <= 60.0;
     if (key == "seed") return count(0, 1ULL << 40U, plan.seed);
     if (key == "jobs") return count(1, 64, plan.jobs);
     if (key == "dial-hz") {
@@ -267,6 +268,8 @@ std::optional<Plan> planOf(int argc, char** argv) {
     const auto cp = static_cast<double>(geometryOf(plan).cp_samples);
     if (plan.advance && (*plan.advance < 0.0 || *plan.advance > cp)) return std::nullopt;
     if (plan.lock_error && std::abs(*plan.lock_error) > cp) return std::nullopt;
+    // The true channel is taken at one phase a carrier: the grid must run at the sender's clock.
+    if (plan.estimate == EstimateSource::Truth && plan.clock_ppm != 0.0) return std::nullopt;
     if (!readyTx(plan)) return std::nullopt;
     if ((plan.extrinsic_scale || !plan.reliability.empty()) &&
         plan.estimate != EstimateSource::Resoft)

@@ -383,12 +383,15 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
 ```
 
 - `--estimate` sets the channel estimate the decoder is handed (`ofdm_fer/decode.hpp`,
-  `genie.hpp`). `read` (the default) is the receiver's own. `truth` is the channel itself: the
-  frame is heard a second time through the same path by a noiseless copy of the receiver (the
-  same IF filter and card clock), and each data cell of that copy over the cell sent is the
-  channel at the cell, everything between the modulator and the FFT included; its error is 0.
-  It is the ceiling of every channel estimate (the Doppler's ICI is in the copy's cells, under
-  -27 dB on ITU Poor; run it without `--tx-clip`, whose distortion the copy also holds).
+  `genie.hpp`). `read` (the default) is the receiver's own. `truth` is the channel itself, its error 0: the
+  path's taps over each symbol's FFT window, times what every frame meets (the transmitter's
+  linear gain, the filters, the dial's and the grid's phase), learned per carrier from 16
+  noiseless frames of other payloads. It is the ceiling of every channel estimate, with
+  `--tx-clip` too: the transmitter's distortion and the Doppler's ICI stay noise, and `--noise
+  truth` prices both. It refuses `--clock-ppm`. Until this arm it was read off a noiseless copy of
+  the frame itself, which gave the decoder the clip's distortion as if it were channel: rung 4 as
+  the station sends it, AWGN, channel SNR 1 dB, 400 frames from seed 1, 84 decoded against 28.
+  `--rx-gain-db` sets the receiver's level under the card's full scale.
   `oracle` is the receiver's estimate with every data cell known (phy's data-aided estimate,
   phy.md): the bound of any data-aided estimate. `redecode` reads a frame that fails once more,
   its own decode's hard decisions re-encoded as known data cells, and counts it decoded when
