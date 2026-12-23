@@ -4,6 +4,7 @@
 // Two bands): one RobustReceiver per band on the same audio, until a call names its band. The
 // bands' chirps do not fire each other's detectors, so a frame is found by its own band's alone.
 
+#include <cstddef>
 #include <list>
 #include <optional>
 #include <span>
@@ -29,8 +30,9 @@ class BandReceiver {
     BandReceiver(std::span<const BandListening> bands, const Acceptance& accepts);
 
     // From the next push on, the call's band alone: the others are given silence for its audio, so
-    // their streams keep the same samples, and their events are dropped, those of frames already
-    // under way included. None: every band again. A receiver of one band always follows it.
+    // their streams keep the same samples, and their events are dropped. None: every band again. A
+    // band heard again gives no frame that started before: what was under way when it was left is
+    // gone, so no event starts before decidedThrough. A receiver of one band always follows it.
     void follow(std::optional<Band> band);
 
     // As RobustReceiver's, on the band followed. With none followed: an expectation goes to every
@@ -65,15 +67,19 @@ class BandReceiver {
     struct Listener {
         Band band;
         RobustReceiver receiver;
+        SampleTime heard_from = 0;  // its frames that start earlier are gone (follow)
     };
 
     bool listens(const Listener& listener) const { return !band_ || *band_ == listener.band; }
     const RobustReceiver& followed() const;
     RobustReceiver& followed();
     SampleTime earliestDecided() const;
+    // `listener`'s events from `first` on without the frames that are gone.
+    static void dropGone(const Listener& listener, std::vector<RxEvent>& events, std::size_t first);
 
     std::list<Listener> listeners_;  // a RobustReceiver stays where it is built
     std::optional<Band> band_;       // the one followed
+    SampleTime pushed_ = 0;          // the samples given
     SampleTime decided_ = 0;         // decidedThrough's floor: what it has already said
     std::vector<float> silence_;
     std::vector<RxEvent> dropped_;

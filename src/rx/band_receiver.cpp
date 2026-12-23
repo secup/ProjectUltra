@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
 #include <limits>
 #include <stdexcept>
 
@@ -39,7 +40,10 @@ void BandReceiver::follow(std::optional<Band> band) {
     if (band && std::ranges::count(listeners_, *band, &Listener::band) == 0)
         throw std::invalid_argument("not a band this receiver listens on");
     decided_ = decidedThrough();
+    const std::optional<Band> before = band_;
     band_ = !band && listeners_.size() == 1 ? listeners_.front().band : band;
+    for (Listener& listener : listeners_)
+        if (before && *before != listener.band && listens(listener)) listener.heard_from = pushed_;
 }
 
 const RobustReceiver& BandReceiver::followed() const {
@@ -58,18 +62,31 @@ void BandReceiver::setExpectation(const Expectation& expected, SampleTime from) 
         if (listens(listener)) listener.receiver.setExpectation(expected, from);
 }
 
+void BandReceiver::dropGone(const Listener& listener, std::vector<RxEvent>& events,
+                            std::size_t first) {
+    const auto gone = [&](const RxEvent& event) {
+        return event.evidence.start < listener.heard_from;
+    };
+    events.erase(
+        std::remove_if(events.begin() + static_cast<std::ptrdiff_t>(first), events.end(), gone),
+        events.end());
+}
+
 void BandReceiver::push(std::span<const float> audio, std::vector<RxEvent>& events) {
     work_.clear();
     silence_.resize(std::max(silence_.size(), audio.size()), 0.0F);
     for (Listener& listener : listeners_) {
         if (listens(listener)) {
+            const std::size_t first = events.size();
             listener.receiver.push(audio, events);
+            dropGone(listener, events, first);
             work_ += listener.receiver.work();
         } else {
             listener.receiver.push(std::span(silence_).first(audio.size()), dropped_);
             dropped_.clear();
         }
     }
+    pushed_ += static_cast<SampleTime>(audio.size());
     decided_ = decidedThrough();
 }
 
@@ -77,7 +94,9 @@ void BandReceiver::finish(std::vector<RxEvent>& events) {
     work_.clear();
     for (Listener& listener : listeners_) {
         if (!listens(listener)) continue;
+        const std::size_t first = events.size();
         listener.receiver.finish(events);
+        dropGone(listener, events, first);
         work_ += listener.receiver.work();
     }
 }

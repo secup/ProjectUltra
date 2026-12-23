@@ -106,6 +106,32 @@ ULTRA_TEST(aBandFollowedIsTheOnlyOneHeard) {
           frames.holds(events[1], 4, Band::Narrow));
 }
 
+// A band left out for a moment, a frame of its own under way, does not give that frame when it is
+// heard again: no event starts before what was already said to be decided. The next frame is read.
+ULTRA_TEST(aFrameUnderWayWhenItsBandIsLeftIsGone) {
+    const std::array bands{Band::Narrow, Band::Narrow};
+    const test::Transmission sent = framesOn(bands);
+    const test::Heard heard = test::overTheAir(sent.audio, {.snr_db = 20.0, .seed = 8});
+    const Frames frames{.sent = sent, .delay = heard.delay};
+    const std::span<const float> audio(heard.audio);
+    const std::size_t left = sent.frame_starts[0] + 7 * static_cast<std::size_t>(kSampleRateHz);
+    for (const std::size_t away : {std::size_t{1}, std::size_t{4800}}) {
+        BandReceiver receiver(bothBands(), test::sentBlocks(sent.infos));
+        std::vector<RxEvent> events;
+        hear(receiver, audio.first(left), events);
+        receiver.follow(Band::Wide);
+        hear(receiver, audio.subspan(left, away), events);
+        receiver.follow(std::nullopt);
+        CHECK(events.empty());
+        const SampleTime decided = receiver.decidedThrough();
+        hear(receiver, audio.subspan(left + away), events);
+        receiver.finish(events);
+        CHECK(events.size() == 1 && frames.holds(events[0], 1, Band::Narrow));
+        for (const RxEvent& event : events)
+            CHECK(event.evidence.start >= decided);
+    }
+}
+
 // A receiver of one band is a RobustReceiver: the same events, and always that band's call.
 ULTRA_TEST(aReceiverOfOneBandFollowsIt) {
     const std::array bands{Band::Wide, Band::Wide};
