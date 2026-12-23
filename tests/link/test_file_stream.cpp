@@ -75,6 +75,8 @@ ULTRA_TEST(theBytesMissingComeInTheirUnbrokenRuns) {
     const std::vector<StreamInterval> rest{{.offset = 0, .length = 20},
                                            {.offset = 30, .length = 90}};
     CHECK(known.missingRuns(rest) == Runs{});
+    const std::vector<StreamInterval> empty{{.offset = 60, .length = 0}};
+    CHECK(known.missingRuns(empty) == Runs({20, 70}));  // no byte, no cut
 }
 
 // What is left of an announced stream, whatever order it comes in; an announcement that names no

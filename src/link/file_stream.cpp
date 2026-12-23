@@ -150,7 +150,8 @@ std::optional<std::vector<std::size_t>> FileAssembler::missingRuns(
     if (advertised_ == 0 || advertised_ == kSaturated) return std::nullopt;
     std::vector<std::pair<std::size_t, std::size_t>> held(held_.begin(), held_.end());
     for (const StreamInterval& piece : claimed)
-        held.emplace_back(piece.offset, std::size_t{piece.offset} + piece.length);
+        if (piece.length > 0)
+            held.emplace_back(piece.offset, std::size_t{piece.offset} + piece.length);
     std::ranges::sort(held);
     held.emplace_back(advertised_, advertised_);
     std::vector<std::size_t> runs;

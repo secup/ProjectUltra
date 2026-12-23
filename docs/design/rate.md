@@ -997,12 +997,17 @@ sequence wrap before changing rate in a station.
     past its mask included, and holds no copy.
   - **The bursts** are those the sender makes: `streamWindow`, and `tailFloor` behind the Full chirp
     for the last one. That one takes the length that costs least, from the floor to W, its frames
-    going round again in the slots left. One frame at rung 3 is a whole burst of six.
+    going round again in the slots left: the best case, since the sender picks by its own losses
+    (link.md, The tail). One frame at rung 3 is a whole burst of six. Frames held past the ACK's
+    mask, which the sender sends again where the rung stays, take their slots in its next burst.
   - **The odds.** Each turn sends the held frames, then fresh ones, up to W; a frame fails first
     with F1, then with F2 / F1. Members are taken to fail independently, which a fade does not.
+    Priced with every loss of a burst shared instead, 33 of 883 prices named another rung and the
+    calls were no faster (1,000 and 5,000 bytes, 400 paired calls: +0.09 ± 0.09 s and +0.29 ± 0.41).
   - **The rest.** The last two windows and what is over are counted exactly; whole windows before
     them run at the steady rate. What is owed past H is taken out of both sides at its steady rate,
-    since the channel is not trusted that far, so the price has no step where H ends.
+    since the channel is not trusted that far. The end's own price counts in full within H and
+    fades to the steady one at 2 H, so there is no step where H ends and no byte far off decides.
 
   The surplus is the time saved less C_sr, at U_s in bytes, so that rungs rank by time. It costs
   1.5 ms a burst on an Apple M4, on the control step; the Pi 5's figure is an estimate so far, 10 ms.

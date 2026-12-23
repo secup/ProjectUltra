@@ -72,6 +72,16 @@ ULTRA_TEST(theLastBurstHasItsFewestMembers) {
     CHECK_NEAR(fresh(atLeast(5), half, 1), turn(5) + again / 32.0, 1e-9);
 }
 
+// Frames the sender does not know arrived go again before any copy: nine of them and two frames
+// that need a second copy fill eleven slots, and the copies the next two.
+ULTRA_TEST(unreportedFramesTakeTheirSlots) {
+    const FramesOwed two{.fresh = 2, .held = 0, .unreported = 9};
+    CHECK_NEAR(finishSeconds(atLeast(5), kSure, two), turn(11), 1e-9);
+    const FrameSends twice = sends(1.0, 0.0);
+    CHECK_NEAR(finishSeconds(atLeast(5), twice, two), turn(13), 1e-9);
+    CHECK_NEAR(fresh(atLeast(5), twice, 2), turn(5), 1e-9);
+}
+
 // A window of one: no copy to choose, so each frame is its own geometric wait.
 ULTRA_TEST(aFrameAloneWaitsItsSends) {
     const FrameSends odds = sends(0.5, 0.25);

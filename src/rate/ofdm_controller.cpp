@@ -194,28 +194,29 @@ double OfdmController::recutBytes(const OfdmBurstView& burst) const {
 // The cost is time lost against an instant change (rate.md: measured against an already-at-r
 // reference), so it is priced at the rate the link would have delivered in it: r's.
 double OfdmController::meanSurplus(std::size_t s, std::size_t r, double cost_s) const {
-    if (finish_s_) {
-        if (!std::isfinite((*finish_s_)[r])) return -std::numeric_limits<double>::infinity();
-        // The channel is taken to last H: what is owed past it saves nothing.
-        const double past_s = past_horizon_bytes_ * (1.0 / meanRate(s) - 1.0 / meanRate(r));
-        // One rate for every candidate, so that they rank by time.
-        return ((*finish_s_)[s] - (*finish_s_)[r] - past_s - cost_s) * meanRate(s);
-    }
     const double candidate = meanRate(r);
-    return config_.policy.horizon_s * (candidate - meanRate(s)) - cost_s * candidate - recut_bytes_;
+    const double steady =
+        config_.policy.horizon_s * (candidate - meanRate(s)) - cost_s * candidate - recut_bytes_;
+    if (!finish_s_) return steady;
+    if (!std::isfinite((*finish_s_)[r])) return -std::numeric_limits<double>::infinity();
+    // The channel is taken to last H: what is owed past it saves nothing.
+    const double past_s = past_horizon_bytes_ * (1.0 / meanRate(s) - 1.0 / candidate);
+    // One rate for every candidate, so that they rank by time.
+    const double end = ((*finish_s_)[s] - (*finish_s_)[r] - past_s - cost_s) * meanRate(s);
+    return steady + end_weight_ * (end - steady);
 }
 
 double OfdmController::finish(std::size_t index, std::span<const std::size_t> runs,
-                              std::size_t held) const {
+                              FramesOwed known) const {
     const double frame = config_.frame_bytes[index];
     if (frame <= 0.0) return std::numeric_limits<double>::infinity();
     double frames = 0.0;
     for (const std::size_t run : runs)
         frames += std::ceil(static_cast<double>(run) / frame);
     const auto owed = static_cast<std::size_t>(frames);
-    held = std::min({held, owed, config_.bursts[index].window()});
+    const std::size_t held = std::min({known.held, owed, config_.bursts[index].window()});
     return finishSeconds(config_.bursts[index], sends_[index],
-                         {.fresh = owed - held, .held = held});
+                         {.fresh = owed - held, .held = held, .unreported = known.unreported});
 }
 
 RungCode OfdmController::choose(bool may_climb) {
@@ -267,14 +268,19 @@ RungCode OfdmController::burst(const OfdmBurstView& burst) {
         const std::vector<std::size_t>& hold = burst.owed->hold;
         const auto bytes =
             static_cast<double>(std::accumulate(hold.begin(), hold.end(), std::size_t{0}));
-        past_horizon_bytes_ = std::max(0.0, bytes - config_.policy.horizon_s * rate);
+        const double horizon = config_.policy.horizon_s * rate;
+        past_horizon_bytes_ = std::max(0.0, bytes - horizon);
+        end_weight_ = horizon > 0.0 ? std::max(0.0, 1.0 - past_horizon_bytes_ / horizon) : 0.0;
+        if (end_weight_ == 0.0) return choose(may_climb);
         // Hold keeps the failed copies; a change re-cuts, and they are lost.
         const std::size_t s = ladderIndex(settled_);
         const auto held =
             static_cast<std::size_t>(std::ranges::count(burst.slots, false, &OfdmSlot::accepted));
+        const FramesOwed known{
+            .fresh = 0, .held = held, .unreported = burst.owed->unreported_frames};
         LadderRate seconds{};
         for (std::size_t r = 0; r < kLadderRungs; ++r)
-            seconds[r] = r == s ? finish(r, hold, held) : finish(r, burst.owed->change, 0);
+            seconds[r] = r == s ? finish(r, hold, known) : finish(r, burst.owed->change, {});
         finish_s_ = seconds;
     }
     return choose(may_climb);

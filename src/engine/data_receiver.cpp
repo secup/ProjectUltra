@@ -305,15 +305,19 @@ void DataReceiver::wish(const std::vector<rx::RxEvent>& events, const std::vecto
     const std::vector<rate::OfdmSlot> slots =
         ofdmSlots(events, refused,
                   descriptor ? std::optional<std::size_t>(descriptor->frames) : std::nullopt);
-    std::optional<std::vector<std::size_t>> lacks = file_.missingRuns(arq_.heldAhead());
-    std::optional<std::vector<std::size_t>> unclaimed = file_.missingRuns(arq_.claimed());
+    const std::vector<link::StreamInterval> held = arq_.heldAhead();
+    const std::vector<link::StreamInterval> claimed = arq_.claimed();
+    std::optional<std::vector<std::size_t>> lacks = file_.missingRuns(held);
+    std::optional<std::vector<std::size_t>> unclaimed = file_.missingRuns(claimed);
     const rate::OfdmBurstView view{
         .descriptor = descriptor ? std::optional<RungCode>(descriptor->rung) : std::nullopt,
         .read_rung = read_at,
         .slots = slots,
         .announced = descriptor ? descriptor->frames : std::size_t{0},
-        .owed = lacks && unclaimed ? std::optional(rate::OwedRuns{.hold = std::move(*lacks),
-                                                                  .change = std::move(*unclaimed)})
+        .owed = lacks && unclaimed ? std::optional(rate::OwedRuns{
+                                         .hold = std::move(*lacks),
+                                         .unreported_frames = held.size() - claimed.size(),
+                                         .change = std::move(*unclaimed)})
                                    : std::nullopt,
         .unreported_bytes = static_cast<double>(arq_.unreportedBytes())};
     outcome.scripted = wishes_.burst(commander_, view, proven);

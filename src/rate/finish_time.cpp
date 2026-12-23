@@ -29,11 +29,12 @@ double afterBurst(const RungBursts& rung, const FrameSends& sends, const Left& l
     const std::size_t again = std::min(owed.held, rung.window());
     const std::size_t first = std::min(owed.fresh, rung.window() - again);
     const std::size_t frames = again + first;
+    const std::size_t cycle = std::min(frames + owed.unreported, rung.window());
     std::vector<double> chance;
     chance.reserve(frames + 2);
     chance.push_back(1.0);
     for (std::size_t i = 0; i < frames; ++i) {
-        const std::size_t copies = slots / frames + (i < slots % frames ? 1 : 0);
+        const std::size_t copies = slots / cycle + (i < slots % cycle ? 1 : 0);
         double fails = i < again ? sends.another_fails : sends.first_fails;
         for (std::size_t copy = 1; copy < copies; ++copy)
             fails *= sends.another_fails;
@@ -41,15 +42,16 @@ double afterBurst(const RungBursts& rung, const FrameSends& sends, const Left& l
     }
     double seconds = rung.overhead_s + static_cast<double>(slots) * rung.member_s;
     // Without a fresh frame sent, all of them failing is this state again.
-    const std::size_t outcomes = first == 0 ? again : chance.size();
+    const bool same = first == 0 && owed.unreported == 0;
+    const std::size_t outcomes = same ? again : chance.size();
     for (std::size_t failed = 0; failed < outcomes; ++failed)
         seconds += chance[failed] * left[owed.fresh - first][owed.held - again + failed];
-    return first == 0 ? seconds / (1.0 - chance[again]) : seconds;
+    return same ? seconds / (1.0 - chance[again]) : seconds;
 }
 
 double leastAfterBurst(const RungBursts& rung, const FrameSends& sends, const Left& left,
                        FramesOwed owed) {
-    const std::size_t due = owed.fresh + owed.held;
+    const std::size_t due = owed.fresh + owed.held + owed.unreported;
     const std::size_t window = rung.window();
     if (due > window) return afterBurst(rung, sends, left, owed, window);
     double least = std::numeric_limits<double>::infinity();
@@ -83,7 +85,8 @@ double finishSeconds(const RungBursts& rung, const FrameSends& sends, FramesOwed
     for (std::size_t f = 0; f <= owed.fresh; ++f)
         for (std::size_t h = f == 0 ? 1 : 0; h + f <= total; ++h)
             left[f][h] = leastAfterBurst(rung, sends, left, {.fresh = f, .held = h});
-    return steady + left[owed.fresh][owed.held];
+    return steady + (owed.unreported == 0 ? left[owed.fresh][owed.held]
+                                          : leastAfterBurst(rung, sends, left, owed));
 }
 
 }  // namespace ultra::rate

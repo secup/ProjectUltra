@@ -14,7 +14,8 @@ namespace {
 RungCode wishOwing(std::optional<std::size_t> owed) {
     auto controller = controllerFor(config(kSix));
     Burst strong(kSix, 25.0, true);
-    if (owed) strong.view.owed = OwedRuns{.hold = {*owed}, .change = {*owed}};
+    if (owed)
+        strong.view.owed = OwedRuns{.hold = {*owed}, .unreported_frames = 0, .change = {*owed}};
     return controller.burst(strong.view);
 }
 
@@ -55,6 +56,19 @@ ULTRA_TEST(theHorizonEndsWithTheFile) {
     CHECK(wishOwing(0) == kNoRung);
 }
 
+// The end is counted within H and no longer from 2 H on: far from it no byte changes the wish.
+ULTRA_TEST(aFarEndIsNotCounted) {
+    const auto frame = static_cast<std::size_t>(config(kSix).frame_bytes[ladderIndex(kSix)]);
+    for (std::size_t frames = 130; frames < 143; ++frames)
+        for (const std::size_t extra : {0U, 1U}) {
+            auto controller = controllerFor(config(kSix));
+            Burst burst(kSix, kSevenDb, true);
+            const std::vector<std::size_t> owed{frames * frame + extra};
+            burst.view.owed = OwedRuns{.hold = owed, .unreported_frames = 0, .change = owed};
+            CHECK(controller.burst(burst.view) == RungCode{7});
+        }
+}
+
 // Each unbroken run is cut into frames of its own: seven short holes take rung 6 or a faster one
 // the same seven frames, so the faster one has no fewer to send and the change cannot pay.
 ULTRA_TEST(shortHolesFillNoFasterFrames) {
@@ -62,7 +76,7 @@ ULTRA_TEST(shortHolesFillNoFasterFrames) {
     const auto wish_for = [&](const std::vector<std::size_t>& runs) {
         auto controller = controllerFor(config(kSix));
         Burst strong(kSix, 25.0, true);
-        strong.view.owed = OwedRuns{.hold = runs, .change = runs};
+        strong.view.owed = OwedRuns{.hold = runs, .unreported_frames = 0, .change = runs};
         return controller.burst(strong.view);
     };
     CHECK(wish_for(std::vector<std::size_t>(26, frame)) == kNoRung);
