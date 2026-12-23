@@ -263,6 +263,20 @@ ULTRA_TEST(rungFourIsTheUpNeighbourOfRungThree) {
     CHECK(two.burst(RungCode{2}, burstAt(2, 0.95, 40.0, true)) == RungCode{3});
 }
 
+// A call whose band carries no DQPSK rung (500 Hz, full rate 0) steps past it: up from rung 2 to
+// rung 4, which a spread frame reads by its chirp. Wideband, rung 3 is rung 2's neighbour.
+ULTRA_TEST(aRungTheBandDoesNotCarryIsSteppedOver) {
+    constexpr LadderRate kNarrow =
+        ladderOf([](RungCode rung) { return rung == RungCode{3} ? 0.0 : fullRate(rung); });
+    std::vector<FrameReading> frames = burstAt(2, 0.95, 40.0, true);
+    for (FrameReading& frame : frames)
+        frame.chirp_snr_db = 20.0;
+    RobustRate rate(RungCode{2}, kNarrow);
+    CHECK(rate.burst(RungCode{2}, frames) == RungCode{4});
+    RobustRate wide(RungCode{2}, kFullRate);
+    CHECK(wide.burst(RungCode{2}, frames) == RungCode{3});
+}
+
 // A crossing that did not hold keeps rung 4 out of reach for its wait, however strong the frames.
 ULTRA_TEST(aFailedCrossingHoldsRungThreeForItsWait) {
     const RungCode four = kOfdmRungCodes.front();

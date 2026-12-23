@@ -9,25 +9,25 @@
 
 namespace ultra::rate {
 
-namespace {
-
-// A robust rung's neighbour, `step` codes away (the codes run slowest first): a robust rung, or
-// up from the top robust rung the first OFDM one, whose carrier curve reads it (rate.md, The
-// crossing and the connect pick: the rung across the boundary is a neighbour).
-std::optional<RungCode> neighbour(RungCode rung, int step) {
-    const int code = static_cast<int>(rung.value) + step;
-    if (code < 1 || code > kMaxRungCode) return std::nullopt;
-    const RungCode next{static_cast<std::uint8_t>(code)};
-    if (robustCurves(next)) return next;
-    if (step == 1 && next == kOfdmRungCodes.front() && carrierCurve(next)) return next;
-    return std::nullopt;
-}
-
-}  // namespace
-
 RobustRate::RobustRate(RungCode first, const LadderRate& full_rate)
     : current_(first), previous_(first), full_rate_(full_rate) {
     assert(robustCurves(first));
+}
+
+// The next rung the call carries (its full rate above 0: 500 Hz has no DQPSK rung) below or above
+// `rung`: a robust one, or up from the top robust one the first OFDM one, whose carrier curve reads
+// it (rate.md, The crossing and the connect pick: the rung across the boundary is a neighbour).
+std::optional<RungCode> RobustRate::neighbour(RungCode rung, Step step) const {
+    const int by = step == Step::Up ? 1 : -1;
+    for (int code = rung.value + by; code >= 1 && code <= kMaxRungCode; code += by) {
+        const RungCode next{static_cast<std::uint8_t>(code)};
+        const std::size_t index = ladderIndex(next);
+        if (index == kLadderRungs || full_rate_[index] <= 0.0) continue;
+        if (robustCurves(next) || (next == kOfdmRungCodes.front() && carrierCurve(next)))
+            return next;
+        return std::nullopt;
+    }
+    return std::nullopt;
 }
 
 double RobustRate::goodput(RungCode rung) const {
@@ -103,13 +103,14 @@ RungCode RobustRate::burst(RungCode rung, std::span<const FrameReading> frames) 
     // otherwise cost a dead burst per rung on the way down.
     RungCode best = current_;
     double best_goodput = goodput(current_);
-    for (int step = -1; const std::optional<RungCode> down = neighbour(current_, step); --step) {
+    for (std::optional<RungCode> down = neighbour(current_, Step::Down); down;
+         down = neighbour(*down, Step::Down)) {
         if (goodput(*down) > best_goodput) {
             best = *down;
             best_goodput = goodput(*down);
         }
     }
-    const std::optional<RungCode> up = neighbour(current_, +1);
+    const std::optional<RungCode> up = neighbour(current_, Step::Up);
     if (up && carried && mayStepUpTo(*up) && goodput(*up) > best_goodput) best = *up;
     return best;
 }

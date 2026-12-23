@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -60,6 +61,8 @@ class RobustRate {
     std::int64_t waitBefore(RungCode rung) const;
 
    private:
+    enum class Step : std::uint8_t { Down, Up };
+    std::optional<RungCode> neighbour(RungCode rung, Step step) const;
     void noteStep(RungCode rung, bool carried);
     void wait(RungCode rung);               // an up step to `rung` failed: its wait doubles
     bool mayStepUpTo(RungCode rung) const;  // within burst(), this burst counted
