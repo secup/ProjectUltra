@@ -60,6 +60,22 @@ struct Restarted {
         rx.push_back(sent);
     }
 
+    // The sender's own key-down, and the word it then took from the receiver.
+    void keyAgain(std::uint32_t call, SampleTime begin) {
+        auto key = row(TraceKind::KeyedSpan, call, begin + 5);
+        key.begin = begin;
+        key.key = engine::TraceKey::Control;
+        tx.push_back(key);
+    }
+
+    void apply(std::uint32_t call, SampleTime at, std::uint8_t group) {
+        auto verdict = row(TraceKind::AckDisposition, call, at);
+        verdict.word_set = true;
+        verdict.word.group = group;
+        verdict.disposition = engine::TraceDisposition::Applied;
+        tx.push_back(verdict);
+    }
+
     bool falseAck() const {
         return checkAcks({{tx}, {rx}, rawStream(1000), 1.0}, data).false_ack_s.has_value();
     }
@@ -90,6 +106,33 @@ ULTRA_TEST(aNewReceiverCannotClaimWhatTheOldOneHeld) {
     CHECK(call.falseAck());
     call.rx.front().call = 2;
     CHECK(!call.falseAck());
+}
+
+// Nor is what the first receiver's words had proved: its new one may claim nothing before DATA.
+ULTRA_TEST(aNewReceiversWordIsCheckedFromTheStart) {
+    Restarted call;
+    call.send(1, 30, 0, 0, 100);
+    call.accept(1, 35, 0, 100);
+    call.reply(1, 40, 1);
+    call.reply(2, 70, 1);
+    CHECK(call.falseAck());
+    call.rx.back().word.group = 0;
+    CHECK(!call.falseAck());
+}
+
+// The caller misses the first reply and keys frame 3; the callee keys the same word again. Only the
+// second can be the one heard, and two in that window are still ambiguous.
+ULTRA_TEST(aWordKeyedAgainAfterTheSendersOwnKeyIsTheOneHeard) {
+    Restarted call;
+    call.send(1, 30, 0, 0, 100);
+    call.accept(1, 35, 0, 100);
+    call.reply(1, 40, 1);
+    call.keyAgain(1, 50);
+    call.reply(1, 60, 1);
+    call.apply(1, 100, 1);
+    CHECK(!call.falseAck());
+    call.reply(1, 70, 1);
+    CHECK(call.falseAck());
 }
 
 // A callee answers a burst it could not read before the caller has sent DATA (it was a Connect).
