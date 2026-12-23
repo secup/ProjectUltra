@@ -103,7 +103,7 @@ ULTRA_TEST(theConnectReferenceUsesTheAnswerersAnnouncedRecovery) {
 
     wire::Connect request{};
     request.caller = caller.callsign;
-    request.waveform_mask = catalogWaveformMask();
+    request.waveform_mask = catalogWaveformMask(Band::Wide);
     request.deaf_after_ms = static_cast<std::uint16_t>(sender / kSamplesPerMs);
     request.payload_bytes = 32 * 1024;  // no offered rung fits one burst to override the reference
     StationCore core(answerer);
@@ -134,7 +134,7 @@ void checkFailedChirp(SampleTime start, bool in_call) {
     ReceiverGate::startSession(station.core, kPeriod);
     wire::Connect request{};
     request.caller = callsignOf("VE2ABC");
-    request.waveform_mask = catalogWaveformMask();
+    request.waveform_mask = catalogWaveformMask(Band::Wide);
     request.forced_rung = RungCode{1};
     const session::Heard connect{.frame = {1, wire::hashCallsign(request.caller),
                                            wire::hashCallsign(settings.callsign), request},

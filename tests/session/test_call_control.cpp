@@ -6,6 +6,7 @@
 #include <variant>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "call_harness.hpp"
 #include "check.hpp"
@@ -27,7 +28,7 @@ ULTRA_TEST(aCallIsAnswered) {
     CHECK(connect.decoded && connect.modulation == Modulation::Spread && connect.end == 353536);
     // It offers every rung's waveform, as the catalog has them: a call has no type.
     const auto* offer = std::get_if<wire::Connect>(&connect.frame.body);
-    CHECK(offer != nullptr && offer->waveform_mask == catalogWaveformMask());
+    CHECK(offer != nullptr && offer->waveform_mask == catalogWaveformMask(Band::Wide));
     b.control.heard(heardOf(connect));
     const OnAir ack = b.transmit(connect.end, a.hash).value_or(OnAir{});
     CHECK(ack.decoded && std::holds_alternative<wire::ConnectAck>(ack.frame.body));

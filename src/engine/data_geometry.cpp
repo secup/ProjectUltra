@@ -7,6 +7,7 @@
 #include <limits>
 #include <optional>
 
+#include "base/band.hpp"
 #include "base/units.hpp"
 #include "link/arq.hpp"
 #include "link/turn_timing.hpp"
@@ -133,15 +134,16 @@ link::SenderRungs senderRungs(Band band, RungCode first) {
     return {
         .first = first,
         .capacity = [band](RungCode rung) { return capacityOf(band, rung); },
-        .tail = {.burst = [band](RungCode rung,
-                                 std::size_t slots) { return dataBurstSamples(band, rung, slots); },
-                 .ack = [](RungCode rung) { return tx::ackShapeFor(rung).rendered_samples; },
-                 .floor =
-                     [band](RungCode rung, std::size_t due, bool short_chirp) {
-                         return tailFloor(
-                             band, rung, due,
-                             short_chirp ? sync::ChirpLength::Short : sync::ChirpLength::Full);
-                     }},
+        .tail = {
+            .burst = [band](RungCode rung,
+                            std::size_t slots) { return dataBurstSamples(band, rung, slots); },
+            .ack = [band](RungCode rung) { return tx::ackShapeFor(band, rung).rendered_samples; },
+            .floor =
+                [band](RungCode rung, std::size_t due, bool short_chirp) {
+                    return tailFloor(
+                        band, rung, due,
+                        short_chirp ? sync::ChirpLength::Short : sync::ChirpLength::Full);
+                }},
         .band = band,
     };
 }
@@ -174,7 +176,7 @@ rx::OfdmBurstExpectation ofdmBurstExpectation(Band band, RungCode rung, sync::Ch
 
 SampleTime turnSamples(Band band, RungCode rung, SampleTime sender_deaf_after,
                        SampleTime acker_deaf_after) {
-    const tx::AckShape& ack = tx::ackShapeFor(rung);
+    const tx::AckShape& ack = tx::ackShapeFor(band, rung);
     const SampleTime acker_ready = sender_deaf_after + wire::kReplyGuard + ack.rendered_samples +
                                    acker_deaf_after + wire::kReplyGuard;
     const link::ReplyWindow window = link::replyWindow(0, sender_deaf_after);
@@ -185,18 +187,18 @@ SampleTime turnSamples(Band band, RungCode rung, SampleTime sender_deaf_after,
 SampleTime missedTurnSamples(Band band, RungCode rung, SampleTime sender_deaf_after,
                              SampleTime acker_deaf_after) {
     const link::ReplyWindow window = link::replyWindow(0, sender_deaf_after);
-    return link::afterLatestAnswer(window, tx::ackShapeFor(rung).rendered_samples,
+    return link::afterLatestAnswer(window, tx::ackShapeFor(band, rung).rendered_samples,
                                    acker_deaf_after) +
            fullBurstSamples(band, rung);
 }
 
 const tx::AckShape* unprovenAckShape(Band band, RungCode highest) {
     if (highest == kNoRung) return nullptr;
-    const tx::AckShape& shape = tx::ackShapeFor(highest);
+    const tx::AckShape& shape = tx::ackShapeFor(band, highest);
     const SampleTime end = chirpToEndSamples(band, highest);
     for (const Rung& rung : kRungs)
         if (rung.code.value < highest.value && carries(band, rung) &&
-            (tx::ackShapeFor(rung.code).code != shape.code ||
+            (tx::ackShapeFor(band, rung.code).code != shape.code ||
              chirpToEndSamples(band, rung.code) != end))
             return nullptr;
     return &shape;

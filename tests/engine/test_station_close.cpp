@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
@@ -45,7 +46,8 @@ void checkOnlyCloses(const Station& b, SampleTime hung) {
     int turns = 0;
     for (std::size_t i = 0; i < spans.size(); ++i) {
         if (spans[i].first < hung) continue;
-        if (spans[i].second - spans[i].first <= tx::ackShapeFor(kNoRung).rendered_samples) {
+        if (spans[i].second - spans[i].first <=
+            tx::ackShapeFor(Band::Wide, kNoRung).rendered_samples) {
             ++turns;
             continue;
         }
@@ -240,7 +242,7 @@ void checkRedialWhileClosing(bool late, std::uint64_t seed) {
     SampleTime connect_start = -1;
     for (const auto& span : transmissions(b)) {
         if (span.first < hung || span.first >= connected ||
-            span.second - span.first <= tx::ackShapeFor(kNoRung).rendered_samples)
+            span.second - span.first <= tx::ackShapeFor(Band::Wide, kNoRung).rendered_samples)
             continue;
         ++connects;
         connect_start = span.first;
@@ -358,7 +360,7 @@ ULTRA_TEST(aClosingCallsLifetimeIsFixedAtTheHangUp) {
         seen = b.sent;
         for (const auto& span : transmissions(b))
             if (span.first > hung &&
-                span.second - span.first > tx::ackShapeFor(kNoRung).rendered_samples)
+                span.second - span.first > tx::ackShapeFor(Band::Wide, kNoRung).rendered_samples)
                 connect = span.first;
     }
     // Each of the three turns can take the full 1.5 s lead before its 19 s burst.

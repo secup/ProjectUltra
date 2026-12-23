@@ -57,13 +57,13 @@ that, and `tx` makes it audio.
   and reads the rendered audio through the spread modem at 25 dB with known
   timing and carrier.
 - **`tx/ack_tx.hpp`:** the tone ACK as the air carries it.
-  - `ackShapeFor(acknowledged)` takes the rung of the burst being answered. The sender knows
+  - `ackShapeFor(band, acknowledged)` takes the call's band and the rung of the burst being answered. The sender knows
     that rung before it hears the ACK. The command in the word affects the next burst.
-    Both stations use one `AckShape` per rung. Every rung and `kNoRung` take the full ACK.
+    Both stations use one `AckShape` per band and rung. Every rung and `kNoRung` take the full ACK.
   - Both shapes carry the same sealed 56 bits. The full code uses 240 air bits (7/30).
-    The study's `shortAckShape()` uses 120 (7/15). It keeps the 12 sync symbols and halves
+    The study's `shortAckShape(band)` uses 120 (7/15). It keeps the 12 sync symbols and halves
     the 60 coded 16-FSK symbols. No rung takes it without measured return-path evidence.
-  - `renderAck(word, key, shape, peak)`: `wire::sealAck` under the call's ACK key, encoded, then
+  - `renderAck(band, word, key, shape, peak)`: `wire::sealAck` under the call's ACK key, encoded, then
     `phy::ackModulate`'s sync and symbols peak-controlled with `constantEnvelopeControl()`.
     The tones have constant envelope, so peak equals RMS and the clip ratio is one.
     Band limiting can regrow peaks at tone boundaries. The same four iterations
@@ -72,7 +72,8 @@ that, and `tx` makes it audio.
   - `rendered_samples` counts the lead, sync, coded symbols and tail for key-down and the
     wait after a missed ACK. `ackSyncOfAudioStart` adds the 1024-sample lead to both bounds
     of the reply window. Adding `sync_to_end` to the detected sync then counts the remaining
-    samples through the tail. The full lengths are 75,776 and 74,752 samples respectively.
+    samples through the tail. The full lengths are 75,776 and 74,752 samples respectively. At
+    500 Hz the symbols last 2048 samples, so they are 149,504 and 148,480.
     The short lengths are 45,056 and 44,032. Each saves 30 symbols of 1024 samples.
 
 - `OfdmRenderCache` (M5 S4, engine.md Turn timing): a burst's frames rendered alone and kept.

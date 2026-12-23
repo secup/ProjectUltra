@@ -10,6 +10,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/bits.hpp"
 #include "check.hpp"
 #include "engine/call_trace.hpp"
@@ -143,7 +144,7 @@ ULTRA_TEST(theAckWindowIsWhereRxFindsTheSync) {
                                     .drive = wire::DriveAdvice::Hold,
                                     .move_epoch = 0},
                       wire::ackKey(wire::callPairKey(kB, kA, kKeys.callee), kSeq));
-    CHECK(window.accepts(ours, tx::ackShapeFor(kNoRung).code));
+    CHECK(window.accepts(ours, tx::ackShapeFor(Band::Wide, kNoRung).code));
     const std::array<std::uint8_t, wire::kAckBlockBytes> reversed =
         wire::sealAck(wire::AckWord{.type = wire::AckType::Ack,
                                     .group = 1,
@@ -152,8 +153,8 @@ ULTRA_TEST(theAckWindowIsWhereRxFindsTheSync) {
                                     .drive = wire::DriveAdvice::Hold,
                                     .move_epoch = 0},
                       wire::ackKey(wire::callPairKey(kA, kB, kKeys.callee), kSeq));
-    CHECK(
-        !window.accepts(reversed, tx::ackShapeFor(kNoRung).code));  // an ACK in the other direction
+    CHECK(!window.accepts(
+        reversed, tx::ackShapeFor(Band::Wide, kNoRung).code));  // an ACK in the other direction
 }
 
 ULTRA_TEST(onlyAnAckThatAnswersTheBurstIsEvidence) {
@@ -175,7 +176,7 @@ ULTRA_TEST(onlyAnAckThatAnswersTheBurstIsEvidence) {
     CHECK(job.has_value());
     if (!job) return;
     CHECK(job->not_before ==
-          3610000 + tx::ackShapeFor(kNoRung).sync_to_end + 9600 + wire::kReplyGuard);
+          3610000 + tx::ackShapeFor(Band::Wide, kNoRung).sync_to_end + 9600 + wire::kReplyGuard);
 }
 
 namespace {

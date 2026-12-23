@@ -11,6 +11,7 @@
 
 #include "ack_air.hpp"
 #include "air.hpp"
+#include "base/band.hpp"
 #include "check.hpp"
 #include "phy/ack_tone.hpp"
 #include "rx/ack_receiver.hpp"
@@ -54,7 +55,7 @@ AckWindow tailWindow(const Heard& heard, Acceptance accepts, std::size_t tail) {
 // The window's events, the audio pushed `chunk` samples at a time (0: at once).
 std::vector<AckEvent> receiveIn(const AckWindow& window, std::span<const float> audio,
                                 std::size_t chunk) {
-    AckReceiver receiver;
+    AckReceiver receiver{Band::Wide};
     receiver.expect(window);
     std::vector<AckEvent> events;
     for (std::size_t at = 0; at < audio.size();) {
@@ -150,10 +151,10 @@ ULTRA_TEST(noiseInBothIntervalsGivesOneEventAtTheLateEnd) {
     std::ranges::fill(sent.audio, 0.0F);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 91});
     const AckWindow window = tailWindow(heard, test::sentBlocks(sent.infos), kTail);
-    AckReceiver receiver;
+    AckReceiver receiver{Band::Wide};
     receiver.expect(window);
     const SampleTime due = window.from + static_cast<SampleTime>(kTail + kAckWindow) +
-                           static_cast<SampleTime>(phy::ackSamples(kAckCode.air_bits)) +
+                           static_cast<SampleTime>(phy::ackSamples(kAckCode.air_bits, Band::Wide)) +
                            receiver.decisionLag();
     std::vector<AckEvent> events;
     SampleTime pushed = 0;
@@ -179,7 +180,7 @@ ULTRA_TEST(aTailWindowOpenedAtTheLookbackIsSearchedWhole) {
         const AckWindow window = tailWindow(heard, test::sentBlocks(sent.infos), kTail);
         const auto idle = static_cast<std::size_t>(window.from + AckReceiver::kIdleHistory);
         const std::span<const float> audio(heard.audio);
-        AckReceiver set_late;
+        AckReceiver set_late{Band::Wide};
         std::vector<AckEvent> late;
         set_late.push(audio.first(idle), late);
         set_late.expect(window);

@@ -2,10 +2,12 @@
 // failure): one rung, then across to rung 3, inside the three changes the epoch bound allows
 // without a confirmation.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include "base/band.hpp"
 #include "base/rung.hpp"
@@ -141,6 +143,53 @@ ULTRA_TEST(aNarrowSenderCrossesDownToRungTwo) {
     CHECK(turns.rung() == kRung1 && !turns.mark());
     twoMissesAt(turns, kRung1);
     CHECK(turns.rung() == kRung1);
+}
+
+// A word commanding rung 3 at 500 Hz is no answer: no size is asked of that rung, its mask acks
+// nothing, its chirp and anchor flags are not taken, and the turn counts as unheard. A word without
+// a command, and one across to OFDM, are obeyed. The same word moves a wideband sender.
+ULTRA_TEST(aNarrowSenderRefusesTheRungItsBandLacks) {
+    constexpr RungCode kDqpsk{3};
+    std::vector<RungCode> asked;
+    ArqSender arq(2);
+    queueFile(arq, kRung2);
+    link::SenderRungs rungs{kRung2, [&asked](RungCode rung) {
+                                asked.push_back(rung);
+                                return capacityOf(rung);
+                            }};
+    rungs.band = Band::Narrow;
+    link::SenderTurns turns(
+        arq, kA, std::move(rungs),
+        [&asked](RungCode rung) {
+            asked.push_back(rung);
+            return std::size_t{2};
+        },
+        0);
+    const auto answer = [](link::SenderTurns& sender, wire::AckWord word) {
+        CHECK(sender.next(0).has_value());
+        sender.sent(lengthOf(sender.rung()));
+        return sender.acked(word, 0);
+    };
+    wire::AckWord word = ArqReceiver{}.ack(kDqpsk, wire::DriveAdvice::Hold);
+    word.next_short = true;
+    word.anchor_optional = true;
+    CHECK(!answer(turns, word) && turns.lastFate() == link::AckFate::Unusable);
+    CHECK(turns.rung() == kRung2 && arq.epoch() == 0 && !turns.takeMove());
+    CHECK(std::ranges::find(asked, kDqpsk) == asked.end());
+    const std::optional<link::BurstPlan> again = turns.next(0);
+    CHECK(again && !again->short_chirp && !again->anchor_optional);
+    turns.sent(lengthOf(kRung2));
+    word.next_short = word.anchor_optional = false;
+    word.rung = kNoRung;
+    CHECK(turns.acked(word, 0) && turns.rung() == kRung2);
+    word.rung = RungCode{4};
+    CHECK(answer(turns, word) && turns.rung() == RungCode{4});
+
+    ArqSender wide_arq(2);
+    queueFile(wide_arq, kRung2);
+    link::SenderTurns wide(wide_arq, kA, {kRung2, &capacityOf}, fixedWindow(2), 0);
+    word.rung = kDqpsk;
+    CHECK(answer(wide, word) && wide.rung() == kDqpsk);
 }
 
 // The same from higher up: one rung down, then straight across to the band's fastest robust rung.

@@ -7,6 +7,7 @@
 #include <optional>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
@@ -84,7 +85,7 @@ ULTRA_TEST(aRateChangeKeepsChannelEvidenceButARedialDropsIt) {
     rx::RobustReceiver receiver(Band::Wide, shapes,
                                 session::ControlCheck(session::Acceptance::FirstContact, kAnswerer,
                                                       kCaller, std::nullopt, session::CallKeys{}));
-    rx::AckReceiver acks;
+    rx::AckReceiver acks{Band::Wide};
     ReceiverRequest call{};
     call.acceptance = {session::Acceptance::FromPeer, kCaller, 0, kSeq};
     CHECK(applyRequest(receiver, acks, call, {.me = kAnswerer}, 0));

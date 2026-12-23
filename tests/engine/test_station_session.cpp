@@ -8,6 +8,7 @@
 #include <variant>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/splitmix64.hpp"
 #include "base/units.hpp"
@@ -122,7 +123,7 @@ ULTRA_TEST(anAckWindowIsSetUntilTheStreamPassesItsHistory) {
     rx::RobustReceiver receiver(
         Band::Wide, std::span(&kMember, 1),
         [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; });
-    rx::AckReceiver acks;
+    rx::AckReceiver acks{Band::Wide};
     ReceiverRequest window{};
     window.kind = ReceiverRequest::Kind::AckWindow;
     window.window = {
@@ -130,7 +131,7 @@ ULTRA_TEST(anAckWindowIsSetUntilTheStreamPassesItsHistory) {
         .to = 2000,
         .cfo_hz = 0.0,
         .accepts = [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; },
-        .code = tx::ackShapeFor(kNoRung).code};
+        .code = tx::ackShapeFor(Band::Wide, kNoRung).code};
     const SampleTime last = 1000 + rx::AckReceiver::kIdleHistory;
     CHECK(applyRequest(receiver, acks, window, {.me = kMe}, last));
     CHECK(!applyRequest(receiver, acks, window, {.me = kMe}, last + 1));

@@ -1,6 +1,5 @@
 // Two short-call stations. A's stream prefix alone identifies A before the first ACK.
 // An intact later member, a public Ident and even a valid file cannot stand in for it.
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -9,6 +8,7 @@
 #include <vector>
 
 #include "audio/playout.hpp"
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
@@ -130,7 +130,7 @@ struct Transfer {
         const auto& proof = b.identified.front();
         CHECK(proof.seq == b.connected.front().seq && proof.peer == b.connected.front().peer);
         CHECK(proof.at <= b.timeOf(Kind::FileReceived));
-        CHECK(proof.at < b.sent_at[first] - tx::ackShapeFor(kRung).rendered_samples);
+        CHECK(proof.at < b.sent_at[first] - tx::ackShapeFor(Band::Wide, kRung).rendered_samples);
     }
 
     void noFile() {
@@ -249,7 +249,7 @@ void checkClose(Transfer& pair, std::size_t turns, std::size_t silent = 0) {
         CHECK(index < pair.a.sent_at.size());
         if (index >= pair.a.sent_at.size()) continue;
         const auto window = link::replyWindow(pair.a.sent_at[index], deaf);
-        const auto start = record.at - tx::ackShapeFor(kRung).rendered_samples;
+        const auto start = record.at - tx::ackShapeFor(Band::Wide, kRung).rendered_samples;
         CHECK(start >= window.earliest && start <= window.latest);
     }
     CHECK(replies == turns - silent);

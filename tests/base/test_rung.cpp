@@ -33,6 +33,9 @@ static_assert(slowestFirstWithinWaveform());
 static_assert(bitsPerSymbol(Modulation::Spread) == 1);
 // Bit zero remains reserved. Removing a modem must not renumber the CONNECT offer.
 static_assert(robustWaveformMask() == 0x0A);
+// What a Connect offers: DPSK, OFDM and spread wideband, without DPSK at 500 Hz.
+static_assert(catalogWaveformMask(Band::Wide) == 0x0E);
+static_assert(catalogWaveformMask(Band::Narrow) == 0x0C);
 
 // The robust waveform mask against the catalog, from both sides: every robust rung's waveform has
 // its bit, and every bit set is some robust rung's waveform (no OFDM bit, none past the last

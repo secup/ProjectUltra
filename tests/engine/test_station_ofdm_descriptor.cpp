@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "audio/playout.hpp"
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
@@ -222,7 +223,7 @@ void checkFirstAnswer(const Station& a, const Station& b, const FirstWindow& win
     const SampleTime chirp = head.evidence.start - b.keying.input_latency;
     const auto span = static_cast<double>(read.total - read.lead);
     const SampleTime end = chirp + std::llround(span * head.evidence.clock_ratio);
-    CHECK(b.sent_at.back() - tx::ackShapeFor(kSettled).rendered_samples ==
+    CHECK(b.sent_at.back() - tx::ackShapeFor(Band::Wide, kSettled).rendered_samples ==
           link::replyNotBefore(end, announcedBy(a)));
 }
 
@@ -258,7 +259,7 @@ void checkHeldTail(const Station& a, const Station& b, const FirstWindow& window
           b.controls_sent.back().control == session::ControlJob::Ident);
     const auto end = window.start + static_cast<SampleTime>(window.full.total);
     const auto latest = link::replyWindow(end, announcedBy(a)).latest;
-    const auto ack_end = latest + tx::ackShapeFor(kSettled).rendered_samples;
+    const auto ack_end = latest + tx::ackShapeFor(Band::Wide, kSettled).rendered_samples;
     const auto earliest = link::replyNotBefore(ack_end, announcedBy(b));
     const auto code = tx::controlCode(tx::kControlModulation, wire::kShortContentBytes);
     const auto disconnect =

@@ -27,7 +27,7 @@ struct Channel {
     // The ACK's start in the window, seconds; none: uniform over the window.
     std::optional<double> place_s = std::nullopt;
     // The ACK's code: tx's full ACK, or its study shape (--ack short).
-    fec::CodeSpec ack = tx::ackShapeFor(kNoRung).code;
+    fec::CodeSpec ack = tx::ackShapeFor(Band::Wide, kNoRung).code;
     Band band = Band::Wide;
     std::optional<sim::IfFilter> if_filter = std::nullopt;  // the receiving radio's
 };

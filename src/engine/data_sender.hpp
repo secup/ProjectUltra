@@ -143,7 +143,7 @@ class DataSender {
     Band band() const { return band_; }  // the call's
     // The ACK the latest burst gets: the shape its rung's (tx::ackShapeFor), the full one before
     // any burst.
-    const tx::AckShape& ackShape() const { return tx::ackShapeFor(last_burst_.rung); }
+    const tx::AckShape& ackShape() const { return tx::ackShapeFor(band_, last_burst_.rung); }
     TraceDisposition lastDisposition() const { return disposition_; }
     const std::vector<link::ArqSender::Interval>& newlyAcked() const { return arq_.newlyAcked(); }
     std::optional<link::RungMove> takeMove() { return turns_->takeMove(); }

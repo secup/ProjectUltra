@@ -10,6 +10,7 @@
 #include <optional>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "engine/call_fixture.hpp"
@@ -115,7 +116,7 @@ ULTRA_TEST(anOfdmSendersStepDownAcrossIsHeard) {
         if (outcome.ack) ack = outcome.ack;
     }
     CHECK(covered > 0);
-    CHECK(ack && ack->shape && ack->shape->code == tx::ackShapeFor(kRung3).code);
+    CHECK(ack && ack->shape && ack->shape->code == tx::ackShapeFor(Band::Wide, kRung3).code);
     // Followed onto the robust side: rung 3 under its order.
     const rx::Expectation after = receiver.expectation();
     CHECK(after.down_up_burst && after.down_up_burst->member.code ==
@@ -168,7 +169,7 @@ void stepDownPastUnheardRung3(std::optional<std::size_t> lost) {
     // Its first member lost, the others name their epoch's start: held past the hole, not delivered
     // until its resend (link.md, The receiver adopts a re-cut).
     CHECK(acks == 1 && (lost ? covered == 0 : covered > 0));
-    CHECK(ack && ack->shape && ack->shape->code == tx::ackShapeFor(kRung2).code);
+    CHECK(ack && ack->shape && ack->shape->code == tx::ackShapeFor(Band::Wide, kRung2).code);
     if (!ack) return;
     CHECK(sender.answered(heardAck(*ack, at + 10000), 0));
     const std::optional<tx::TxJob> next = sender.nextJob(0);

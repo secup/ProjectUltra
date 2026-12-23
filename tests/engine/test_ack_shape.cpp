@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "base/units.hpp"
@@ -128,7 +129,7 @@ rx::AckEvent hearAck(rx::AckWindow window, const AckJob& ack) {
     const SampleTime origin = window.from - tx::ackSyncOfAudioStart(0);
     window.from -= origin;
     window.to -= origin;
-    rx::AckReceiver reader;
+    rx::AckReceiver reader{Band::Wide};
     reader.expect(window);
     std::vector<rx::AckEvent> events;
     reader.push(std::vector<float>(wire::kReplyGuard), events);
@@ -143,7 +144,7 @@ rx::AckEvent hearAck(rx::AckWindow window, const AckJob& ack) {
 }
 
 void checkMove(RungCode sent, RungCode command, bool closing) {
-    const auto& shape = tx::ackShapeFor(sent);
+    const auto& shape = tx::ackShapeFor(Band::Wide, sent);
     DataReceiver receiver(setupFor(sent, session::CallRole::Answerer), kPeer, nullptr,
                           requestMove(command));
     if (closing) receiver.closeCall();
@@ -177,7 +178,7 @@ void checkMove(RungCode sent, RungCode command, bool closing) {
     if (!next) return;
     CHECK(sender.lastBurst().epoch == 1);
     CHECK(sender.sent(ready + fullBurstSamples(Band::Wide, command), kLatency, 0.0).code ==
-          tx::ackShapeFor(command).code);
+          tx::ackShapeFor(Band::Wide, command).code);
 }
 }  // namespace
 
@@ -188,7 +189,7 @@ ULTRA_TEST(theAckCertifiesTheLastStartAfterItsLatestKeyUp) {
     const auto setup = setupFor(kLower, session::CallRole::Answerer);
     const SampleTime end = kStart - kLatency + chirpToEndSamples(setup.band, kLower);
     const SampleTime due = link::replyNotBefore(end, setup.peer_deaf_after);
-    const SampleTime earliest = due + tx::ackShapeFor(kLower).rendered_samples;
+    const SampleTime earliest = due + tx::ackShapeFor(Band::Wide, kLower).rendered_samples;
     const SampleTime latest = earliest + wire::kMaxAnswerLateness;
     const auto last = chirplessWindow(setup.band, latest, setup.deaf_after, kLatency).to;
     // One CRC-certified grid. Its gap to the measurement plus three sigmas, grown by the
@@ -228,7 +229,7 @@ ULTRA_TEST(theAckLengthBelongsToTheBurstBeforeTheRecut) {
 // when the latest word and the receiver's decision lag have passed: a short file's tail burst
 // (link.md, The tail) may still be answered from where W would have ended, so its late interval's.
 ULTRA_TEST(aSilentAckWindowExpiresOnceAtTheLastPossibleWordEndPlusLag) {
-    rx::AckReceiver reader;
+    rx::AckReceiver reader{Band::Wide};
     SampleTime at = 0;
     for (const auto rung : {kLower, kUpper, kLower}) {
         DataSender sender(setupFor(rung, session::CallRole::Caller), kSender,
@@ -237,13 +238,14 @@ ULTRA_TEST(aSilentAckWindowExpiresOnceAtTheLastPossibleWordEndPlusLag) {
         CHECK(job && job->rung == rung);
         if (!job) return;
         const auto window = sender.sent(at, kLatency, 0.0);
-        const auto code = tx::ackShapeFor(rung).code;
+        const auto code = tx::ackShapeFor(Band::Wide, rung).code;
         CHECK(window.code == code);
         CHECK(window.late.has_value());  // 16 bytes: one frame, a tail burst shorter than W
         reader.expect(window);
-        const SampleTime deadline = (window.late ? window.late->to : window.to) +
-                                    static_cast<SampleTime>(phy::ackSamples(code.air_bits)) +
-                                    reader.decisionLag();
+        const SampleTime deadline =
+            (window.late ? window.late->to : window.to) +
+            static_cast<SampleTime>(phy::ackSamples(code.air_bits, Band::Wide)) +
+            reader.decisionLag();
         CHECK(deadline > at);
         if (deadline <= at) return;
         std::vector<rx::AckEvent> events;
@@ -260,7 +262,7 @@ ULTRA_TEST(aSilentAckWindowExpiresOnceAtTheLastPossibleWordEndPlusLag) {
 // The first failed command is followed by a burst whose descriptor is lost. An anchor alone
 // carries no length. A single accepted member proves it even when the last member fails.
 ULTRA_TEST(aLostCommandCannotSelectTheShapeOfTheNextReply) {
-    const auto& original = tx::ackShapeFor(kUpper);
+    const auto& original = tx::ackShapeFor(Band::Wide, kUpper);
     DataReceiver receiver(setupFor(kUpper, session::CallRole::Answerer), kPeer, nullptr,
                           requestMove(kLower));
     const auto lost = reportBurst(receiver, kUpper, 100000, Proof::Descriptor).ack;
@@ -294,7 +296,7 @@ void miss(DataSender& sender, RungCode sent) {
     const SampleTime burst = dataBurstSamples(Band::Wide, sent, job->frames.size());
     const auto end = ready + burst;
     const auto window = sender.sent(end, kLatency, 0.0);
-    const auto& shape = tx::ackShapeFor(sent);
+    const auto& shape = tx::ackShapeFor(Band::Wide, sent);
     CHECK(window.code == shape.code);
     const SampleTime w_end = end + fullBurstSamples(Band::Wide, sent) - burst;
     const SampleTime last = link::replyWindow(w_end, kSenderDeaf).latest;
@@ -313,7 +315,7 @@ void answer(DataSender& sender, RungCode sent, const wire::AckWord& word) {
     if (!job) return;
     const auto end = job->not_before + fullBurstSamples(Band::Wide, sent);
     const auto window = sender.sent(end, kLatency, 0.0);
-    const auto& shape = tx::ackShapeFor(sent);
+    const auto& shape = tx::ackShapeFor(Band::Wide, sent);
     CHECK(window.code == shape.code);
     const auto block =
         wire::sealAck(word, wire::ackKey(wire::callPairKey(kPeer, kSender, kKeys.callee), kSeq));
@@ -380,7 +382,8 @@ ULTRA_TEST(aLostMultiRungDropWaitsForEachRungsOwnReply) {
                           requestMove(kDropped));
     const auto dropped = reportBurst(receiver, kUpper, 100000, Proof::Descriptor).ack;
     CHECK(dropped && dropped->word.rung == kDropped);
-    CHECK(dropped && dropped->shape && dropped->shape->code == tx::ackShapeFor(kUpper).code);
+    CHECK(dropped && dropped->shape &&
+          dropped->shape->code == tx::ackShapeFor(Band::Wide, kUpper).code);
     DataSender sender(setupFor(kUpper, session::CallRole::Caller), kSender,
                       link_fixture::encodedFile(std::vector<std::uint8_t>(16)));
     for (const RungCode rung : {kUpper, kLower, RungCode{3}, RungCode{2}})

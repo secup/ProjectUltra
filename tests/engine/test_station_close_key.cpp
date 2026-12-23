@@ -9,6 +9,7 @@
 #include <optional>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/sample_time.hpp"
 #include "base/splitmix64.hpp"
 #include "check.hpp"
@@ -88,7 +89,7 @@ SampleTime firstCloseOrigin() {
         step(a, b, air, kQuiet);
     CHECK(b.sent > sent);
     if (b.sent == sent) return 0;
-    return b.sent_at.back() - tx::ackShapeFor(kNoRung).rendered_samples;
+    return b.sent_at.back() - tx::ackShapeFor(Band::Wide, kNoRung).rendered_samples;
 }
 
 struct Outcome {
@@ -113,8 +114,9 @@ Outcome closeHeardUnder(SampleTime origin, std::optional<std::uint32_t> key_over
     const std::uint32_t key =
         key_override.value_or(wire::ackKey(wire::callPairKey(hb, ha, w1awKey()), firstCallSeq(ha)));
     const wire::AckWord close{wire::AckType::Close, 0, 0, kNoRung, wire::DriveAdvice::Hold, 0};
-    const std::vector<float> audio = tx::renderAck(Band::Wide, close, key, tx::ackShapeFor(kNoRung),
-                                                   settingsFor("W1AW", kSeedB).peak);
+    const std::vector<float> audio =
+        tx::renderAck(Band::Wide, close, key, tx::ackShapeFor(Band::Wide, kNoRung),
+                      settingsFor("W1AW", kSeedB).peak);
     std::vector<float> inject(static_cast<std::size_t>(origin), 0.0F);
     inject.insert(inject.end(), audio.begin(), audio.end());
     // A hears only the injection until B's first Close has passed A's input.

@@ -61,7 +61,7 @@ std::optional<RungCode> provenRung(const std::vector<rx::RxEvent>& events,
 
 // Without proof, answer only if every possible sender rung has the same ACK shape.
 const tx::AckShape* ackShapeOf(Band band, std::optional<RungCode> proven, RungCode highest) {
-    return proven ? &tx::ackShapeFor(*proven) : unprovenAckShape(band, highest);
+    return proven ? &tx::ackShapeFor(band, *proven) : unprovenAckShape(band, highest);
 }
 
 }  // namespace

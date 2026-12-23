@@ -333,7 +333,7 @@ the burst sender's report is in air time, rx's stream in capture positions (inpu
 ```
 w         = turns.sent(report.frame_end)
 from, to  = tx::ackSyncOfAudioStart(w.earliest) + I, tx::ackSyncOfAudioStart(w.latest) + I
-shape     = tx::ackShapeFor(the burst's rung)   (window.code = shape.code)
+shape     = tx::ackShapeFor(the call's band, the burst's rung)   (window.code = shape.code)
 ack_end   = event.start - I + shape.sync_to_end
 missed    = turns.missed(shape.rendered_samples)
 chirp_air = evidence.start - I

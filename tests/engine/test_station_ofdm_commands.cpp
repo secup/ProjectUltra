@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "audio/playout.hpp"
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
@@ -77,14 +78,14 @@ bool nextKey(Station& s, const Station& peer, std::uint64_t& noise) {
 }
 
 std::optional<wire::AckWord> readAck(std::span<const float> audio, std::uint32_t key) {
-    rx::AckReceiver reader;
+    rx::AckReceiver reader{Band::Wide};
     const SampleTime sync = tx::ackSyncOfAudioStart(0);
     reader.expect({.from = sync,
                    .to = sync,
                    .cfo_hz = 0.0,
                    .accepts = [key](std::span<const std::uint8_t> block,
                                     const fec::CodeSpec&) { return wire::ackAccepts(block, &key); },
-                   .code = tx::ackShapeFor(kNoRung).code});
+                   .code = tx::ackShapeFor(Band::Wide, kNoRung).code});
     std::vector<rx::AckEvent> heard;
     reader.push(audio, heard);
     reader.push(std::vector<float>(static_cast<std::size_t>(reader.decisionLag())), heard);
@@ -249,7 +250,7 @@ struct Transfer {
         const auto& head = b.frames_heard[before];
         CHECK(head.frame_kind == rx::RxEventKind::DescriptorDecoded);
         const SampleTime end = b.sent_at.back();
-        const SampleTime start = end - tx::ackShapeFor(kNoRung).rendered_samples;
+        const SampleTime start = end - tx::ackShapeFor(Band::Wide, kNoRung).rendered_samples;
         if (start < 0 || end > static_cast<SampleTime>(b.air.size())) return false;
         checkTiming(head, start, turn.sent);
         auto audio = std::span(b.air).subspan(static_cast<std::size_t>(start),
@@ -259,8 +260,9 @@ struct Transfer {
         auto word = readAck(audio, key);
         CHECK(word.has_value());
         if (!word || word->type != wire::AckType::Ack) return false;
-        CHECK(std::ranges::equal(audio, tx::renderAck(Band::Wide, *word, key,
-                                                      tx::ackShapeFor(kNoRung), call.peer.peak)));
+        CHECK(std::ranges::equal(
+            audio, tx::renderAck(Band::Wide, *word, key, tx::ackShapeFor(Band::Wide, kNoRung),
+                                 call.peer.peak)));
         CHECK(word->move_epoch == turn.epoch && word->frame_mask == 0);
         if (turn.lose_members) {
             // B adopted the epoch from the descriptor; on the air its word becomes one that
@@ -272,8 +274,8 @@ struct Transfer {
             CHECK(word->group == (stream.receiver_next & 0x3FU));
         }
         word->rung = turn.command;
-        const auto reply =
-            tx::renderAck(Band::Wide, *word, key, tx::ackShapeFor(kNoRung), call.peer.peak);
+        const auto reply = tx::renderAck(Band::Wide, *word, key,
+                                         tx::ackShapeFor(Band::Wide, kNoRung), call.peer.peak);
         if (reply.size() != audio.size()) return false;
         std::ranges::copy(reply, audio.begin());
         if (turn.lose_ack) std::ranges::fill(audio, 0.0F);
