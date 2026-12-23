@@ -13,7 +13,7 @@ namespace ultra::engine {
 
 rate::RungBursts rungBursts(const OfdmCall& call, RungCode rung) {
     const Band band = call.band;
-    if (!bandCarries(band, rung)) return {};
+    if (!carries(band, rung)) return {};
     const std::size_t full = dataWindow(band, rung);
     const double turn_s = static_cast<double>(full) * frameBytes(band, rung) /
                           call.full_rate[rate::ladderIndex(rung)];

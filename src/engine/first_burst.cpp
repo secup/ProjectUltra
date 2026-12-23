@@ -87,7 +87,7 @@ rx::FirstContact firstBurstOpener(Band band, RungCode cap, const wire::CalledSta
         const std::optional<wire::ControlFrame> frame = wire::openCallBurst(info, called);
         if (!frame) return std::nullopt;
         const auto& head = std::get<wire::CallBurst>(frame->body);
-        if (head.rung.value > cap.value || !bandCarries(band, head.rung)) return std::nullopt;
+        if (head.rung.value > cap.value || !carries(band, head.rung)) return std::nullopt;
         const fec::CodeSpec code = rx::dataShapeOf(*rungOfCode(head.rung)).code;
         const std::uint32_t data =
             wire::dataKey(wire::callPairKey(frame->from, called.me, called.key), frame->seq);

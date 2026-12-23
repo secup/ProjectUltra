@@ -316,7 +316,9 @@ the burst; never read live from rx on the control thread), rounded to the neares
 **The call's band.** Every length, window, shape and expectation of the data path takes the
 call's band (`session::DataSetup::band`, from `CallSettings::band`). Both ends compute the
 nominal window from the band and the rung alone. A band carries every rung
-wideband and the OFDM rungs at 500 Hz (`bandCarries`), and every rung it carries renders one
+wideband, and at 500 Hz every rung but DQPSK's rung 3 (base's `carries`, held to phy's modems by a
+test): there the robust rungs are 1 and 2, their windows 1 and 2, and a step down from rung 4 goes
+to rung 2 (`rungBelow`, `robustRungsOf`). Every rung a band carries renders one
 member within the nominal longest burst (`kMaxBurstSamples`, link.md, Window): the window is at
 least 1. The descriptor's code is the same on both bands (`tx::kDescriptorCode`); its cells
 are the band's geometry's. A station accepts `Band::Wide` alone until a 500 Hz call is built.

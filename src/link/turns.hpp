@@ -85,15 +85,16 @@ struct TailCosts {
 inline constexpr std::size_t kOpeningSlots = 2;
 
 // A call's data rungs as the sender may run them: `first`, its first burst's. A call has no type:
-// any catalog rung may be commanded, and unheard turns step down to the slowest rung, crossing
-// from the lowest OFDM rung to rung 3 on the way. `capacity`, if set, re-cuts the unacknowledged
-// bytes at a change between rungs of different capacities (ArqSender::recut); unset, every rung
-// carries the same frames.
+// any rung its band carries may be commanded, and unheard turns step down to the slowest rung,
+// crossing from the lowest OFDM rung to the band's fastest robust one on the way. `capacity`, if
+// set, re-cuts the unacknowledged bytes at a change between rungs of different capacities
+// (ArqSender::recut); unset, every rung carries the same frames.
 struct SenderRungs {
     RungCode first;
     CapacityRule capacity{};
     TailCosts tail{};
     std::size_t opening = kMaxWindow;  // kOpeningSlots on the air; as it is, no opening is short
+    Band band = Band::Wide;            // the call's: the rungs a step down goes through
 };
 
 // The receiver's estimate at one rung (link.md, The first rung). A full turn runs from one
@@ -235,6 +236,7 @@ class SenderTurns {
 
     ArqSender& arq_;
     PeerTiming timing_;
+    Band band_;
     RungCode rung_;
     // The robust rung an up-crossing left, while no usable word has answered at the new waveform.
     bool answered_ = false;  // a word was applied: the opening is over (kOpeningSlots)

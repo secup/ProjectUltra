@@ -5,7 +5,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <utility>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
@@ -123,4 +125,32 @@ ULTRA_TEST(aRefusedCommandGivesWayToTheSpentSendsStep) {
               move->cause == (spent ? link::MoveCause::SendsSpent : link::MoveCause::Command));
     }
     CHECK(!turns.next(0) && arq.failed());
+}
+
+// At 500 Hz there is no rung 3: an unheard sender at rung 4 goes to rung 2, its mark flipped, then
+// to rung 1, and stays.
+ULTRA_TEST(aNarrowSenderCrossesDownToRungTwo) {
+    ArqSender arq(2);
+    queueFile(arq, RungCode{4});
+    link::SenderRungs rungs{RungCode{4}, &capacityOf};
+    rungs.band = Band::Narrow;
+    link::SenderTurns turns(arq, kA, std::move(rungs), fixedWindow(2), 0);
+    twoMissesAt(turns, RungCode{4});
+    CHECK(turns.rung() == kRung2 && turns.mark());
+    twoMissesAt(turns, kRung2);
+    CHECK(turns.rung() == kRung1 && !turns.mark());
+    twoMissesAt(turns, kRung1);
+    CHECK(turns.rung() == kRung1);
+}
+
+// The same from higher up: one rung down, then straight across to the band's fastest robust rung.
+ULTRA_TEST(aNarrowSenderUnheardTwiceCrossesToRungTwo) {
+    ArqSender arq(2);
+    queueFile(arq, RungCode{8});
+    link::SenderRungs rungs{RungCode{8}, &capacityOf};
+    rungs.band = Band::Narrow;
+    link::SenderTurns turns(arq, kA, std::move(rungs), fixedWindow(2), 0);
+    twoMissesAt(turns, RungCode{8});
+    twoMissesAt(turns, RungCode{7});
+    CHECK(turns.rung() == kRung2 && turns.mark());
 }
