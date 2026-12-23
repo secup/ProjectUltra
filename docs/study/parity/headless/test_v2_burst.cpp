@@ -171,7 +171,8 @@ ULTRA_TEST(aFirstBurstFollowsACallSignatureAlone) {
     moved.send(Job::CallSignature, 5);
     const SampleTime end = moved.burst(100);
     CHECK(rejects([&] { moved.burst(end + 100, 1, kSeq + 1); }));
-    CHECK(rejects([&] { moved.send(Job::ShortConnect, end + 200); }));
+    moved.send(Job::ShortConnect, end + 200);  // frame 3 asks after it, once
+    CHECK(rejects([&] { moved.send(Job::ShortConnect, end + 400); }));
 }
 
 }  // namespace ultra::parity
