@@ -204,8 +204,12 @@ class CallControl {
     void waitForCrossedAnswer(const Heard& heard);
     void answerAgain(const Heard& heard);
     void queueAck();
-    // The call's first data rung, long or short (call_pick.cpp): `offered` the caller's mask,
-    // `forced` its forced rung (kNoRung: none).
+    // The offered waveforms (a caller's mask) that this station's band carries too.
+    std::uint8_t servable(std::uint8_t mask) const {
+        return static_cast<std::uint8_t>(mask & catalogWaveformMask(settings_.band));
+    }
+    // The call's first data rung, long or short (call_pick.cpp): `offered` the caller's servable
+    // mask, `forced` its forced rung (kNoRung: none).
     RungCode connectRung(const Heard& heard, std::uint8_t offered, RungCode forced,
                          std::uint16_t payload_bytes) const;
     // data_rung, or kFirstDataRung where the operator left the pick to the answerer.

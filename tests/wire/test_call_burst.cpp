@@ -7,6 +7,7 @@
 #include <span>
 #include <variant>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "wire/control_frame.hpp"
@@ -107,7 +108,7 @@ ULTRA_TEST(aConnectSaysWhetherItsStreamNamesTheCaller) {
     for (const bool named : {false, true}) {
         Connect connect{};
         connect.caller = makeCallsign("VE2ABC").value_or(Callsign{});
-        connect.waveform_mask = catalogWaveformMask();
+        connect.waveform_mask = catalogWaveformMask(Band::Wide);
         connect.callsign_item = named;
         std::vector<std::uint8_t> content(kLongContentBytes);
         packControl({7, hashCallsign(connect.caller), kCallee, connect}, content);

@@ -9,6 +9,7 @@
 #include <optional>
 #include <variant>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "call_harness.hpp"
 #include "check.hpp"
@@ -86,7 +87,7 @@ Heard connectHeard(const OnAir& connect, double snr_db, std::uint8_t mask) {
 }
 
 // The answer to the caller's first Connect, heard at `snr_db`.
-OnAir answerAt(Pair& pair, double snr_db, std::uint8_t mask = catalogWaveformMask(),
+OnAir answerAt(Pair& pair, double snr_db, std::uint8_t mask = catalogWaveformMask(Band::Wide),
                OnAir* connect = nullptr) {
     const OnAir sent = pair.a.transmit(0, pair.b.hash).value_or(OnAir{});
     pair.b.control.heard(connectHeard(sent, snr_db, mask));
@@ -103,12 +104,13 @@ void checkBothStartAt(Pair& pair, const OnAir& ack, RungCode rung) {
 
 // Inspect frame 3 as transmitted before simulating a caller with a narrower offer.
 OnAir shortAnswerAt(Pair& pair, RungCode caller, double snr_db,
-                    std::uint8_t mask = catalogWaveformMask()) {
+                    std::uint8_t mask = catalogWaveformMask(Band::Wide)) {
     const OnAir sent = sendShortRequest(pair.a, pair.b).request;
     Heard heard = heardOf(sent);
     auto* request = std::get_if<wire::ShortConnect>(&heard.frame.body);
     if (!request) return {};
-    CHECK(request->forced_rung == caller && request->waveform_mask == catalogWaveformMask());
+    CHECK(request->forced_rung == caller &&
+          request->waveform_mask == catalogWaveformMask(Band::Wide));
     request->waveform_mask = mask;
     heard.channel_snr_db = snr_db;
     pair.b.control.heard(heard);
@@ -152,7 +154,7 @@ ULTRA_TEST(bothCallsPriceThePromisedBytesOnTheCallersClock) {
     for (const int attempts : {0, 1}) {
         auto settings = configured("W1AW", 2, kNoRung, attempts);
         settings.deaf_after = kDeafAfter + 1;
-        const auto reference = expectedPick(kClean, catalogWaveformMask());
+        const auto reference = expectedPick(kClean, catalogWaveformMask(Band::Wide));
         CHECK(reference != kSingle && reference != kSeveral);
         bool priced_reference = false;
         settings.delivery_cost = [&](RungCode rung, std::size_t bytes, link::PeerTiming timing,
@@ -175,7 +177,7 @@ ULTRA_TEST(bothCallsPriceThePromisedBytesOnTheCallersClock) {
 
 ULTRA_TEST(sizingPreservesTheReferenceOnTiesOrWithoutASingleBurst) {
     for (const int attempts : {0, 1})
-        for (const auto mask : {catalogWaveformMask(), robustWaveformMask()})
+        for (const auto mask : {catalogWaveformMask(Band::Wide), robustWaveformMask()})
             checkReferencePick(attempts, mask);
 }
 
@@ -185,7 +187,7 @@ ULTRA_TEST(anUnknownOrSaturatedCountOrAFixedRungNeverRunsTheSizeComparison) {
         CHECK(false);
         return link::DeliveryCost{};
     };
-    const auto reference = expectedPick(kClean, catalogWaveformMask());
+    const auto reference = expectedPick(kClean, catalogWaveformMask(Band::Wide));
     Pair unknown(kNoRung, settings, 0);
     checkBothStartAt(unknown, answerAt(unknown, kClean), reference);
     Pair saturated(kNoRung, settings, std::numeric_limits<std::uint16_t>::max());
@@ -205,7 +207,7 @@ ULTRA_TEST(anUnknownOrSaturatedCountOrAFixedRungNeverRunsTheSizeComparison) {
 }
 
 ULTRA_TEST(aCheapButUnlikelyRungCannotWinOnAWeakReading) {
-    const auto reference = expectedPick(kWeak, catalogWaveformMask());
+    const auto reference = expectedPick(kWeak, catalogWaveformMask(Band::Wide));
     const auto unlikely = kOfdmRungCodes.back();
     CHECK(reference != unlikely && rate::connectOdds(kWeak, unlikely).value_or(1.0) < 0.5);
     auto settings = configured("W1AW", 2, kNoRung, 1);
@@ -220,10 +222,10 @@ ULTRA_TEST(aCheapButUnlikelyRungCannotWinOnAWeakReading) {
 
 ULTRA_TEST(aShortCallPicksItsFirstRungAsTheLongCallDoes) {
     for (const double snr_db : {kWeak, 5.0, kClean}) {
-        checkPicks(kNoRung, kNoRung, snr_db, expectedPick(snr_db, catalogWaveformMask()));
+        checkPicks(kNoRung, kNoRung, snr_db, expectedPick(snr_db, catalogWaveformMask(Band::Wide)));
     }
-    CHECK(isRobust(expectedPick(kWeak, catalogWaveformMask())));
-    CHECK(isOfdm(expectedPick(kClean, catalogWaveformMask())));  // the reading moved it
+    CHECK(isRobust(expectedPick(kWeak, catalogWaveformMask(Band::Wide))));
+    CHECK(isOfdm(expectedPick(kClean, catalogWaveformMask(Band::Wide))));  // the reading moved it
 }
 
 ULTRA_TEST(withoutAReadingTheAnswerNamesTheFirstDataRung) {
@@ -327,12 +329,13 @@ ULTRA_TEST(aShortConnectOfferingNoRungPreservesIdentificationAndFallback) {
 ULTRA_TEST(aRepeatedAnswerRepeatsTheCallsRung) {
     Pair pair;
     OnAir connect;
-    const OnAir lost = answerAt(pair, kClean, catalogWaveformMask(), &connect);
+    const OnAir lost = answerAt(pair, kClean, catalogWaveformMask(Band::Wide), &connect);
     const OnAir retry = nextFrame(pair.a, lost.end, pair.b.hash).value_or(OnAir{});
     CHECK(retry.decoded && retry.air == connect.air);
-    pair.b.control.heard(connectHeard(retry, kNoReading, catalogWaveformMask()));
+    pair.b.control.heard(connectHeard(retry, kNoReading, catalogWaveformMask(Band::Wide)));
     const OnAir ack = pair.b.transmit(retry.end, pair.a.hash).value_or(OnAir{});
-    CHECK(ack.air == lost.air && namedRung(ack) == expectedPick(kClean, catalogWaveformMask()));
+    CHECK(ack.air == lost.air &&
+          namedRung(ack) == expectedPick(kClean, catalogWaveformMask(Band::Wide)));
 }
 
 }  // namespace ultra::session

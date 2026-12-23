@@ -7,6 +7,7 @@
 #include <variant>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "wire/control_frame.hpp"
@@ -49,8 +50,9 @@ void checkSize(Request request, std::size_t offset, std::size_t bytes) {
 
 ULTRA_TEST(bothCallRequestsCarryTheStreamSizeInBigEndianOrder) {
     const Callsign caller = makeCallsign("VE2ABC").value_or(Callsign{});
-    checkSize(Connect{caller, catalogWaveformMask(), kNoRung, 0, 450}, 23, 36);
-    checkSize(ShortConnect{catalogWaveformMask(), kNoRung, 0, 450, ControlCode::Bits336}, 14, 16);
+    checkSize(Connect{caller, catalogWaveformMask(Band::Wide), kNoRung, 0, 450}, 23, 36);
+    checkSize(ShortConnect{catalogWaveformMask(Band::Wide), kNoRung, 0, 450, ControlCode::Bits336},
+              14, 16);
 }
 
 ULTRA_TEST(anOversizeStreamSaturatesBeforeNarrowing) {

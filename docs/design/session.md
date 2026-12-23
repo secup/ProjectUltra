@@ -310,8 +310,10 @@ SNR (rx's `evidence.channel_snr_db`, the one reading of the channel before the f
 The crossing and the connect pick) over every rung's full rate at the caller's announced deaf-after
 (the engine's, `CallSettings::full_rate`), none for a rung the mask leaves out. Where none of them
 is offered (no reading, say), the most robust rung the mask holds; a Connect whose mask holds no
-rung of the catalog is not answered. A Connect offers every waveform of the catalog
-(`catalogWaveformMask`): a call has no type. The rung is chosen once a call, on the Connect that
+rung of the band is not answered. A Connect offers every waveform its band carries
+(`catalogWaveformMask(band)`: at 500 Hz no DPSK), and the answerer reads the offer through its own
+band's mask: a call has no type. A caller ignores an answer that names a rung its band lacks: the
+exchange goes on as if it had not been heard. The rung is chosen once a call, on the Connect that
 opens it; a repeated answer repeats it, the same frame, so its copies still combine. A caller whose
 answer names no rung of the catalog keeps its own (`kFirstDataRung` when it picks). Both setups
 then start the call at the named rung. A configured `data_rung` is kNoRung or a rung of the catalog

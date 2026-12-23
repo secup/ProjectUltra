@@ -82,7 +82,7 @@ Kind fields, in order, one byte each unless noted:
 
 - **Connect** carries a waveform mask, forced rung, forced codewords, deaf-after and
   `payload_bytes` (bytes 23–24). Both request kinds offer every rung with
-  `catalogWaveformMask()`. Bit w means the caller receives `Waveform` w.
+  `catalogWaveformMask(band)`. Bit w means the caller receives `Waveform` w.
   `validWaveformMask` rejects bit 0 and any bit beyond the last waveform. Deaf-after is
   the delay from the end of the sender's frames until it hears again, rounded up in 10 ms steps.
 - **ConnectAck:** rung, codewords, selection SNR ((dB + 20) x 4), channel verdict, deaf-after.

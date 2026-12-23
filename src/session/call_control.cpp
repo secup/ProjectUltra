@@ -137,8 +137,9 @@ void CallControl::drawSeq() {
 void CallControl::sendConnect(SampleTime not_before) {
     wire::Connect connect{};
     connect.caller = settings_.me;
-    connect.waveform_mask = catalogWaveformMask();  // every rung's waveform: a call has no type
-    connect.forced_rung = settings_.data_rung;      // kNoRung: the answerer picks
+    connect.waveform_mask =
+        catalogWaveformMask(settings_.band);    // every rung's: a call has no type
+    connect.forced_rung = settings_.data_rung;  // kNoRung: the answerer picks
     connect.deaf_after_ms = deafMs(settings_.deaf_after);
     connect.payload_bytes =
         by_burst_ ? shortPayloadBytes() : wire::announcedPayloadBytes(stream_bytes_);
@@ -205,9 +206,10 @@ void CallControl::onConnect(const Heard& heard) {
     // The peer called anew (it lost the session): a new call, never an older Connect than the
     // exchange's latest frame from it.
     const bool renewed = answering && from_peer && heard.start > last_peer_start_;
-    // A caller that receives no rung of the catalog cannot be served: no answer.
+    // A caller that receives no rung of the band cannot be served: no answer.
     const auto& request = std::get<wire::Connect>(frame.body);
-    if ((!idle_call && !crossed && !renewed) || !mostRobustHeld(request.waveform_mask)) return;
+    const std::uint8_t offered = servable(request.waveform_mask);
+    if ((!idle_call && !crossed && !renewed) || !mostRobustHeld(offered)) return;
     // A renewed call ends the session the operator saw open.
     if (renewed && state_ == CallState::Connected) emit(CallEventKind::Disconnected);
     endExchange();
@@ -218,8 +220,7 @@ void CallControl::onConnect(const Heard& heard) {
     identify(request.caller);
     accepted_bytes_ = request.payload_bytes;
     callsign_item_ = request.callsign_item;
-    first_rung_ =
-        connectRung(heard, request.waveform_mask, request.forced_rung, request.payload_bytes);
+    first_rung_ = connectRung(heard, offered, request.forced_rung, request.payload_bytes);
     queueAck();  // the rung is picked once a call: a repeated answer repeats it
 }
 
@@ -266,7 +267,7 @@ void CallControl::onConnectAck(const Heard& heard) {
     if (state_ != CallState::Calling || frame.from != peer_ || frame.seq != seq_) return;
     // The station called answers, by its callsign (the frame's key already bound it).
     const wire::ConnectAck& ack = std::get<wire::ConnectAck>(frame.body);
-    if (ack.answerer != called_) return;
+    if (ack.answerer != called_ || lacks(settings_.band, ack.rung)) return;
     // The call is answered: a retry waiting for its slot, or queued, is dropped.
     const bool named = by_burst_;
     const auto bytes = named ? shortPayloadBytes() : wire::announcedPayloadBytes(stream_bytes_);
