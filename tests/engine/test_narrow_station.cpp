@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
+#include <iterator>
 #include <optional>
 #include <vector>
 
@@ -15,6 +17,7 @@
 #include "link/arq.hpp"
 #include "link/link_fixture.hpp"
 #include "link/turns.hpp"
+#include "session/call_types.hpp"
 #include "sim/if_filter.hpp"
 #include "sim/random.hpp"
 #include "sim/receiver.hpp"
@@ -22,17 +25,24 @@
 namespace ultra::engine {
 
 using namespace station_pair;  // NOLINT(google-build-using-namespace)
+using session::ControlJob;
 
 namespace {
 
 constexpr RungCode kLowestOfdm = kOfdmRungCodes.front();
 
+// How many short calls each station tries, and takes when it is above zero.
+struct ShortAttempts {
+    int caller;
+    int answerer;
+};
+
 // A station of a 500 Hz call: it picks its rungs, and its radio passes 1250-1750 Hz.
 struct NarrowPair {
     Station a;
     Station b;
-    explicit NarrowPair(int short_attempts)
-        : a(narrow("VE2ABC", 1, short_attempts)), b(narrow("W1AW", 2, short_attempts)) {
+    explicit NarrowPair(ShortAttempts tries)
+        : a(narrow("VE2ABC", 1, tries.caller)), b(narrow("W1AW", 2, tries.answerer)) {
         const auto filter = sim::IfFilter::design({.low_hz = 1250.0, .high_hz = 1750.0});
         CHECK(filter.has_value());
         a.radio.emplace(sim::ReceiverConfig{.if_filter = filter}, sim::Random(1));
@@ -47,13 +57,41 @@ struct NarrowPair {
     }
 };
 
-// One 400-byte file across the call; the fastest and the slowest rung its data went on.
-struct Rungs {
-    RungCode slowest = kNoRung;
-    RungCode fastest = kNoRung;
+// What a contact went through: the control frames each station sent, whether it connected as a
+// short call, and the rungs its data went on, in order.
+struct Contact {
+    std::vector<ControlJob> caller;
+    std::vector<ControlJob> answerer;
+    bool short_call = false;
+    std::vector<RungCode> rungs;
 };
-Rungs contact(int short_attempts, double level) {
-    NarrowPair pair(short_attempts);
+
+std::vector<ControlJob> controlsOf(const Station& station) {
+    std::vector<ControlJob> jobs;
+    jobs.reserve(station.controls_sent.size());
+    for (const StationEvent& event : station.controls_sent)
+        jobs.push_back(event.control);
+    return jobs;
+}
+
+// Whether the station set its call up with exactly `setup`: those frames first, in order, and none
+// of a call's setup after them.
+bool setUpBy(const std::vector<ControlJob>& sent, const std::vector<ControlJob>& setup) {
+    const auto closes = [](ControlJob job) {
+        return job == ControlJob::Disconnect || job == ControlJob::Ident;
+    };
+    const auto end = std::ranges::find_if(sent, closes);
+    return std::ranges::equal(sent.begin(), end, setup.begin(), setup.end()) &&
+           std::all_of(end, sent.end(), closes);
+}
+
+bool allOfdm(const std::vector<RungCode>& rungs) {
+    return std::ranges::all_of(rungs, [](RungCode rung) { return isOfdm(rung); });
+}
+
+// One 400-byte file across the call, delivered whole, both stations connected once.
+Contact contact(ShortAttempts tries, double level) {
+    NarrowPair pair(tries);
     const std::vector<std::uint8_t> file = fileOf(400, 7);
     CHECK(pair.a.core.sendFile(file) && pair.a.core.call(callsignOf("W1AW")));
     CHECK(run(pair.a, pair.b, 900.0, level) > 0.0);
@@ -62,14 +100,23 @@ Rungs contact(int short_attempts, double level) {
     CHECK(pair.a.saw(StationEventKind::Disconnected) && pair.b.saw(StationEventKind::Disconnected));
     std::vector<std::uint8_t> received;
     CHECK(pair.b.core.takeFile(received) && received == file);
-    Rungs used;
-    for (const RungCode rung : pair.a.rungs_sent) {
-        if (rung == kNoRung) continue;
-        CHECK(carries(Band::Narrow, rung));
-        if (used.slowest == kNoRung || rung.value < used.slowest.value) used.slowest = rung;
-        if (rung.value > used.fastest.value) used.fastest = rung;
+    Contact made{.caller = controlsOf(pair.a), .answerer = controlsOf(pair.b)};
+    CHECK(pair.a.connected.size() == 1 && pair.b.connected.size() == 1);
+    if (pair.a.connected.size() == 1 && pair.b.connected.size() == 1) {
+        const StationEvent& caller = pair.a.connected.front();
+        const StationEvent& answerer = pair.b.connected.front();
+        CHECK(caller.seq == answerer.seq && caller.seq != 0);
+        CHECK(caller.short_call == answerer.short_call);
+        CHECK(caller.short_code == answerer.short_code);
+        CHECK(caller.short_code.has_value() == caller.short_call);
+        made.short_call = caller.short_call;
     }
-    return used;
+    std::ranges::copy_if(pair.a.rungs_sent, std::back_inserter(made.rungs),
+                         [](RungCode rung) { return rung != kNoRung; });
+    CHECK(!made.rungs.empty());
+    CHECK(
+        std::ranges::all_of(made.rungs, [](RungCode rung) { return carries(Band::Narrow, rung); }));
+    return made;
 }
 
 }  // namespace
@@ -99,17 +146,35 @@ ULTRA_TEST(theSenderRungsCarryTheirBand) {
 }
 
 ULTRA_TEST(aFileCrossesA500HzCallAfterTheFullExchange) {
-    CHECK(isOfdm(contact(0, kQuiet).slowest));
-}
-ULTRA_TEST(aFileCrossesA500HzCallAfterAShortCall) {
-    CHECK(isOfdm(contact(1, kQuiet).slowest));
+    const Contact made = contact({.caller = 0, .answerer = 0}, kQuiet);
+    CHECK(!made.short_call && setUpBy(made.caller, {ControlJob::Connect}));
+    CHECK(setUpBy(made.answerer, {ControlJob::ConnectAck}));
+    CHECK(allOfdm(made.rungs));
 }
 
-// Under heavy noise the call walks down to the slowest rung and still delivers.
+ULTRA_TEST(aFileCrossesA500HzCallAfterAShortCall) {
+    const Contact made = contact({.caller = 1, .answerer = 1}, kQuiet);
+    CHECK(made.short_call);
+    CHECK(setUpBy(made.caller, {ControlJob::CallSignature, ControlJob::ShortConnect}));
+    CHECK(setUpBy(made.answerer, {ControlJob::AnswerSignature, ControlJob::ShortConnectAck}));
+    CHECK(allOfdm(made.rungs));
+}
+
+// An answerer that takes no short calls leaves the signature unanswered: the full exchange follows.
+ULTRA_TEST(aRefusedShortCallAt500HzGoesOnInFull) {
+    const Contact made = contact({.caller = 1, .answerer = 0}, kQuiet);
+    CHECK(!made.short_call);
+    CHECK(setUpBy(made.caller, {ControlJob::CallSignature, ControlJob::Connect}));
+    CHECK(setUpBy(made.answerer, {ControlJob::ConnectAck}));
+}
+
+// Under heavy noise the data starts on rung 2, steps down to rung 1 and still arrives.
 ULTRA_TEST(aFileCrossesA500HzCallUnderHeavyNoise) {
     constexpr double kHeavy = 1.2;
-    const Rungs used = contact(1, kHeavy);
-    CHECK(used.slowest == RungCode{1} && isRobust(used.fastest));
+    const Contact made = contact({.caller = 1, .answerer = 1}, kHeavy);
+    CHECK(!made.rungs.empty() && made.rungs.front() == RungCode{2});
+    CHECK(!made.rungs.empty() && made.rungs.back() == RungCode{1});
+    CHECK(std::ranges::is_sorted(made.rungs, std::ranges::greater{}, &RungCode::value));
 }
 
 }  // namespace ultra::engine
