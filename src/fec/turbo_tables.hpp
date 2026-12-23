@@ -14,6 +14,8 @@
 namespace ultra::fec {
 
 inline constexpr std::size_t kTailBits = 12;
+// The longest block: well past any frame, and every distance in it fits an int.
+inline constexpr std::size_t kMaxTurboInfoBits = 65536;
 
 struct TurboTables {
     std::size_t info_bits;  // K
@@ -28,8 +30,8 @@ struct TurboTables {
     std::uint64_t digest;
 };
 
-// The tables of a code with K + 12 <= N <= 6K + 12 (the rate matching's range; whole bytes are
-// the codec's requirement, not the tables').
+// The tables of a code with K up to kMaxTurboInfoBits and K + 12 <= N <= 6K + 12 (the rate
+// matching's range; whole bytes are the codec's requirement, not the tables').
 TurboTables buildTurboTables(std::size_t info_bits, std::size_t air_bits);
 
 }  // namespace ultra::fec

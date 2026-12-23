@@ -184,7 +184,7 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now, SampleTime lateness
     const std::optional<link::BurstPlan> plan = turns_->next(now, aloneShort(rung, shape, room));
     if (!plan) return std::nullopt;
     newly_received_ = {};
-    const fec::Codec codec(code);
+    const fec::Codec& codec = codecOf(code);
     tx::TxJob job;
     job.not_before = plan->not_before;
     job.shape = ofdm ? tx::TxShape::OfdmBurst : tx::TxShape::RobustBurst;
@@ -235,7 +235,7 @@ std::optional<DataSender::Ahead> DataSender::ahead(std::size_t limit) const {
     const Rung& rung = *rungOfCode(turns_->rung());
     if (!isOfdm(rung) || !arq_.awaitingAck()) return std::nullopt;
     const fec::CodeSpec code = rx::ofdmDataCode(rung);
-    const fec::Codec codec(code);
+    const fec::Codec& codec = codecOf(code);
     // The descriptor names the stream's window, a full burst's (repeats pad it), which
     // theNextBurstIsTheOneRenderedAhead pins; a tail burst names fewer (link.md, The tail), so its
     // head renders when keyed. Its anchor waits on the answer, so the head is rendered with one: a
@@ -251,6 +251,11 @@ std::optional<DataSender::Ahead> DataSender::ahead(std::size_t limit) const {
         out.frames.push_back(frameOf(seq, rung, codec));
     }
     return out;
+}
+
+const fec::Codec& DataSender::codecOf(const fec::CodeSpec& code) const {
+    if (!codec_ || !(codec_->spec() == code)) codec_.emplace(code);
+    return *codec_;
 }
 
 // DATA frame `seq` at `rung`, sealed under the call's key and encoded by `codec` (the rung's).

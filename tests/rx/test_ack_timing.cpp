@@ -228,13 +228,14 @@ ULTRA_TEST(noiseAloneOffersNoMoreBlocksThanWhereNothingIsPicked) {
     CHECK(mean <= 2.0 * error);
 }
 
-// The AWGN floor: at -14 dB, where 3,337 of 4,000 ACKs fail to decode, 34 of them are not timed
-// within half a symbol; at -12 dB 137 of 4,000 are lost and every one is timed. The sync alone put
-// some whole symbols off.
+// The AWGN floor: at -14 dB each of 40 ACKs is timed within half a symbol, where a receiver timed
+// on its sync alone puts 6 of these whole symbols off; at -12 dB at least 36 of 40 decode. Over
+// 4,000 ACKs 34 are not timed and 3,337 not decoded at -14 dB, none and 137 at -12 dB.
 ULTRA_TEST(theFloorKeepsItsTimingAndItsDecodes) {
+    constexpr std::uint64_t kFirst = 57681;
     std::size_t timed = 0;
     std::size_t decoded = 0;
-    for (std::uint64_t seed = 57401; seed < 57441; ++seed) {
+    for (std::uint64_t seed = kFirst; seed < kFirst + 40; ++seed) {
         const SentAck sent = ackAtRandom(seed);
         const Heard weak = test::overTheAir(sent.audio, Air{.snr_db = -14.0, .seed = seed});
         const std::vector<AckEvent> lost = test::receive(sent, weak);
@@ -244,7 +245,7 @@ ULTRA_TEST(theFloorKeepsItsTimingAndItsDecodes) {
         decoded += events.size() == 1 && events[0].decoded ? 1 : 0;
     }
     std::printf("floor: -14 dB timed %zu of 40, -12 dB decoded %zu of 40\n", timed, decoded);
-    CHECK(timed >= 38);
+    CHECK(timed == 40);
     CHECK(decoded >= 36);
 }
 

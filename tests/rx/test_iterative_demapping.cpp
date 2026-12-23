@@ -46,7 +46,7 @@ Transmission oneFrame(const RobustShape& shape, std::uint64_t seed) {
 
 ULTRA_TEST(dataFramesUnderTheSingleDecodesFloorDecodeIteratively) {
     // Rung 2's golden recording (goldenHalfSlotSpreadOnAwgn): the first two frames
-    // are refused, the third decodes at once and the fourth needs its second pass.
+    // are refused, the third decodes at once and the fourth needs a later pass.
     Transmission sent;
     for (std::size_t f = 0; f < 4; ++f)
         test::appendFrame(sent, test::kHalfSlot.modulation, test::kHalfSlot.code, 1.0, 7200 + f);

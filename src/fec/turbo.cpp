@@ -50,7 +50,8 @@ void encodeConstituent(std::span<const std::uint8_t> bits, std::span<const std::
 bool isValidTurbo(const CodeSpec& spec) {
     const std::size_t k = spec.info_bits;
     const std::size_t n = spec.air_bits;
-    return k > 0 && k % 8 == 0 && n % 8 == 0 && n >= k + kTailBits && n <= 6 * k + kTailBits;
+    return k > 0 && k <= kMaxTurboInfoBits && k % 8 == 0 && n % 8 == 0 && n >= k + kTailBits &&
+           n <= 6 * k + kTailBits;
 }
 
 TurboCode::TurboCode(const CodeSpec& spec)

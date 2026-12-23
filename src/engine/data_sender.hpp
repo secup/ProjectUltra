@@ -170,6 +170,8 @@ class DataSender {
     TraceAnchor anchorOf(const link::BurstPlan& plan, SampleTime latest_start) const;
     std::vector<std::uint8_t> headAir(RungCode rung, std::size_t slots, const fec::CodeSpec& code,
                                       bool anchored) const;
+    // The encoder of `code`, kept from burst to burst: building one costs milliseconds.
+    const fec::Codec& codecOf(const fec::CodeSpec& code) const;
     tx::TxFrame frameOf(std::uint16_t seq, const Rung& rung, const fec::Codec& codec) const;
     wire::ControlFrame descriptorOf(RungCode rung, std::size_t slots, const fec::CodeSpec& code,
                                     bool anchored) const;
@@ -196,6 +198,7 @@ class DataSender {
     std::uint32_t callee_key_;
     SentBurst last_burst_;
     TraceDisposition disposition_ = TraceDisposition::None;
+    mutable std::optional<fec::Codec> codec_;  // the last rung sent at
 };
 
 }  // namespace ultra::engine

@@ -55,7 +55,7 @@ soft air bits back, for either family.
 
 - **The code:** a PCCC of two 8-state recursive systematic convolutional encoders, feedback 13 and
   parity 15 (octal), each terminated in 3 steps (12 tail bits, never punctured). The interleaver is
-  S-random, with spread S >= 0.4 sqrt(K/2), and refuses the code's short words (The interleaver).
+  S-random, its spread near 0.4 sqrt(K/2) or above, and refuses the code's short words (The interleaver).
 - **Rate matching** selects parity evenly (a Bresenham pattern) and repeats systematic bits first below
   R1/3. A frame-wide channel permutation then spreads every part of the codeword over the frame. That
   permutation is the interleaver against fades and carrier nulls; no other bit interleaver exists.
@@ -90,35 +90,48 @@ multiple of 7 apart return an encoder to state zero.
 - **Two pairs that are two pairs** in the other encoder as well, four distances in all.
 - **One bit near both ends,** ended by the two tails before it has built any parity.
 
-An S-random draw alone holds hundreds. This one refuses pairs with m + n up to 12, chains whose four
-distances add to at most 4 to 12 (`KnownDraw::rules`; the most the block's length allows), and a
-place q from the end on a value closer to the end than sqrt(K/2) - q. It fills the places from the
-end, where the last rule leaves the fewest values. Each block in use has its draw frozen as a spread
-and an attempt, so a station builds one draw; any other length searches a few rules, weaker in turn.
+An S-random draw alone holds hundreds. This one refuses:
 
-Weight on the air of the lightest known word, before and after, at the block's highest code rate:
+- pairs with m + n up to 12 (6 for the 56-bit block);
+- chains whose four distances, in periods, add to at most 4 to 12, more in a longer block
+  (`KnownDraw::rules`);
+- a bit whose distances to the two encoders' ends, itself counted in both, add to at most
+  sqrt(K/2) rounded down.
+
+It fills the places from the end, where the last rule leaves the fewest values, each with the first
+value of a shuffled pool that the places filled so far allow. Each block in use has its rules, spread
+and attempt frozen, picked by the weights below among those searched, so a station builds one draw.
+Any other length takes the strongest of a few rules that a draw completes, down to a plain
+permutation. The largest block builds in 13 ms on a desktop core, and a sender
+keeps its encoder from burst to burst.
+
+Weight on the air of the lightest known word, before and after, at the block's highest code rate in
+use:
 
 | Block | Before | After | | Block | Before | After |
 | --- | --- | --- | --- | --- | --- | --- |
 | 56/240, tone ACK | 14 | 22 | | 3888/5184, rung 7 | 4 | 9 |
-| 160/224, control | 3 | 5 | | 5184/7776, rung 8 | 8 | 13 |
-| 320/1296, Connect | 16 | 32 | | 6912/10368, rung 9 | 8 | 13 |
+| 160/648, descriptor | 16 | 20 | | 5184/7776, rung 8 | 8 | 13 |
+| 320/1344, Connect | 17 | 33 | | 6912/10368, rung 9 | 8 | 13 |
 | 480/1120, rung 2 | 11 | 27 | | 7776/10368, rung 10 | 5 | 9 |
 | 1296/5184, rung 4 | 19 | 30 | | 8640/12960, rung 11 | 8 | 14 |
 | 2592/5184, rung 5 | 12 | over 26 | | 10368/15552, rung 12 | 7 | 13 |
 | 3456/5184, rung 6 | 7 | 13 | | 11664/15552, rung 13 | 5 | 9 |
 
 Frames lost of the same payloads and noise on ideal cells, by a second decoder written apart from
-this one (log-MAP, 16 iterations), near 1 % loss:
+this one (log-MAP, 16 iterations):
 
 | Block | Es/N0 per air bit | Frames | Before | After |
 | --- | ---: | ---: | ---: | ---: |
 | 1296/5184, rung 4 | -2.0 dB | 16,000 | 155 | 28 |
-| 320/1296, Connect | -4.4 dB | 30,000 | 137 | 71 |
+| 320/1344, Connect | -4.5 dB | 80,000 | 254 | 132 |
+| 160/672, short control | -4.4 dB | 60,000 | 485 | 451 |
 | 56/240, tone ACK | -3.94 dB | 100,000 | 1,157 | 1,001 |
 
-The other blocks show no difference beyond noise at 10 and 1 % loss: their floors lie far lower.
-The decoder's work is unchanged.
+The short control's difference is within noise, as were rungs 6 to 8 and 11 to 13 at 10 and 1 %
+loss. The receiver's own decoder is max-log and stops early, and a real channel is not ideal cells:
+what these counts show is that the short words are gone, not what a call gains. The decoder's work is
+unchanged.
 
 ## What v2 drops
 

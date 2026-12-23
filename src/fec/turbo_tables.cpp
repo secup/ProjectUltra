@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cstdlib>
 #include <numeric>
 #include <optional>
 #include <utility>
@@ -32,8 +33,8 @@ struct Rules {
     bool ends;        // no bit near both encoders' ends, where the tails cut its parity short
 };
 
-// The blocks in use: the draw found for each, over spreads and attempts, whose lightest short word
-// is heaviest at the block's code rates (fec.md, The interleaver). One draw builds each.
+// The blocks in use: for each, the draw with the heaviest lightest word at the block's code rates
+// among the spreads and attempts searched (fec.md, The interleaver). One draw builds each.
 struct KnownDraw {
     std::size_t info_bits;
     Rules rules;
@@ -97,40 +98,16 @@ std::size_t isqrt(std::size_t v) {
     return r;
 }
 
-// A closed chain of two pairs in each encoder, as signed distances: from a place p to p + first,
-// from its value to that value + in_values, from that value's place to that place + back, and from
-// the value there to the value p may not take.
-struct Chain {
-    int first;
-    int in_values;
-    int back;
-    int last;
-};
-
-std::vector<Chain> chainsUpTo(int steps) {
-    std::vector<Chain> chains;
-    for (int a = 1; a <= steps - 3; ++a)
-        for (int b = 1; a + b <= steps - 2; ++b)
-            for (int c = 1; a + b + c <= steps - 1; ++c)
-                for (int d = 1; a + b + c + d <= steps; ++d)
-                    for (unsigned sign = 0; sign < 8; ++sign)
-                        chains.push_back({kPeriod * a,
-                                          (sign & 1U) != 0 ? -kPeriod * b : kPeriod * b,
-                                          (sign & 2U) != 0 ? -kPeriod * c : kPeriod * c,
-                                          (sign & 4U) != 0 ? -kPeriod * d : kPeriod * d});
-    return chains;
-}
-
 // One greedy S-random draw, |pi(i) - pi(j)| >= S whenever 0 < i - j < S, under the rules. It fills
-// the places from the block's end, where the ends rule leaves the fewest values.
+// the places from the block's end, where the ends rule leaves the fewest values, each with the
+// first value of the shuffled pool that the places after it allow.
 class GreedyDraw {
    public:
     GreedyDraw(std::size_t k, const Rules& rules, int spread)
         : k_(static_cast<int>(k)),
           ends_(rules.ends ? static_cast<int>(isqrt(k / 2)) : 0),
           rules_(rules),
-          spread_(spread),
-          chains_(chainsUpTo(rules.chain_steps)) {}
+          spread_(spread) {}
 
     std::optional<Slots> run(std::uint64_t state) {
         const auto k = static_cast<std::size_t>(k_);
@@ -138,11 +115,11 @@ class GreedyDraw {
         shuffle(pool, state);
         value_.assign(k, kNone);
         place_.assign(k, kNone);
-        refused_at_.assign(k, kNone);
+        reached_.assign(k, {.from = kNone, .steps = 0});
         for (int p = k_ - 1; p >= 0; --p) {
-            refuse(p);
-            const auto pick =
-                std::ranges::find_if(pool, [&](std::uint32_t v) { return refused_at_[v] != p; });
+            reach(p);
+            const auto pick = std::ranges::find_if(
+                pool, [&](std::uint32_t v) { return allowed(p, static_cast<int>(v)); });
             if (pick == pool.end()) return std::nullopt;
             const auto value = static_cast<int>(*pick);
             *pick = pool.back();
@@ -158,43 +135,70 @@ class GreedyDraw {
     static std::size_t at(int i) { return static_cast<std::size_t>(i); }
     bool inBlock(int i) const { return i >= 0 && i < k_; }
 
-    // Marks every value place `p` may not take.
-    void refuse(int p) {
-        const auto no = [&](int v) {
-            if (inBlock(v)) refused_at_[at(v)] = p;
-        };
-        for (int q = p + 1; q < std::min(k_, p + spread_); ++q)
-            for (int v = value_[at(q)] - spread_ + 1; v < value_[at(q)] + spread_; ++v)
-                no(v);
-        const int to_end = k_ - p;
-        for (int v = k_ - (ends_ - to_end); v < k_ && to_end < ends_; ++v)
-            no(v);
-        for (int m = 1; m < rules_.pair_steps && p + kPeriod * m < k_; ++m)
-            for (int n = 1; m + n <= rules_.pair_steps; ++n)
-                for (const int v : {-kPeriod * n, kPeriod * n})
-                    no(value_[at(p + kPeriod * m)] + v);
-        for (const Chain& chain : chains_)
-            if (const auto v = closing(chain, p)) no(*v);
+    // The first three distances of every chain through place `p`: to a later place, from its value
+    // to another placed one, from that one's place to a third. Notes the third with the fewest
+    // steps that lead there.
+    void reach(int p) {
+        for (int a = 1; a <= rules_.chain_steps - 3 && p + kPeriod * a < k_; ++a)
+            for (int b = 1; a + b <= rules_.chain_steps - 2; ++b)
+                for (const int across : {-kPeriod * b, kPeriod * b})
+                    reachAround(p, value_[at(p + kPeriod * a)] + across, a + b);
     }
 
-    // The value at `p` that would close the chain, where its other three places are filled.
-    std::optional<int> closing(const Chain& chain, int p) const {
-        if (!inBlock(p + chain.first)) return std::nullopt;
-        const int across = value_[at(p + chain.first)] + chain.in_values;
-        if (!inBlock(across) || place_[at(across)] == kNone) return std::nullopt;
-        const int back = place_[at(across)] + chain.back;
-        if (!inBlock(back) || value_[at(back)] == kNone) return std::nullopt;
-        return value_[at(back)] + chain.last;
+    void reachAround(int p, int value, int steps) {
+        if (!inBlock(value) || place_[at(value)] == kNone) return;
+        for (int c = 1; steps + c <= rules_.chain_steps - 1; ++c)
+            for (const int back : {-kPeriod * c, kPeriod * c}) {
+                const int third = place_[at(value)] + back;
+                if (!inBlock(third)) continue;
+                Reached& reached = reached_[at(third)];
+                if (reached.from != p || steps + c < reached.steps)
+                    reached = {.from = p, .steps = steps + c};
+            }
     }
+
+    bool allowed(int p, int v) const {
+        return k_ - p + (k_ - v) > ends_ && spreads(p, v) && !closesPair(p, v) &&
+               !closesChain(p, v);
+    }
+
+    bool spreads(int p, int v) const {
+        for (int q = p + 1; q < std::min(k_, p + spread_); ++q)
+            if (std::abs(value_[at(q)] - v) < spread_) return false;
+        return true;
+    }
+
+    bool closesPair(int p, int v) const {
+        for (int m = 1; m < rules_.pair_steps && p + kPeriod * m < k_; ++m) {
+            const int apart = std::abs(value_[at(p + kPeriod * m)] - v);
+            if (apart % kPeriod == 0 && m + apart / kPeriod <= rules_.pair_steps) return true;
+        }
+        return false;
+    }
+
+    // Whether a value the fourth distance away from `v` sits at a place the chain has reached.
+    bool closesChain(int p, int v) const {
+        for (int d = 1; d <= rules_.chain_steps - 3; ++d)
+            for (const int other : {v - kPeriod * d, v + kPeriod * d}) {
+                if (!inBlock(other) || place_[at(other)] == kNone) continue;
+                const Reached& reached = reached_[at(place_[at(other)])];
+                if (reached.from == p && reached.steps + d <= rules_.chain_steps) return true;
+            }
+        return false;
+    }
+
+    struct Reached {
+        int from;   // the place whose chains lead here, the last one noted
+        int steps;  // their fewest steps, in periods
+    };
 
     int k_;
-    int ends_;  // a bit this near one end of the block stays off the same distance of the other's
+    int ends_;  // the least a bit's distances to the two encoders' ends add up to, less one
     Rules rules_;
     int spread_;
-    std::vector<Chain> chains_;
-    std::vector<int> value_;       // each place's, kNone unfilled
-    std::vector<int> place_;       // each value's
-    std::vector<int> refused_at_;  // the last place each value was refused at
+    std::vector<int> value_;  // each place's, kNone unfilled
+    std::vector<int> place_;  // each value's
+    std::vector<Reached> reached_;
 };
 
 std::optional<Slots> drawn(std::size_t k, const Rules& rules, int spread, std::uint64_t attempt) {
@@ -209,8 +213,10 @@ Slots buildInterleaver(std::size_t k, std::size_t& spread) {
     const auto known = std::ranges::find(kKnownDraws, k, &KnownDraw::info_bits);
     if (known != kKnownDraws.end()) {
         spread = static_cast<std::size_t>(known->spread);
+        // It completes (test_turbo_tables). One that did not must stop the station: any other
+        // interleaver would be a code no peer has.
         if (auto pi = drawn(k, known->rules, known->spread, known->attempt)) return *std::move(pi);
-        assert(false);  // the table's draws complete (test_turbo_tables)
+        std::abort();
     }
     const int s0 = std::max(1, static_cast<int>(isqrt(k / 2)));
     for (const Rules& rules : kFallbackRules) {

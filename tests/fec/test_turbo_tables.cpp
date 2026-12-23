@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <vector>
 
 #include "check.hpp"
@@ -41,9 +43,36 @@ bool holdsSpread(const std::vector<std::uint32_t>& pi, std::size_t spread) {
     return true;
 }
 
+// Whether two places a multiple of 7 apart have values that step to two other places a multiple of
+// 7 apart, the four distances together up to `steps` sevens.
+bool holdsChain(const std::vector<std::uint32_t>& pi, int steps) {
+    const int k = static_cast<int>(pi.size());
+    const auto at = [](const std::vector<int>& v, int i) { return v[static_cast<std::size_t>(i)]; };
+    const std::vector<int> value(pi.begin(), pi.end());
+    std::vector<int> place(pi.size());
+    for (int i = 0; i < k; ++i)
+        place[static_cast<std::size_t>(at(value, i))] = i;
+    const auto crossed = [&](int i, int j, int left) {  // `left` sevens for the other three
+        for (int b = -left; b <= left; ++b)
+            for (int d = -left; d <= left; ++d) {
+                const int v = at(value, i) + 7 * b;
+                const int w = at(value, j) + 7 * d;
+                if (b == 0 || d == 0 || std::min(v, w) < 0 || std::max(v, w) >= k) continue;
+                const int gap = std::abs(at(place, v) - at(place, w));
+                const int c = left - std::abs(b) - std::abs(d);
+                if (gap > 0 && gap % 7 == 0 && gap / 7 <= c) return true;
+            }
+        return false;
+    };
+    for (int a = 1; a < steps; ++a)
+        for (int i = 0; i + 7 * a < k; ++i)
+            if (crossed(i, i + 7 * a, steps - a)) return true;
+    return false;
+}
+
 }  // namespace
 
-// Every code in use, its digest computed by a second program written from fec.md alone: equal
+// Every code in use, its digest computed by a second program written apart from this one: equal
 // tables, bit for bit, so two builds decode each other. A changed digest is a new wire version.
 ULTRA_TEST(tablesMatchASecondBuild) {
     struct Pin {
@@ -51,13 +80,15 @@ ULTRA_TEST(tablesMatchASecondBuild) {
         std::size_t air_bits;
         std::uint64_t digest;
     };
-    constexpr std::array<Pin, 18> kPins{{
+    constexpr std::array<Pin, 21> kPins{{
         {56, 240, 0xdc37fb1a79503f45ULL},
         {160, 224, 0x193c305d9a5a5e52ULL},
         {160, 336, 0x551398dcd5f0fdcaULL},
         {160, 648, 0xab9e3cfb3ef9075dULL},
         {160, 656, 0x6d5f020ee00d8a25ULL},
+        {160, 672, 0x5b7f9bf9f2ce73d1ULL},
         {320, 1296, 0x0e8f98530d05cd71ULL},
+        {320, 1344, 0xc49ec432500ca374ULL},
         {480, 1120, 0xf7b7e86a67185ed2ULL},
         {480, 1920, 0x9b75e756fdfef356ULL},
         {480, 2240, 0x64a3f26f38af7a7eULL},
@@ -65,6 +96,7 @@ ULTRA_TEST(tablesMatchASecondBuild) {
         {2592, 5184, 0x8ea278ba77dddbe3ULL},
         {3456, 5184, 0xb4b97523169709c9ULL},
         {3888, 5184, 0xa8c8d14eb32bc85eULL},
+        {5216, 7776, 0x9f7bcb7bc47ba638ULL},  // not in the table: searched
         {5184, 7776, 0xeabaf8cdc28845aeULL},
         {6912, 10368, 0xae35e6c5376074bdULL},
         {8640, 12960, 0x064f322e843edf12ULL},
@@ -96,6 +128,36 @@ ULTRA_TEST(interleaverRefusesShortWords) {
             ++ends;
         for (std::size_t back = 1; back < ends; ++back)
             CHECK(pi[k - back] < k - (ends - back));
+    }
+}
+
+// No chain within the block's steps: a pair of places a multiple of 7 apart, both values stepped a
+// multiple of 7, and those values' own places again a multiple of 7 apart.
+ULTRA_TEST(interleaverRefusesShortChains) {
+    struct Block {
+        std::size_t info_bits;
+        int steps;
+    };
+    constexpr std::array<Block, 14> kBlocks{{{56, 5},
+                                             {160, 4},
+                                             {320, 5},
+                                             {480, 7},
+                                             {1296, 8},
+                                             {2592, 10},
+                                             {3456, 11},
+                                             {3888, 11},
+                                             {5184, 12},
+                                             {6912, 12},
+                                             {7776, 12},
+                                             {8640, 12},
+                                             {10368, 12},
+                                             {11664, 12}}};
+    for (const Block& block : kBlocks) {
+        const std::vector<std::uint32_t> pi =
+            buildTurboTables(block.info_bits, 2 * block.info_bits + 16).interleaver;
+        CHECK(isPermutation(pi, block.info_bits));
+        CHECK(!holdsChain(pi, block.steps));
+        CHECK(holdsChain(pi, 3 * block.steps));  // and the search does find one
     }
 }
 

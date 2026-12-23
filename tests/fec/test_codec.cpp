@@ -14,7 +14,7 @@ namespace {
 using test::checkFor;
 using test::fromHex;
 
-// Blocks and air bits produced by a second encoder written from fec.md alone.
+// Blocks and air bits produced by a second encoder, written apart from this one.
 struct Vector {
     CodeSpec spec;
     const char* block;
@@ -31,6 +31,16 @@ constexpr Vector kVectors[] = {
      "3f94588836209dd1bc209e7492c7b6dd38abfbe21a75fa60d71838686ec62d5d0fab0497378dcc1d3d46a635ef72"
      "c1cd5b0ffa6582e2b8b529a75f13c57c2598434270aeddff468cc6becb3176684e11eb7572d54b4a57e1521d8eb2"
      "d2ef38ca05193f559f54a5deefebaeca3e011e6b16c4257a"},
+    {{160, 672},
+     "c7fa6f3fe382bf0d9c9fa20138750e65ae02fa33",
+     "3aba3b8106ba309ea704c185e7e2854e58867d72416e5f5ad4623fcdc789196b65f6d74e84c7b6664e7559f29341"
+     "abae738c3bd7d2524c410c01ce4325fd74132669b2bed9c80944d44bfd09cf037fd7ee6c4086"},
+    {{320, 1344},
+     "c7fa6f3fe382bf0d9c9fa20138750e651351cf4dcfa6ee23a9d5ae70d7d433b1928a574271ae1af1",
+     "7a9e329828f6fefd13ec4b025274e4b15280d934f1e1ada327cc18cba3d0717a72f0facd915932a038353bee1262"
+     "1dfd01637d93b0b81c535d36a4b37276dea967bd5bc479c12b5e2f0b74e6f956552fc2205c75565e83b6654e7d79"
+     "5bf27633610276f140a6474a456b4e96dbd1eada882e3640fd1c75f44bc861da21ad76e749e98e774f6696cdbc83"
+     "ce91b6f342adb2f1f03ff1fe7ef8a3478ea83e2cf7a222e4148c1b957396"},
 };
 
 bool neverAccepts(std::span<const std::uint8_t> /*info*/, const void* /*context*/) {
@@ -68,6 +78,8 @@ ULTRA_TEST(validityIsTheRateMatchingRange) {
     CHECK(!isValid({160, 976}));  // more repetition than one extra copy of every stream
     CHECK(!isValid({164, 648}));  // not whole bytes
     CHECK(!isValid({0, 648}));
+    CHECK(isValid({65'536, 131'088}));  // the longest block
+    CHECK(!isValid({65'544, 131'104}));
 }
 
 ULTRA_TEST(noiselessFramesDecodeInOneIteration) {
