@@ -65,7 +65,7 @@ Hearing hear(const burst_test::Burst& sent, std::uint64_t seed,
     OfdmBurstReader reader(decoder, OfdmAnchor{.chirp = chirp}, {}, filter.delaySamples());
     while (auto event = reader.next(analytic, static_cast<std::size_t>(at), true)) {
         if (event->kind == RxEventKind::FrameDecoded) {
-            CHECK(event->info == sent.blocks[event->member]);
+            CHECK(event->member < sent.blocks.size() && event->info == sent.blocks[event->member]);
             ++result.decoded;
         }
         result.events.push_back(std::move(*event));
@@ -317,7 +317,7 @@ ULTRA_TEST(aJoinTeachesNoCfo) {
     CHECK(before && before->certified);
     CHECK(hear(elsewhere, 52021, pool).decoded == 0);
     const Hearing again = hear(elsewhere, 52121, pool, Verdict::Won, kLater);
-    CHECK(again.events.front().kind == RxEventKind::DescriptorLost);
+    CHECK(!again.events.empty() && again.events.front().kind == RxEventKind::DescriptorLost);
     CHECK(again.decoded > 0);
     for (const RxEvent& event : again.events) {
         if (event.kind != RxEventKind::FrameDecoded) continue;

@@ -51,8 +51,10 @@ ULTRA_TEST(theOtherReadingStandsInForADroppedOne) {
     const auto held = [&] {
         BurstCopies burst(copies, kCut);
         burst.begin(kAgain);
-        const JoinedMember joined = burst.join(again).value_or(JoinedMember{.llrs = again});
-        return std::abs(joined.llrs[0] - again[0]);
+        const auto joined = burst.join(again);
+        const bool pair = joined && joined->copies == 2 && joined->llrs.size() == again.size();
+        CHECK(pair);
+        return pair ? std::abs(joined->llrs[0] - again[0]) : 0.0F;
     };
     CHECK(held() == 0.5F);
     one.reset();
