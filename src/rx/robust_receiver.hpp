@@ -107,9 +107,9 @@ class RobustReceiver {
                    std::optional<SampleTime> max_report_lag = std::nullopt,
                    std::optional<sync::ChirpGeometry> short_chirp = std::nullopt);
 
-    // How long after a chirp's start the detectors report it, either length: within
-    // max_report_lag, if given.
-    SampleTime chirpReportLag() const { return detection_span_; }
+    // How long after a chirp's start the detectors may take to report it, either length: within
+    // max_report_lag, if given, where a frame may end before every rival is known.
+    SampleTime longestReportLag() const;
 
     // A decoded tone ACK holds its own span as a decoded frame does. Supply the verdict before
     // pushing the audio that completes it. Chirps already found but still pending see the hold.
@@ -335,7 +335,8 @@ class RobustReceiver {
     double widestTail(const BurstExpectation& burst) const;
     SampleTime closureLag(const BurstExpectation& burst, sync::ChirpLength length) const;
     const sync::ChirpGeometry& geometryOf(sync::ChirpLength length) const;
-    SampleTime reportLagOf(sync::ChirpLength length) const;  // that length's detector's
+    SampleTime reportLagOf(sync::ChirpLength length) const;  // that length's detector's longest
+    bool needsEarlyReport(const Expectation& expected) const;
     void takeChirp(const sync::ChirpDetection& chirp, sync::ChirpLength length);
     // A short chirp's candidate read under `expected`: false where it does not name the short
     // chirp; else its CFO and span the tighter of the prior and its own reading.
@@ -363,7 +364,6 @@ class RobustReceiver {
     SampleTime session_from_ = std::numeric_limits<SampleTime>::min();  // newSession's `from`
     std::vector<float> reference_;          // a decoded member as phy modulates it, for its timing
     SampleTime keep_;                       // the history a new chirp may need
-    SampleTime detection_span_;             // a chirp's start to its report, at most
     std::shared_ptr<FormatCache> formats_;  // every expectation's rung tables and codes, built once
     std::vector<dsp::Complex> history_;     // analytic samples, the first at history_start_
     SampleTime history_start_ = 0;

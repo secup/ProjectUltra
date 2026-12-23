@@ -146,6 +146,15 @@ decodes bits. M2 builds the dual chirp.
   makes 2.7 to 2.8 sweeps an hour in a direction (Longer control), so that is 1 chirp in about 1,600, and a
   retry recovers it. The cross-response tests' cut 500 Hz chirps pass under this bound too. The
   bound can also come before a sweep whose cross-response the pair ends in (below).
+- **The bound holds only where a frame needs it.** In a call it cost more than a retry: the false
+  pair starts a spacing early, so its burst ends early, and the station keyed its ACK over the
+  sender's last second (10 of 1,080 whole calls at 500 Hz, all long ones on fading). The receiver
+  holds its detector to the bound (`holdToBound`) only under an expectation that allows a frame
+  ending before every rival is known, 213,777 samples after the chirp's start on the short blocks.
+  That is a short call's: its signatures end at 162,944 samples, its frames 3 and 4 at 171,136 or
+  203,904. A call's shortest frame ends at 302,208, so there the wait delays no decode; only the
+  verdict that no chirp came is a second later. Wide, every rival is known within the bound. A start decided under one
+  bound stays decided when the next is set (`ReportSchedule`).
 - **A cross-response is no sweep.** An up sweep read with the down template (or the reverse)
   correlates where their frequencies cross: the product of the two turns at pi (s / L_c)^2, L_c =
   fs / sqrt(2k) the coherent length (490 samples wide, 1518 at 500 Hz). Content of amplitude a in

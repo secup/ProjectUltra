@@ -44,7 +44,6 @@ RobustReceiver::RobustReceiver(Band band, std::span<const RobustShape> shapes, A
       detector_(geometry_, kFalseSweepsPerHour, max_report_lag),
       analytic_(kReceiverAnalytic, kSampleRateHz),
       keep_(0),
-      detection_span_(0),
       formats_(std::make_shared<FormatCache>()) {
     std::ranges::stable_sort(
         shapes_, {}, [band](const RobustShape& shape) { return frameSamples(band, shape); });
@@ -65,12 +64,9 @@ RobustReceiver::RobustReceiver(Band band, std::span<const RobustShape> shapes, A
     // short chirp's detector runs on every sample, so a window it is named in needs no warm-up;
     // its chirps outside such windows are dropped as they are found (takeChirps). A lag the full
     // chirp reaches the shorter one reaches too.
-    detection_span_ = detector_.reportLag();
-    if (short_geometry_) {
+    if (short_geometry_)
         short_detector_.emplace(*short_geometry_, kFalseSweepsPerHour, max_report_lag);
-        detection_span_ = std::max(detection_span_, short_detector_->reportLag());
-    }
-    keep_ = detection_span_ + longest + kStepSamples +
+    keep_ = longestReportLag() + longest + kStepSamples +
             static_cast<SampleTime>(analytic_.delaySamples());
 }
 
@@ -101,28 +97,6 @@ const RobustReceiver::ScheduledAcceptance& RobustReceiver::acceptanceAt(SampleTi
     for (auto it = acceptances_.begin(); it != acceptances_.end() && it->from <= start; ++it)
         in_force = it;
     return *in_force;
-}
-
-// The detector reports a chirp within its report lag of its start, at the step it completes in;
-// the detections of a step not yet taken are still to come.
-SampleTime RobustReceiver::undetectedFrom() const {
-    SampleTime from = historyEnd() - historyEnd() % kStepSamples - detection_span_;
-    for (const sync::ChirpDetection& chirp : found_)
-        from = std::min(from, chirp.start);
-    for (const sync::ChirpDetection& chirp : short_found_)
-        from = std::min(from, chirp.start);
-    return from;
-}
-
-SampleTime RobustReceiver::decidedThrough() const {
-    SampleTime through = undetectedFrom();
-    for (const Candidate& candidate : candidates_)
-        through = std::min(through, candidate.chirp.start);
-    // A burst's place can lie before its chirp's: by the clock ratio, then by its first arrival.
-    through -= sync::furthestClockMove(geometry_) + sync::LtsPlacement::kFurthestMove;
-    for (const ChirplessBurst& burst : chirpless_)
-        through = std::min(through, burst.pendingFrom());
-    return through;
 }
 
 void RobustReceiver::push(std::span<const float> audio, std::vector<RxEvent>& events) {

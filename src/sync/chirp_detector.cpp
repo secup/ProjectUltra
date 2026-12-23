@@ -48,13 +48,13 @@ std::optional<SampleTime> correlatorBound(const ChirpGeometry& geometry,
     return *max_report_lag - pairingDelay(geometry);
 }
 
-// How long a detector whose correlator lags `lag` waits after a chirp's start, on the statistic:
-// for every rival, or as long as the bound leaves. Under the bound a pair may be taken before a
-// stronger one that shares its second sweep is known (docs/design/sync.md, how seldom).
-SampleTime decisionDelay(const ChirpGeometry& geometry, SampleTime lag,
-                         std::optional<SampleTime> max_report_lag) {
-    const SampleTime every_rival = pairingDelay(geometry);
-    return max_report_lag ? std::min(every_rival, *max_report_lag - lag) : every_rival;
+// The report lags of a detector whose correlator lags `lag`: every rival known, and held to the
+// bound, if one is given. Under the bound a pair may be taken before a stronger one that shares
+// its second sweep is known (docs/design/sync.md, how seldom).
+ReportSchedule scheduleOf(const ChirpGeometry& geometry, SampleTime lag,
+                          std::optional<SampleTime> max_report_lag) {
+    const SampleTime every_rival = lag + pairingDelay(geometry);
+    return {max_report_lag ? std::min(every_rival, *max_report_lag) : every_rival, every_rival};
 }
 
 // How far a detection's start moves per unit of clock slope.
@@ -71,25 +71,21 @@ ChirpDetector::ChirpDetector(const ChirpGeometry& geometry, double false_alarms_
                              std::optional<SampleTime> max_report_lag)
     : geometry_(geometry),
       correlator_(geometry, correlatorBound(geometry, max_report_lag)),
-      decision_delay_(decisionDelay(geometry, correlator_.lag(), max_report_lag)),
+      schedule_(scheduleOf(geometry, correlator_.lag(), max_report_lag)),
       threshold_(sweepThreshold(false_alarms_per_hour, correlator_.noiseBandwidthHz())),
       window_(pairWindow(geometry)),
       up_tracker_(threshold_, kChirpMargin),
       down_tracker_(threshold_, kChirpMargin),
       leakage_(geometry, correlator_, kChirpMargin) {
-    assert(decision_delay_ >= pairKnownDelay(geometry));
+    assert(reportLag() - correlator_.lag() >= pairKnownDelay(geometry));
 }
 
 std::optional<SampleTime> ChirpDetector::reportLagWithin(const ChirpGeometry& geometry,
                                                          SampleTime max_report_lag) {
     const SampleTime lag =
         ChirpCorrelator(geometry, correlatorBound(geometry, max_report_lag)).lag();
-    const SampleTime delay = decisionDelay(geometry, lag, max_report_lag);
-    return delay >= pairKnownDelay(geometry) ? std::optional(lag + delay) : std::nullopt;
-}
-
-SampleTime ChirpDetector::reportLag() const {
-    return correlator_.lag() + decision_delay_;
+    const SampleTime report = scheduleOf(geometry, lag, max_report_lag).bounded();
+    return report - lag >= pairKnownDelay(geometry) ? std::optional(report) : std::nullopt;
 }
 
 // Every sweep may end a pair and begin another, and a stray sweep one spacing before a chirp could
@@ -106,6 +102,7 @@ void ChirpDetector::push(std::span<const float> audio, std::vector<ChirpDetectio
             sweep(*down, ChirpOrder::DownUp);
         if (!pending_.empty()) decide(statistic.position, found);
     }
+    taken_ += static_cast<SampleTime>(audio.size());
 }
 
 void ChirpDetector::finish(std::vector<ChirpDetection>& found) {
@@ -119,8 +116,9 @@ void ChirpDetector::sweep(const SweepPeak& peak, ChirpOrder begins) {
     if (crossResponse({.peak = peak, .begins = begins})) return;
     const auto spacing = static_cast<double>(sweepSpacingSamples(geometry_));
     const double at = static_cast<double>(peak.position) + peak.fraction;
-    const SampleTime due = peak.position + sweepSpacingSamples(geometry_) + window_ +
-                           2 * kChirpMargin + 1;  // the tracker closes a sweep 2 spreads after it
+    const SampleTime rivals_known = peak.position + sweepSpacingSamples(geometry_) + window_ +
+                                    2 * kChirpMargin +
+                                    1;  // the tracker closes a sweep 2 spreads after it
     for (const Sweep& first : sweeps_) {
         if (first.begins == begins) continue;
         const double moved =
@@ -128,7 +126,7 @@ void ChirpDetector::sweep(const SweepPeak& peak, ChirpOrder begins) {
         if (std::abs(moved) > static_cast<double>(window_)) continue;
         const ChirpDetection pair = detection(first.peak, peak, first.begins);
         pending_.push_back({.detection = pair,
-                            .due = std::min(due, pair.start + decision_delay_),
+                            .rivals_known = rivals_known,
                             .up_position = first.begins == ChirpOrder::UpDown ? first.peak.position
                                                                               : peak.position,
                             .down_position = first.begins == ChirpOrder::DownUp
@@ -210,6 +208,12 @@ bool ChirpDetector::takenAmongKnown(const Pairing& pairing) const {
     return false;
 }
 
+// Every rival known, or the report bound where its chirp starts, on the correlator's statistic.
+SampleTime ChirpDetector::dueOf(const Pairing& pairing) const {
+    const SampleTime start = pairing.detection.start;
+    return std::min(pairing.rivals_known, start + schedule_.lagAt(start) - correlator_.lag());
+}
+
 // Each pair due by `now` is settled for good on the pairs known then (takenAmongKnown): taken, it
 // becomes a chirp and the pairs sharing a sweep with it are dropped; not taken, it alone is
 // dropped. Without a report bound every pair that shares a sweep with it is known by its due, but
@@ -218,12 +222,12 @@ bool ChirpDetector::takenAmongKnown(const Pairing& pairing) const {
 // recovers; one reported late let rx judge a frame under the wrong acceptance.
 void ChirpDetector::decide(SampleTime now, std::vector<ChirpDetection>& found) {
     for (std::size_t n = 0; n < pending_.size();) {
-        if (pending_[n].due > now) {
+        if (dueOf(pending_[n]) > now) {
             ++n;
             continue;
         }
         const Pairing settled = pending_[n];
-        if (mayAnswerALaterSweep(settled.second, settled.due)) {
+        if (mayAnswerALaterSweep(settled.second, dueOf(settled))) {
             forget(settled.second);
             n = 0;
             continue;
