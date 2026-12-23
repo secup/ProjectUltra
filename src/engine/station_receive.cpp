@@ -65,6 +65,13 @@ std::optional<wire::ControlCode> namedBy(const rx::RxEvent& event,
     return std::get<wire::ShortConnect>(frame->body).answer_code;
 }
 
+// A robust frame's span from the code rx decoded it at, never assumed from its kind
+// (call_control.hpp).
+SampleTime spanOf(const HeardChirp& chirp, const rx::RxEvent& event) {
+    return tx::robustFrameSamples(chirp.band, event.modulation, event.code.air_bits,
+                                  event.evidence.chirp_length);
+}
+
 }  // namespace
 
 std::optional<wire::ControlFrame> decodedControl(const rx::RxEvent& event) {
@@ -104,10 +111,12 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     if (!frame) return;
     const HeardChirp chirp = heardChirpOf(event);
     noteControlCfo(chirp);
-    // Its span from the code rx decoded it at, never assumed from its kind (call_control.hpp).
-    const SampleTime samples = tx::robustFrameSamples(
-        settings.band, event.modulation, event.code.air_bits, event.evidence.chirp_length);
-    const session::Heard heard{*frame, chirp.start, samples, event.evidence.channel_snr_db,
+    const SampleTime samples = spanOf(chirp, event);
+    const session::Heard heard{*frame,
+                               chirp.band,
+                               chirp.start,
+                               samples,
+                               event.evidence.channel_snr_db,
                                namedPriorBound(chirp, samples)};
     if (closingHeard(heard)) return;
     const std::uint32_t identified = calls->identifications();
@@ -152,9 +161,8 @@ bool StationCore::Impl::deliverSignature(const rx::RxEvent& event,
     if (!signature) return true;  // a signature's code, but wire refuses its fields
     const HeardChirp chirp = heardChirpOf(event);
     noteControlCfo(chirp);
-    const SampleTime samples = tx::robustFrameSamples(
-        settings.band, event.modulation, event.code.air_bits, event.evidence.chirp_length);
-    calls->heardSignature({*signature, chirp.start, samples, namedCode(event),
+    const SampleTime samples = spanOf(chirp, event);
+    calls->heardSignature({*signature, chirp.band, chirp.start, samples, namedCode(event),
                            event.evidence.channel_snr_db, namedPriorBound(chirp, samples)});
     return true;
 }
@@ -170,7 +178,7 @@ bool StationCore::Impl::deliverFirstBurst(const rx::RxEvent& event) {
     noteControlCfo(chirp);
     calls->heardFirstBurst(
         {*frame, chirp.start,
-         chirp.start + heardChirpToEnd(settings.band, head.rung, head.frames,
+         chirp.start + heardChirpToEnd(chirp.band, head.rung, head.frames,
                                        event.evidence.clock_ratio, event.evidence.chirp_length)});
     installSetups(step_from, event.first_burst);
     if (!data_rx) return false;
@@ -180,7 +188,8 @@ bool StationCore::Impl::deliverFirstBurst(const rx::RxEvent& event) {
 }
 
 HeardChirp StationCore::Impl::heardChirpOf(const rx::RxEvent& event) const {
-    return {airOf(event.evidence.start), event.evidence.cfo_hz, event.evidence.cfo_span_hz};
+    return {settings.band, airOf(event.evidence.start), event.evidence.cfo_hz,
+            event.evidence.cfo_span_hz};
 }
 
 // The bound of the prior a Short chirp named from this frame is read at (session's
@@ -188,7 +197,7 @@ HeardChirp StationCore::Impl::heardChirpOf(const rx::RxEvent& event) const {
 // counts this station's own frame and deaf-after before the named one, as shortChirpPrior reads
 // it.
 double StationCore::Impl::namedPriorBound(const HeardChirp& frame, SampleTime samples) const {
-    return namedChirpPrior(settings.band, frame, frame.start + samples).bound_hz;
+    return namedChirpPrior(frame, frame.start + samples).bound_hz;
 }
 
 // A Short chirp this station named is read at the CFO of the peer frame it named it from (rx's
@@ -196,7 +205,7 @@ double StationCore::Impl::namedPriorBound(const HeardChirp& frame, SampleTime sa
 std::optional<sync::CfoPrior> StationCore::Impl::shortChirpPrior(SampleTime from) const {
     if (calls->acceptanceChirp() != sync::ChirpLength::Short || control_cfo.empty())
         return std::nullopt;
-    return namedChirpPrior(settings.band, control_cfo.back(), from);
+    return namedChirpPrior(control_cfo.back(), from);
 }
 
 void StationCore::Impl::emitIdentification(std::uint32_t before, SampleTime at) {

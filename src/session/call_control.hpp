@@ -90,9 +90,7 @@ class CallControl {
     static SampleTime shortFrameSamples(Band band);
     // When the key-down of a Disconnect heard ending at `end` ends: its sender's Ident follows it,
     // on the call's band.
-    SampleTime disconnectKeyDownEnd(SampleTime end) const {
-        return end + longFrameSamples(settings_.band);
-    }
+    SampleTime disconnectKeyDownEnd(SampleTime end) const { return end + longFrameSamples(band_); }
     // When the peer hears again after the latest frame heard from it (its end, its announced
     // deaf-after, the guard): link's first data burst after Connected keys no earlier.
     SampleTime peerFreeAt() const { return peer_free_at_; }
@@ -146,6 +144,8 @@ class CallControl {
     std::optional<std::uint32_t> setupGeneration() const;
 
     CallState state() const { return state_; }
+    // The band of the call, and after it until the next: every frame of it is on this one.
+    Band band() const { return band_; }
     Acceptance acceptance() const;
     // The short call's frame awaited, at its code: frame 3 (with FirstContact) or frame 4 (with
     // FromPeer). ControlCheck admits a short kind only at it.
@@ -204,9 +204,9 @@ class CallControl {
     void waitForCrossedAnswer(const Heard& heard);
     void answerAgain(const Heard& heard);
     void queueAck();
-    // The offered waveforms (a caller's mask) that this station's band carries too.
-    std::uint8_t servable(std::uint8_t mask) const {
-        return static_cast<std::uint8_t>(mask & catalogWaveformMask(settings_.band));
+    // The offered waveforms (a caller's mask) that the band it called on carries.
+    static std::uint8_t servable(Band band, std::uint8_t mask) {
+        return static_cast<std::uint8_t>(mask & catalogWaveformMask(band));
     }
     // The call's first data rung, long or short (call_pick.cpp): `offered` the caller's servable
     // mask, `forced` its forced rung (kNoRung: none).
@@ -254,7 +254,7 @@ class CallControl {
     void onShortConnect(const Heard& heard);
     void onShortConnectAck(const Heard& heard);
     void endShort();
-    void becomeAnswerer();
+    void becomeAnswerer(Band band);
     void identify(const wire::Callsign& peer);
     wire::Ident ident() const { return wire::Ident{settings_.me, peer_callsign_}; }
     void drawSeq();
@@ -301,6 +301,7 @@ class CallControl {
     // The peer has met this exchange's identification requirement.
     bool identified_ = false;
     std::uint32_t identifications_ = 0;
+    Band band_;  // the call's, the last one's after it: the operator's, or the one its caller chose
     CallState state_ = CallState::Idle;
     std::uint32_t exchange_ = 0;  // a call or an answer; reports of earlier ones change nothing
     wire::StationHash peer_ = wire::kNoStation;

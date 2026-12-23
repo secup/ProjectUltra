@@ -302,6 +302,12 @@ event, so the engine compares the generation after every step and drops what it 
 older one (Codex on #143). A take is the irrevocable hand-off to the transmitter: exactly one
 report follows it, in order; nothing revokes a taken job.
 
+**The call's band.** A call runs on its caller's band, Connect to closing Ident. A station calls on
+its own (`CallSettings::band`); an answerer takes the band of the chirp that called it (`Heard::band`:
+the call signature's, or the Connect's) until its next call (`CallControl::band`). Every length, wait,
+rung and price of the exchange reads that one band; the engine's price functions take it as their
+first argument.
+
 **The connect pick.** The answerer names the call's first data rung in its ConnectAck, always a
 rung the caller receives (the Connect's waveform mask): the first of the caller's forced rung
 (its `data_rung`, riding the Connect), this station's own `data_rung`, and, when this station is
@@ -682,4 +688,5 @@ station is doing, and a limit, where the rig calls for one, says when the settin
   the fallback for any future short call.
 - `C_max` measured on a Pi 5 (until then the simulator's `decode_bound` is a placeholder).
 - The VOX attack bound in `K_max`.
-- 500 Hz: the narrow chirp is 2.2 s, and a station answers on its own band's chirp alone.
+- 500 Hz: the narrow chirp is 2.2 s. The receiver listens for one band's chirp, so a station is
+  called on its own band alone until it hears both.

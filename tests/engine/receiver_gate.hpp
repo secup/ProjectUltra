@@ -27,7 +27,8 @@ struct ReceiverGate {
     // Taking the ConnectAck publishes the answerer's setup before the ACK goes on air.
     static bool answer(StationCore& core, const session::Heard& request, SampleTime from) {
         auto& s = *core.impl_;
-        s.noteControlCfo({request.start, 0.0, std::numeric_limits<double>::quiet_NaN()});
+        s.noteControlCfo(
+            {request.band, request.start, 0.0, std::numeric_limits<double>::quiet_NaN()});
         s.calls->heard(request);
         if (!s.calls->takeJob()) return false;
         s.installSetups(from);

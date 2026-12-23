@@ -122,13 +122,13 @@ constexpr std::uint16_t kBytes = 40;
 Station offeringStation(const char* callsign, std::uint64_t seed) {
     CallSettings settings = settingsFor(callsign, seed);
     settings.short_attempts = 1;
-    settings.first_burst_cap = [](double, SampleTime) {
+    settings.first_burst_cap = [](Band, double, SampleTime) {
         return std::optional(wire::kFirstBurstCaps.front());
     };
-    settings.first_burst_rung = [](const FirstBurstOffer& offer) {
+    settings.first_burst_rung = [](Band, const FirstBurstOffer& offer) {
         return std::optional(offer.cap);
     };
-    settings.first_burst_retry = [](RungCode, SampleTime) { return kBurstRetry; };
+    settings.first_burst_retry = [](Band, RungCode, SampleTime) { return kBurstRetry; };
     return Station{CallControl(settings), wire::hashCallsign(settings.me)};
 }
 

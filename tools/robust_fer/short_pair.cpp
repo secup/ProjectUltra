@@ -178,10 +178,11 @@ ChirpResult ChirpRunner::run(std::uint64_t seed) const {
             std::ranges::find(before.events, rx::RxEventKind::FrameDecoded, &rx::RxEvent::kind);
         const rx::FrameEvidence& heard = event->evidence;
         result.reading_db = heard.channel_snr_db;
-        prior = engine::namedChirpPrior(
-            Band::Wide,
-            {.start = heard.start, .cfo_hz = heard.cfo_hz, .span_hz = heard.cfo_span_hz},
-            heard.start + samplesFromSeconds(kShortPriorAgeS));
+        prior = engine::namedChirpPrior({.band = Band::Wide,
+                                         .start = heard.start,
+                                         .cfo_hz = heard.cfo_hz,
+                                         .span_hz = heard.cfo_span_hz},
+                                        heard.start + samplesFromSeconds(kShortPriorAgeS));
         result.named = prior->bound_hz < rx::kWideShortPriorLimitHz;
     }
     const auto air = trial.child("air").next();

@@ -30,8 +30,9 @@ double ageSeconds(Band band) {
 }  // namespace
 
 ULTRA_TEST(aNamedChirpIsReadAtItsFramesCfoWithinItsSpanAndDrift) {
-    const engine::HeardChirp frame{.start = kFrameStart, .cfo_hz = 7.3, .span_hz = 0.9};
-    const sync::CfoPrior prior = engine::namedChirpPrior(Band::Wide, frame, kFrom);
+    const engine::HeardChirp frame{
+        .band = Band::Wide, .start = kFrameStart, .cfo_hz = 7.3, .span_hz = 0.9};
+    const sync::CfoPrior prior = engine::namedChirpPrior(frame, kFrom);
     CHECK(prior.hz == 7.3);
     CHECK(std::abs(prior.bound_hz - (0.9 + sync::kDialDriftHzPerS * ageSeconds(Band::Wide))) <
           1e-12);
@@ -41,9 +42,11 @@ ULTRA_TEST(aNamedChirpIsReadAtItsFramesCfoWithinItsSpanAndDrift) {
 // A join's span is unknown (NaN, rx.md): the prior spans the full acquisition range, so rx reads
 // the Short chirp at its own reading and phantom bound.
 ULTRA_TEST(anUnknownSpanGivesTheFullAcquisitionRange) {
-    const engine::HeardChirp frame{
-        .start = kFrameStart, .cfo_hz = -4.0, .span_hz = std::numeric_limits<double>::quiet_NaN()};
-    const sync::CfoPrior prior = engine::namedChirpPrior(Band::Wide, frame, kFrom);
+    const engine::HeardChirp frame{.band = Band::Wide,
+                                   .start = kFrameStart,
+                                   .cfo_hz = -4.0,
+                                   .span_hz = std::numeric_limits<double>::quiet_NaN()};
+    const sync::CfoPrior prior = engine::namedChirpPrior(frame, kFrom);
     CHECK(prior.hz == -4.0);
     CHECK(std::abs(prior.bound_hz - (sync::kMaxChirpCfoHz +
                                      sync::kDialDriftHzPerS * ageSeconds(Band::Wide))) < 1e-12);

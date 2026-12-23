@@ -25,7 +25,7 @@ namespace ultra::session {
 void CallControl::offerBurst(const HeardSignature& heard) {
     offered_burst_.reset();
     if (!settings_.first_burst_cap || settings_.data_rung != kNoRung) return;
-    const auto cap = settings_.first_burst_cap(heard.channel_snr_db, peer_deaf_after_);
+    const auto cap = settings_.first_burst_cap(band_, heard.channel_snr_db, peer_deaf_after_);
     if (cap) offered_burst_ = wire::namedFirstBurstCap(*cap);
     if (!offered_burst_) return;
     short_code_ = wire::kDecliningCode;
@@ -44,7 +44,7 @@ SampleTime CallControl::firstBurstPatience(std::optional<RungCode> cap) const {
     SampleTime retry = 0;
     for (const RungCode rung : kOfdmRungCodes)
         if (rung.value <= cap->value)
-            retry = std::max(retry, settings_.first_burst_retry(rung, peer_deaf_after_));
+            retry = std::max(retry, settings_.first_burst_retry(band_, rung, peer_deaf_after_));
     const SampleTime rounding = samplesFromMs(wire::deafAfterClassMs(deafClass())) - announced_;
     return retry + rounding + settings_.reply_slack;
 }
@@ -55,10 +55,10 @@ bool CallControl::startFirstBurst(const HeardSignature& heard) {
     const std::uint16_t bytes = shortPayloadBytes();
     if (!settings_.first_burst_rung || settings_.data_rung != kNoRung || bytes == 0) return false;
     const std::optional<RungCode> rung = settings_.first_burst_rung(
-        {.cap = heard.signature.first_burst_cap.value_or(wire::kFirstBurstCaps.front()),
-         .bytes = bytes,
-         .channel_snr_db = heard.channel_snr_db,
-         .callee_deaf_after = peer_deaf_after_});
+        band_, {.cap = heard.signature.first_burst_cap.value_or(wire::kFirstBurstCaps.front()),
+                .bytes = bytes,
+                .channel_snr_db = heard.channel_snr_db,
+                .callee_deaf_after = peer_deaf_after_});
     if (!rung) return false;
     short_ = ShortStep::Bursting;
     burst_answer_ = heard;

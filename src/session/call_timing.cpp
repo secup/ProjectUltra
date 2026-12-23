@@ -29,7 +29,7 @@ SampleTime CallControl::peerFreeAfter(SampleTime heard_end) const {
 }
 
 SampleTime CallControl::missedAnswerOver(SampleTime deadline) const {
-    return link::replyNotBefore(deadline + longFrameSamples(settings_.band), kMaxDeafAfter);
+    return link::replyNotBefore(deadline + longFrameSamples(band_), kMaxDeafAfter);
 }
 
 SampleTime CallControl::replyLatest(const Sent& sent, SampleTime announced) const {
@@ -43,7 +43,7 @@ SampleTime CallControl::replyLatest(const Sent& sent, SampleTime announced) cons
 // out frame 4, after an answer signature it never heard only that signature, both as late as the
 // protocol allows; the caller then bounds the unheard callee's deaf-after by the wire's longest.
 SampleTime CallControl::connectPatience(SampleTime caller_deaf, SampleTime callee_deaf) const {
-    const SampleTime frame = shortFrameSamples(settings_.band);
+    const SampleTime frame = shortFrameSamples(band_);
     const auto fourth = link::replyWindow(frame, caller_deaf, settings_.reply_slack);
     const SampleTime keyed = settings_.reply_slack + link::kRoundTrip;
     return keyed + std::max(link::afterLatestAnswer(fourth, frame, callee_deaf),
@@ -61,7 +61,7 @@ SampleTime CallControl::calleeIdentOver(SampleTime answer_end, SampleTime deaf_a
         third.latest + firstBurstPatience(cap) +
         connectPatience(samplesFromMs(wire::deafAfterClassMs(deafClass())), deaf_after);
     const auto closing = link::replyWindow(missedAnswerOver(listens), 0, settings_.reply_slack);
-    return link::afterLatestAnswer(closing, longFrameSamples(settings_.band), deaf_after);
+    return link::afterLatestAnswer(closing, longFrameSamples(band_), deaf_after);
 }
 
 void CallControl::leaveReplyTurn() {
@@ -136,7 +136,7 @@ void CallControl::waitForCrossedAnswer(const Heard& heard) {
 void CallControl::withholdCrossedAnswer(SampleTime heard_end, SampleTime envelope) {
     const SampleTime start = std::max(
         {peer_free_at_, heard_end + envelope + kReplyGuard, air_free_at_, callee_ident_until_});
-    const SampleTime frame = longFrameSamples(settings_.band);
+    const SampleTime frame = longFrameSamples(band_);
     const SampleTime peer_deadline =
         link::replyWindow(heard_end, peer_deaf_after_, settings_.reply_slack).latest;
     const SampleTime peer_retry = missedAnswerOver(peer_deadline);
@@ -150,8 +150,8 @@ void CallControl::withholdCrossedAnswer(SampleTime heard_end, SampleTime envelop
 }
 
 SampleTime CallControl::exchangeSamples(SampleTime deaf_after) const {
-    return 2 * longFrameSamples(settings_.band) + 2 * deaf_after + 2 * kReplyGuard +
-           settings_.reply_slack + link::kRoundTrip;
+    return 2 * longFrameSamples(band_) + 2 * deaf_after + 2 * kReplyGuard + settings_.reply_slack +
+           link::kRoundTrip;
 }
 
 }  // namespace ultra::session

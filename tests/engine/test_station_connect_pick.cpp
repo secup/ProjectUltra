@@ -112,6 +112,7 @@ ULTRA_TEST(theConnectReferenceUsesTheAnswerersAnnouncedRecovery) {
                              .from = wire::hashCallsign(request.caller),
                              .to = wire::hashCallsign(answerer.callsign),
                              .body = request},
+                   .band = Band::Wide,
                    .start = 0,
                    .samples = session::CallControl::longFrameSamples(Band::Wide),
                    .channel_snr_db = snr_db});

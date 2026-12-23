@@ -29,7 +29,7 @@ constexpr double kWeak = -10.0;  // dB: the pick stays robust
 constexpr double kClean = 30.0;  // dB: the pick reaches OFDM there
 
 // A full rate that grows with the rung, as the engine's does over the catalog.
-double fullRateOf(RungCode rung, SampleTime /*caller_deaf_after*/) {
+double fullRateOf(Band /*band*/, RungCode rung, SampleTime /*caller_deaf_after*/) {
     return static_cast<double>(rung.value);
 }
 
@@ -62,7 +62,7 @@ struct Pair {
 // rate's pick at `snr_db` over the rungs whose waveform `mask` holds.
 RungCode expectedPick(double snr_db, std::uint8_t mask) {
     const rate::LadderRate full_rate = rate::ladderOf([mask](RungCode rung) {
-        return maskHolds(mask, rung) ? fullRateOf(rung, kDeafAfter) : 0.0;
+        return maskHolds(mask, rung) ? fullRateOf(Band::Wide, rung, kDeafAfter) : 0.0;
     });
     return rate::connectPick(snr_db, full_rate).value_or(kFirstDataRung);
 }
@@ -131,7 +131,7 @@ void checkPicks(RungCode caller, RungCode answerer, double snr_db, RungCode expe
 void checkReferencePick(int attempts, std::uint8_t mask) {
     auto settings = configured("W1AW", 2, kNoRung, attempts);
     const auto reference = expectedPick(kClean, mask);
-    settings.delivery_cost = [=](RungCode rung, std::size_t bytes, link::PeerTiming,
+    settings.delivery_cost = [=](Band, RungCode rung, std::size_t bytes, link::PeerTiming,
                                  double) -> link::DeliveryCost {
         CHECK(maskHolds(mask, rung));
         CHECK(bytes == (attempts == 0 ? 1024 : 1024 + link::kCallsignItemBytes));
@@ -157,8 +157,8 @@ ULTRA_TEST(bothCallsPriceThePromisedBytesOnTheCallersClock) {
         const auto reference = expectedPick(kClean, catalogWaveformMask(Band::Wide));
         CHECK(reference != kSingle && reference != kSeveral);
         bool priced_reference = false;
-        settings.delivery_cost = [&](RungCode rung, std::size_t bytes, link::PeerTiming timing,
-                                     double loss) -> link::DeliveryCost {
+        settings.delivery_cost = [&](Band, RungCode rung, std::size_t bytes,
+                                     link::PeerTiming timing, double loss) -> link::DeliveryCost {
             CHECK(bytes == (attempts == 0 ? 108 : 108 + link::kCallsignItemBytes));
             CHECK(timing.my_deaf_after == kDeafAfter);
             CHECK(timing.peer_deaf_after == announcedDeafAfter(kDeafAfter + 1));
@@ -183,7 +183,7 @@ ULTRA_TEST(sizingPreservesTheReferenceOnTiesOrWithoutASingleBurst) {
 
 ULTRA_TEST(anUnknownOrSaturatedCountOrAFixedRungNeverRunsTheSizeComparison) {
     auto settings = configured("W1AW", 2, kNoRung, 0);
-    settings.delivery_cost = [](RungCode, std::size_t, link::PeerTiming, double) {
+    settings.delivery_cost = [](Band, RungCode, std::size_t, link::PeerTiming, double) {
         CHECK(false);
         return link::DeliveryCost{};
     };
@@ -211,7 +211,7 @@ ULTRA_TEST(aCheapButUnlikelyRungCannotWinOnAWeakReading) {
     const auto unlikely = kOfdmRungCodes.back();
     CHECK(reference != unlikely && rate::connectOdds(kWeak, unlikely).value_or(1.0) < 0.5);
     auto settings = configured("W1AW", 2, kNoRung, 1);
-    settings.delivery_cost = [=](RungCode rung, std::size_t, link::PeerTiming,
+    settings.delivery_cost = [=](Band, RungCode rung, std::size_t, link::PeerTiming,
                                  double) -> link::DeliveryCost {
         if (rung == unlikely) return {1, 5, 1.0};
         return {3, 1, 10.0};

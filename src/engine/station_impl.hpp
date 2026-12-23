@@ -232,8 +232,11 @@ struct StationCore::Impl {
     const DataReducers& reducers = DataReducers::shared();
     rx::RobustReceiver receiver;
     std::unique_ptr<session::CallControl> calls;  // built once the period size is known
-    rx::AckReceiver acks;                         // the receiver side's, beside `receiver`
-    std::deque<KeyedJob> keyed;                   // handed to Playout, not yet reported
+    // The receiver side's, beside `receiver`: one a band (indexOf), so a call on either starts with
+    // its history.
+    std::array<rx::AckReceiver, kBands.size()> acks{rx::AckReceiver(Band::Wide),
+                                                    rx::AckReceiver(Band::Narrow)};
+    std::deque<KeyedJob> keyed;  // handed to Playout, not yet reported
     // The data path: the call's generation and its one side (M3 sends one way), the CFO of the
     // peer frame its setup rests on, the file queued for the next call, the ACKs to key, and the
     // air time of the peer's latest qualifying evidence.
@@ -309,6 +312,7 @@ struct StationCore::Impl {
     // ours keys in it (tx.md, The safe stop).
     SampleTime turn_held_until = 0;
     std::uint32_t rx_ack_turn = 0;    // the receiver side's: the window it holds
+    Band rx_ack_band = Band::Wide;    // and its band: the other's receiver answers nothing
     bool reapply_acceptance = false;  // the receiver holds a data expectation control dropped
     SampleTime step_from = 0;         // the control step's `from`
     // Received files, kept until the frontend's queue takes them (FileReceived then).
@@ -329,6 +333,7 @@ struct StationCore::Impl {
     // The receive step's, touched only by the receiving side.
     std::vector<rx::RxEvent> fresh;
     std::vector<rx::AckEvent> fresh_acks;
+    std::vector<rx::AckEvent> stale_acks;  // an ended call's, on the other band
     std::vector<RxItem> step;
     SampleTime rx_consumed = 0;  // the stream position of the receiver's next sample
 

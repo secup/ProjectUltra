@@ -324,7 +324,7 @@ void checkTwinContact(const char* listener, const char* caller, bool awaiting_re
     if (awaiting_request) {
         const wire::Signature signature{wire::SignatureKind::Call, b.hash, 1, std::nullopt};
         const auto duration = tx::signatureSamples(Band::Wide, signature.kind);
-        b.control.heardSignature({signature, 0, duration, wire::ControlCode::Bits224});
+        b.control.heardSignature({signature, Band::Wide, 0, duration, wire::ControlCode::Bits224});
         CHECK(b.transmit(duration, wire::kNoStation).has_value());
         CHECK(b.control.acceptanceCode() == wire::ControlCode::Bits224);
     }
@@ -343,7 +343,7 @@ void checkTwinContact(const char* listener, const char* caller, bool awaiting_re
     CHECK(frame.has_value());
     if (!frame) return;
     const auto start = b.ready + kReplyGuard;
-    b.control.heard({*frame, start, CallControl::longFrameSamples(Band::Wide)});
+    b.control.heard({*frame, Band::Wide, start, CallControl::longFrameSamples(Band::Wide)});
     CHECK(b.control.state() == state && b.control.acceptanceCode() == code);
     CHECK(b.control.lastPeerStart() == last && b.control.identifications() == 0);
     const auto end = start + CallControl::longFrameSamples(Band::Wide);

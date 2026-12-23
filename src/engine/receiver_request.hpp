@@ -24,8 +24,9 @@
 
 namespace ultra::engine {
 
-// A peer's control frame as rx measured its chirp (FrameEvidence): air start, CFO and span.
+// A peer's frame as rx measured its chirp (FrameEvidence): its band, air start, CFO and span.
 struct HeardChirp {
+    Band band;
     SampleTime start;
     double cfo_hz;
     double span_hz;  // NaN when rx reported none (a join's)
@@ -34,9 +35,9 @@ struct HeardChirp {
 // The prior a chirp this station named Short is read at (rx::Expectation::short_chirp): the CFO of
 // the peer frame it was named from, that frame's span (the full acquisition range,
 // sync::kMaxChirpCfoHz, without one) grown by the dial's drift up to the latest the named frame
-// can start after `from`: this station's own frame on `band`, its deaf-after and the protocol's
+// can start after `from`: this station's own frame on its band, its deaf-after and the protocol's
 // answer envelope past it.
-sync::CfoPrior namedChirpPrior(Band band, const HeardChirp& frame, SampleTime from);
+sync::CfoPrior namedChirpPrior(const HeardChirp& frame, SampleTime from);
 
 // What session accepts now, for the receiver thread to apply at its next push.
 struct AcceptanceRequest {
@@ -66,6 +67,7 @@ struct AcceptanceRequest {
 struct ReceiverRequest {
     enum class Kind : std::uint8_t { Acceptance, Expectation, ShortChirp, AckWindow };
     Kind kind = Kind::Acceptance;
+    Band band = Band::Wide;  // the call's
     AcceptanceRequest acceptance{};
     rx::Expectation expectation{};
     std::optional<sync::CfoPrior> short_chirp = std::nullopt;  // ShortChirp's (none: Full alone)

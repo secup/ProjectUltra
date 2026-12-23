@@ -314,7 +314,8 @@ with the clock ratio rx captured at the chirp (`FrameEvidence::clock_ratio`, on 
 the burst; never read live from rx on the control thread), rounded to the nearest sample.
 
 **The call's band.** Every length, window, shape and expectation of the data path takes the
-call's band (`session::DataSetup::band`, from `CallSettings::band`). Both ends compute the
+call's band (`session::DataSetup::band`, session.md, The call's band). Each request to the receiver
+side names it, and the ACK receiver of that band answers (one a band, both fed). Both ends compute the
 nominal window from the band and the rung alone. A band carries every rung
 wideband, and at 500 Hz every rung but DQPSK's rung 3 (base's `carries`, held to phy's modems by a
 test): there the robust rungs are 1 and 2, their windows 1 and 2, and a step down from rung 4 goes

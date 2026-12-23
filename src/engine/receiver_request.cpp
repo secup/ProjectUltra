@@ -31,8 +31,8 @@
 
 namespace ultra::engine {
 
-sync::CfoPrior namedChirpPrior(Band band, const HeardChirp& frame, SampleTime from) {
-    const SampleTime latest = from + session::CallControl::longFrameSamples(band) +
+sync::CfoPrior namedChirpPrior(const HeardChirp& frame, SampleTime from) {
+    const SampleTime latest = from + session::CallControl::longFrameSamples(frame.band) +
                               session::kMaxDeafAfter + session::kMaxAnswerLateness;
     const double span = std::isfinite(frame.span_hz) ? frame.span_hz : sync::kMaxChirpCfoHz;
     const double age_s = secondsFromSamples(latest - frame.start);

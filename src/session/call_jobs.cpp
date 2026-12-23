@@ -27,7 +27,7 @@ bool CallControl::queue(ControlJob kind, std::initializer_list<wire::FrameBody> 
                         SampleTime not_before, std::optional<wire::ControlCode> code,
                         sync::ChirpLength chirp) {
     tx::TxJob job;
-    job.band = settings_.band;
+    job.band = band_;
     job.not_before = not_before;
     job.chirp = chirp;
     // A short callee that never heard frame 3 identifies to every station.
@@ -110,7 +110,7 @@ void CallControl::publishSetup(CallRole role, std::uint16_t payload_bytes) {
                        .peer = peer_,
                        .seq = seq_,
                        .generation = exchange_,
-                       .band = settings_.band,
+                       .band = band_,
                        .first_rung = first_rung_,
                        .deaf_after = announced_,
                        .peer_deaf_after = peer_deaf_after_,

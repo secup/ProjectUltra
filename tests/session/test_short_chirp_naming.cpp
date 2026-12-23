@@ -54,7 +54,7 @@ Station dataStation(const char* callsign, std::uint64_t seed, RungCode rung, boo
     settings.short_attempts = 1;
     settings.data_rung = rung;
     if (priced)
-        settings.first_burst_retry = [](RungCode, SampleTime) { return SampleTime{480'000}; };
+        settings.first_burst_retry = [](Band, RungCode, SampleTime) { return SampleTime{480'000}; };
     return Station{CallControl(settings), wire::hashCallsign(settings.me)};
 }
 

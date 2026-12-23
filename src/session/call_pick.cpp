@@ -5,6 +5,7 @@
 #include <limits>
 #include <optional>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "link/turns.hpp"
 #include "rate/connect_pick.hpp"
@@ -16,6 +17,7 @@ namespace ultra::session {
 namespace {
 
 struct Request {
+    Band band;
     double snr_db;
     std::uint8_t offered;
     std::uint16_t bytes;
@@ -32,7 +34,8 @@ RungCode sizedPick(const CallSettings& settings, RungCode reference, const Reque
     const auto odds = rate::connectOdds(request.snr_db, reference);
     if (!odds) return reference;
     const auto cost = [&](RungCode rung, double success) {
-        return settings.delivery_cost(rung, request.bytes, request.sender, 1.0 - success);
+        return settings.delivery_cost(request.band, rung, request.bytes, request.sender,
+                                      1.0 - success);
     };
     RungCode best = reference;
     double shortest = cost(reference, *odds).samples;
@@ -63,12 +66,13 @@ RungCode CallControl::connectRung(const Heard& heard, std::uint8_t offered, Rung
     if (settings_.data_rung == kNoRung && settings_.full_rate) {
         const std::optional<RungCode> pick = rate::connectPick(
             heard.channel_snr_db, rate::ladderOf([&](RungCode rung) {
-                return held(rung) ? settings_.full_rate(rung, peer_deaf_after_) : 0.0;
+                return held(rung) ? settings_.full_rate(band_, rung, peer_deaf_after_) : 0.0;
             }));
         if (pick && held(*pick))
             return sizedPick(
                 settings_, *pick,
-                {.snr_db = heard.channel_snr_db,
+                {.band = band_,
+                 .snr_db = heard.channel_snr_db,
                  .offered = offered,
                  .bytes = payload_bytes,
                  .sender = {.my_deaf_after = peer_deaf_after_, .peer_deaf_after = announced_}});

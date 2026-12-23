@@ -198,9 +198,11 @@ FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint
     if (own == nullptr) return result;
     result.found = true;
     if (result.decoded)
-        result.heard = engine::HeardChirp{.start = own->evidence.start,
-                                          .cfo_hz = own->evidence.cfo_hz,
-                                          .span_hz = own->evidence.cfo_span_hz};
+        result.heard =
+            engine::HeardChirp{.band = Band::Wide,  // the runner's own replaces it (previousPrior)
+                               .start = own->evidence.start,
+                               .cfo_hz = own->evidence.cfo_hz,
+                               .span_hz = own->evidence.cfo_span_hz};
     result.iterations = own->outcome.iterations;
     result.snr_read_db = own->evidence.channel_snr_db;
     if (rx::sameShape({.modulation = own->modulation, .code = own->code}, shape))
@@ -302,8 +304,10 @@ std::optional<sync::CfoPrior> FrameRunner::previousPrior(std::uint64_t seed) con
     const Reception heard = hear(draw, block, sync::ChirpLength::Full, {});
     const FrameResult before = judge(heard.events, block, heard.chirp_start, call_, shape_);
     if (!before.heard) return std::nullopt;
-    return engine::namedChirpPrior(setup_.band, *before.heard,
-                                   before.heard->start + samplesFromSeconds(kShortPriorAgeS));
+    engine::HeardChirp named_from = *before.heard;
+    named_from.band = setup_.band;
+    return engine::namedChirpPrior(named_from,
+                                   named_from.start + samplesFromSeconds(kShortPriorAgeS));
 }
 
 FrameResult FrameRunner::run(std::uint64_t seed) const {
