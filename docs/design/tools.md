@@ -392,8 +392,8 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   whichever estimate is handed over, so a pair differs in the channel alone or in the noise alone.
   The gain and the distortion are
   the data cells' alone: peak control gives the pilots back exactly, not the data.
-  Both refuse `--clock-ppm`. The outcomes key is `/est-path`; `/est-truth` was the arm before. Until this arm it was read off a noiseless copy of
-  the frame itself, which gave the decoder the clip's distortion as if it were channel: rung 4 as
+  Both refuse `--clock-ppm`, and a frame so short that a carrier has no data cell. The outcomes key
+  is `/est-path`; `/est-truth` was the arm before, read off a noiseless copy of the frame itself, which gave the decoder the clip's distortion as if it were channel: rung 4 as
   the station sends it, AWGN, channel SNR 1 dB, 400 frames from seed 1, 84 decoded against 28.
   `--rx-gain-db` sets the receiver's level under the card's full scale.
   `oracle` is the receiver's estimate with every data cell known (phy's data-aided estimate,

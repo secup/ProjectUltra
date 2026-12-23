@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <set>
+#include <vector>
 
 #include "base/rung.hpp"
 #include "fec/codec.hpp"
@@ -248,6 +250,15 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
     return readNumber(key, value, plan);
 }
 
+// The transmitter's gain and distortion are learned from each carrier's data cells (genie.hpp).
+bool dataOnEveryCarrier(const phy::OfdmShape& shape) {
+    const phy::OfdmTables tables = phy::ofdmTables(shape);
+    std::vector<bool> carries(shape.geometry.carriers, false);
+    for (std::size_t i = 0; i < tables.roles.size(); ++i)
+        if (tables.roles[i] >= 0) carries[i % carries.size()] = true;
+    return std::ranges::all_of(carries, std::identity());
+}
+
 }  // namespace
 
 phy::OfdmGeometry geometryOf(const Plan& plan) {
@@ -287,10 +298,12 @@ std::optional<Plan> planOf(int argc, char** argv) {
     const std::size_t cells = plan.frame_cells.value_or(kProductionCells);
     for (const std::uint8_t code : plan.rungs) {
         const Rung& rung = *rungOfCode({code});
-        if (!phy::canModulate({.geometry = geometryOf(plan),
-                               .modulation = rung.modulation,
-                               .pilot_spacing = spacingOf(plan),
-                               .air_bits = rx::ofdmDataCode(rung, cells).air_bits}) ||
+        const phy::OfdmShape shape{.geometry = geometryOf(plan),
+                                   .modulation = rung.modulation,
+                                   .pilot_spacing = spacingOf(plan),
+                                   .air_bits = rx::ofdmDataCode(rung, cells).air_bits};
+        if (!phy::canModulate(shape) ||
+            (takesPath(plan.estimate, plan.noise) && !dataOnEveryCarrier(shape)) ||
             !fec::isValid({.info_bits = rx::ofdmDataCode(rung, cells).info_bits,
                            .air_bits = rx::ofdmDataCode(rung, cells).air_bits}))
             return std::nullopt;

@@ -131,6 +131,9 @@ ofdm_fer_expect(refuses_a_clock_with_the_true_channel 2 ${usage} --rung 4 --snr-
                 --estimate truth --clock-ppm 10)
 ofdm_fer_expect(refuses_a_clock_with_the_full_noise 2 ${usage} --rung 4 --snr-db 0
                 --noise full --clock-ppm 10)
+# A short frame leaves carriers without data, whose gain nothing tells.
+ofdm_fer_expect(refuses_the_true_channel_without_data_everywhere 2 ${usage} --rung 13 --snr-db 40
+                --frame-cells 8 --estimate truth)
 # An extrinsic scale or a reliability file belongs to --estimate resoft alone, a scale of 1 too.
 ofdm_fer_expect(refuses_a_unit_scale_without_resoft 2 ${usage} --rung 4 --snr-db 0
                 --extrinsic-scale 1)
