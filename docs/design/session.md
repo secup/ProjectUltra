@@ -451,6 +451,77 @@ signature. Wideband only.
   twice inside the call. If the Connects fail as well, the caller's content is reported failed and
   not queued again: it may have arrived (engine.md, The data path).
 
+### Frame 3 after an unanswered first burst (proposed, not built)
+
+**Why.** Today an unanswered first burst goes again, then the full Connect follows: 42 s for a
+40-byte message that needs one more burst after it, 11.7 s of it spent before the second burst and
+15.6 s on the Connect and its answer. Frames 3 and 4 do the Connect's work in about 6 s.
+
+**The rule.** The first burst goes once. Unanswered, the caller keys frame 3 (ShortConnect) at the
+same seq. Unanswered too, the full Connect series follows at that seq, as today. Nothing goes twice.
+
+**Two callees can hear frame 3,** and each has one answer:
+
+- **It read no header.** It is still Answering: it takes frame 3 as from a caller that declined the
+  offer, and answers with frame 4. It holds nothing, so the caller's stream starts at seq 0 as after
+  any frame 4, its opening allowed (`DataSetup::restarts` false).
+- **It read the header,** and its ACK was lost. It is in the call and never sends frame 4: it keys
+  its last tone ACK again. That word already says which frames it holds, the rung it wants and
+  whether the item is complete. The caller applies it to the same turn, so the call ends there or
+  goes on with the frames missing. No new field, and one path for what an ACK means.
+
+So the caller waits for either. Both start in one reply window after frame 3, and different
+detectors read them. The first burst's turn stays open meanwhile: it is charged one miss, when that
+window also closes empty, and no DATA is planned before.
+
+**Who keys when,** at the slowest station's times:
+
+| Step | Starts | Why |
+| --- | --- | --- |
+| Frame 3 | the ACK window's latest start, plus an ACK, plus the callee's deaf-after and guard | a callee that answered as late as allowed hears nothing earlier |
+| Its answer | frame 3's end, plus the caller's deaf-after and guard, within the reply slack | as any reply |
+| The full Connect | that window's latest start, plus frame 4 (the longer answer), plus the callee's deaf-after and guard | as after a lost frame 4 today |
+
+The callee's patience after an answer that named a cap becomes one lost first burst **and then**
+`connectPatience`, where today it is the longer of two lost bursts and `connectPatience`.
+`calleeIdentOver` counts the same.
+
+**The dead air stays.** The first of those rows is about 2 s after a 1.8 s window. A callee that
+answered at once ends its ACK and hears again about 0.1 s after the window closes, but one that used
+all its slack needs all of it, and the caller cannot tell them apart. Nothing in it is spare at the
+slowest station's times.
+
+**Frame 3** goes behind the Full chirp in the DownUp order, at the declining code, as from a caller
+that declines. A callee may still be reading the places of a burst whose header it lost: that read
+must not hold frame 3 back or delay frame 4. Inside a call the receiver refuses frame 3 today
+(`ControlCheck`): a callee whose call came by burst accepts it, at that one code, from its caller
+and at the call's seq, until it reads a descriptor. That descriptor proves the caller has an answer.
+
+**The rung afterwards.** After frame 4 it is the four-frame call's pick on frame 3's own chirp
+reading, a second reading of the channel. That one burst was lost is not used. After the repeated
+ACK it is what the ACK commands.
+
+**Longer streams.** A stream whose first burst is an opening of two frames takes the same steps.
+With one send, `kFirstBurstSends`, the second opening's late window (`DataSender::lateBy`) and its
+14 s go. A stream that fits one burst of up to five members has no late window either: a callee that
+read no header answers nothing.
+
+**Frame 3 or its answer lost.** The Connect keeps the seq, the byte count and the `callsign_item`
+flag. A callee in the call by either way takes it as a repeat, keeps what it holds and answers with
+a ConnectAck. The stream then starts over with `restarts` set, since the callee may hold frames.
+
+**Hanging up** from the first burst until an answer sends a Disconnect, during frame 3 as well: the
+callee may be in the call.
+
+**Expected,** from one traced call and the frames' lengths, not measured: 42 s becomes about 24 s
+where the header was lost, and 20 s about 16.5 where only the ACK was. A call whose second burst
+would have been read, 20 s today, takes about 24. Over the 66 calls of 217 whose first send went
+unanswered in the threshold run (29 later, 37 by the full Connect) that is about 8 s each.
+
+**Tests before it is built in:** header lost; ACK lost with all, some and no members held; frame 3
+lost; frame 4 lost; the repeated ACK lost; an answer at the window's latest start; both ends at the
+longest deaf-after; an opening of two frames; a hang-up during frame 3; no item delivered twice.
+
 ### Identification
 
 Connect and ConnectAck each carry their sender's callsign. The short frames carry neither.
