@@ -112,9 +112,10 @@ class Setup:
 
 RUNGS = tuple(range(1, 14))
 # How a caller connected. A first burst is DATA behind the answer signature: its answer connects
-# the caller, or a full Connect follows and sends the same stream.
+# the caller, or frame 3 asks and frame 4 answers, or a full Connect follows. Both send the same
+# stream again.
 FALLBACKS = ("fallback", "burst-fallback")
-EARLY = ("burst", "burst-fallback")
+EARLY = ("burst", "burst-short", "burst-fallback")
 PREFIXED = ("short",) + EARLY  # the stream begins with the caller's 18-byte identity
 MODES = ("none", "full", "fallback") + PREFIXED
 SETUP = ("seed kind bytes policy costs setup fallback stream_bytes picked_rung "
@@ -130,6 +131,7 @@ SETUP += [f"members_r{r}" for r in RUNGS] + [f"raw_bps_r{r}" for r in RUNGS]
 BAND = 59 * HZ / 1024
 BITS = (1/2, 1, 4/3, 3/2, 2, 8/3, 3, 10/3, 4, 9/2)
 RAW = (46.875, 93.75, 480 * HZ / (121 * 1024)) + tuple(59 * HZ / 1152 * b for b in BITS)
+MOST_MEMBERS = 16  # of one burst
 CAPACITY = (50, 50, 50) + tuple(int(2592 * b / 8) - 10 for b in BITS)
 
 
@@ -140,7 +142,7 @@ def shannon(snr_db):
 def raw_rates(row, members, counts):
     raw = []
     for r, n, turns, rate in zip(RUNGS, members, counts, RAW):
-        require(turns <= n <= 16 * turns, "wrong member count")
+        require(turns <= n <= MOST_MEMBERS * turns, "wrong member count")
         field = row[f"raw_bps_r{r}"]
         if n:
             require(math.isclose(float(field), rate, rel_tol=1e-12), "raw bound")
@@ -195,7 +197,13 @@ def setup(row, case, result):
     require(number("capacity_bytes") == capacity, "capacity disagrees with frames")
     if result.received:
         require(sent, "receipt without a DATA turn")
-        require(stream <= capacity, "received stream exceeds completed DATA")
+        missed = 0
+        if mode == "burst-short":
+            # Frame 4 answers a caller whose first burst was not read: none of its members carried
+            # anything. It had at least those its rung's other bursts cannot hold.
+            others = MOST_MEMBERS * (counts[sent - 1] - 1)
+            missed = max(1, members[sent - 1] - others) * CAPACITY[sent - 1]
+        require(stream <= capacity - missed, "received stream exceeds completed DATA")
     if result.delivered:
         rate = 8 * stream / result.elapsed_s
         require(rate <= bound and rate <= max(r for r in raw if r), "impossible stream rate")

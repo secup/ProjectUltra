@@ -150,7 +150,8 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
 }
 
 // A member's block into ARQ, if it decoded and parses. A descriptor, or a block of no data rung's
-// size, reads as Failed (no data); a decoded block wire will not parse, as Refused.
+// size, reads as Failed (no data); a decoded block wire will not parse or that contradicts the
+// stream held, as Refused.
 MemberRead DataReceiver::readMember(const rx::RxEvent& event) {
     MemberRead read;
     const std::optional<RungCode> shape = rx::rungOfShape(event.modulation, event.code);
@@ -161,7 +162,8 @@ MemberRead DataReceiver::readMember(const rx::RxEvent& event) {
     std::vector<std::uint8_t> content(wire::contentBytes(block_bytes));
     wire::openInfoBlock(event.info, content);
     const std::optional<wire::DataFrame> frame = wire::parseData(content);
-    if (!frame) {
+    if (!frame ||
+        !arq_.belongs(frame->header.move_epoch, frame->header.seq, frame->header.from_origin)) {
         read.reading = MemberReading::Refused;
         return read;
     }
@@ -169,9 +171,8 @@ MemberRead DataReceiver::readMember(const rx::RxEvent& event) {
     read = {.slot = 0,
             .reading = MemberReading::Decoded,
             .epoch = header.move_epoch,
-            .seq = header.seq};
-    // A robust frame marked epoch_rebase starts its epoch at its own seq.
-    if (header.epoch_rebase) (void)arq_.adopt(header.move_epoch, header.seq, 16);
+            .seq = header.seq,
+            .copies = event.copies};
     // A frame of an epoch not yet adopted is staged; a duplicate is still this call's DATA.
     const bool kept = arq_.receiveIn(
         header.move_epoch, header.seq,

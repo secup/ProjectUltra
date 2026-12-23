@@ -43,9 +43,9 @@ constexpr SampleTime kTrailSamples = 48000;
 // DATA belongs to the pair's first call.
 constexpr std::uint16_t kCallSeq = 1;
 
-// A full DATA frame of random payload at a random seq, stream offset, epoch and rebase flag, packed
+// A full DATA frame of random payload at a random seq, stream offset, epoch and distance, packed
 // and sealed with the call's key as engine's DataSender packs and seals one: every header field
-// and reserved bit legal, so the wire accepts it as sent.
+// legal, so the wire accepts it as sent.
 std::vector<std::uint8_t> drawBlock(std::uint64_t seed, std::uint32_t key) {
     sim::Random random = sim::Random(seed).child("information");
     std::vector<std::uint8_t> content(wire::contentBytes(rx::kDataInfoBits / 8));
@@ -53,7 +53,7 @@ std::vector<std::uint8_t> drawBlock(std::uint64_t seed, std::uint32_t key) {
     const wire::DataHeader header{.seq = static_cast<std::uint16_t>(random.next() >> 48U),
                                   .offset = static_cast<std::uint32_t>(
                                       random.next() % (wire::kStreamLimit - payload.size() + 1)),
-                                  .epoch_rebase = (random.next() >> 63U) != 0,
+                                  .from_origin = static_cast<std::uint8_t>(random.next() >> 59U),
                                   .move_epoch = static_cast<std::uint8_t>(random.next() >> 62U)};
     for (std::uint8_t& byte : payload)
         byte = static_cast<std::uint8_t>(random.next() >> 56U);

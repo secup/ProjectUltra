@@ -5,7 +5,9 @@
 namespace ultra::link {
 
 void RungCommander::want(RungCode rung) {
-    if (!outstanding_ && !provisional_ && rung != kNoRung && rung != current_) outstanding_ = rung;
+    if (outstanding_ || provisional_ || rung == kNoRung || rung == current_) return;
+    outstanding_ = rung;
+    silent_.reset();
 }
 
 void RungCommander::adoptOnMark(bool mark, RungCode rung, std::optional<RungCode> restore) {
@@ -46,19 +48,21 @@ void RungCommander::follow(bool mark, RungCode rung) {
     const bool flipped = mark != mark_;
     if (flipped && provisional_ && other_ == rung) {
         // The provisional step was a misread: the sender never left. A command it never applied
-        // stands again.
-        outstanding_ = restore_;
-    } else if (flipped || rung != current_ || outstanding_ == rung) {
+        // stands again, unless it only took back the up step now proven to carry.
+        outstanding_ = silent_ == rung ? std::nullopt : restore_;
+    } else if (flipped || rung != current_ || outstanding_ == rung || silent_ == rung) {
         // Carried, or overtaken by where the sender really is. A move shows as a flipped mark
         // between robust rungs and only as the rung itself between OFDM rungs, whose mark stays: a
         // command the sender missed before stepping down on its own is not repeated over the new
-        // rung.
+        // rung. A command back from a rung that brought nothing is withdrawn once it brings a
+        // member: joined, two copies may carry where one did not, and rate decides from there.
         outstanding_.reset();
     }
     if (flipped) other_ = current_;
     current_ = rung;
     mark_ = mark;
     provisional_ = false;
+    silent_.reset();
 }
 
 std::optional<SampleTime> RungCommander::burst(SampleTime chirp_start, bool mark,
@@ -93,6 +97,7 @@ std::optional<SampleTime> RungCommander::burst(SampleTime chirp_start, bool mark
         // parity tells two rungs apart). A misread self-heals: the sender's next burst, still at
         // the old rung, flips the mark back and is that command applied.
         outstanding_ = current_;
+        silent_ = named;
         other_ = current_;
         current_ = named;
         mark_ = mark;

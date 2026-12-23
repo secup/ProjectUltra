@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "base/rung.hpp"
+#include "rate/frame_sends.hpp"
 
 namespace ultra::rate {
 
@@ -43,6 +44,24 @@ double RobustRate::goodput(RungCode rung) const {
     assert(index < kLadderRungs);
     if (frames == 0 || index == kLadderRungs) return 0.0;
     return full_rate_[index] * odds / static_cast<double>(frames);
+}
+
+double RobustRate::joinedGoodput(RungCode rung) const {
+    std::vector<FrameReading> frames;
+    for (const std::vector<FrameReading>& burst : window_)
+        frames.insert(frames.end(), burst.begin(), burst.end());
+    const std::size_t index = ladderIndex(rung);
+    assert(index < kLadderRungs);
+    if (frames.empty() || index == kLadderRungs) return 0.0;
+    double once = 0.0;
+    double twice = 0.0;  // each frame's pair with a second copy like it included
+    for (std::size_t a = 0; a < frames.size(); ++a) {
+        once += decodeOdds(frames[a], rung);
+        for (std::size_t b = a; b < frames.size(); ++b)
+            twice += joinedOdds(frames[a], frames[b], rung);
+    }
+    const auto n = static_cast<double>(frames.size());
+    return full_rate_[index] / frameSends(1.0 - once / n, 1.0 - twice / (n * (n + 1.0) / 2.0)).mean;
 }
 
 // A burst at a rung other than the one before: an up step that carried nothing doubles that
@@ -110,7 +129,11 @@ RungCode RobustRate::burst(RungCode rung, std::span<const FrameReading> frames) 
         }
     }
     const std::optional<RungCode> up = neighbour(current_, +1);
-    if (up && carried && mayStepUpTo(*up) && goodput(*up) > best_goodput) best = *up;
+    if (!up || !carried || !mayStepUpTo(*up)) return best;
+    // Across to OFDM a frame's failed copies are weighed as that side weighs them, joined, on both
+    // sides of the comparison (rate.md, The controller).
+    if (robustCurves(*up)) return goodput(*up) > best_goodput ? *up : best;
+    if (best == current_ && joinedGoodput(*up) > joinedGoodput(current_)) return *up;
     return best;
 }
 

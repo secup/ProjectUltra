@@ -62,7 +62,7 @@ tx::TxFrame dataFrame(const fec::Codec& codec, Modulation modulation, std::uint1
         byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56);
     const wire::DataHeader header{.seq = seq,
                                   .offset = static_cast<std::uint32_t>(seq * file.size()),
-                                  .epoch_rebase = false,
+                                  .from_origin = wire::kFarFromOrigin,
                                   .move_epoch = 0};
     wire::packData(header, file, content);
     std::vector<std::uint8_t> block(code.info_bits / 8);

@@ -411,6 +411,10 @@ answerer), across rung changes. To design in link before the engine relies on it
   chirp overlaps the wanted sweeps in the opposite order. Both mark errors reach the receiver
   with the sweeps absent and with them 30 dB down. The test checks DATA back on rung 3 and
   in-order delivery before the send limit.
+- `test_crossing_trial.cpp` crosses from rung 3 to 4 over the same audio. On a steady channel where
+  one copy of a member fails and two joined decode, the second burst's members are credited with
+  its descriptor lost, and the call stays. Where rung 4 brings nothing it ends after two bursts, and
+  the next try waits a burst longer.
 - silence and one-way churn apart: the call ends on both ends, by link lost or by link's progress
   limit; duplicate-only DATA and repeated unchanged ACKs;
 - completion: the file byte for byte with its CRC, the sender's queue empty, a lost final ACK, a

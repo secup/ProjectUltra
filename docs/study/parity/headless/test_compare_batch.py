@@ -180,12 +180,16 @@ class BatchTest(unittest.TestCase):
             dict(first_sent_rung=0), dict(first_sent_rung=14), dict(bursts=0),
             dict(members=1), dict(members=33), dict(bursts=1, members=1),
             dict(setup="none", picked_rung=0, first_sent_rung=0, bursts=0, members=0),
-            dict(confirmed="09"),
+            dict(confirmed="09"), dict(setup="burst-short", bursts=1),
         ):
             with self.subTest(change=change):
                 self.write(4, "last", 11, 21)
                 self.edit(4, "last", **change)
                 self.rejected()
+
+    def test_frame_4_after_a_first_burst_needs_another_burst(self):
+        self.edit(4, "last", setup="burst-short")
+        self.stats()
 
     def test_nothing_is_confirmed_without_setup(self):
         # First bursts nobody answered: DATA went out and may have arrived, unconfirmed.

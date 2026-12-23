@@ -223,12 +223,12 @@ could only return the template, accepted on any waveform with any evidence.
 
 | Bytes | Field |
 | --- | --- |
-| 0 | bit 1 epoch rebase, bit 2 partial, bits 6-7 move epoch |
+| 0 | bits 0-4 the seq's distance from its epoch's first (31: further than 30), bit 5 partial, bits 6-7 move epoch |
 | 1-2 | seq |
 | 3-5 | offset: the payload's first byte in the stream (M5 S2, below) |
 | 6.. | payload |
 
-Bits 0 and 3-5 of byte 0 are zero. A partial frame's payload ends with 0x80 and zeros: its last
+A partial frame's payload ends with 0x80 and zeros: its last
 nonzero byte is the mark. A frame of 60 information bytes carries 50 payload bytes. A frame whose
 interval (offset plus payload length) passes 2^24 is refused; `sendFile` refuses a file whose
 stream (8 header bytes and the file) would.
@@ -318,7 +318,7 @@ bump fails closed. The bump to `kWireVersion` 3 changes every pair key, the publ
 
 | Bytes | Field |
 | --- | --- |
-| 0 | as the robust frame (epoch rebase, partial, move epoch) |
+| 0 | as the robust frame (distance, partial, move epoch) |
 | 1-2 | seq (the ACK's) |
 | 3-5 | offset: the payload's first byte in the stream |
 | 6.. | payload: one contiguous interval from the offset |
@@ -326,8 +326,8 @@ bump fails closed. The bump to `kWireVersion` 3 changes every pair key, the publ
 24 bits bound a transfer at 16 MiB (7.5 hours at 5 kbps). Cost: 3 bytes of 162 at QPSK R1/4
 (1.9 %), of 1458 at 64QAM R3/4 (0.2 %). The robust frames carry it too (Mac, 2026-12-13): one
 reassembler, and a crossing down loses nothing, at 3 of 60 bytes (5 % at the floor). An implicit
-offset (the epoch's start plus seq times 53, the start in the `epoch_rebase` frame) was refused:
-a lost `epoch_rebase` frame would misplace every byte after it. If the floor's cost measures
+offset (the epoch's start plus seq times 53, the start in the epoch's first frame) was refused:
+that frame lost would misplace every byte after it. If the floor's cost measures
 large, the field shrinks (an offset relative to the window base) rather than going implicit.
 
 A frame is one interval, offset to offset plus its payload's length: a re-cut never packs two

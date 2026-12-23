@@ -237,9 +237,9 @@ void SenderTurns::unheard() {
     // No usable answer twice in a row: no command can reach this sender, so it steps down one
     // rung on its own (link.md, Timeouts and failure), from the lowest OFDM rung across to rung 3
     // and on to the slowest. Its flipped mark tells the receiver, which tries every robust data
-    // shape. On probation one window is enough, and the step goes back to the rung it left.
+    // shape. On probation the step goes back to the rung it left.
     ++unheard_;
-    if (probation_) {
+    if (probation_ && unheard_ >= kUnheardTurnsToStepDown) {
         (void)changeRung(*probation_, MoveCause::Unheard);
         return;
     }
