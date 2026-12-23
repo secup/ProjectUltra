@@ -110,11 +110,17 @@ class EvidenceTest(unittest.TestCase):
             self.assertEqual(evidence.setup(again, CASE, early).mode, "burst-short")
             for change in (dict(bursts_r4="1", members_r4="1", capacity_bytes="152"),
                            dict(bursts_r4="1", members_r4="1", bursts_r1="1", members_r1="1",
-                                raw_bps_r1=str(evidence.RAW[0]), capacity_bytes="202")):
+                                raw_bps_r1=str(evidence.RAW[0]), capacity_bytes="202"),
+                           dict(bursts_r4="1"),  # both members in the burst nobody read
+                           dict(bursts_r4="1", bursts_r1="1", members_r1="1",
+                                raw_bps_r1=str(evidence.RAW[0]), capacity_bytes="354")):
                 with self.subTest(change), self.assertRaisesRegex(ValueError, "exceeds completed"):
                     evidence.setup(dict(again, **change), CASE, early)
-            with self.assertRaisesRegex(ValueError, "missed first burst"):
-                evidence.setup(dict(again, bursts_r4="1"), CASE, early)
+            # Of 18 members in two bursts the unread one had at least two.
+            larger = dict(again, bytes="2400", members_r4="18", capacity_bytes="2736",
+                          stream_bytes="2446")
+            with self.assertRaisesRegex(ValueError, "exceeds completed"):
+                evidence.setup(larger, replace(CASE, size=2400), early)
         # Bursts nobody answered: turns, but no connection and no stream.
         lost = replace(result(), elapsed_s=20, connect_s=None, early=True, received=False,
                        delivered=False)
