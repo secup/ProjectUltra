@@ -58,6 +58,8 @@ bool membersReadInTheirAir(const rx::OfdmReadCosts& costs, Band band) {
 }  // namespace
 
 bool validStationSettings(const StationSettings& settings) {
+    // First: every lookup by band below throws for a value outside the enum.
+    if (std::ranges::find(kBands, settings.band) == kBands.end()) return false;
     const DecodeCosts& c = settings.decode_costs;
     // The bound covers one first read of every modem: a burst's last frame always gets its first.
     bool costs_valid = c.ofdm.read >= 0 && c.ofdm.reread >= 0;

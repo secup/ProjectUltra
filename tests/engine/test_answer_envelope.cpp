@@ -107,6 +107,21 @@ ULTRA_TEST(aNarrowStationTakesTheRungsItsBandCarries) {
     }
 }
 
+ULTRA_TEST(aBandOutsideTheCatalogIsRefused) {
+    StationSettings station = station_pair::settingsFor("W1AW", 1);
+    for (const RungCode rung : {kNoRung, RungCode{1}}) {
+        station.data_rung = rung;
+        for (const std::uint8_t value : {std::uint8_t{2}, std::uint8_t{255}}) {
+            station.band = static_cast<Band>(value);
+            CHECK(!validStationSettings(station) && !validStationSettings(station, kCardPeriod));
+        }
+        for (const Band band : kBands) {
+            station.band = band;
+            CHECK(validStationSettings(station));
+        }
+    }
+}
+
 ULTRA_TEST(decodeCostsAreCheckedAgainstTheDecodeBound) {
     StationSettings station = station_pair::settingsFor("W1AW", 1);
     CHECK(validStationSettings(station));  // the simulator's: costs nothing
