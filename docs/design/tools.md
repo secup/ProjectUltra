@@ -374,7 +374,7 @@ fec's decode, judged against the sent information. Frame f of a point runs on se
 ```
 ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
          [--geometry wide|narrow] [--prior chosen|design|channel] [--pilot-spacing 0]
-         [--noise truth|read|flat|residual] [--estimate read|truth|oracle|redecode|resoft]
+         [--noise truth|full|read|flat|residual] [--estimate read|truth|oracle|redecode|resoft]
          [--if-filter LOW,HIGH[,SKIRT[,TILT]]]
          [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
          [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C|station]
@@ -387,8 +387,11 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   path's taps over each symbol's FFT window, times what every frame meets (the transmitter's
   linear gain, the filters, the dial's and the grid's phase), learned per carrier from 16
   noiseless frames of other payloads. It is the ceiling of every channel estimate, with
-  `--tx-clip` too: the transmitter's distortion and the Doppler's ICI stay noise, and `--noise
-  truth` prices both. It refuses `--clock-ppm`. Until this arm it was read off a noiseless copy of
+  `--tx-clip` too: the transmitter's distortion and the Doppler's ICI stay noise. `--noise
+  truth` tells the soft bits of the noise and the ICI, `--noise full` of the distortion too,
+  whichever estimate is handed over, so a pair differs in the channel alone or in the noise alone.
+  The distortion is what a carrier's sent cells do not explain, its data and pilot cells pooled.
+  Both refuse `--clock-ppm`. The outcomes key is `/est-path`; `/est-truth` was the arm before. Until this arm it was read off a noiseless copy of
   the frame itself, which gave the decoder the clip's distortion as if it were channel: rung 4 as
   the station sends it, AWGN, channel SNR 1 dB, 400 frames from seed 1, 84 decoded against 28.
   `--rx-gain-db` sets the receiver's level under the card's full scale.

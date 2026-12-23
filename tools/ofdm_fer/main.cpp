@@ -3,7 +3,7 @@
 //
 //   ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
 //            [--geometry wide|narrow] [--prior chosen|design|channel] [--pilot-spacing 0]
-//            [--noise truth|read|flat|residual] [--estimate read|truth|oracle|redecode|resoft]
+//            [--noise truth|full|read|flat|residual] [--estimate read|truth|oracle|redecode|resoft]
 //            [--if-filter LOW,HIGH[,SKIRT[,TILT]]]
 //            [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
 //            [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C|station]
@@ -23,6 +23,7 @@
 // channel: the profile's own. --pilot-spacing 0 is the
 // geometry's own (phy::pilotSpacing), 1 is refused. --noise: what the receiver's estimate and soft
 // bits take as each carrier's noise: truth (the noise and the Doppler's ICI through the IF filter),
+// full (truth's and the transmitter's distortion),
 // read (the frame's LTS, phy::noisePerCarrier), flat (the LTS difference's mean over the band) or
 // residual (the pilots' leave-one-out residuals, phy::residualNoise).
 // --estimate truth: the decoder is handed the channel itself (genie.hpp), from the path's taps
@@ -297,8 +298,7 @@ std::optional<double> runArm(const Plan& plan, const Labels& labels, Outcomes& o
         std::to_string(setup.geometry.cp_samples) +
         (plan.clock_ppm != 0.0 ? "/ppm" + exact(plan.clock_ppm) : "") +
         (plan.rx_gain_db != 0.0 ? "/gain" + exact(plan.rx_gain_db) : "") +
-        (plan.estimate != EstimateSource::Read ? std::string("/est-") + estimateName(plan.estimate)
-                                               : "") +
+        outcomeTag(plan.estimate) +
         (plan.observations ? "/obs" + std::to_string(*plan.observations) : "") +
         (scaleTag(plan) ? "/xs" + exact(scaleTag(plan).value_or(1.0)) : "");
     const std::string key = setup.tx ? geometry_text + "/pre" +

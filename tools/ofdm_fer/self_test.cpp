@@ -105,11 +105,39 @@ void checkChain() {
     check(std::abs(chain.distortion(0) - 0.04) < 1e-6, "the chain's distortion");
 }
 
+// --noise full adds the same distortion to the noise handed over with either estimate.
+void checkFullNoise() {
+    FrameSetup setup{.geometry = phy::kWideOfdm,
+                     .rung = *rungOfCode(RungCode{4}),
+                     .pilot_spacing = phy::pilotSpacing(phy::kWideOfdm),
+                     .fading = std::nullopt,
+                     .snr_db = 6.0,
+                     .prior = phy::kDesignChannel,
+                     .dial_hz = 7.3};
+    std::array arms{Arm{
+        "clip",
+        TxRender{.control = {.clip_ratio = 1.5, .iterations = 2, .unit_gain = true}, .taps = {}}}};
+    alignRecordings(arms, setup.shape());
+    setup.tx = arms.front().tx;
+    const auto given = [&setup](EstimateSource estimate, NoiseSource noise) {
+        setup.estimate = estimate;
+        setup.noise = noise;
+        return FrameRunner(setup).run(1).noise_given;
+    };
+    const double read = given(EstimateSource::Read, NoiseSource::Full) -
+                        given(EstimateSource::Read, NoiseSource::Truth);
+    const double truth = given(EstimateSource::Truth, NoiseSource::Full) -
+                         given(EstimateSource::Truth, NoiseSource::Truth);
+    check(read > 0.0, "the full noise holds the distortion");
+    check(std::abs(read - truth) < 1e-9 * read, "with either estimate alike");
+}
+
 }  // namespace
 
 int recordingSelfTest() {
     checkPlacement();
     checkChain();
+    checkFullNoise();
     checkReliabilityBins();
     checkProbe();
     checkRefused({{1, 2, 3, 4}, 2, 2, 0});  // earlier precursor

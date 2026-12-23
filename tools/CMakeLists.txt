@@ -126,6 +126,11 @@ set(usage "usage: ofdm_fer")
 ofdm_fer_expect(refuses_a_robust_rung 2 ${usage} --rung 1 --snr-db 12)
 ofdm_fer_expect(renders_as_the_station 0 "channel SNR dB.*\\| station \\|" --rung 4,13 --snr-db 20
                 --frames 2 --tx-clip station)
+# The distortion is taken through the true path, whichever estimate is handed over.
+ofdm_fer_expect(refuses_a_clock_with_the_true_channel 2 ${usage} --rung 4 --snr-db 0
+                --estimate truth --clock-ppm 10)
+ofdm_fer_expect(refuses_a_clock_with_the_full_noise 2 ${usage} --rung 4 --snr-db 0
+                --noise full --clock-ppm 10)
 # An extrinsic scale or a reliability file belongs to --estimate resoft alone, a scale of 1 too.
 ofdm_fer_expect(refuses_a_unit_scale_without_resoft 2 ${usage} --rung 4 --snr-db 0
                 --extrinsic-scale 1)

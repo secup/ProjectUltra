@@ -32,10 +32,17 @@ const char* estimateName(EstimateSource source) {
     return "?";
 }
 
+std::string outcomeTag(EstimateSource source) {
+    if (source == EstimateSource::Read) return "";
+    return std::string("/est-") + (source == EstimateSource::Truth ? "path" : estimateName(source));
+}
+
 const char* noiseName(NoiseSource source) {
     switch (source) {
         case NoiseSource::Truth:
             return "truth";
+        case NoiseSource::Full:
+            return "full";
         case NoiseSource::Read:
             return "read";
         case NoiseSource::Flat:
@@ -165,8 +172,8 @@ bool readPrefix(const std::string& value, Plan& plan) {
 }
 
 bool readNoise(const std::string& value, Plan& plan) {
-    for (const NoiseSource source :
-         {NoiseSource::Truth, NoiseSource::Read, NoiseSource::Flat, NoiseSource::Residual}) {
+    for (const NoiseSource source : {NoiseSource::Truth, NoiseSource::Full, NoiseSource::Read,
+                                     NoiseSource::Flat, NoiseSource::Residual}) {
         if (value != noiseName(source)) continue;
         plan.noise = source;
         return true;
@@ -269,7 +276,7 @@ std::optional<Plan> planOf(int argc, char** argv) {
     if (plan.advance && (*plan.advance < 0.0 || *plan.advance > cp)) return std::nullopt;
     if (plan.lock_error && std::abs(*plan.lock_error) > cp) return std::nullopt;
     // The true channel is taken at one phase a carrier: the grid must run at the sender's clock.
-    if (plan.estimate == EstimateSource::Truth && plan.clock_ppm != 0.0) return std::nullopt;
+    if (takesPath(plan.estimate, plan.noise) && plan.clock_ppm != 0.0) return std::nullopt;
     if (!readyTx(plan)) return std::nullopt;
     if ((plan.extrinsic_scale || !plan.reliability.empty()) &&
         plan.estimate != EstimateSource::Resoft)

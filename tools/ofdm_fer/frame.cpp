@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <utility>
@@ -79,7 +80,7 @@ struct FrameRunner::State {
                  .air_bits = rx::ofdmDataCode(setup.rung, setup.data_cells).air_bits}),
           front_end(setup.geometry),
           filter_power(filterPower(setup)) {
-        if (setup.estimate == EstimateSource::Truth) learnChain(setup);
+        if (takesPath(setup.estimate, setup.noise)) learnChain(setup);
     }
 
     void learnChain(const FrameSetup& setup);
@@ -211,7 +212,7 @@ Received transmit(const FrameSetup& setup, const phy::OfdmTables& tables, const 
     sim::Path path({.gain = 1.0, .fading = setup.fading, .dial_offset_hz = setup.dial_hz},
                    random.child("path"));
     std::vector<float> heard(audio.size());
-    if (setup.estimate == EstimateSource::Truth) out.path.emplace(g);
+    if (takesPath(setup.estimate, setup.noise)) out.path.emplace(g);
     for (std::size_t n = 0; n < audio.size(); ++n) {
         heard[n] = receiver.step(path.step(std::complex<double>(sent[n])), false);
         if (out.path) out.path->step(path);
@@ -250,6 +251,7 @@ std::vector<double> noiseOf(const FrameSetup& setup, const std::vector<double>& 
                                        sum / static_cast<double>(lts.difference.size()));
         }
         case NoiseSource::Truth:
+        case NoiseSource::Full:
             break;
     }
     std::vector<double> noise(filter_power.size());
@@ -359,9 +361,11 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
             windows[m] =
                 state_->front_end.windowStart(grid, phy::kLtsSymbols + m) - received.path_lag;
         truth = trueEstimate(g, state_->chain, *received.path, windows);
-        heard.given = &truth;
-        if (setup_.noise == NoiseSource::Truth) addDistortion(state_->chain, truth, heard.noise);
+        if (setup_.estimate == EstimateSource::Truth) heard.given = &truth;
+        if (setup_.noise == NoiseSource::Full) addDistortion(state_->chain, truth, heard.noise);
     }
+    result.noise_given = std::accumulate(heard.noise.begin(), heard.noise.end(), 0.0) /
+                         static_cast<double>(heard.noise.size());
     if (setup_.choose_prior) chooseFramePrior(tables, heard);
     if (setup_.noise == NoiseSource::Residual) readResiduals(tables, heard, result);
     if (heard.given != nullptr) result.symbol_error = errorProfile(tables, heard, truth);

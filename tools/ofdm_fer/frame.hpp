@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -27,6 +28,7 @@ namespace ultra::ofdmfer {
 enum class NoiseSource : std::uint8_t {
     Truth,     // what the channel put on each carrier: the noise and the Doppler's ICI, through the
                // IF filter's power response
+    Full,      // truth's and the transmitter's distortion, through the frame's mean path
     Read,      // phy::noisePerCarrier, from the frame's LTS
     Flat,      // the LTS difference's mean over the band: one noise for every carrier
     Residual,  // phy::residualNoise from the read noise's estimate, then the frame estimated again
@@ -42,6 +44,14 @@ const char* noiseName(NoiseSource source);
 // cells (redecode) or its bits' extrinsic information as soft symbols (resoft).
 enum class EstimateSource : std::uint8_t { Read, Truth, Oracle, Redecode, Resoft };
 const char* estimateName(EstimateSource source);
+// Its part of an outcomes key, empty for read. truth's is /est-path: files keyed /est-truth held a
+// channel read off a noiseless copy of the frame, and pair with nothing measured since.
+std::string outcomeTag(EstimateSource source);
+
+// Whether a frame's path is recorded: its true channel is the estimate, or carries the distortion.
+constexpr bool takesPath(EstimateSource estimate, NoiseSource noise) {
+    return estimate == EstimateSource::Truth || noise == NoiseSource::Full;
+}
 
 // phy's production frame: phy::kOfdmMemberCells data cells (rx::ofdmDataCode).
 inline constexpr std::size_t kProductionCells = phy::kOfdmMemberCells;
@@ -100,6 +110,9 @@ struct FrameReliability {
 struct FrameResult {
     bool decoded;
     int iterations;
+    // The noise per carrier the estimate and the soft bits were given (before --noise residual's
+    // own reading), its mean over the band.
+    double noise_given = 0.0;
     // --noise residual: whether the residuals gave a reading covering at least one carrier
     // (otherwise the frame was read with the LTS reading alone), the carriers that had no residual
     // (they keep the LTS reading) and the reading's mean over the carriers of its rise above the
