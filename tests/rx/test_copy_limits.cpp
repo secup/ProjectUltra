@@ -1,5 +1,6 @@
-// When a held OFDM copy may not be used: its frame was re-cut on a robust rung, or the station has
-// no time left to join it (docs/design/rx.md, An OFDM member's copies).
+// When a held OFDM copy may not be used: its frame was re-cut on a robust rung. And the
+// slowest station's one decode of a burst's last slot reads it (docs/design/rx.md, An OFDM member's
+// copies).
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -126,12 +127,13 @@ ULTRA_TEST(aRobustDataFrameEndsTheOfdmCopies) {
 }
 
 // The slowest station answers a read after the burst's last sample, so a tail's last slot has time
-// for its primary alone: its frame is held for the next turn instead.
-ULTRA_TEST(theSlowestStationJoinsNoTailInItsOwnTurn) {
+// for one decode: it takes the frame's copies together, where a faster station tries it alone
+// first.
+ULTRA_TEST(theSlowestStationsOneDecodeJoinsATail) {
     for (std::uint64_t seed = 52021; seed <= 52023; ++seed) {
         CHECK(hearTail(std::nullopt, seed).joined);
         const Tail slow = hearTail(kSlowest, seed);
-        CHECK(!slow.joined);
+        CHECK(slow.joined);
         CHECK(slow.attempts == 1);
     }
 }

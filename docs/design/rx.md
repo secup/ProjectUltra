@@ -1895,8 +1895,13 @@ every held copy added.
 - **When.** After the primary, before the alternate CFO. A join decodes soft bits at hand, a part of
   a read's work and of a re-read's, so it is charged the cheaper of the two. A member takes at most
   three attempts: the primary, the alternate and the soft re-read, or a refused join in place of one
-  of the last two, so they fit its airtime wherever 2 read + reread does. A station with no
-  allowance left does not search for copies either.
+  of the last two, so they fit its airtime wherever 2 read + reread does. **With time for one decode
+  only, the primary's own is the join**: its soft bits are read, and where a held copy matches, the
+  sum is decoded instead of the member alone. That is the last member of every burst on the slowest
+  station, whose answer is due one read after it. Without this a last frame that needed its copies
+  never got them and cost another burst (AWGN 3 dB, 5,000 bytes, rung 5: nine frames of ten decoded
+  from two sends, the tenth went a third time, in each call that took that path). The search for the
+  copies falls inside that read.
 - **What it reports.** `OfdmDecode::Joined`, with the primary's measurements and `RxEvent::copies`,
   the receptions added. The sum confirms the payload, not any copy's CFO: its CFO span is unknown,
   it gives the tracker no reading, and a burst decoded by joins alone teaches it no chirp either.
@@ -1928,8 +1933,7 @@ every held copy added.
 `tests/rx/test_member_copies.cpp`: at 4 dB AWGN no member of twelve bursts decodes alone, with the
 call's channel evidence or without, and the second send decodes with the first. `test_copy_limits.cpp`:
 a robust DATA frame between the sends leaves nothing to join, and the slowest station, whose answer is
-due one read after the burst, cannot join a tail's last slot in the same turn: the frame is held for
-the next.
+due one read after the burst, joins a tail's last slot in its one decode.
 
 ### Soft re-read (M5, agreed 2026-12-15)
 
