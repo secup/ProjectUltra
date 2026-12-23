@@ -1,9 +1,9 @@
-// A robust epoch is announced by its first frame (link.md, The receiver adopts a re-cut): a robust
-// burst has no descriptor, so after a re-cut into a robust rung (a crossing down) the epoch's first
-// frame carries epoch_rebase on every send, and the receiver adopts the epoch at that frame's own
-// seq, all 16 bits (the engine's DataSender and DataReceiver). That frame lost, the later ones are
-// staged and nothing is delivered or acknowledged in the new epoch; its resend adopts the epoch and
-// places them, each byte once; again across the 16-bit seq wrap.
+// An epoch is announced by any frame near its start (link.md, The receiver adopts a re-cut): each
+// carries its distance from the epoch's first seq, and the receiver adopts the epoch at the seq
+// they name, all 16 bits (the engine's DataSender and DataReceiver). A robust burst has no
+// descriptor and an OFDM one may lose it. The first frame lost, the later ones are held and
+// acknowledged in the new epoch, nothing is delivered past the hole, and its resend places each
+// byte once; again across the 16-bit seq wrap.
 
 #include <algorithm>
 #include <cstddef>
@@ -17,6 +17,7 @@
 #include "link/file_stream.hpp"
 #include "link/stream_piece.hpp"
 #include "wire/ack_word.hpp"
+#include "wire/data_frame.hpp"
 
 namespace ultra::link {
 
@@ -38,8 +39,8 @@ struct RobustLink {
             sender.push(std::move(piece));
     }
 
-    // One burst: each slot `heard` reaches the receiver, the epoch's first frame adopting its
-    // epoch at its own seq (its epoch_rebase); `acked`: its ACK reaches the sender.
+    // One burst: each slot `heard` reaches the receiver and adopts its epoch at the seq it
+    // names; `acked`: its ACK reaches the sender.
     template <typename Heard>
     void turn(Heard heard, bool acked = true) {
         const std::vector<std::uint16_t> burst = sender.nextBurst();
@@ -47,7 +48,9 @@ struct RobustLink {
         const std::uint8_t epoch = sender.epoch();
         for (std::size_t slot = 0; slot < burst.size(); ++slot) {
             if (!heard(slot)) continue;
-            if (burst[slot] == sender.origin()) (void)receiver.adopt(epoch, burst[slot], 16);
+            const std::uint8_t distance = wire::fromOrigin(burst[slot], sender.origin());
+            if (distance != wire::kFarFromOrigin)
+                (void)receiver.adopt(epoch, static_cast<std::uint16_t>(burst[slot] - distance), 16);
             (void)receiver.receiveIn(epoch, burst[slot], sender.piece(burst[slot]));
         }
         for (const StreamPiece& piece : receiver.takeDelivered())
@@ -63,7 +66,7 @@ bool all(std::size_t /*slot*/) {
 
 }  // namespace
 
-ULTRA_TEST(aRobustEpochIsAdoptedFromItsFirstFrame) {
+ULTRA_TEST(anEpochIsAdoptedFromAnyFrameNearItsStart) {
     for (const std::size_t start : {std::size_t{0}, std::size_t{65520}, std::size_t{65533}}) {
         RobustLink link((start + 300) * kCapacity - kFileHeaderBytes);
         while (link.sender.base() != static_cast<std::uint16_t>(start / kWindow * kWindow))
@@ -72,15 +75,14 @@ ULTRA_TEST(aRobustEpochIsAdoptedFromItsFirstFrame) {
         link.turn(all, false);  // the last OFDM burst's ACK lost
         CHECK(link.sender.recut(kRobustCapacity, kRobustWindow));
         CHECK(link.sender.origin() == boundary);
-        // The robust epoch's first frame lost: the rest are staged, nothing moves.
+        // The epoch's first frame lost: the rest name its start and are held past the hole.
         link.turn([](std::size_t slot) { return slot != 0; });
-        CHECK(link.receiver.epoch() == 0 && link.receiver.next() == boundary);
+        CHECK(link.receiver.epoch() == link.sender.epoch() && link.receiver.next() == boundary);
         const wire::AckWord word = link.receiver.ack(kNoRung, wire::DriveAdvice::Hold);
-        CHECK(word.move_epoch == 0 && word.frame_mask == 0);
-        // Its resend adopts the epoch at its seq and places the staged frames.
+        CHECK(word.move_epoch == link.sender.epoch() && word.frame_mask == 0b111110);
+        // Its resend fills the hole.
         link.turn(all);
-        CHECK(link.receiver.epoch() == link.sender.epoch());
-        CHECK(link.receiver.next() == static_cast<std::uint16_t>(boundary + kRobustWindow));
+        CHECK(static_cast<std::uint16_t>(link.receiver.next() - boundary) >= kRobustWindow);
         for (int i = 0; i < 100000 && !link.sender.done() && !link.sender.failed(); ++i)
             link.turn(all);
         CHECK(link.file.status() == FileAssembler::Status::Complete);

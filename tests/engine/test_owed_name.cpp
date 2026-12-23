@@ -63,9 +63,11 @@ std::vector<std::uint8_t> blockOf(Member member, std::uint8_t epoch) {
     std::vector<std::uint8_t> block(engine::dataBlockBytes(Band::Wide, kRung));
     std::vector<std::uint8_t> content(wire::contentBytes(block.size()));
     const std::vector<std::uint8_t> bytes(wire::dataCapacityBytes(content.size()), 0x5A);
-    wire::packData(
-        {.seq = member.seq, .offset = member.offset, .epoch_rebase = false, .move_epoch = epoch},
-        bytes, content);
+    wire::packData({.seq = member.seq,
+                    .offset = member.offset,
+                    .from_origin = wire::kFarFromOrigin,
+                    .move_epoch = epoch},
+                   bytes, content);
     const auto setup = owedSetup();
     const auto pair = wire::callPairKey(setup.peer, call_fixture::kB, setup.keys.callee);
     wire::sealInfoBlock(content, wire::dataKey(pair, setup.seq), block);

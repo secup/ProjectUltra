@@ -115,6 +115,30 @@ ULTRA_TEST(anUpStepTheChannelCannotCarryIsCommandedBack) {
     CHECK(commander.current() == kRung1 && !commander.mark() && commander.ackRung() == kNoRung);
 }
 
+// The command back answers a burst that brought nothing. A member decoded at the rung later, its
+// two copies joined, withdraws it: the ACK it earns must not send the sender away. A command rate
+// gave for the rung below stands.
+ULTRA_TEST(aRungThatCarriesAfterAllWithdrawsItsCommandBack) {
+    link::RungCommander commander(kRung3, lengthOf);
+    commander.want(RungCode{4});
+    commander.burst(0, true, kNothing);
+    CHECK(commander.ackRung() == kRung3);
+    CHECK(commander.burst(0, true, RungCode{4}) == lengthOf(RungCode{4}));
+    CHECK(commander.current() == RungCode{4} && commander.ackRung() == kNoRung);
+    commander.want(kRung3);
+    commander.burst(0, true, RungCode{4});
+    CHECK(commander.ackRung() == kRung3);
+
+    // A misread mark in between adopts the way back provisionally; the decode ends that too.
+    link::RungCommander misread(kRung3, lengthOf);
+    misread.want(RungCode{4});
+    misread.burst(0, true, kNothing);
+    misread.burst(0, false, kNothing);
+    CHECK(misread.current() == kRung3 && misread.provisional());
+    misread.burst(0, true, RungCode{4});
+    CHECK(misread.current() == RungCode{4} && misread.ackRung() == kNoRung);
+}
+
 ULTRA_TEST(aFailedReturnFromAnUpStepIsADownStep) {
     // The command back reaches the sender, and its first burst back fails too. That is a down step
     // nothing carried: provisional, then confirmed by the next burst.

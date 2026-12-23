@@ -165,8 +165,8 @@ void stepDownPastUnheardRung3(std::optional<std::size_t> lost) {
             ack = outcome.ack;
         }
     }
-    // Its first member is the robust epoch's origin (epoch_rebase): lost, the others are staged,
-    // not delivered, until its resend adopts the epoch (link.md, The receiver adopts a re-cut).
+    // Its first member lost, the others name their epoch's start: held past the hole, not delivered
+    // until its resend (link.md, The receiver adopts a re-cut).
     CHECK(acks == 1 && (lost ? covered == 0 : covered > 0));
     CHECK(ack && ack->shape && ack->shape->code == tx::ackShapeFor(kRung2).code);
     if (!ack) return;

@@ -87,7 +87,7 @@ std::vector<float> otherEpochAudio(const StationSettings& a, const wire::Callsig
         const auto seq = static_cast<std::uint16_t>(piece);
         wire::packData({.seq = seq,
                         .offset = pieces[piece].offset,
-                        .epoch_rebase = false,
+                        .from_origin = wire::kFarFromOrigin,
                         .move_epoch = epoch},
                        pieces[piece].bytes, content);
         wire::sealInfoBlock(content, key, block);

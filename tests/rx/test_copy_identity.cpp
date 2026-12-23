@@ -170,8 +170,8 @@ std::vector<std::uint8_t> sealedData(std::uint16_t seq, std::span<const std::uin
                                      std::uint32_t key, const fec::Codec& codec,
                                      const fec::CodeSpec& spec) {
     std::vector<std::uint8_t> content(wire::contentBytes(spec.info_bits / 8));
-    wire::packData({.seq = seq, .offset = 0, .epoch_rebase = false, .move_epoch = 0}, payload,
-                   content);
+    wire::packData({.seq = seq, .offset = 0, .from_origin = wire::kFarFromOrigin, .move_epoch = 0},
+                   payload, content);
     std::vector<std::uint8_t> block(spec.info_bits / 8);
     wire::sealInfoBlock(content, key, block);
     std::vector<std::uint8_t> air(spec.air_bits / 8);

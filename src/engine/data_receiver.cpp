@@ -170,8 +170,10 @@ MemberRead DataReceiver::readMember(const rx::RxEvent& event) {
             .reading = MemberReading::Decoded,
             .epoch = header.move_epoch,
             .seq = header.seq};
-    // A robust frame marked epoch_rebase starts its epoch at its own seq.
-    if (header.epoch_rebase) (void)arq_.adopt(header.move_epoch, header.seq, 16);
+    // A frame near its epoch's start names it, as a descriptor does.
+    if (header.from_origin != wire::kFarFromOrigin)
+        (void)arq_.adopt(header.move_epoch,
+                         static_cast<std::uint16_t>(header.seq - header.from_origin), 16);
     // A frame of an epoch not yet adopted is staged; a duplicate is still this call's DATA.
     const bool kept = arq_.receiveIn(
         header.move_epoch, header.seq,

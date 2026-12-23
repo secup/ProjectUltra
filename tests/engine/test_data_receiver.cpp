@@ -60,8 +60,9 @@ session::DataSetup answererSetup() {
 std::vector<std::uint8_t> dataBlock(std::uint16_t seq, std::span<const std::uint8_t> payload,
                                     std::uint8_t epoch = 0, std::uint32_t offset = 0) {
     std::vector<std::uint8_t> content(wire::contentBytes(rx::kDataInfoBits / 8));
-    wire::packData({.seq = seq, .offset = offset, .epoch_rebase = false, .move_epoch = epoch},
-                   payload, content);
+    wire::packData(
+        {.seq = seq, .offset = offset, .from_origin = wire::kFarFromOrigin, .move_epoch = epoch},
+        payload, content);
     std::vector<std::uint8_t> block(rx::kDataInfoBits / 8);
     wire::sealInfoBlock(content, wire::dataKey(wire::callPairKey(kA, kB, kKeys.callee), kSeq),
                         block);
@@ -296,8 +297,8 @@ ULTRA_TEST(theExpectationAcceptsEachFrameUnderItsKey) {
     CHECK(expected.accepts(dataBlock(3, payload), data));
     // A data block under the control key, or a control block under the data key, fails.
     std::vector<std::uint8_t> content(wire::contentBytes(rx::kDataInfoBits / 8));
-    wire::packData({.seq = 3, .offset = 0, .epoch_rebase = false, .move_epoch = 0}, payload,
-                   content);
+    wire::packData({.seq = 3, .offset = 0, .from_origin = wire::kFarFromOrigin, .move_epoch = 0},
+                   payload, content);
     std::vector<std::uint8_t> block(rx::kDataInfoBits / 8);
     wire::sealInfoBlock(content, wire::callPairKey(kA, kB, kKeys.callee), block);
     CHECK(!expected.accepts(block, data));
