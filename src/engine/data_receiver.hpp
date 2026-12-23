@@ -173,7 +173,6 @@ class DataReceiver {
     std::span<const std::uint8_t> file() const { return file_.file(); }
 
    private:
-    bool placed(const wire::DataHeader& header);
     MemberRead readMember(const rx::RxEvent& event);
     std::optional<AckJob> close(SampleTime input_latency, DataOutcome& outcome);
     // close() of a burst with no member event: its decoded descriptor alone, if any.

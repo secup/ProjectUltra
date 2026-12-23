@@ -149,18 +149,9 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
     return outcome;
 }
 
-// A frame near its epoch's start names it, as a descriptor does: adopted, or known already. One
-// that names another start for this epoch, or an epoch the receiver has left, is no frame of the
-// stream it holds.
-bool DataReceiver::placed(const wire::DataHeader& header) {
-    if (header.from_origin == wire::kFarFromOrigin) return true;
-    const auto origin = static_cast<std::uint16_t>(header.seq - header.from_origin);
-    (void)arq_.adopt(header.move_epoch, origin, 16);
-    return arq_.opensAt(header.move_epoch, origin);
-}
-
 // A member's block into ARQ, if it decoded and parses. A descriptor, or a block of no data rung's
-// size, reads as Failed (no data); a decoded block wire will not parse, as Refused.
+// size, reads as Failed (no data); a decoded block wire will not parse or that contradicts the
+// stream held, as Refused.
 MemberRead DataReceiver::readMember(const rx::RxEvent& event) {
     MemberRead read;
     const std::optional<RungCode> shape = rx::rungOfShape(event.modulation, event.code);
@@ -171,7 +162,8 @@ MemberRead DataReceiver::readMember(const rx::RxEvent& event) {
     std::vector<std::uint8_t> content(wire::contentBytes(block_bytes));
     wire::openInfoBlock(event.info, content);
     const std::optional<wire::DataFrame> frame = wire::parseData(content);
-    if (!frame || !placed(frame->header)) {
+    if (!frame ||
+        !arq_.belongs(frame->header.move_epoch, frame->header.seq, frame->header.from_origin)) {
         read.reading = MemberReading::Refused;
         return read;
     }

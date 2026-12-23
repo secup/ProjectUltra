@@ -714,8 +714,12 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
     Two full windows of 13 lie within its 30, so whichever frame of an epoch's first two bursts
     decodes, the epoch is adopted. Descriptors are single copies: at AWGN -1.5 dB rung 4's was lost
     in 15 of 16 bursts whose members decoded joined, and a call that had crossed there got no credit
-    for them. A member that contradicts what the receiver holds (another start for this epoch, or an
-    epoch left behind) is refused: it proves nothing and is not staged.
+    for them. A member that contradicts what the receiver holds is refused: it proves nothing and is
+    not staged. Its distance must be the one the held epoch's first seq gives; of a later epoch, 31
+    is taken only from 31 to 62 past the receiver's next, where such an epoch can have sent it. So
+    an old epoch's frame, decoded late from copies held, counts for nothing. A staged frame is not
+    checked again on adoption: a wrong distance there is no sender's, and its bytes are placed by
+    offset. After 65,536 frames of one epoch the distances recur, against the same first seq.
   - **A member of an epoch not yet adopted is staged, never delivered** (Codex, on e8a0113b). Its
     header names its epoch; until that epoch is adopted (its descriptor, or a frame near its start), the
     frame is kept apart from the adopted epoch's window: it does not move next, set a mask bit

@@ -4,6 +4,8 @@
 #include <cassert>
 #include <utility>
 
+#include "wire/data_frame.hpp"
+
 namespace ultra::link {
 
 namespace {
@@ -272,6 +274,15 @@ bool ArqReceiver::adopt(std::uint8_t epoch, std::uint16_t base_field, unsigned b
             (void)receive(kept.seq, kept.piece);
     staged_.clear();
     return true;
+}
+
+bool ArqReceiver::belongs(std::uint8_t epoch, std::uint16_t seq, std::uint8_t from_origin) {
+    const bool far = from_origin == wire::kFarFromOrigin;
+    if (!far) (void)adopt(epoch, offset(seq, from_origin), 16);
+    if (epoch == epoch_) return from_origin == wire::fromOrigin(seq, origin_);
+    // A later epoch starts at next or past it, and the sender's span bounds its newest seq.
+    const std::uint16_t ahead = offset(seq, next_);
+    return far && ahead >= wire::kFarFromOrigin && ahead < kMaxSpan;
 }
 
 bool ArqReceiver::receive(std::uint16_t seq, const StreamPiece& piece) {

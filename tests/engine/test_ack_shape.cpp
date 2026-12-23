@@ -68,8 +68,7 @@ std::vector<std::uint8_t> memberBlock(RungCode rung) {
     std::vector<std::uint8_t> block(dataBlockBytes(Band::Wide, rung));
     std::vector<std::uint8_t> content(wire::contentBytes(block.size()));
     constexpr std::array<std::uint8_t, 1> kPayload{0x42};
-    wire::packData({.seq = 1, .offset = 1, .from_origin = wire::kFarFromOrigin, .move_epoch = 0},
-                   kPayload, content);
+    wire::packData({.seq = 1, .offset = 1, .from_origin = 1, .move_epoch = 0}, kPayload, content);
     wire::sealInfoBlock(
         content, wire::dataKey(wire::callPairKey(kSender, kPeer, kKeys.callee), kSeq), block);
     return block;
