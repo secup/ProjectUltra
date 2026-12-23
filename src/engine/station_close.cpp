@@ -73,7 +73,8 @@ bool StationCore::Impl::closingHeard(const session::Heard& heard) {
         return false;
     }
     const SampleTime heard_until = heard.start + heard.samples;
-    if (connect) closing_ask.reset();  // the caller went on to its full Connect
+    // The caller went on to its full Connect; a delayed older one says nothing.
+    if (connect && closing_ask && heard.start > closing_ask->after) closing_ask.reset();
     if (closing_ask && closing_ask->isIn(heard) && heard.start <= closing_until) {
         closing_ask.reset();
         const auto deaf_after =

@@ -30,6 +30,10 @@ struct OfdmCall {
     rate::LadderRate full_rate;
 };
 
+// The bursts the call's sender makes at `rung`, from the rules it cuts them by; no length where the
+// band does not carry it.
+rate::RungBursts rungBursts(const OfdmCall& call, RungCode rung);
+
 // The OFDM controller with a policy, on the call's full rates, its announced stream `payload_bytes`
 // long. nullopt without a policy or a reducer; a policy make() refuses is a configuration the
 // station's check refused first.

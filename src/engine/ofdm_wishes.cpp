@@ -11,9 +11,6 @@
 
 namespace ultra::engine {
 
-namespace {
-
-// The bursts the sender makes at `rung`, from the rules it cuts them by.
 rate::RungBursts rungBursts(const OfdmCall& call, RungCode rung) {
     const Band band = call.band;
     if (!bandCarries(band, rung)) return {};
@@ -33,8 +30,6 @@ rate::RungBursts rungBursts(const OfdmCall& call, RungCode rung) {
             std::min(window, tailFloor(band, rung, due, sync::ChirpLength::Full)));
     return bursts;
 }
-
-}  // namespace
 
 std::optional<rate::OfdmController> ofdmController(
     const rate::OfdmReducer* reducer, const std::optional<rate::OfdmRatePolicy>& policy,
