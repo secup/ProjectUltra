@@ -19,10 +19,10 @@ namespace ultra::tx {
 PeakControl constantEnvelopeControl(Band band);
 PeakControl robustPeakControl(Band band, Modulation modulation);
 
-// The frame's audio on `band` (its Full chirp; the robust modems are wideband only so far). `air`
-// holds `air_bits` bits packed MSB-first, as fec::Codec::encode writes them; air_bits must be a
-// whole number of symbols (phy::robustAirBits). modulation: spread or DQPSK. peak: the largest
-// sample, in full scale. A frame behind another chirp is robustBurst of one member.
+// The frame's audio on `band`: its Full chirp, then the band's modem of `modulation`. `air` holds
+// `air_bits` bits packed MSB-first, as fec::Codec::encode writes them; air_bits must be a whole
+// number of symbols (phy::robustAirBits). modulation: one of the band's (phy::robustModems). peak:
+// the largest sample, in full scale. A frame behind another chirp is robustBurst of one member.
 std::vector<float> robustFrame(Band band, Modulation modulation, std::span<const std::uint8_t> air,
                                std::size_t air_bits, double peak);
 

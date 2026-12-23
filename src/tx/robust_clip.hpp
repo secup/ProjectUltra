@@ -17,6 +17,7 @@
 #include <span>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "tx/band_filter.hpp"
 
@@ -67,7 +68,7 @@ struct RobustClipChoice {
 RobustClipChoice robustClipChoice(Modulation modulation,
                                   std::span<const RobustFrameThreshold> frames);
 
-// The held clip ratio, unity for a constant-envelope modem.
-double robustClip(Modulation modulation);
+// The held clip ratio of the band's modem, unity for a constant envelope.
+double robustClip(Band band, Modulation modulation);
 
 }  // namespace ultra::tx
