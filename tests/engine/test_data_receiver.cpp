@@ -201,8 +201,10 @@ link::PreparedBatch queuedPair(const std::vector<std::uint8_t>& first,
 }
 
 // A missing origin can leave a later item staged in an unadopted epoch.
-void checkStagedSuffix(engine::DataReceiver& receiver, SampleTime start,
-                       const std::vector<std::uint8_t>& block) {
+void checkStagedSuffix(engine::DataReceiver& receiver, SampleTime start, std::uint16_t next,
+                       std::uint32_t offset) {
+    const auto later = static_cast<std::uint16_t>(next + wire::kFarFromOrigin);
+    const auto block = dataBlock(later, firstPiece(), 1, offset);
     const auto staged = receiver.event(rung1Event(start, block), kLatency);
     CHECK(staged.evidence && staged.accepted.empty() && staged.covered.empty());
     CHECK(receiver.status() == Status::Receiving && receiver.finishBurst().empty());
@@ -259,9 +261,7 @@ ULTRA_TEST(aHeldSuffixReopensASaturatedBatchBeforeTheGapCloses) {
     CHECK(final.size() == 1 && final.front().bytes == second &&
           final.front().end == batch.ends.back());
     CHECK(receiver.status() == Status::Complete && sender.done() && receipts->received() == 2);
-    const auto later = static_cast<std::uint16_t>(sender.base() + wire::kFarFromOrigin);
-    const auto block = dataBlock(later, firstPiece(), 1, batch.ends.back());
-    checkStagedSuffix(receiver, start + 4 * span, block);
+    checkStagedSuffix(receiver, start + 4 * span, sender.base(), batch.ends.back());
 }
 
 // Every expectation a call gives rx carries the station's read budget, on a robust call and an OFDM
