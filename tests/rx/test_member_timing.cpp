@@ -30,9 +30,9 @@ Received receive(Modulation modulation, fec::CodeSpec code, const test::Air& air
     std::vector<std::uint8_t> block(code.air_bits / 8);
     fec::Codec(code).encode(info, block);
     Received out{.analytic = {}, .first = 0.0, .clean = {}};
-    phy::robustModulate(modulation, block, code.air_bits, 1.0, out.clean);
+    phy::robustModem(Band::Wide, modulation).modulate(block, code.air_bits, 1.0, out.clean);
     std::vector<float> audio(kBefore, 0.0F);
-    phy::robustModulate(modulation, block, code.air_bits, test::kPeak, audio);
+    phy::robustModem(Band::Wide, modulation).modulate(block, code.air_bits, test::kPeak, audio);
     audio.resize(audio.size() + kBefore, 0.0F);
     const test::Heard heard = test::overTheAir(audio, air);
     dsp::AnalyticFilter filter({.transition_hz = 100.0, .stopband_db = 60.0}, kSampleRateHz);

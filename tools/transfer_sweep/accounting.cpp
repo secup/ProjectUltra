@@ -94,7 +94,8 @@ std::optional<Ceilings> ceilings(const phy::OfdmGeometry& geometry, RungCode cod
         // One information block over the modem's frame, including its pilots or
         // phase reference. The burst chirp and turnaround are shared overhead.
         const auto frame = rx::robustDataShape(*rung);
-        const auto samples = phy::robustModem(frame.modulation).frame_samples(frame.code.air_bits);
+        const auto samples =
+            phy::robustModem(Band::Wide, frame.modulation).frame_samples(frame.code.air_bits);
         raw = static_cast<double>(frame.code.info_bits) * kSampleRateHz /
               static_cast<double>(samples);
     }

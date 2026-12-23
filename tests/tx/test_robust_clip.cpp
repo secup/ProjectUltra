@@ -23,7 +23,8 @@ namespace {
 // everyShapedFrameAStationKeysHasAThreshold ties the rows to the frames a station keys).
 std::vector<RobustFrameThreshold> framesOf(Modulation modulation) {
     std::vector<RobustFrameThreshold> frames;
-    const std::optional<phy::ShapedEnvelope>& shaped = phy::robustModem(modulation).shaped;
+    const std::optional<phy::ShapedEnvelope>& shaped =
+        phy::robustModem(Band::Wide, modulation).shaped;
     if (!shaped) return frames;
     for (const test::RobustAwgnThreshold& row : test::kRobustAwgnThresholds)
         if (row.modulation == modulation)
@@ -58,7 +59,7 @@ void measureEveryEffect() {
 ULTRA_ISOLATED_TEST(theRobustClipIsTheRulesPick) {
     measureEveryEffect();
     for (const Modulation modulation : phy::kRobustModulations) {
-        if (!phy::robustModem(modulation).shaped) continue;
+        if (!phy::robustModem(Band::Wide, modulation).shaped) continue;
         const std::vector<RobustFrameThreshold> frames = framesOf(modulation);
         CHECK(!frames.empty());
         const RobustClipChoice choice = robustClipChoice(modulation, frames);
@@ -92,7 +93,7 @@ ULTRA_ISOLATED_TEST(everyRobustClipKeepsTheMask) {
 
 // A constant envelope has nothing above its RMS to clip.
 ULTRA_TEST(aConstantEnvelopeClipsAtOne) {
-    CHECK(!phy::robustModem(Modulation::Spread).shaped);
+    CHECK(!phy::robustModem(Band::Wide, Modulation::Spread).shaped);
     for (const Band band : kBands)
         CHECK(robustClip(band, Modulation::Spread) == 1.0);
 }

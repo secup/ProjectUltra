@@ -15,7 +15,7 @@ namespace ultra::tx {
 ULTRA_TEST(aJobIsItsFramesBackToBack) {
     const std::size_t spread_bits =
         controlCode(Modulation::Spread, wire::kShortContentBytes).air_bits;
-    const std::size_t dpsk_bits = phy::robustAirBits(Modulation::Dqpsk, 648);
+    const std::size_t dpsk_bits = phy::robustAirBits(Band::Wide, Modulation::Dqpsk, 648);
     TxJob job;
     job.frames.push_back(
         {Modulation::Spread, std::vector<std::uint8_t>(spread_bits / 8, 0x3C), spread_bits});
@@ -54,7 +54,7 @@ ULTRA_TEST(aLoneFramesChirpTakesItsJobsOrder) {
 // members at their places, one tail), the audio rx's burst tests decode; two control frames are
 // still two chirped frames.
 ULTRA_TEST(aBurstJobIsOneChirpAndItsMembers) {
-    const std::size_t bits = phy::robustAirBits(Modulation::Dqpsk, 648);
+    const std::size_t bits = phy::robustAirBits(Band::Wide, Modulation::Dqpsk, 648);
     TxJob job;
     job.shape = TxShape::RobustBurst;
     std::vector<std::vector<std::uint8_t>> members;
@@ -85,7 +85,7 @@ ULTRA_TEST(aBurstJobIsOneChirpAndItsMembers) {
 ULTRA_TEST(aBurstJobCarriesItsChirpOrder) {
     // link's mark is the burst's chirp order, and renderJob is the station's only way to the air,
     // so the order rides the job into robustBurst.
-    const std::size_t bits = phy::robustAirBits(Modulation::Dqpsk, 648);
+    const std::size_t bits = phy::robustAirBits(Band::Wide, Modulation::Dqpsk, 648);
     TxJob job;
     job.shape = TxShape::RobustBurst;
     job.order = sync::ChirpOrder::DownUp;

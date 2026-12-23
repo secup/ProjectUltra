@@ -32,8 +32,8 @@ std::size_t failures(const ultra::test::RobustAwgnThreshold& threshold, double c
 ULTRA_TEST(eachDpskThresholdIsOneShapedFrame) {
     for (std::size_t i = 0; i < ultra::test::kRobustAwgnThresholds.size(); ++i) {
         const ultra::test::RobustAwgnThreshold& t = ultra::test::kRobustAwgnThresholds[i];
-        CHECK(robustModem(t.modulation).shaped.has_value());
-        CHECK(robustAirBits(t.modulation, t.air_bits) == t.air_bits);
+        CHECK(robustModem(Band::Wide, t.modulation).shaped.has_value());
+        CHECK(robustAirBits(Band::Wide, t.modulation, t.air_bits) == t.air_bits);
         CHECK(t.low_db < t.cell_sinr_50_db && t.cell_sinr_50_db < t.high_db);
         CHECK(ultra::test::robustAwgnThresholdDb(t.modulation, t.air_bits) == t.cell_sinr_50_db);
         for (std::size_t j = 0; j < i; ++j)
@@ -49,7 +49,7 @@ ULTRA_TEST(eachDpskThresholdIsOneShapedFrame) {
 // curve clears the code's rate.
 ULTRA_TEST(eachDpskThresholdClearsItsRatesInformation) {
     for (const ultra::test::RobustAwgnThreshold& t : ultra::test::kRobustAwgnThresholds) {
-        const std::optional<ShapedEnvelope>& shaped = robustModem(t.modulation).shaped;
+        const std::optional<ShapedEnvelope>& shaped = robustModem(Band::Wide, t.modulation).shaped;
         CHECK(shaped.has_value());
         if (!shaped) continue;
         const double rate = static_cast<double>(t.info_bits) / static_cast<double>(t.air_bits);

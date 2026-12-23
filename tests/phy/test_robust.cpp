@@ -19,17 +19,18 @@
 namespace ultra::phy {
 
 ULTRA_TEST(robustFramesAreSizedInWholeSymbols) {
-    CHECK(robustAirBits(Modulation::Spread, 648) == 658);  // 47 blocks before byte alignment
-    CHECK(robustAirBits(Modulation::Dqpsk, 648) == 656);   // 41 symbols, not 40.5
-    CHECK(robustAirBits(Modulation::Dqpsk, 1944) == 1952);
+    CHECK(robustAirBits(Band::Wide, Modulation::Spread, 648) ==
+          658);  // 47 blocks before byte alignment
+    CHECK(robustAirBits(Band::Wide, Modulation::Dqpsk, 648) == 656);  // 41 symbols, not 40.5
+    CHECK(robustAirBits(Band::Wide, Modulation::Dqpsk, 1944) == 1952);
     for (const Modulation m : {Modulation::Spread, Modulation::Dqpsk})
-        CHECK(robustAirBits(m, 1296) % robustBitsPerSymbol(m) == 0);
+        CHECK(robustAirBits(Band::Wide, m, 1296) % robustBitsPerSymbol(Band::Wide, m) == 0);
 }
 
 // DPSK sends its reference symbol before the data.
 ULTRA_TEST(robustSymbolsCountTheReference) {
-    CHECK(robustSymbols(Modulation::Spread, 672) == 144);  // 48 blocks of 3072 samples
-    CHECK(robustSymbols(Modulation::Dqpsk, 656) == 42);
+    CHECK(robustSymbols(Band::Wide, Modulation::Spread, 672) == 144);  // 48 blocks of 3072 samples
+    CHECK(robustSymbols(Band::Wide, Modulation::Dqpsk, 656) == 42);
 }
 
 // The table is kRobustModulations row for row, finds each modulation by it, and holds exactly the
@@ -41,7 +42,7 @@ ULTRA_TEST(theTableIsTheRobustFamilyInRowOrder) {
         const Modulation m = kRobustModulations[row];
         CHECK(modems[row].modulation == m);
         CHECK(robustModemRow(m) == row);
-        CHECK(robustModem(m).modulation == m);
+        CHECK(robustModem(Band::Wide, m).modulation == m);
         CHECK(std::ranges::any_of(
             kRobustRungCodes, [m](RungCode code) { return rungOfCode(code)->modulation == m; }));
     }
@@ -60,10 +61,10 @@ ULTRA_TEST(aModemsFrameIsTheLengthItsEntrySays) {
         CHECK(audio.size() == 5 + modem.frame_samples(air_bits));
         CHECK(modem.frame_samples(air_bits) % kRobustSymbolSamples == 0);
     }
-    CHECK_NEAR(robustModem(Modulation::Dqpsk).low_hz, 515.625, 1e-9);
-    CHECK_NEAR(robustModem(Modulation::Dqpsk).high_hz, 2484.375, 1e-9);
-    CHECK_NEAR(robustModem(Modulation::Spread).low_hz, 320.0, 1e-9);
-    CHECK_NEAR(robustModem(Modulation::Spread).high_hz, 2680.0, 1e-9);
+    CHECK_NEAR(robustModem(Band::Wide, Modulation::Dqpsk).low_hz, 515.625, 1e-9);
+    CHECK_NEAR(robustModem(Band::Wide, Modulation::Dqpsk).high_hz, 2484.375, 1e-9);
+    CHECK_NEAR(robustModem(Band::Wide, Modulation::Spread).low_hz, 320.0, 1e-9);
+    CHECK_NEAR(robustModem(Band::Wide, Modulation::Spread).high_hz, 2680.0, 1e-9);
 }
 
 namespace {
@@ -191,7 +192,7 @@ ULTRA_TEST(aOneBitGroupCannotFeedItself) {
 // air bits, rx its joined receptions' at the longest frame whose passes run.
 ULTRA_TEST(aRereadOfItsReservedSizeNeverAllocates) {
     constexpr std::size_t kAirBits = 656;
-    const RobustModem& modem = robustModem(Modulation::Dqpsk);
+    const RobustModem& modem = robustModem(Band::Wide, Modulation::Dqpsk);
     std::vector<float> audio(4800, 0.0F);
     modem.modulate(std::vector<std::uint8_t>(kAirBits / 8, 0x5A), kAirBits, 0.002, audio);
     audio.resize(audio.size() + 4800, 0.0F);

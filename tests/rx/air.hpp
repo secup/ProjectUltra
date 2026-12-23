@@ -56,7 +56,8 @@ inline std::size_t firstReadTail(const RobustShape& shape) {
         .timing_span_samples = 3.0 * sync::kWideChirp.lock_spread_samples,
         .cfo_span_hz = sync::phantomBoundHz(sync::kWideChirp),
         .drift_span_ppm = sync::ClockTracker::kMaxPlausibleSlope * 1e6};
-    const auto reader = phy::robustModem(shape.modulation).make_reader(shape.code.air_bits);
+    const auto reader =
+        phy::robustModem(Band::Wide, shape.modulation).make_reader(shape.code.air_bits);
     return static_cast<std::size_t>(std::ceil(reader->tailSamples(read)));
 }
 
@@ -98,7 +99,7 @@ inline void appendBlock(Transmission& transmission, Modulation modulation, fec::
 // chirp.
 inline void appendMarkedBurst(Transmission& transmission, const rx::RobustShape& shape,
                               double gap_s, std::vector<std::vector<std::uint8_t>> infos,
-                              sync::ChirpOrder order) {
+                              const tx::RobustAnchor& anchor) {
     const Modulation modulation = shape.modulation;
     const fec::CodeSpec code = shape.code;
     const fec::Codec codec(code);
@@ -114,13 +115,21 @@ inline void appendMarkedBurst(Transmission& transmission, const rx::RobustShape&
         transmission.infos.push_back(std::move(info));
     }
     const std::vector<float> burst =
-        tx::robustBurst(modulation, airs, code.air_bits, kPeak, {Band::Wide, order});
+        tx::robustBurst(modulation, airs, code.air_bits, kPeak, anchor);
     transmission.audio.insert(transmission.audio.end(), burst.begin(), burst.end());
+}
+
+inline void appendMarkedBurst(Transmission& transmission, const rx::RobustShape& shape,
+                              double gap_s, std::vector<std::vector<std::uint8_t>> infos,
+                              sync::ChirpOrder order) {
+    appendMarkedBurst(transmission, shape, gap_s, std::move(infos),
+                      tx::RobustAnchor{.band = Band::Wide, .order = order});
 }
 
 // The samples of one robust frame of `shape` (its symbols).
 inline std::size_t memberSamples(const rx::RobustShape& shape) {
-    return phy::robustSymbols(shape.modulation, shape.code.air_bits) * phy::kRobustSymbolSamples;
+    return phy::robustSymbols(Band::Wide, shape.modulation, shape.code.air_bits) *
+           phy::kRobustSymbolSamples;
 }
 
 // The sent samples of member k's frame of the first burst (its symbols, after the chirp and the

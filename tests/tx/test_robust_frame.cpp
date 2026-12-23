@@ -42,7 +42,7 @@ std::vector<float> demodulate(Modulation modulation, std::vector<float> audio, s
     const phy::RobustFrameRead read{
         .first = static_cast<double>(chirpSamples(length) + filter.delaySamples())};
     std::vector<float> llrs(air_bits);
-    phy::robustModem(modulation).make_reader(air_bits)->read(read, analytic, llrs);
+    phy::robustModem(Band::Wide, modulation).make_reader(air_bits)->read(read, analytic, llrs);
     return llrs;
 }
 
@@ -74,9 +74,10 @@ ULTRA_TEST(aFrameIsTheChirpThenItsSymbols) {
         const std::vector<float> audio = robustFrame(Band::Wide, m, air, air_bits, kPeak);
         // The band-limited payload's faded tail follows the last symbol; its lead-in lies on the
         // chirp's closing silence.
-        CHECK(audio.size() == chirpSamples() +
-                                  phy::robustSymbols(m, air_bits) * phy::kRobustSymbolSamples +
-                                  kPeakControlTailSamples);
+        CHECK(audio.size() ==
+              chirpSamples() +
+                  phy::robustSymbols(Band::Wide, m, air_bits) * phy::kRobustSymbolSamples +
+                  kPeakControlTailSamples);
     }
 }
 
@@ -112,7 +113,7 @@ ULTRA_TEST(aShortHeadedFrameIsTheShortChirpThenTheSamePayload) {
 // dualChirp's DownUp) and is the UpDown burst from the second sweep's end on: same length, same
 // lead-in on the closing gap, same members.
 ULTRA_TEST(aMarkedBurstLeadsWithTheReversedChirp) {
-    const std::size_t air_bits = phy::robustAirBits(Modulation::Dqpsk, 648);
+    const std::size_t air_bits = phy::robustAirBits(Band::Wide, Modulation::Dqpsk, 648);
     const std::vector<std::vector<std::uint8_t>> members(
         3, std::vector<std::uint8_t>(air_bits / 8, 0x3A));
     const std::vector<float> plain =

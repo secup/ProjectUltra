@@ -3,11 +3,13 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <span>
 #include <vector>
 
 #include "air.hpp"
 #include "check.hpp"
+#include "rx/data_shape.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sim/path.hpp"
 #include "sync/chirp.hpp"
@@ -39,10 +41,10 @@ struct Session {
 };
 
 Session listen(RobustReceiver& receiver, const test::Transmission& sent,
-               std::span<const float> audio) {
+               std::span<const float> audio, const RobustShape& member = kMember) {
     receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
                              .known = {},
-                             .burst = BurstExpectation{.member = kMember, .members = 3}},
+                             .burst = BurstExpectation{.member = member, .members = 3}},
                             0);
     std::vector<RxEvent> events;
     receiver.push(audio, events);
@@ -182,6 +184,28 @@ ULTRA_TEST(aReceiverLearnsItsPeersCardFromBursts) {
     CHECK(std::abs(three.ratio - (1.0 + 200e-6)) < 3e-6);
     receiver.newSession(static_cast<SampleTime>(sent.audio.size()));
     CHECK(receiver.clockRatio() == 1.0);
+}
+
+// At 500 Hz too: a decoded member is timed against its own band's audio.
+ULTRA_TEST(aReceiverLearnsItsPeersCardAt500Hz) {
+    const RobustShape member = robustDataShape(*rungOfCode(RungCode{2}));
+    test::Transmission sent;
+    for (std::size_t b = 0; b < 3; ++b) {
+        std::vector<std::vector<std::uint8_t>> infos(3);
+        for (std::size_t k = 0; k < 3; ++k)
+            infos[k] = test::randomInfo(member.code.info_bits / 8, 700 + 10 * b + k);
+        test::appendMarkedBurst(sent, member, 1.0, std::move(infos),
+                                tx::RobustAnchor{.band = Band::Narrow});
+    }
+    sent.audio.resize(sent.audio.size() + 2 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
+    RobustReceiver receiver(Band::Narrow, std::span(&member, 1), test::sentBlocks(sent.infos));
+    const Session three = listen(
+        receiver, sent,
+        test::throughCard(test::overTheAir(sent.audio, {.snr_db = 10.0, .seed = 23}).audio, 200.0),
+        member);
+    std::printf("500 Hz: ratio %.1f ppm, %zu decoded\n", (three.ratio - 1.0) * 1e6, three.decoded);
+    CHECK(three.decoded == 9);
+    CHECK(std::abs(three.ratio - (1.0 + 200e-6)) < 3e-6);
 }
 
 // Each event carries the clock ratio its burst's places were laid with: the one in force when its

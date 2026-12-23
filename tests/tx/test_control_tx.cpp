@@ -91,7 +91,7 @@ ULTRA_TEST(everyRobustControlCodeIsWholeSymbolsAndBytesFromTheBlock) {
             const fec::CodeSpec spec = controlCode(m, bytes);
             const std::size_t block =
                 bytes == wire::kShortContentBytes ? kShortControlAirBits : kLongControlAirBits;
-            const std::size_t unit = phy::robustBitsPerSymbol(m);
+            const std::size_t unit = phy::robustBitsPerSymbol(Band::Wide, m);
             CHECK(fec::isValid(spec) && spec.air_bits % unit == 0 && spec.air_bits >= block);
             CHECK(spec.air_bits % 8 == 0);
             for (std::size_t bits = block; bits < spec.air_bits; ++bits)

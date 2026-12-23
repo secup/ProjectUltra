@@ -160,7 +160,7 @@ ULTRA_TEST(aCrossingUsesTheLayoutOfEachTransmittedRung) {
         if (!rung) return;
         const auto shape = rx::robustDataShape(*rung);
         const auto samples = static_cast<SampleTime>(
-            phy::robustModem(shape.modulation).frame_samples(shape.code.air_bits));
+            phy::robustModem(Band::Wide, shape.modulation).frame_samples(shape.code.air_bits));
         std::vector<CallTrace> records;
         send(records, 0, kLow);
         const SampleTime start = records.back().at;
