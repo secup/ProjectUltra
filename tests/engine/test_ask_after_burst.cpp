@@ -68,6 +68,15 @@ struct Pair {
         until(60, [&] { return dataSent(a) == 1; });
     }
 
+    // As until, whatever either station still has to key.
+    template <typename Done>
+    void stepUntil(double seconds, Done done) {
+        const SampleTime end = air.at + static_cast<SampleTime>(seconds * kSampleRateHz);
+        while (!done() && air.at < end)
+            step(a, b, air, air.level);
+        CHECK(done());
+    }
+
     void untilSent(Job kind) {
         until(60, [&] { return controlsOf(a).back() == kind; });
     }
@@ -257,6 +266,31 @@ ULTRA_TEST(aCrossedCallAfterAFirstBurstReportsItsItemsOnce) {
     CHECK(runUntil(a, b, air, 300, [&] { return a.saw(StationEventKind::FileSent); }) >= 0);
     ReceivedItem got;
     CHECK(b.core.takeItem(got) && got.content.bytes == fileOf(50, 9) && !b.core.takeItem(got));
+    CHECK(a.failed_why.size() == 1);
+}
+
+// The callee hangs up, before its ACK or after it, and the caller hears neither: frame 3 gets a
+// Close, and the caller ends without a full Connect.
+ULTRA_TEST(aCalleeThatHungUpAnswersFrame3WithClose) {
+    for (const bool acked : {false, true}) {
+        Pair pair;
+        const Files files{fileOf(4000, 7)};
+        pair.open(files, false);
+        pair.a.deaf_to_peer = true;
+        if (acked) {
+            pair.stepUntil(60, [&] { return pair.b.core.transmitting(); });
+            pair.stepUntil(60, [&] { return !pair.b.core.transmitting(); });
+        }
+        pair.stepUntil(60, [&] { return pair.b.saw(StationEventKind::Connected); });
+        CHECK(pair.b.core.hangUp());
+        pair.stepUntil(60, [&] { return controlsOf(pair.a).back() == Job::ShortConnect; });
+        pair.a.deaf_to_peer = false;
+        pair.stepUntil(30, [&] { return !pair.a.failed_why.empty(); });
+        CHECK((pair.a.failed_why == std::vector{TransferEnd::PeerClosed}));
+        pair.stepUntil(120, [&] { return controlsOf(pair.a).back() == Job::Disconnect; });
+        CHECK(std::ranges::count(controlsOf(pair.a), Job::Connect) == 0);
+        CHECK(dataSent(pair.a) == 1 && !pair.a.saw(StationEventKind::FileSent));
+    }
 }
 
 }  // namespace ultra::engine

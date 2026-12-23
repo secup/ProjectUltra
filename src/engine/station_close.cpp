@@ -59,8 +59,8 @@ void StationCore::Impl::endClosing() {
 // station) confirms the Close: the held one goes, the closing call ends, and what session queued (a
 // redial) waits until the peer hears again after that Disconnect. A Connect to this station under a
 // new seq is a new call: the closing one ends, the held Disconnect goes, and session takes the
-// Connect as any. Anything else from the peer, of an earlier call or this one, is swallowed while
-// it closes.
+// Connect as any. Frame 3 of this call asks for the first burst's answer again: a Close, once.
+// Anything else from the peer, of an earlier call or this one, is swallowed while it closes.
 bool StationCore::Impl::closingHeard(const session::Heard& heard) {
     const wire::ControlFrame& frame = heard.frame;
     if (!closing || frame.from != data_peer || frame.to != me) return false;
@@ -70,10 +70,17 @@ bool StationCore::Impl::closingHeard(const session::Heard& heard) {
         endClosing();
         return false;
     }
+    const SampleTime heard_until = heard.start + heard.samples;
+    if (std::holds_alternative<wire::ShortConnect>(frame.body) && frame.seq == closing_seq &&
+        heard.start <= closing_until) {
+        repeatAck(heard.start,
+                  link::replyNotBefore(heard_until, data_rx->timing().peer_deaf_after));
+        first_burst_ack.reset();
+    }
     if (!std::holds_alternative<wire::Disconnect>(frame.body) || frame.seq != closing_seq)
         return true;
     // The peer's Ident follows its Disconnect on the same key-down.
-    const SampleTime heard_end = calls->disconnectKeyDownEnd(heard.start + heard.samples);
+    const SampleTime heard_end = calls->disconnectKeyDownEnd(heard_until);
     calls->dropDisconnect();
     calls->holdJobsUntil(link::replyNotBefore(heard_end, data_rx->timing().peer_deaf_after));
     endClosing();

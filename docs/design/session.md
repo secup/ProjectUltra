@@ -462,7 +462,8 @@ same seq. Unanswered too, the full Connect series follows at that seq. Nothing g
   says which frames it holds, the rung it wants and whether the item is complete. The caller applies it to the same turn, so the call ends there or
   goes on with the frames missing. Its requests for the next burst's chirp are cleared, since they
   rested on a reading now old. No new field, and one path for what an ACK means. A callee that read
-  the header and no member made no ACK: it stays silent and the full Connect follows.
+  the header and no member made no ACK: it stays silent and the full Connect follows. One that hung
+  up since, or holds a corrupt file, answers with Close instead, once.
 
 So the caller waits for either. Both start in one reply window after frame 3, and different
 detectors read them. The first burst's turn stays open meanwhile (`asksAfterBurst`, then

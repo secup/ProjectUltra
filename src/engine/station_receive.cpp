@@ -123,21 +123,23 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     noteEvidence(calls->lastPeerStart());
     std::erase_if(acks_due,
                   [&](const AckJob& ack) { return ack.burst_at < calls->lastPeerStart(); });
-    if (calls->takeAckRequest()) repeatAck();
+    if (calls->takeAckRequest()) repeatAck(calls->lastPeerStart(), calls->peerFreeAt());
 }
 
 // The caller of a first burst asks for its ACK again: the same claims, for what it holds has not
 // changed. What the first one said of the next burst's chirp has expired: it comes behind the Full
-// one. A callee with no ACK of that burst stays silent, and the full Connect follows.
-void StationCore::Impl::repeatAck() {
+// one. A callee with no ACK of that burst stays silent, and the full Connect follows. A closing
+// call answers with Close.
+void StationCore::Impl::repeatAck(SampleTime asked_at, SampleTime not_before) {
     if (!first_burst_ack) return;
     AckJob again = *first_burst_ack;
     again.again = true;
     again.word.anchor_optional = false;
     again.word.next_short = false;
     again.named_from.reset();
-    again.not_before = calls->peerFreeAt();
-    again.burst_at = calls->lastPeerStart();
+    again.not_before = not_before;
+    again.burst_at = asked_at;
+    if (data_rx->mustClose()) closeAck(again);
     peer_ready = std::max(peer_ready, again.not_before);
     acks_due.push_back(again);
 }
