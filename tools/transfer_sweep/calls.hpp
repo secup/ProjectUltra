@@ -36,6 +36,7 @@ struct Plan {
     std::string arm;
     std::filesystem::path output;
     bool timeline = false;  // --timeline 1: each call's records too, <row>-<seed>.csv
+    bool readings = false;  // --readings 1: what every OFDM member read, readings.csv
     std::string label;      // the study's cell name (--cell), written to --outcomes
     std::string outcomes;   // the study's outcome file (study.hpp), none if empty
 };

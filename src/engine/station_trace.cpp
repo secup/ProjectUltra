@@ -154,6 +154,7 @@ void StationCore::Impl::traceRead(const MemberRead& read, std::uint32_t rx_burst
     record.rx_burst = rx_burst;
     record.slot = read.slot;
     record.read = kReads.at(static_cast<std::size_t>(read.reading));
+    record.information = read.information;
     if (read.reading == MemberReading::Decoded) {
         record.epoch = read.epoch;
         record.seq = read.seq;

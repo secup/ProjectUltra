@@ -498,6 +498,7 @@ add_library(transfer_sweep_calls STATIC transfer_sweep/accounting.cpp transfer_s
                                         transfer_sweep/air_cost.cpp transfer_sweep/member_outcomes.cpp
                                         transfer_sweep/audit.cpp transfer_sweep/sent_data.cpp
                                         transfer_sweep/sent_path.cpp transfer_sweep/write_timeline.cpp
+                                        transfer_sweep/write_readings.cpp
                                         transfer_sweep/cells.cpp transfer_sweep/run.cpp
                                         transfer_sweep/scene.cpp transfer_sweep/study.cpp
                                         transfer_sweep/trace.cpp)
@@ -538,6 +539,7 @@ transfer_sweep_refuses(a_fade_and_a_script "--slow-fade replaces" --snr-db 3
                        --slow-fade 3:60 --level-ba 1:2)
 transfer_sweep_refuses(a_repeated_burst "--wish BURST" --snr-db 3 --wish 1:4,1:5)
 transfer_sweep_refuses(a_robust_wish "--wish BURST" --snr-db 3 --wish 1:3)
+transfer_sweep_refuses(readings_neither_on_nor_off "--readings 0[|]1" --snr-db 3 --readings 2)
 transfer_sweep_refuses(a_forced_chirp "a short call's frames" --snr-db 3 --frame3-chirp short)
 # A forced frame chirp is a paired measurement's arm: full or short, on a two-station call.
 function(transfer_sweep_refuses_forced name pattern)
@@ -551,6 +553,7 @@ transfer_sweep_refuses_forced(a_forced_chirp_in_contention "a short call's frame
                               --frame4-chirp short --contention crossed)
 # Without --arm each is refused: the markdown rows are A to B at one SNR, with no script.
 foreach(option IN ITEMS snr-ba-db:3 direction:ba level:0:0 level-ba:0:0 slow-fade:3:60 wish:1:4
+               readings:1
                geometry:narrow if-filter:1250,1750)
   string(REPLACE ":" ";" fields ${option})
   list(POP_FRONT fields key)
@@ -574,6 +577,7 @@ add_executable(test_transfer_sweep ../tests/test_main.cpp ../tests/tools/test_ac
                                    ../tests/tools/test_audit.cpp ../tests/tools/test_sent_data.cpp
                                    ../tests/tools/test_sent_chirp.cpp
                                    ../tests/tools/test_sent_path.cpp ../tests/tools/test_write_timeline.cpp
+                                   ../tests/tools/test_write_readings.cpp
                                    ../tests/tools/test_study_call.cpp
                                    ../tests/tools/test_sweep_paths.cpp
                                    ../tests/tools/test_sweep_calls.cpp)
@@ -634,7 +638,7 @@ add_test(NAME transfer_sweep_dial_swing
                  aRobustCallKeepsItsFileThroughAFourHertzStep aWidebandCallKeepsItsFileThroughADrift)
 add_test(NAME transfer_sweep_paired_calls
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_paired_calls.py)
-foreach(study IN ITEMS s5a s5a_report air_picture)
+foreach(study IN ITEMS s5a s5a_report air_picture fit_rung_curves)
   add_test(NAME transfer_sweep_${study}
            COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_${study}.py)
 endforeach()
