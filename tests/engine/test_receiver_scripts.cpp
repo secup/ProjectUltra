@@ -3,7 +3,6 @@
 // provisionally.
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -277,8 +276,8 @@ void checkBatchAnswer(engine::DataSender& sender, const engine::DataOutcome& res
     if (rung != kFour) CHECK(result.settled && result.settled->failed > 0);
     if (!result.ack) return;
     const auto& ack = *result.ack;
-    CHECK(ack.word.type == wire::AckType::Ack && ack.word.move_epoch == 0);
-    CHECK(ack.word.group == 1 && ack.word.frame_mask == 0);
+    CHECK(ack.word.type == wire::AckType::Ack && ack.word.move_epoch == (rung == kFour ? 0 : 1));
+    CHECK(ack.word.group == 1 && ack.word.frame_mask == (rung == kFour ? 0 : 2));
     CHECK(ack.shape && ack.shape->code == window.code);
     CHECK(tx::ackSyncOfAudioStart(ack.not_before) == window.from + wire::kReplyGuard);
     const auto block = wire::sealAck(ack.word, ack.key);
@@ -289,13 +288,11 @@ void checkBatchAnswer(engine::DataSender& sender, const engine::DataOutcome& res
     event.info.assign(block.begin(), block.end());
     event.start = tx::ackSyncOfAudioStart(ack.not_before);
     CHECK(sender.answered(event, 0));
-    CHECK(std::ranges::equal(sender.newlyReceived(), std::array{46U, 66U}));
-    CHECK(sender.done() && !sender.failed());
-    CHECK(!sender.readyAt() && !sender.nextJob(0));
+    CHECK(sender.newlyReceived().empty() && !sender.done() && !sender.failed());
 }
 
 // The one R4 member carries both items. On the local step down, lose every copy of
-// the R3 origin (seq 1). Only the second piece proves the rung, never the epoch.
+// the R3 origin (seq 1). The second piece proves the rung and the epoch.
 void hearBatch(engine::DataSender& sender, engine::DataReceiver& receiver,
                const session::DataSetup& answer, RungCode rung) {
     const auto job = sender.nextJob(0);
@@ -343,14 +340,16 @@ void hearBatch(engine::DataSender& sender, engine::DataReceiver& receiver,
         if (seq != 1)
             CHECK(result.evidence && result.read && result.read->seq == seq &&
                   result.read->epoch == burst.epoch);
-        if (rung != kFour) CHECK(result.covered.empty() && result.accepted.empty());
+        if (rung != kFour) CHECK(result.covered.empty());
         if (member.last) checkBatchAnswer(sender, result, window, rung);
     }
 }
 
 }  // namespace
 
-ULTRA_TEST(aLostOriginAfterTheCrossingLeavesTheCompletedBatchInThePreviousAckEpoch) {
+// Both items stand complete from epoch 0, their answers lost. The re-cut is answered in its own
+// epoch, whose origin is still owed: the sender repeats that one frame, and nothing comes twice.
+ULTRA_TEST(aCompletedBatchIsAnsweredInTheEpochItsResendNames) {
     const auto name = engine::station_pair::callsignOf("W1AW");
     const auto prefix = link::encodeCallsignItem(name);
     const auto message = call_fixture::fileOf(20);
@@ -392,4 +391,6 @@ ULTRA_TEST(aLostOriginAfterTheCrossingLeavesTheCompletedBatchInThePreviousAckEpo
     hearBatch(sender, receiver, setup, RungCode{3});
     CHECK(receiver.finishBurst().empty());
     CHECK(receiver.status() == link::FileAssembler::Status::Complete);
+    CHECK(sender.nextJob(0).has_value());
+    CHECK(std::ranges::all_of(sender.lastBurst().slots, [](const auto& s) { return s.seq == 1; }));
 }

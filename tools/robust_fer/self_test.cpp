@@ -70,7 +70,7 @@ rx::RxEvent event(rx::RxEventKind kind, std::vector<std::uint8_t> info, SampleTi
 }
 
 // A DATA block of the call, its payload all `fill`: sealed with `key`, its flags byte `flags`
-// (0 is legal; a reserved bit makes a block whose CRC passes and whose content the wire refuses).
+// (0 is legal; partial without its pad mark is a block whose CRC passes and the wire refuses).
 std::vector<std::uint8_t> dataBlock(std::uint8_t fill, std::uint32_t key, std::uint8_t flags = 0) {
     std::vector<std::uint8_t> content(wire::contentBytes(rx::kDataInfoBits / 8));
     const std::vector<std::uint8_t> payload(wire::dataCapacityBytes(content.size()), fill);
@@ -88,9 +88,14 @@ void checkRefusedBlocks(const DataCall& call) {
     using Kind = rx::RxEventKind;
     const std::vector<std::uint8_t> sent = dataBlock(1, call.data);
     check(wireAccepts(sent, dataShape(2), call), "the wire accepts a DATA block packed and sealed");
+    constexpr std::uint8_t kPartial = 0x20;  // the fill's 0x01 is then no pad mark
+    check(!wireAccepts(dataBlock(1, call.data, kPartial), dataShape(2), call),
+          "the wire refuses a partial DATA block without its mark");
+    check(wireAccepts(dataBlock(1, call.data, 0x01), dataShape(2), call),
+          "every distance from an epoch's start is legal");
     const std::vector<rx::RxEvent> events{
         event(Kind::FrameDecoded, dataBlock(1, call.data + 1), 10'003, 0),
-        event(Kind::FrameDecoded, dataBlock(1, call.data, 0x01), 10'004, 0),
+        event(Kind::FrameDecoded, dataBlock(1, call.data, kPartial), 10'004, 0),
         event(Kind::FrameDecoded, sent, 10'042, 0)};
     const FrameResult result = judge(events, sent, 10'000.0, call, dataShape(2));
     check(result.decoded && result.wrong_accepts == 0 && result.iterations == 42 &&

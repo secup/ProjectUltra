@@ -310,15 +310,17 @@ ULTRA_TEST(aCrossingHeardOnlyByItsChirpWaitsBeforeRetrying) {
     const auto command = answer();
     CHECK(command == kRung4);
     if (command != kRung4) return;
-    at += 1000000;
-    const auto crossed = sendUnanswered(sender, at);
-    CHECK(crossed.rung == kRung4 && crossed.order == sync::ChirpOrder::DownUp);
-    auto lost = heardOfdmBurstFailed(kRung4, at);
-    lost.front().kind = rx::RxEventKind::DescriptorLost;
-    lost.front().descriptor.reset();
-    for (auto& event : lost)
-        event.evidence.chirp_order = crossed.order;
-    CHECK(!closeBurst(receiver, lost).ack);
+    for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n) {
+        at += 1000000;
+        const auto crossed = sendUnanswered(sender, at);
+        CHECK(crossed.rung == kRung4 && crossed.order == sync::ChirpOrder::DownUp);
+        auto lost = heardOfdmBurstFailed(kRung4, at);
+        lost.front().kind = rx::RxEventKind::DescriptorLost;
+        lost.front().descriptor.reset();
+        for (auto& event : lost)
+            event.evidence.chirp_order = crossed.order;
+        CHECK(!closeBurst(receiver, lost).ack);
+    }
     const auto on_return = answer();
     CHECK(on_return == kNoRung);
     if (on_return == kNoRung) CHECK(answer() == kRung4);

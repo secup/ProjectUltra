@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <iterator>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -21,6 +23,7 @@
 #include "sync/chirp.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
+#include "wire/reply_timing.hpp"
 
 namespace ultra::engine {
 
@@ -73,29 +76,61 @@ std::vector<RungCode> pathOf(const std::vector<CallTrace>& sent) {
     return path;
 }
 
-// Bytes A's ACK of its `nth` burst at rung 4 newly acknowledged, from 0.
-std::size_t creditedAcross(const std::vector<CallTrace>& sent, std::size_t nth) {
-    std::vector<std::uint32_t> turns;
-    for (const CallTrace& r : sent)
-        if (r.kind == TraceKind::DataKeyDown && r.rung == kAcross) turns.push_back(r.turn);
-    std::size_t bytes = 0;
-    for (const CallTrace& r : sent)
-        if (r.kind == TraceKind::Acknowledged && nth < turns.size() && r.turn == turns[nth])
-            bytes += r.length;
-    return bytes;
+std::vector<CallTrace> rowsOf(const std::vector<CallTrace>& all, TraceKind kind) {
+    std::vector<CallTrace> rows;
+    std::ranges::copy_if(all, std::back_inserter(rows),
+                         [kind](const CallTrace& r) { return r.kind == kind; });
+    return rows;
 }
 
-// What B read of the bursts at rung 4, in order: the members decoded, and whether the descriptor.
-struct AcrossRead {
-    std::size_t decoded;
-    bool descriptor;
+// A's bursts at rung 4 beside B's readings of them, each pair one burst by its chirp's place.
+struct AcrossBurst {
+    CallTrace sent;
+    CallTrace read;
 };
-std::vector<AcrossRead> readsAcross(const std::vector<CallTrace>& received) {
-    std::vector<AcrossRead> reads;
-    for (const CallTrace& r : received)
-        if (r.kind == TraceKind::Settled && r.read_rung == kAcross)
-            reads.push_back({.decoded = r.count, .descriptor = r.rung != kNoRung});
-    return reads;
+std::vector<AcrossBurst> burstsAcross(const std::vector<CallTrace>& sent,
+                                      const std::vector<CallTrace>& received) {
+    std::vector<AcrossBurst> bursts;
+    const auto settled = rowsOf(received, TraceKind::Settled);
+    for (const CallTrace& burst : rowsOf(sent, TraceKind::DataKeyDown)) {
+        if (burst.rung != kAcross) continue;
+        const auto read = std::ranges::find_if(settled, [&](const CallTrace& r) {
+            return std::abs(r.chirp_at - burst.chirp_at) <= wire::kReplyGuard;
+        });
+        CHECK(read != settled.end());
+        if (read != settled.end()) bursts.push_back({.sent = burst, .read = *read});
+    }
+    return bursts;
+}
+
+// Nothing of the burst was read, its descriptor lost, and it was not answered.
+void checkSilent(const AcrossBurst& burst, const std::vector<CallTrace>& received) {
+    CHECK(burst.read.read_rung == kAcross && burst.read.rung == kNoRung && burst.read.count == 0);
+    CHECK(std::ranges::none_of(received, [&](const CallTrace& r) {
+        return r.kind == TraceKind::AckSent && r.rx_burst == burst.read.rx_burst;
+    }));
+}
+
+// Members decoded only as two receptions joined, their descriptor lost; each is accepted in the
+// epoch the sender cut, the ACK sends nobody away, and the sender credits them.
+void checkJoined(const AcrossBurst& burst, const std::vector<CallTrace>& sent,
+                 const std::vector<CallTrace>& received) {
+    CHECK(burst.read.rung == kNoRung && burst.read.count > 0);
+    std::size_t accepted = 0;
+    for (const CallTrace& r : received) {
+        if (r.rx_burst != burst.read.rx_burst) continue;
+        if (r.kind == TraceKind::MemberRead && r.read == TraceRead::Decoded) CHECK(r.count == 2);
+        if (r.kind == TraceKind::Accepted) {
+            CHECK(r.epoch == burst.sent.epoch);
+            accepted += r.length;
+        }
+        if (r.kind == TraceKind::AckSent)
+            CHECK(r.word.rung == kNoRung && r.word.move_epoch == burst.sent.epoch);
+    }
+    std::size_t credited = 0;
+    for (const CallTrace& r : rowsOf(sent, TraceKind::Acknowledged))
+        if (r.turn == burst.sent.turn) credited += r.length;
+    CHECK(accepted > 0 && credited == accepted);
 }
 
 void finish(Station& a, Station& b, Air& air, double rms) {
@@ -129,10 +164,18 @@ ULTRA_TEST(aCrossingThatNeverCarriesEndsAfterTwoBurstsAndWaitsLonger) {
     CHECK((pathOf(sent) == std::vector{kTop, kAcross, kAcross, kTop, kTop, kAcross, kAcross, kTop,
                                        kTop, kTop, kAcross}));
     const auto received = records(b);
-    const auto reads = readsAcross(received);
-    CHECK(reads.size() == 5);
-    for (std::size_t i = 0; i + 1 < reads.size(); ++i)
-        CHECK(reads[i].decoded == 0 && !reads[i].descriptor);
+    const auto bursts = burstsAcross(sent, received);
+    CHECK(bursts.size() == 5);
+    for (std::size_t i = 0; i + 1 < bursts.size(); ++i)
+        checkSilent(bursts[i], received);
+    // A try's second burst is its first again; the way back and the next try re-cut.
+    std::vector<int> epochs;
+    for (const CallTrace& r : rowsOf(sent, TraceKind::DataKeyDown))
+        epochs.push_back(r.epoch);
+    CHECK((epochs == std::vector{0, 1, 1, 2, 2, 3, 3, 0, 0, 0, 1}));
+    for (const CallTrace& r : rowsOf(sent, TraceKind::AckDisposition))
+        if (r.turn == 2 || r.turn == 3 || r.turn == 6 || r.turn == 7)
+            CHECK(!r.word_set && r.disposition == TraceDisposition::Missed);
     checkFile(a, b, file, received);
 }
 
@@ -153,15 +196,16 @@ ULTRA_TEST(aCrossingStaysWhereTwoJoinedCopiesCarry) {
     const auto sent = records(a);
     const auto path = pathOf(sent);
     const auto across = std::ranges::find(path, kAcross);
-    CHECK(path.front() == kTop && path.end() - across > 2);
+    CHECK(path.end() - across > 2);
+    if (path.end() - across <= 2) return;
+    CHECK(path.front() == kTop);
     CHECK(std::all_of(across, path.end(), [](RungCode rung) { return rung == kAcross; }));
     const auto received = records(b);
-    const auto reads = readsAcross(received);
-    CHECK(reads.size() > 2);
-    if (reads.size() < 2) return;
-    CHECK(reads[0].decoded == 0 && !reads[0].descriptor);
-    CHECK(reads[1].decoded > 0 && !reads[1].descriptor);
-    CHECK(creditedAcross(sent, 1) > 0);
+    const auto bursts = burstsAcross(sent, received);
+    CHECK(bursts.size() > 2);
+    if (bursts.size() <= 2) return;
+    checkSilent(bursts[0], received);
+    checkJoined(bursts[1], sent, received);
     checkFile(a, b, file, received);
 }
 

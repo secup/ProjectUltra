@@ -54,11 +54,11 @@ SampleTime resendAfter(SampleTime cut_for, std::size_t bytes) {
     return bursts.size() < 2 ? 0 : bursts[1] - bursts[0];
 }
 
-// A one-frame file at about -1.5 dB, where one burst's two copies fail even joined and two bursts'
+// A one-frame file at about -1.9 dB, where one burst's two copies fail even joined and two bursts'
 // four do not. The call is set up on a quiet channel. The second burst delivers, and it comes
 // before the longest robust burst the first one's chirp could have headed would end.
 void checkTheResendDelivers(std::uint64_t seed) {
-    constexpr double kLevel = 0.235;
+    constexpr double kLevel = 0.245;
     Station a{ofdmSettingsFor("VE2ABC", seed, kFirst)};
     Station b{ofdmSettingsFor("W1AW", seed + 100, kFirst)};
     a.noise_floor = kNoClimbNoise;

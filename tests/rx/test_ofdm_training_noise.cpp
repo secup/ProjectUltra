@@ -54,9 +54,8 @@ std::vector<std::uint8_t> block(const fec::Codec& codec, std::uint32_t key) {
     std::vector<std::uint8_t> payload(wire::dataCapacityBytes(content.size()));
     for (auto& byte : payload)
         byte = static_cast<std::uint8_t>(random.uniform() * 256.);
-    wire::packData(
-        {.seq = kSeed, .offset = 0, .from_origin = wire::kFarFromOrigin, .move_epoch = 0}, payload,
-        content);
+    wire::packData({.seq = kSeed, .offset = 0, .from_origin = 0, .move_epoch = 0}, payload,
+                   content);
     wire::sealInfoBlock(content, key, info);
     return info;
 }

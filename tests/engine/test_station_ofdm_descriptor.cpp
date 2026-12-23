@@ -55,8 +55,9 @@ enum class FirstBurst : std::uint8_t {
     HangUpWithLostDescriptor,
 };
 
-// A's first job with only the DATA epoch changed. Use the same call sequence
-// and seal again, so B really decodes the members. A bad CRC proves nothing.
+// A's first job with the DATA epoch changed, its members too far from that epoch's first to name
+// it. Use the same call sequence and seal again, so B really decodes the members. A bad CRC proves
+// nothing.
 std::vector<float> otherEpochAudio(const StationSettings& a, const wire::Callsign& peer,
                                    const std::vector<std::uint8_t>& file) {
     session::CallControl call({.me = a.callsign, .seed = a.seed, .data_rung = kSettled});
@@ -87,7 +88,7 @@ std::vector<float> otherEpochAudio(const StationSettings& a, const wire::Callsig
         const auto seq = static_cast<std::uint16_t>(piece);
         wire::packData({.seq = seq,
                         .offset = pieces[piece].offset,
-                        .from_origin = wire::kFarFromOrigin,
+                        .from_origin = epoch == 0 ? wire::fromOrigin(seq, 0) : wire::kFarFromOrigin,
                         .move_epoch = epoch},
                        pieces[piece].bytes, content);
         wire::sealInfoBlock(content, key, block);
@@ -384,7 +385,7 @@ ULTRA_TEST(aLostDescriptorLeavesMembersAtTheSettledRung) {
     checkShortBurst(FirstBurst::LoseDescriptor, kSeeds, 1);
 }
 
-ULTRA_TEST(membersAloneCannotMoveTheOfdmEpoch) {
+ULTRA_TEST(membersFarFromTheirOriginCannotMoveTheEpoch) {
     checkShortBurst(FirstBurst::OtherEpoch);
 }
 
