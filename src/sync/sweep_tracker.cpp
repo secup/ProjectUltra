@@ -19,15 +19,16 @@ SweepTracker::SweepTracker(double threshold, SampleTime max_spread)
 
 std::optional<SweepPeak> SweepTracker::step(SampleTime position, double strength) {
     std::optional<SweepPeak> closed;
+    if (open_ && previous_ >= threshold_ && previous_ > previous2_ && previous_ >= strength)
+        addPath(position - 1, strength);
     if (open_ && spent(position)) {
         closed = close();
         open_ = false;
     }
-    if (open_ && previous_ >= threshold_ && previous_ > previous2_ && previous_ >= strength)
-        addPath(position - 1, strength);
     if (strength >= threshold_) {
         if (!open_) {
             open_ = true;
+            if (position - last_above_ > max_spread_) ++arrival_;
             opened_ = position;
             paths_.clear();
             strongest_ = 0.0;
@@ -69,12 +70,13 @@ SampleTime SweepTracker::spanStart() const {
     return paths_.empty() ? opened_ : paths_[earliest_].position;
 }
 
-SweepPeak SweepTracker::close() const {
-    // The cluster opened above the threshold, so it holds a maximum unless it closed on its
-    // span while still rising; then its last value stands for it.
-    if (paths_.empty()) return {.position = last_above_, .fraction = 0.0, .strength = previous_};
+std::optional<SweepPeak> SweepTracker::close() const {
+    if (paths_.empty()) return std::nullopt;
     const SweepPeak& earliest = paths_[earliest_];
-    return {.position = earliest.position, .fraction = earliest.fraction, .strength = strongest_};
+    return SweepPeak{.position = earliest.position,
+                     .fraction = earliest.fraction,
+                     .strength = strongest_,
+                     .arrival = arrival_};
 }
 
 }  // namespace ultra::sync

@@ -1,3 +1,4 @@
+#include <cmath>
 #include <complex>
 #include <cstddef>
 #include <optional>
@@ -127,6 +128,29 @@ ULTRA_TEST(aClusterEndsThreeSpreadsAfterItsFirstSample) {
     if (closed.size() != 2) return;
     CHECK(closed[0].position == 601);
     CHECK(closed[1].position == 801);
+    CHECK(closed[0].arrival == closed[1].arrival);
+}
+
+// A strong path's skirt still above the threshold where its cluster's span ends: it falls to the
+// end, so it is no sweep. A maximum on it is a piece of the same arrival, and a peak after a spread
+// of quiet is another arrival.
+ULTRA_TEST(aSkirtPastTheSpanIsNoArrivalOfItsOwn) {
+    for (const bool bump : {false, true}) {
+        SweepTracker tracker(kThreshold, kSpread);
+        std::vector<SweepPeak> closed;
+        for (SampleTime i = 0; i < 2400; ++i) {
+            const auto past = static_cast<double>(i - 100);
+            double strength = i < 100 ? 0.0 : 400.0 * std::exp(-past / 200.0);
+            if (bump && i == 600) strength = 40.0;
+            if (i == 1500) strength = 100.0;
+            if (auto peak = tracker.step(i, strength)) closed.push_back(*peak);
+        }
+        CHECK(closed.size() == (bump ? 3 : 2));
+        if (closed.size() < 2) continue;
+        CHECK(closed.front().position == 100 && closed.back().position == 1500);
+        CHECK(closed.front().arrival != closed.back().arrival);
+        if (bump) CHECK(closed[1].position == 600 && closed[1].arrival == closed[0].arrival);
+    }
 }
 
 }  // namespace ultra::sync

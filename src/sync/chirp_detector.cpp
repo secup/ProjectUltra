@@ -114,6 +114,8 @@ void ChirpDetector::finish(std::vector<ChirpDetection>& found) {
 // it waits to begin its own. A sweep whose partner would have closed by now begins none. A
 // cross-response of a stronger opposite sweep is no sweep (crossResponse).
 void ChirpDetector::sweep(const SweepPeak& peak, ChirpOrder begins) {
+    if (last_ && peak.arrival == (begins == ChirpOrder::UpDown ? last_->up : last_->down).arrival)
+        return;
     if (crossResponse({.peak = peak, .begins = begins})) return;
     const auto spacing = static_cast<double>(sweepSpacingSamples(geometry_));
     const double at = static_cast<double>(peak.position) + peak.fraction;
@@ -128,11 +130,8 @@ void ChirpDetector::sweep(const SweepPeak& peak, ChirpOrder begins) {
         const ChirpDetection pair = detection(first.peak, peak, first.begins);
         pending_.push_back({.detection = pair,
                             .rivals_known = rivals_known,
-                            .up_position = first.begins == ChirpOrder::UpDown ? first.peak.position
-                                                                              : peak.position,
-                            .down_position = first.begins == ChirpOrder::DownUp
-                                                 ? first.peak.position
-                                                 : peak.position,
+                            .up = first.begins == ChirpOrder::UpDown ? first.peak : peak,
+                            .down = first.begins == ChirpOrder::DownUp ? first.peak : peak,
                             .second = {.peak = peak, .begins = begins}});
     }
     const SampleTime reach = sweepSpacingSamples(geometry_) + window_ + 2 * kChirpMargin;
@@ -184,7 +183,7 @@ void ChirpDetector::forget(const Sweep& gone) {
         return s.begins == gone.begins && s.peak.position == gone.peak.position;
     });
     std::erase_if(pending_, [&](const Pairing& p) {
-        return (up ? p.up_position : p.down_position) == gone.peak.position;
+        return (up ? p.up : p.down).position == gone.peak.position;
     });
 }
 
@@ -240,9 +239,10 @@ void ChirpDetector::decide(SampleTime now, std::vector<ChirpDetection>& found) {
         found.push_back(settled.detection);
         std::erase_if(pending_, [&](const Pairing& p) { return shares(p, settled); });
         std::erase_if(sweeps_, [&](const Sweep& s) {
-            return s.peak.position ==
-                   (s.begins == ChirpOrder::UpDown ? settled.up_position : settled.down_position);
+            return s.peak.arrival ==
+                   (s.begins == ChirpOrder::UpDown ? settled.up : settled.down).arrival;
         });
+        last_ = settled;
         n = 0;
     }
 }

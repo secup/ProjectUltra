@@ -6,6 +6,7 @@
 // (docs/design/sync.md, Multipath).
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -17,6 +18,9 @@ struct SweepPeak {
     SampleTime position;  // the earliest path's sweep start
     double fraction;      // the parabola through it and its neighbours, -0.5..0.5 from it
     double strength;      // the strongest path's S * TB
+    // Clusters with less than one spread of quiet between them are pieces of one arrival: the bound
+    // on a cluster's span cut it.
+    std::int64_t arrival = 0;
 };
 
 // A path counts down to a tenth of the strongest's power: above the -13 dB sidelobes of a linear
@@ -44,20 +48,22 @@ class SweepTracker {
     SweepTracker(double threshold, SampleTime max_spread);
 
     // The statistic for the sweep starting at `position` (one call per position, in order).
-    // Returns a cluster when it closes.
+    // Returns a cluster when it closes, unless it held no local maximum: the falling skirt of the
+    // cluster before it, or the rise of the next.
     std::optional<SweepPeak> step(SampleTime position, double strength);
 
    private:
     void addPath(SampleTime position, double next);
     SampleTime spanStart() const;
     bool spent(SampleTime position) const;
-    SweepPeak close() const;
+    std::optional<SweepPeak> close() const;
 
     double threshold_;
     SampleTime max_spread_;
     bool open_ = false;
     SampleTime opened_ = 0;
     SampleTime last_above_ = 0;
+    std::int64_t arrival_ = 0;
     std::vector<SweepPeak> paths_;  // every local maximum above the threshold in the cluster
     double strongest_ = 0.0;        // the strongest of them
     std::size_t earliest_ = 0;      // the earliest at the strongest's path level

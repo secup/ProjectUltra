@@ -84,8 +84,8 @@ class ChirpDetector {
     struct Pairing {
         ChirpDetection detection;
         SampleTime rivals_known;
-        SampleTime up_position;
-        SampleTime down_position;
+        SweepPeak up;
+        SweepPeak down;
         Sweep second;
     };
 
@@ -97,9 +97,8 @@ class ChirpDetector {
     void decide(SampleTime now, std::vector<ChirpDetection>& found);
     bool takenAmongKnown(const Pairing& pairing) const;
     static bool shares(const Pairing& a, const Pairing& b) {
-        // One tracker emits disjoint clusters. Its peak position uniquely identifies
-        // that sweep, even if the opposite tracker peaks at the same position.
-        return a.up_position == b.up_position || a.down_position == b.down_position;
+        // One sweep is one arrival of its tracker, however many clusters the arrival made.
+        return a.up.arrival == b.up.arrival || a.down.arrival == b.down.arrival;
     }
     ChirpDetection detection(const SweepPeak& first, const SweepPeak& second,
                              ChirpOrder order) const;
@@ -116,6 +115,7 @@ class ChirpDetector {
     std::vector<Sweep> heard_;      // every sweep of the last reach not a cross-response
     std::vector<Sweep> sweeps_;     // recent sweeps not in a chirp, each a possible first
     std::vector<Pairing> pending_;  // pairs not decided yet
+    std::optional<Pairing> last_;   // the last chirp: later pieces of its sweeps are not others
 };
 
 }  // namespace ultra::sync

@@ -107,6 +107,15 @@ decodes bits. M2 builds the dual chirp.
   0, 2 and 11; Fading, below). The span still ends three spreads after the first sample: a skirt
   longer than a spread ahead of the earliest path is no path's, and the bound keeps a cluster
   finite while ever-stronger paths keep moving its earliest.
+- **Pieces of one arrival are one sweep.** The span can end while a strong path's skirt is still
+  above the threshold, and what follows opens a cluster of its own. In a 500 Hz call at 8 dB on
+  Poor both sweeps were cut so: a second chirp came 491 samples after the first, both were read,
+  and the second answer was keyed over the sender. Clusters with less than a spread of quiet
+  between them now carry one arrival number, pairs compete for arrivals, and a cluster that only
+  falls or only rises is no sweep. Measured, ITU Poor at 500 Hz, 4,000 chirps a point (seeds
+  880000 on, 7.3 Hz): reported twice, before, 5 at 8 dB and 6 at 25 dB (0 and 1 under the short
+  call's report bound), now none; as many found. On 300 chirps a point, -16 to 20 dB, every
+  channel, both geometries, nothing else changed.
 - **CFO and timing from the pair.** A CFO of df moves the up sweep's peak by -df fs / k and the
   down sweep's by +df fs / k, k the sweep rate (4800 Hz/s wide: 10 samples per Hz). So
   df = (dn_down - dn_up) k / (2 fs), and the start is the mean of the two, free of the CFO, in
