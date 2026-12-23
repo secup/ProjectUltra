@@ -218,4 +218,35 @@ ULTRA_TEST(aCallerOnAChosenRungSendsFrame3InsteadOfABurst) {
     CHECK((controlsOf(b) == std::vector{Job::AnswerSignature, Job::ShortConnectAck, Job::Ident}));
 }
 
+// The callee misses the closing Disconnect and still holds the finished call when the caller calls
+// again at once with another file. A signature names no caller, so a station in a call leaves it
+// unanswered: the first full Connect brings the new call up, and each file arrives once.
+ULTRA_TEST(aRedialAfterALostDisconnectDeliversBothFiles) {
+    Station a{autoSettings("VE2ABC", 31)};
+    Station b{autoSettings("W1AW", 32)};
+    const auto first = fileOf(60, 7);
+    const auto second = fileOf(60, 8);
+    CHECK(a.core.sendFile(first));
+    Air air{0, 41, 42, kQuiet};
+    CHECK(a.core.call(callsignOf("W1AW")));
+    // Period by period: the Disconnect keys right behind the last ACK.
+    while (!a.saw(StationEventKind::FileSent) && air.at < samplesFromMs(60'000))
+        step(a, b, air, kQuiet);
+    b.deaf_to_peer = true;
+    CHECK(runUntil(a, b, air, 60, [&] {
+              return controlsOf(a).back() == Job::Disconnect && !a.core.transmitting();
+          }) >= 0);
+    CHECK(!b.saw(StationEventKind::Disconnected));
+    b.deaf_to_peer = false;
+    CHECK(a.core.sendFile(second));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    CHECK(runUntil(a, b, air, 120, [&] { return a.count(StationEventKind::FileSent) == 2; }) >= 0);
+    std::vector<std::uint8_t> got;
+    CHECK(b.core.takeFile(got) && got == first);
+    CHECK(b.core.takeFile(got) && got == second);
+    CHECK(!b.core.takeFile(got));
+    CHECK(b.connected.size() == 2 && !b.connected.back().short_call);
+    CHECK(std::ranges::count(a.controls_sent, Job::Connect, &StationEvent::control) == 1);
+}
+
 }  // namespace ultra::engine
