@@ -135,20 +135,19 @@ void observe(StationReply& out, const Event& event, bool window,
 }
 
 // No caller follows an idle station's answer with frame 3. Allow that frame's whole
-// turn, the first bursts an answer naming a cap waits for, and then the closing Ident, as in
-// CallControl::calleeIdentOver. The wait for a caller's full Connect is shorter than those bursts
-// and runs with them. The maximum announced deaf time bounds every turn. Poll once more for the
+// turn, the first burst an answer naming a cap waits for, the caller's full Connect behind both
+// (at the longest frame's length) and then the closing Ident, as in CallControl::calleeIdentOver.
+// The maximum announced deaf time bounds every turn. Poll once more for the
 // playout report.
 SampleTime identLimit(SampleTime answer_end, SampleTime period) {
     constexpr auto kDeaf = session::kMaxDeafAfter;
     const auto longest = session::CallControl::longFrameSamples(Band::Wide);
     const auto third = link::replyWindow(answer_end, kDeaf);
-    const auto bursts =
-        session::kFirstBurstSends *
-        (engine::missedTurnSamples(Band::Wide, kOfdmRungCodes.front(), kDeaf, kDeaf) +
-         session::kMaxAnswerLateness);
+    const auto burst = engine::missedTurnSamples(Band::Wide, kOfdmRungCodes.front(), kDeaf, kDeaf) +
+                       session::kMaxAnswerLateness;
+    const auto connect = link::afterLatestAnswer(link::replyWindow(longest, kDeaf), longest, kDeaf);
     const auto closing =
-        link::replyWindow(link::afterLatestAnswer(third, longest, kDeaf) + bursts, 0);
+        link::replyWindow(link::afterLatestAnswer(third, longest, kDeaf) + burst + connect, 0);
     return link::afterLatestAnswer(closing, longest, kDeaf) + period;
 }
 

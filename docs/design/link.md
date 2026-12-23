@@ -547,8 +547,8 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   bytes in its air than rate's pick on the sender's own reading of the peer moves in the same
   time, its turns counted. Without a reading, or already near the rung the reading predicts, it
   fills W, since an early answer would then only cost a turn. It fills W too where a Connect
-  follows unanswered first bursts (`DataSetup::restarts`): the stream starts over at seq 0, and a
-  callee that read those bursts acknowledges all they carried. An answer naming frames the sender
+  follows an unanswered first burst (`DataSetup::restarts`): the stream starts over at seq 0, and a
+  callee that read that burst acknowledges all it carried. An answer naming frames the sender
   has not sent again is no answer, and a shorter opening can lose the transfer to it.
   Where one burst can carry it all, the tail rule below sizes it. A robust burst keeps its W: it
   has no descriptor to announce fewer.
@@ -563,8 +563,7 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   less and lose 7.7 s (3.3) on Poor at 5 dB.
 - **Unheard,** the resend is as short. A receiver in the call that lost the descriptor answers
   from W's end, so the miss is charged from there, as for a tail burst. A caller's first burst
-  pays no such wait: a callee that lost its header is in no call. Its repeat may: the callee may
-  have read the first (session.md, A first burst).
+  pays no such wait: a callee that lost its header is in no call (session.md, A first burst).
 
 ### The tail
 
