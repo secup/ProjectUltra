@@ -21,13 +21,15 @@ namespace ultra::rate {
 
 // One frame as rate needs it, from rx's FrameEvidence: the rung it was read at, its soft bits'
 // information per coded bit, its carrier SNR (-inf: none), whether it decoded, and its chirp's
-// channel SNR (a robust frame's; NaN: none, as an OFDM member has).
+// channel SNR (a robust frame's; NaN: none, as an OFDM member has). `silent`: nothing of it was
+// heard (rx's NoEnergy), so it counts as a frame and adds no power to a copy joined with it.
 struct FrameReading {
     RungCode rung;
     double bit_information;
     double carrier_snr_db;
     bool decoded;
     double chirp_snr_db = std::numeric_limits<double>::quiet_NaN();
+    bool silent = false;
 };
 
 // The reading of one of rx's frame events under a chirp whose mark names `rung`: only an event read

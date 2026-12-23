@@ -252,4 +252,20 @@ ULTRA_TEST(twoCopiesReadAsTheOneDoesWithTwiceThePower) {
     CHECK(joinedOdds(frame, frame, RungCode{3}) == 0.0);
 }
 
+// A copy of which nothing was heard adds no power: with it a frame is worth what it is alone, in
+// either order. The mark says so, not the carrier SNR, which a heard frame may lack too (above).
+ULTRA_TEST(aSilentCopyAddsNothing) {
+    const FrameReading heard{
+        .rung = RungCode{3}, .bit_information = 0.335, .carrier_snr_db = 4.0, .decoded = false};
+    const FrameReading silent{.rung = RungCode{3},
+                              .bit_information = 0.0,
+                              .carrier_snr_db = -std::numeric_limits<double>::infinity(),
+                              .decoded = false,
+                              .silent = true};
+    const double alone = decodeOdds(heard, RungCode{3});
+    CHECK_NEAR(joinedOdds(heard, silent, RungCode{3}), alone, 1e-12);
+    CHECK_NEAR(joinedOdds(silent, heard, RungCode{3}), alone, 1e-12);
+    CHECK(joinedOdds(silent, silent, RungCode{3}) == 0.0);
+}
+
 }  // namespace ultra::rate

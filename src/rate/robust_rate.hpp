@@ -26,6 +26,9 @@ inline constexpr std::size_t kWindowBursts = 2;
 // a rung the channel never carries then take about 2 bursts in 17 (a try lasts two: the window's
 // second look).
 inline constexpr int kMaxHoldBursts = 16;
+// How far the first OFDM rung must beat this one, joined, to be tried: a crossing that fails costs
+// more than one that is put off (docs/design/rate.md, The controller).
+inline constexpr double kCrossingGain = 1.5;
 
 class RobustRate {
    public:

@@ -19,7 +19,8 @@ std::optional<FrameReading> readingOf(const rx::RxEvent& event, RungCode rung) {
                         .bit_information = event.evidence.bit_information,
                         .carrier_snr_db = event.evidence.carrier_snr_db,
                         .decoded = event.kind == rx::RxEventKind::FrameDecoded,
-                        .chirp_snr_db = event.evidence.channel_snr_db};
+                        .chirp_snr_db = event.evidence.channel_snr_db,
+                        .silent = event.outcome.stop == fec::DecodeStop::NoEnergy};
 }
 
 double DecodeCurve::at(double x) const {
@@ -79,6 +80,7 @@ std::optional<double> onTargetDb(const FrameReading& frame, RungCode target) {
     if (!source || !aim) return std::nullopt;
     const std::optional<RobustCurves> robust = robustCurves(target);
     if (robust && source == aim) {
+        if (frame.silent) return std::nullopt;
         const double widths =
             (frame.bit_information - robust->information.x50) / robust->information.width;
         return robust->carrier_snr_db.x50 + widths * robust->carrier_snr_db.width;
