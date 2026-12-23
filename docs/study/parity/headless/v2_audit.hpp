@@ -100,7 +100,7 @@ struct StationAudit {
 
     std::string_view setupName() const {
         if (by_burst) return "burst";
-        if (code) return "short";
+        if (code) return burst_seq ? "burst-short" : "short";
         if (burst_seq) return "burst-fallback";
         return evidence.fallback ? "fallback" : "full";
     }
@@ -246,8 +246,13 @@ inline void checkReceipts(const StationAudit& caller, const StationAudit& peer,
         throw std::runtime_error("early or unbacked v2 confirmation");
     const bool connected =
         by(result.sender.connected, limit) && by(result.receiver.connected, limit);
-    if (connected && (caller.seq != peer.seq || caller.rung != peer.rung ||
-                      caller.code != peer.code || caller.expected_end != peer.expected_end))
+    // Frame 4 after a first burst, lost: the full Connect that follows at the same seq is a repeat
+    // to the answerer, which keeps the setup it answered with.
+    const bool kept = peer.code && !caller.code && caller.burst_seq && caller.short_request &&
+                      caller.full_request;
+    if (connected &&
+        (caller.seq != peer.seq || caller.rung != peer.rung ||
+         (caller.code != peer.code && !kept) || caller.expected_end != peer.expected_end))
         throw std::runtime_error("mismatched v2 setup");
     if (!by(received, limit)) return;
     // A first burst delivers before its answer connects the caller.
