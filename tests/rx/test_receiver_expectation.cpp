@@ -298,7 +298,7 @@ ULTRA_TEST(aBoundedReceiverDecodesASignatureByItsEnd) {
     CHECK(bound.has_value());
     for (const bool bounded : {true, false}) {
         RobustReceiver receiver(Band::Wide, kWithCall, accepts, bounded ? bound : std::nullopt);
-        CHECK(!bounded || receiver.chirpReportLag() == bound);
+        CHECK(!bounded || receiver.longestReportLag() == bound);
         receiver.setExpectation({.accepts = accepts, .known = {hash}}, 0);
         std::vector<RxEvent> events;
         const std::size_t pushed = due + static_cast<std::size_t>(receiver.decisionLag());

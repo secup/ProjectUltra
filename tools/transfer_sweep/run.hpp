@@ -47,6 +47,7 @@ struct SlowFade {
 };
 
 struct TransferCell {
+    Band band = Band::Wide;            // the caller's, which its call runs on, and the callee's
     std::array<PathSetting, 2> paths;  // A to B, then B to A
     std::size_t sender = 0;  // the station that calls and sends the file; the other takes it
     std::optional<sim::FadingProfile> fading;  // none: AWGN, both ways

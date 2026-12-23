@@ -72,12 +72,16 @@ struct Epoch {
     }
 };
 
+// The frames one sender has sent. A call set up again after an unanswered first burst sends its
+// stream from seq 0, under a new generation (session.md, Longer streams).
 struct History {
     std::array<Epoch, wire::kEpochs> epochs{};
     std::uint8_t current = engine::kTraceUnsetEpoch;
     std::size_t next = 0;
+    std::optional<std::uint32_t> call{};
 
     void add(const CallTrace& burst, const CallTrace& member, bool started) {
+        if (call != burst.call) *this = History{.call = burst.call};
         auto& epoch = epochs.at(burst.epoch);
         if (current != burst.epoch) {
             current = burst.epoch;
@@ -99,6 +103,26 @@ struct History {
     }
 };
 
+// What an old receiver held proves nothing of a new one's words.
+void forgetProof(History& sent) {
+    for (Epoch& epoch : sent.epochs)
+        epoch.proved = 0;
+}
+
+// The bytes one receiver holds. Set up under another generation it is a new one, holding nothing.
+struct Holdings {
+    FileCoverage bytes;
+    std::optional<std::uint32_t> call{};
+
+    // Whether that generation is a new one.
+    bool under(std::uint32_t generation, const StreamLayout& stream) {
+        const bool fresh = call && *call != generation;
+        if (fresh) bytes = FileCoverage(stream);
+        call = generation;
+        return fresh;
+    }
+};
+
 std::vector<AckClaim> replies(const AuditCall& call) {
     std::vector<AckClaim> result;
     const auto records = call.receiver.records;
@@ -117,14 +141,17 @@ std::vector<AckClaim> replies(const AuditCall& call) {
     return result;
 }
 
-// Repeated identical ACKs in different turns are normal. A word must have started after
-// this turn's DATA ended and finished by this verdict, comparing the two card clocks.
+// Repeated identical ACKs are normal: in different turns, and in one turn when the sender keyed
+// again after a word it never heard (frame 3 of a short call). A word must have started after the
+// sender's last key-down ended, at `heard_from`, and finished by this verdict, comparing the two
+// card clocks.
 std::optional<std::size_t> origin(const AuditCall& call, std::span<const AckClaim> replies,
-                                  const CallTrace& burst, const CallTrace& verdict) {
+                                  const CallTrace& burst, SampleTime heard_from,
+                                  const CallTrace& verdict) {
     if (!verdict.word_set || verdict.word.type != wire::AckType::Ack ||
         burst.call != verdict.call || burst.turn != verdict.turn)
         return std::nullopt;
-    const double after = airSeconds(burst.at, call.sender.clock_ppm);
+    const double after = airSeconds(std::max(burst.at, heard_from), call.sender.clock_ppm);
     const double by = airSeconds(verdict.at, call.sender.clock_ppm);
     std::optional<std::size_t> match;
     for (std::size_t i = 0; i < replies.size(); ++i) {
@@ -145,16 +172,19 @@ std::vector<Ranges> matchClaims(AckChecks& result, const AuditCall& call) {
     std::vector<Ranges> uses(result.claims.size());
     const auto records = call.sender.records;
     const CallTrace* burst = nullptr;
+    SampleTime keyed_until = 0;
     for (std::size_t i = 0; i < records.size(); ++i) {
         const auto& row = records[i];
         const double at = airSeconds(row.at, call.sender.clock_ppm);
         if (at > call.elapsed_s) continue;
+        if (row.kind == TraceKind::KeyedSpan) keyed_until = row.at;
         if (row.kind == TraceKind::DataKeyDown) burst = &row;
         if (row.kind == TraceKind::Acknowledged) fail(result, at);
         if (row.kind != TraceKind::AckDisposition) continue;
         if (row.disposition == TraceDisposition::Applied ||
             row.disposition == TraceDisposition::OwnRung) {
-            const auto match = burst ? origin(call, result.claims, *burst, row) : std::nullopt;
+            const auto match =
+                burst ? origin(call, result.claims, *burst, keyed_until, row) : std::nullopt;
             if (!match) fail(result, at);
             const auto start = i + 1;
             while (i + 1 < records.size() && records[i + 1].kind == TraceKind::Acknowledged) {
@@ -188,7 +218,8 @@ AckChecks checkAcks(const AuditCall& call, const SentData& data) {
     result.claims = replies(call);
     checkProof(result, call);
     const auto uses = matchClaims(result, call);
-    FileCoverage held(call.stream);
+    Holdings holdings{FileCoverage(call.stream)};
+    const FileCoverage& held = holdings.bytes;
     History sent;
     std::size_t member = 0;
     std::size_t read = 0;
@@ -203,18 +234,23 @@ AckChecks checkAcks(const AuditCall& call, const SentData& data) {
         }
         while (read < claim.record && call.receiver.records[read].at < claim.begin) {
             const auto& row = call.receiver.records[read++];
-            if (row.kind == TraceKind::Accepted && !held.acknowledge(row.offset, row.length))
+            if (row.kind != TraceKind::Accepted) continue;
+            if (holdings.under(row.call, call.stream)) forgetProof(sent);
+            if (!holdings.bytes.acknowledge(row.offset, row.length))
                 throw std::invalid_argument("invalid accepted range");
         }
+        if (holdings.under(call.receiver.records[claim.record].call, call.stream))
+            forgetProof(sent);
         const auto& word = call.receiver.records[claim.record].word;
         if (claim.valid && word.type == wire::AckType::Ack) {
             // Once the caller's name arrived, no ACK precedes its acceptance; until then the word
             // must own to the hole at offset zero, which the epoch's check compares with `held`.
+            // Before any DATA there is nothing to claim: the check then asks for exactly that.
             const auto prefix = call.stream.callsignBytes();
             const bool identified = prefix == 0 || !held.holds(0, prefix) ||
                                     (call.identified && call.identified->at < claim.begin);
             claim.valid = identified && word.move_epoch < wire::kEpochs &&
-                          !sent.epochs[word.move_epoch].frames.empty() &&
+                          (sent.next == 0 || !sent.epochs[word.move_epoch].frames.empty()) &&
                           sent.epochs[word.move_epoch].check(word, held, uses[i]);
         }
         if (!claim.valid) fail(result, start);

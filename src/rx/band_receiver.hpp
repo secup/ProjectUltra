@@ -42,7 +42,7 @@ class BandReceiver {
     void push(std::span<const float> audio, std::vector<RxEvent>& events);
     void finish(std::vector<RxEvent>& events);
     SampleTime decidedThrough() const;
-    SampleTime chirpReportLag() const;
+    SampleTime longestReportLag() const;
     SampleTime decisionLag() const;
     // The last push's or finish's, of the bands listened on.
     const DecodeWork& work() const { return work_; }

@@ -10,6 +10,7 @@
 #include "base/sample_time.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_correlator.hpp"
+#include "sync/report_schedule.hpp"
 #include "sync/sweep_leakage.hpp"
 #include "sync/sweep_tracker.hpp"
 
@@ -38,8 +39,8 @@ class ChirpDetector {
     // false_alarms_per_hour sets the nominal sweep threshold. See docs/design/sync.md
     // for the measured cluster and pair rates.
     // Given max_report_lag, the correlator's matched filters are as short-blocked as it needs, and
-    // where that is not enough a pair is decided on the rivals known by then; the bound must be
-    // reachable (reportLagWithin).
+    // where that is not enough a pair is decided on the rivals known by then (until holdToBound
+    // lifts it); the bound must be reachable (reportLagWithin).
     ChirpDetector(const ChirpGeometry& geometry, double false_alarms_per_hour,
                   std::optional<SampleTime> max_report_lag = std::nullopt);
 
@@ -62,7 +63,15 @@ class ChirpDetector {
     // sweep one spacing on, that sweep's own partner window after it (pairs are decided once
     // every competing pair is known; under a bound, by the bound), the trackers' closing and the
     // correlator's lag.
-    SampleTime reportLag() const;
+    SampleTime reportLag() const { return schedule_.bounded(); }
+    // The most once no bound holds; reportLag() where none was given.
+    SampleTime longestReportLag() const { return schedule_.full(); }
+
+    // Whether max_report_lag holds for chirps that start from stream sample `from`: elsewhere a
+    // pair waits for every rival. A start already decided stays so.
+    void holdToBound(bool held, SampleTime from) { schedule_.setBounded(held, from, taken_); }
+    // The earliest start a chirp may still be reported at once `heard` samples are pushed.
+    SampleTime undecidedFrom(SampleTime heard) const { return schedule_.undecidedFrom(heard); }
 
    private:
     // A sweep that may begin a pair: an up sweep an UpDown chirp, a down sweep a DownUp one.
@@ -71,10 +80,10 @@ class ChirpDetector {
         ChirpOrder begins;
     };
     // Two sweeps that could be one chirp, and when no sweep that competes for either can still
-    // come: the second's own partner would have closed by then.
+    // come: the second's own partner would have closed by then. It is due then, or at the bound.
     struct Pairing {
         ChirpDetection detection;
-        SampleTime due;
+        SampleTime rivals_known;
         SampleTime up_position;
         SampleTime down_position;
         Sweep second;
@@ -84,6 +93,7 @@ class ChirpDetector {
     bool crossResponse(const Sweep& heard);
     bool mayAnswerALaterSweep(const Sweep& heard, SampleTime now) const;
     void forget(const Sweep& gone);
+    SampleTime dueOf(const Pairing& pairing) const;
     void decide(SampleTime now, std::vector<ChirpDetection>& found);
     bool takenAmongKnown(const Pairing& pairing) const;
     static bool shares(const Pairing& a, const Pairing& b) {
@@ -96,8 +106,8 @@ class ChirpDetector {
 
     ChirpGeometry geometry_;
     ChirpCorrelator correlator_;
-    SampleTime
-        decision_delay_;  // from a chirp's start, on the correlator's statistic, to its report
+    ReportSchedule schedule_;  // from a chirp's start to its report, at most
+    SampleTime taken_ = 0;     // the samples pushed
     double threshold_;
     SampleTime window_;  // how far the pair's spacing may move: CFO range, a path, the clocks
     SweepTracker up_tracker_;

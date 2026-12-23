@@ -112,10 +112,10 @@ SampleTime BandReceiver::decidedThrough() const {
     return std::max(decided_, earliestDecided());
 }
 
-SampleTime BandReceiver::chirpReportLag() const {
+SampleTime BandReceiver::longestReportLag() const {
     SampleTime longest = 0;
     for (const Listener& listener : listeners_)
-        if (listens(listener)) longest = std::max(longest, listener.receiver.chirpReportLag());
+        if (listens(listener)) longest = std::max(longest, listener.receiver.longestReportLag());
     return longest;
 }
 

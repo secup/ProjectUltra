@@ -155,7 +155,7 @@ ULTRA_TEST(aReceiverOfOneBandFollowsIt) {
                      a.evidence.carrier_snr_db == b.evidence.carrier_snr_db;
           }));
     CHECK(receiver.decisionLag() == plain.decisionLag());
-    CHECK(receiver.chirpReportLag() == plain.chirpReportLag());
+    CHECK(receiver.longestReportLag() == plain.longestReportLag());
 }
 
 }  // namespace ultra::rx

@@ -287,6 +287,7 @@ SceneStations stationsOf(const TransferCell& cell, const Scene& scene,
     for (std::size_t i = 0; i < scene.callsigns.size(); ++i) {
         engine::StationSettings settings =
             stationSettings(scene.callsigns[i], configs[i], seed + i * 0x5EED);
+        settings.band = cell.band;
         settings.data_rung = cell.first_rung;
         settings.ofdm_rate = cell.ofdm_rate;
         settings.receiver_commands = cell.receiver_commands;
@@ -381,11 +382,10 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::ve
             auditedSetup(setup, ends[sender].connected_at >= 0, result.receiver_received);
         audit->stream = encodedLayout(files.front(), mode);
         audit->sent_path = checkedPath(ends[sender].traces, runs[sender].events);
-        const AuditCall call{{ends[sender].traces, ppm[0]},
-                             {result.receiver_trace, ppm[1]},
-                             audit->stream,
-                             result.elapsed_s,
-                             setup.identified};
+        const StationTrace sent{ends[sender].traces, ppm[0]};
+        const StationTrace taken{result.receiver_trace, ppm[1]};
+        const AuditCall call{sent,     taken, audit->stream, result.elapsed_s, setup.identified,
+                             cell.band};
         if (result.delivered && !completeDelivery(call))
             throw std::runtime_error("delivery does not cover the selected stream");
         const auto radios = auditRadios(on_air, configs, air, sender, receiver);

@@ -531,6 +531,8 @@ transfer_sweep_refuses(a_level_without_its_db "--level T:DB" --snr-db 3 --level 
 transfer_sweep_refuses(a_level_back_in_time "--level T:DB" --snr-db 3 --level 1:0,0.5:-3)
 transfer_sweep_refuses(a_level_ba_ending_in_a_comma "--level-ba T:DB" --snr-db 3
                        --level-ba 0:0,)
+transfer_sweep_refuses(an_unknown_band "--geometry wide[|]narrow" --snr-db 3 --geometry mid)
+transfer_sweep_refuses(a_filter_upside_down "--if-filter LOW" --snr-db 3 --if-filter 1750,1250)
 transfer_sweep_refuses(a_bad_fade "--slow-fade SIGMA_DB" --snr-db 3 --slow-fade 3:0)
 transfer_sweep_refuses(a_fade_and_a_script "--slow-fade replaces" --snr-db 3
                        --slow-fade 3:60 --level-ba 1:2)
@@ -548,7 +550,8 @@ transfer_sweep_refuses_forced(a_chirp_neither_full_nor_short "full[|]short" --fr
 transfer_sweep_refuses_forced(a_forced_chirp_in_contention "a short call's frames"
                               --frame4-chirp short --contention crossed)
 # Without --arm each is refused: the markdown rows are A to B at one SNR, with no script.
-foreach(option IN ITEMS snr-ba-db:3 direction:ba level:0:0 level-ba:0:0 slow-fade:3:60 wish:1:4)
+foreach(option IN ITEMS snr-ba-db:3 direction:ba level:0:0 level-ba:0:0 slow-fade:3:60 wish:1:4
+               geometry:narrow if-filter:1250,1750)
   string(REPLACE ":" ";" fields ${option})
   list(POP_FRONT fields key)
   string(JOIN ":" value ${fields})
@@ -564,7 +567,8 @@ endforeach()
 # stations and take 546 s on an unoptimised Windows build, too close to the hang bound.
 add_executable(test_transfer_sweep ../tests/test_main.cpp ../tests/tools/test_accounting.cpp
                                    ../tests/tools/test_jobs.cpp ../tests/tools/test_call_records.cpp
-                                   ../tests/tools/test_ack_claims.cpp ../tests/tools/test_air_timeline.cpp
+                                   ../tests/tools/test_ack_claims.cpp
+               ../tests/tools/test_ack_claims_restart.cpp ../tests/tools/test_air_timeline.cpp
                                    ../tests/tools/test_caller_proof.cpp
                                    ../tests/tools/test_air_cost.cpp ../tests/tools/test_member_outcomes.cpp
                                    ../tests/tools/test_audit.cpp ../tests/tools/test_sent_data.cpp

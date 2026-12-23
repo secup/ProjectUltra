@@ -66,8 +66,8 @@ struct Ceilings {
 };
 
 // Shannon over the channel's occupied band and the raw rate of its first rung.
-// Wideband also admits robust starts. With kNoRung the answerer picks and raw_bps is empty.
-std::optional<Ceilings> ceilings(const phy::OfdmGeometry& geometry, RungCode code, double snr_db);
+// None for a rung the band does not carry. With kNoRung the answerer picks and raw_bps is empty.
+std::optional<Ceilings> ceilings(Band band, RungCode code, double snr_db);
 
 struct CallSample {
     double elapsed_s;

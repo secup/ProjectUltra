@@ -282,15 +282,26 @@ ULTRA_TEST(rungFourIsTheUpNeighbourOfRungThree) {
 }
 
 // A call whose band carries no DQPSK rung (500 Hz, full rate 0) steps past it: up from rung 2 to
-// rung 4, which a spread frame reads by its chirp. Wideband, rung 3 is rung 2's neighbour.
+// rung 4, which a spread frame reads by its chirp. A chirp at -2 dB is worth the crossing on the
+// 500 Hz tables and not on wideband's. Wideband, rung 3 is rung 2's neighbour.
 ULTRA_TEST(aRungTheBandDoesNotCarryIsSteppedOver) {
     constexpr LadderRate kNarrow =
         ladderOf([](RungCode rung) { return rung == RungCode{3} ? 0.0 : fullRate(rung); });
     std::vector<FrameReading> frames = burstAt(2, 0.95, 40.0, true);
     for (FrameReading& frame : frames)
-        frame.chirp_snr_db = 20.0;
+        frame.chirp_snr_db = -2.0;
+    RobustRate misread(Band::Narrow, RungCode{2}, kNarrow);
+    CHECK(misread.burst(RungCode{2}, frames) == RungCode{2});
+    for (FrameReading& frame : frames)
+        frame.band = Band::Narrow;
     RobustRate rate(Band::Narrow, RungCode{2}, kNarrow);
     CHECK(rate.burst(RungCode{2}, frames) == RungCode{4});
+    for (FrameReading& frame : frames)
+        frame = {.rung = RungCode{2},
+                 .bit_information = 0.95,
+                 .carrier_snr_db = 40.0,
+                 .decoded = true,
+                 .chirp_snr_db = 20.0};
     RobustRate wide(Band::Wide, RungCode{2}, kFullRate);
     CHECK(wide.burst(RungCode{2}, frames) == RungCode{3});
 }

@@ -2,17 +2,64 @@
 // chirps): a full chirp under whatever expectation is in force at its start, a short one only
 // under one that names it.
 
+#include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <optional>
 #include <utility>
 
 #include "base/sample_time.hpp"
+#include "rx/data_shape.hpp"
+#include "rx/frame_span.hpp"
 #include "rx/robust_receiver.hpp"
 #include "rx/short_read.hpp"
 #include "sync/cfo_tracker.hpp"
 #include "sync/chirp.hpp"
 
 namespace ultra::rx {
+
+// Whether a chirp under `expected` must be reported within the detector's bound: some frame it may
+// carry ends before a detector that waits for every rival reports it. Otherwise that wait delays no
+// event, and a pair is decided on every rival (docs/design/sync.md). An OFDM burst is longer than
+// a robust frame: no member ends so soon.
+bool RobustReceiver::needsEarlyReport(const Expectation& expected) const {
+    const SampleTime head = 2 * sync::sweepSpacingSamples(geometry_);
+    return std::ranges::any_of(shapes_, [&](const RobustShape& shape) {
+        const auto end = static_cast<double>(head + frameSamples(band_, shape)) *
+                         (1.0 - sync::ClockTracker::kMaxPlausibleSlope);
+        return decodable(expected, shape.code) &&
+               end < static_cast<double>(detector_.longestReportLag());
+    });
+}
+
+SampleTime RobustReceiver::longestReportLag() const {
+    const SampleTime full = detector_.longestReportLag();
+    return short_detector_ ? std::max(full, short_detector_->longestReportLag()) : full;
+}
+
+// The detector reports a chirp within its report lag of its start, at the step it completes in;
+// the detections of a step not yet taken are still to come.
+SampleTime RobustReceiver::undetectedFrom() const {
+    const SampleTime stepped = historyEnd() - historyEnd() % kStepSamples;
+    SampleTime from = detector_.undecidedFrom(stepped);
+    if (short_detector_) from = std::min(from, short_detector_->undecidedFrom(stepped));
+    for (const sync::ChirpDetection& chirp : found_)
+        from = std::min(from, chirp.start);
+    for (const sync::ChirpDetection& chirp : short_found_)
+        from = std::min(from, chirp.start);
+    return from;
+}
+
+SampleTime RobustReceiver::decidedThrough() const {
+    SampleTime through = undetectedFrom();
+    for (const Candidate& candidate : candidates_)
+        through = std::min(through, candidate.chirp.start);
+    // A burst's place can lie before its chirp's: by the clock ratio, then by its first arrival.
+    through -= sync::furthestClockMove(geometry_) + sync::LtsPlacement::kFurthestMove;
+    for (const ChirplessBurst& burst : chirpless_)
+        through = std::min(through, burst.pendingFrom());
+    return through;
+}
 
 void RobustReceiver::takeChirps() {
     for (const sync::ChirpDetection& chirp : found_)
@@ -69,9 +116,10 @@ const sync::ChirpGeometry& RobustReceiver::geometryOf(sync::ChirpLength length) 
 }
 
 SampleTime RobustReceiver::reportLagOf(sync::ChirpLength length) const {
-    if (length == sync::ChirpLength::Short && short_detector_) return short_detector_->reportLag();
+    if (length == sync::ChirpLength::Short && short_detector_)
+        return short_detector_->longestReportLag();
     assert(length == sync::ChirpLength::Full);
-    return detector_.reportLag();
+    return detector_.longestReportLag();
 }
 
 }  // namespace ultra::rx

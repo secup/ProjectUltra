@@ -160,14 +160,13 @@ ULTRA_TEST(noDeliveriesStillHaveAirtime) {
 }
 
 ULTRA_TEST(aFixedRobustStartUsesTheActualFrameTimeAndTheWideChannel) {
-    const auto channel = ceilings(phy::kWideOfdm, kNoRung, 0.0);
+    const auto channel = ceilings(Band::Wide, kNoRung, 0.0);
     CHECK(channel.has_value());
     if (!channel) return;
     // One 480-bit block. The two spread slots include pilots. The eight DQPSK
     // carriers send 1920 coded bits in 120 symbols, preceded by one reference.
     const auto check = [&](RungCode rung, double seconds) {
-        CHECK(!ceilings(phy::kNarrowOfdm, rung, 0.0));
-        const auto limits = ceilings(phy::kWideOfdm, rung, 0.0);
+        const auto limits = ceilings(Band::Wide, rung, 0.0);
         CHECK(limits && limits->raw_bps);
         if (!limits || !limits->raw_bps) return;
         CHECK(limits->occupied_hz == channel->occupied_hz);
@@ -179,14 +178,28 @@ ULTRA_TEST(aFixedRobustStartUsesTheActualFrameTimeAndTheWideChannel) {
     check(RungCode{3}, 121.0 * 1024 / 48000);
 }
 
+// At 500 Hz the spread rungs start calls too, slower than wideband's; there is no DQPSK rung.
+ULTRA_TEST(aNarrowRobustStartHasItsBandsCeilings) {
+    const auto picked = ceilings(Band::Narrow, kNoRung, 0.0);
+    CHECK(picked && !ceilings(Band::Narrow, RungCode{3}, 0.0));
+    for (const RungCode rung : {RungCode{1}, RungCode{2}}) {
+        const auto narrow = ceilings(Band::Narrow, rung, 0.0);
+        const auto wide = ceilings(Band::Wide, rung, 0.0);
+        CHECK(narrow && wide && narrow->raw_bps && wide->raw_bps);
+        if (!narrow || !wide || !narrow->raw_bps || !wide->raw_bps || !picked) continue;
+        CHECK(*narrow->raw_bps < *wide->raw_bps && *narrow->raw_bps < narrow->shannon_bps);
+        CHECK(narrow->occupied_hz == picked->occupied_hz);
+    }
+}
+
 ULTRA_TEST(ofdmCeilingsUseTheOccupiedBandAndPrefix) {
     // At 0 dB the signal equals the noise in 3000 Hz. Rung 4 conveys
     // half an information bit per carrier per symbol at its raw ceiling.
-    CHECK(!ceilings(phy::kWideOfdm, RungCode{kMaxRungCode}, 0));
-    CHECK(!ceilings(phy::kWideOfdm, RungCode{4}, std::numeric_limits<double>::infinity()));
-    const auto w = ceilings(phy::kWideOfdm, RungCode{4}, 0.0);
-    const auto n = ceilings(phy::kNarrowOfdm, RungCode{4}, 0.0);
-    const auto picked = ceilings(phy::kWideOfdm, kNoRung, 0.0);
+    CHECK(!ceilings(Band::Wide, RungCode{kMaxRungCode}, 0));
+    CHECK(!ceilings(Band::Wide, RungCode{4}, std::numeric_limits<double>::infinity()));
+    const auto w = ceilings(Band::Wide, RungCode{4}, 0.0);
+    const auto n = ceilings(Band::Narrow, RungCode{4}, 0.0);
+    const auto picked = ceilings(Band::Wide, kNoRung, 0.0);
     CHECK(w && n && picked);
     if (!w || !n || !picked) return;
     CHECK(w->occupied_hz == 2765.625 && n->occupied_hz == 492.1875);

@@ -19,6 +19,7 @@
 #include "link/file_stream.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_evidence.hpp"
+#include "sweep_common/if_filter.hpp"
 #include "transfer_sweep/accounting.hpp"
 #include "transfer_sweep/cells.hpp"
 #include "transfer_sweep/jobs.hpp"
@@ -29,9 +30,9 @@ namespace ultra::sweep {
 namespace {
 
 // The options of whole calls alone.
-constexpr std::array<const char*, 10> kCallOptions{"rung",      "geometry", "out",      "snr-ba-db",
-                                                   "direction", "level",    "level-ba", "slow-fade",
-                                                   "wish",      "timeline"};
+constexpr std::array<const char*, 11> kCallOptions{"if-filter", "rung",      "geometry", "out",
+                                                   "snr-ba-db", "direction", "level",    "level-ba",
+                                                   "slow-fade", "wish",      "timeline"};
 
 std::optional<std::vector<engine::ScriptedWish>> wishesOf(const std::string& text) {
     const auto items = parseList(text);
@@ -61,8 +62,30 @@ std::string policyOf(const TransferCell& cell) {
     return policy;
 }
 
-// kCallBand, by the name --geometry and the records give it.
-constexpr const char* kGeometry = "wide";
+constexpr const char* bandName(Band band) {
+    return band == Band::Narrow ? "narrow" : "wide";
+}
+
+// The records' `geometry`: the band, then both receivers' IF filter when they have one.
+std::string geometryText(const TransferCell& cell) {
+    const std::string band = bandName(cell.band);
+    const auto& filter = cell.radios.if_filter;
+    return filter ? band + " " + ifFilterText(filter) : band;
+}
+
+// --geometry and --if-filter into the cell; why not, when one is malformed.
+std::optional<Refusal> readBand(TransferCell& cell, const Options& options) {
+    if (const auto found = options.find("geometry"); found != options.end()) {
+        const auto band = std::ranges::find(kBands, found->second, bandName);
+        if (band == kBands.end()) return Refusal{"--geometry wide|narrow"};
+        cell.band = *band;
+    }
+    if (const auto found = options.find("if-filter"); found != options.end()) {
+        cell.radios.if_filter = parseIfFilter(found->second);
+        if (!cell.radios.if_filter) return Refusal{"--if-filter LOW,HIGH[,SKIRT[,TILT]] in Hz"};
+    }
+    return std::nullopt;
+}
 
 // A deadline of one sample at least, whose sample count a long holds.
 bool validTimeout(double timeout_s) {
@@ -110,7 +133,7 @@ void writeCalls(std::ostream& detail, const Plan& plan, std::size_t row,
                << climbs.repeat_cost << ',' << climbs.path << ',' << plan.arm << ',' << policy
                << ',';
         writeCellColumns(detail, cell);
-        detail << ',' << kGeometry << ',' << details[i].level;
+        detail << ',' << geometryText(cell) << ',' << details[i].level;
         for (const auto rung : {details[i].start.picked_rung, details[i].start.first_sent_rung}) {
             detail << ',';
             if (rung != kNoRung) detail << static_cast<unsigned>(rung.value);
@@ -133,7 +156,13 @@ TransferResult measuredTransfer(const TransferCell& cell, std::uint64_t seed, Ca
         if (!timeline) throw std::runtime_error("cannot open air timeline");
     }
     RunAudit audit{*limits, path.empty() ? nullptr : &timeline};
-    auto result = runTransfer(cell, seed, &events, &audit);
+    TransferResult result;
+    try {
+        result = runTransfer(cell, seed, &events, &audit);
+    } catch (const std::exception& error) {
+        throw std::runtime_error("seed " + std::to_string(seed) + " at " +
+                                 std::to_string(cell.paths[0].snr_db) + " dB: " + error.what());
+    }
     if (timeline.is_open()) {
         timeline.close();
         if (!timeline) throw std::runtime_error("cannot close air timeline");
@@ -229,9 +258,10 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
         if (s.transfer_bps) out << *s.transfer_bps;
         const auto& radios = plan.cell.radios;
         out << ',' << s.failures << ',' << s.failed_s << ',' << (&rows[i] == &*worst) << ','
-            << kGeometry << ',' << kPeak << ',' << radios.dial_hz << ',' << radios.clock_ppm << ','
-            << (radios.vox ? "vox" : "ptt") << ',' << samplesOf(plan.cell.timeout_s) << ','
-            << engine::dataWindow(kCallBand, kOfdmRungCodes.front()) << ','
+            << geometryText(plan.cell) << ',' << kPeak << ',' << radios.dial_hz << ','
+            << radios.clock_ppm << ',' << (radios.vox ? "vox" : "ptt") << ','
+            << samplesOf(plan.cell.timeout_s) << ','
+            << engine::dataWindow(plan.cell.band, kOfdmRungCodes.front()) << ','
             << plan.cell.short_attempts[0] << ',' << plan.cell.short_attempts[1] << ',';
         writeCellColumns(out, plan.cells[i]);
         writeAuditTotals(out, rows[i].totals);
@@ -258,7 +288,8 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
             kCallOptions, [&options](const char* key) { return options.contains(key); });
         if (stray)
             return Refusal{
-                "--rung, --geometry, --out, --snr-ba-db, --direction, --level, --level-ba, "
+                "--rung, --geometry, --if-filter, --out, --snr-ba-db, --direction, --level, "
+                "--level-ba, "
                 "--slow-fade, --wish and --timeline belong to whole calls: they need --arm"};
         return std::nullopt;
     }
@@ -267,8 +298,7 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
     // A short attempt and its fallback belong to the same call. The audit covers one pair.
     if (plan.cell.contention != Contention::None)
         return Refusal{"--arm requires one call: --contention none"};
-    if (options.contains("geometry") && options.at("geometry") != kGeometry)
-        return Refusal{"--geometry wide: the engine's calls are wideband"};
+    if (auto refusal = readBand(plan.cell, options)) return refusal;
     plan.arm = options.at("arm");
     plan.output = options.at("out");
     if (const auto found = options.find("timeline"); found != options.end()) {
@@ -292,15 +322,15 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
         plan.cell.wishes = *wishes;
     }
     plan.cell.first_rung = *first;
-    if (plan.arm == "commands") plan.cell.ofdm_rate = provisionalOfdmPolicy();
+    if (plan.arm == "commands") plan.cell.ofdm_rate = provisionalOfdmPolicy(plan.cell.band);
     plan.cell.receiver_commands = plan.arm == "commands";
     return std::nullopt;
 }
 
-rate::OfdmRatePolicy provisionalOfdmPolicy() {
-    const RungCode rung = kOfdmRungCodes.front();  // every wideband rung's member is the same
-    const std::size_t window = engine::dataWindow(kCallBand, rung);
-    const double member_s = secondsFromSamples(engine::dataBurstSamples(kCallBand, rung, window)) /
+rate::OfdmRatePolicy provisionalOfdmPolicy(Band band) {
+    const RungCode rung = kOfdmRungCodes.front();  // a band's members are all as long
+    const std::size_t window = engine::dataWindow(band, rung);
+    const double member_s = secondsFromSamples(engine::dataBurstSamples(band, rung, window)) /
                             static_cast<double>(window);
     return {.horizon_s = 60.0,
             .cost = {.up_s = member_s, .down_s = member_s, .retry_up_s = member_s},

@@ -75,6 +75,7 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
     for (ChirplessBurst& burst : chirpless_)
         burst.endBefore(from);
     armChirpless(ofdm, expected, from);
+    detector_.holdToBound(needsEarlyReport(expected), from);
     std::erase_if(acceptances_, [&](const ScheduledAcceptance& s) { return s.from >= from; });
     acceptances_.push_back(
         {.from = from, .expected = std::move(expected), .epoch = epoch, .ofdm = ofdm});

@@ -93,9 +93,10 @@ robust receiver; OFDM members (M4) join the same steps.
   - `decidedThrough()`: every frame whose chirp starts before this stream sample has had its
     event, so a frame expected by then with no event is missing, not late. It is the earliest
     pending chirp, or the last decided step less the detection span: a chirp is reported within
-    the detector's `reportLag()` of its start, 2.7 s wide and 5.8 s narrow (was a fixed two dual
-    chirps, 2.2 / 4.2 s: pairs now compete for their sweeps, docs/design/sync.md). It never
-    decreases.
+    the detector's report lag of its start, 2.7 s wide and 5.8 s narrow (was a fixed two dual
+    chirps, 2.2 / 4.2 s: pairs now compete for their sweeps, docs/design/sync.md). A station that
+    takes short calls builds a faster detector: 2.05 s wide, and at 500 Hz 4.45 s, or 3.46 s under
+    an expectation with a frame that ends sooner (`needsEarlyReport`). It never decreases.
   - `decisionLag()`: a frame accepted, and not read behind a control frame (below), as a shape whose last symbol ends at stream sample e has had
     its event by the push that takes the stream to e + decisionLag(): the analytic filter's delay,
     one 1024-sample decision step, and a sample for the frame's fractional start (about 1.7k
@@ -112,8 +113,8 @@ robust receiver; OFDM members (M4) join the same steps.
     place end at E = s + (chirp + W member spans) x its `clock_ratio`; its `last` event comes by
     the push that takes the stream to E plus closureLag(burst). The lag is decisionLag() plus what
     can come later than E: the first frame tried as a longer shape than the burst (it is refused
-    only once every shape has been), and the step that takes the chirp's report (reportLag() after
-    its start), both bounded over every ratio the drift model accepts (500 ppm); the chirp's own
+    only once every shape has been), and the step that takes the chirp's report (longestReportLag()
+    after its start), both bounded over every ratio the drift model accepts (500 ppm); the chirp's own
     stretch, since rx lays the members from the chirp's nominal span (C x 500 ppm, 29 samples on
     the wide chirp: Codex on #144, a slow card's event came 9-10 samples past the bound without
     it); 2 samples for a place's fractional start and its span's ceiling; and the widest read's

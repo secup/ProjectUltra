@@ -2,13 +2,19 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
+#include <optional>
+#include <span>
 #include <stdexcept>
+#include <vector>
 
 #include "base/rung.hpp"
 #include "engine/data_geometry.hpp"
 #include "link/arq.hpp"
 #include "phy/ofdm.hpp"
+#include "phy/robust.hpp"
 #include "rx/data_shape.hpp"
 #include "sweep_common/stations.hpp"
 #include "sync/burst_places.hpp"
@@ -33,14 +39,14 @@ struct MemberLayout {
 // A crossing can change both the layout and capacity. Read the rung of this transmission, and
 // its chirp's length from the record (never from where its audio ended: a Full burst cut short
 // looks like a whole Short one).
-MemberLayout layoutOf(const engine::CallTrace& burst) {
+MemberLayout layoutOf(Band band, const engine::CallTrace& burst) {
     const auto* rung = rungOfCode(burst.rung);
     if (!rung) throw std::invalid_argument("unknown DATA rung");
     const bool anchored = burst.anchor != engine::TraceAnchor::Omitted;
     if (!anchored && (!isOfdm(*rung) || !burst.flag))
         throw std::invalid_argument("missing chirpless DATA descriptor");
     if (isOfdm(*rung)) {
-        const auto data = rx::ofdmDataShape(phy::ofdmOf(kCallBand), burst.rung);
+        const auto data = rx::ofdmDataShape(phy::ofdmOf(band), burst.rung);
         if (!data) throw std::invalid_argument("invalid OFDM shape");
         const auto layout =
             tx::ofdmBurstLayout(data->shape, burst.count, burst.flag, anchored, burst.chirp);
@@ -49,13 +55,49 @@ MemberLayout layoutOf(const engine::CallTrace& burst) {
     }
     // Robust members follow their chirp directly. One peak-control tail closes the burst.
     const auto first =
-        static_cast<SampleTime>(sync::anchorSamples(sync::chirpOf(kCallBand, burst.chirp)));
-    return {first, engine::dataBurstSamples(kCallBand, burst.rung, 1, true, burst.chirp) - first -
+        static_cast<SampleTime>(sync::anchorSamples(sync::chirpOf(band, burst.chirp)));
+    return {first, engine::dataBurstSamples(band, burst.rung, 1, true, burst.chirp) - first -
                        static_cast<SampleTime>(tx::kPeakControlTailSamples)};
 }
 
-// The engine reports its planned slots even when playout stops early. Only count frames
-// through their last sample, using the same frame boundaries as the renderer.
+// The most coded bits a member's first `sent` samples can carry: those of its data cells, none of
+// its training or pilots, a symbol begun counted whole. A robust frame's pilots are spread evenly,
+// so its bits are its symbols' share.
+std::size_t codedBitsSent(Band band, const Rung& rung, SampleTime sent) {
+    const auto samples = static_cast<std::size_t>(sent);
+    const auto symbols_of = [samples](std::size_t length) {
+        return (samples + length - 1) / length;
+    };
+    if (!isOfdm(rung)) {
+        const auto [modulation, code] = rx::robustDataShape(rung);
+        const std::size_t all = phy::robustSymbols(band, modulation, code.air_bits);
+        return code.air_bits * std::min(symbols_of(phy::kRobustSymbolSamples), all) / all;
+    }
+    const phy::OfdmGeometry& geometry = phy::ofdmOf(band);
+    const auto data = rx::ofdmDataShape(geometry, rung.code);
+    if (!data) throw std::invalid_argument("invalid OFDM shape");
+    const std::size_t symbols = symbols_of(phy::symbolSamples(geometry));
+    if (symbols <= phy::kLtsSymbols) return 0;
+    const std::vector<std::int32_t> roles = phy::cellRoles(data->shape);
+    const std::size_t cells =
+        std::min(roles.size(), (symbols - phy::kLtsSymbols) * geometry.carriers);
+    const auto carried = std::ranges::count_if(std::span(roles).first(cells),
+                                               [](std::int32_t role) { return role >= 0; });
+    return static_cast<std::size_t>(carried) *
+           static_cast<std::size_t>(bitsPerSymbol(rung.modulation));
+}
+
+// Whether a member stopped `sent` samples after its start can still decode: as many coded bits on
+// the air as it holds information bits.
+bool mayDecodeStopped(Band band, RungCode code, SampleTime sent) {
+    const Rung* rung = rungOfCode(code);
+    return rung != nullptr && sent > 0 &&
+           codedBitsSent(band, *rung, sent) >= rx::dataShapeOf(*rung).code.info_bits;
+}
+
+// The engine reports its planned slots even when playout stops early. Only frames through their
+// last sample are sent members, on the renderer's frame boundaries; one stopped later than its
+// information needs still counts in what the calls can deliver.
 void addBurst(SentData& result, const AuditCall& call, std::size_t index,
               const FileCoverage& known) {
     const auto records = call.sender.records;
@@ -63,11 +105,11 @@ void addBurst(SentData& result, const AuditCall& call, std::size_t index,
     if (burst.count == 0 || burst.count > link::kMaxWindow ||
         burst.count >= records.size() - index || burst.chirp_at < 0)
         throw std::invalid_argument("invalid DATA report");
-    const auto [first, stride] = layoutOf(burst);
+    const auto [first, stride] = layoutOf(call.band, burst);
     if (burst.chirp_at > std::numeric_limits<SampleTime>::max() - first - burst.count * stride)
         throw std::invalid_argument("invalid DATA time");
     const auto capacity =
-        wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(kCallBand, burst.rung)));
+        wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(call.band, burst.rung)));
     for (std::size_t slot = 0; slot < burst.count; ++slot) {
         const auto& member = records[index + slot + 1];
         if (member.kind != TraceKind::Member || member.turn != burst.turn ||
@@ -80,7 +122,13 @@ void addBurst(SentData& result, const AuditCall& call, std::size_t index,
         const auto end = begin + stride;
         result.planned.push_back(
             {index, index + slot + 1, std::min(end, burst.at), begin < burst.at});
-        if (end > burst.at || airSeconds(end, call.sender.clock_ppm) > call.elapsed_s) continue;
+        const auto on_air = std::min(end, burst.at);
+        if (airSeconds(on_air, call.sender.clock_ppm) > call.elapsed_s) continue;
+        if (end > burst.at) {
+            if (mayDecodeStopped(call.band, burst.rung, on_air - begin))
+                result.capacity_bytes += capacity;
+            continue;
+        }
         result.members.push_back(
             {index, index + slot + 1, begin, end, known.holds(member.offset, member.length)});
         result.capacity_bytes += capacity;

@@ -27,7 +27,7 @@ std::vector<RxEvent> readFrames(const test::Transmission& sent, const test::Hear
     std::vector<RxEvent> events;
     std::span<const float> audio(heard.audio);
     if (pending) {
-        const auto cut = static_cast<std::size_t>(ack.start + receiver.chirpReportLag() + 4800);
+        const auto cut = static_cast<std::size_t>(ack.start + receiver.longestReportLag() + 4800);
         CHECK(cut < audio.size());
         if (cut >= audio.size()) return {};
         receiver.push(audio.first(cut), events);

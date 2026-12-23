@@ -149,7 +149,7 @@ TransferCell onSeed(const TransferCell& cell, std::uint64_t seed) {
 }
 
 std::optional<Ceilings> ceilingsOf(const TransferCell& cell) {
-    return ceilings(phy::ofdmOf(kCallBand), cell.first_rung, peakSnrDb(cell.paths.at(cell.sender)));
+    return ceilings(cell.band, cell.first_rung, peakSnrDb(cell.paths.at(cell.sender)));
 }
 
 std::optional<Refusal> callCellsRefusal(const std::vector<TransferCell>& cells) {
@@ -160,7 +160,8 @@ std::optional<Refusal> callCellsRefusal(const std::vector<TransferCell>& cells) 
                 return Refusal{"each SNR, both ways, within SPEC's matrix: -12 to 25 dB"};
         if (!seen.emplace(cell.paths[0].snr_db, cell.paths[1].snr_db, cell.sender).second)
             return Refusal{"two cells alike: --snr-db, --snr-ba-db and --direction repeat none"};
-        if (!ceilingsOf(cell)) return Refusal{"--rung: a DATA rung's code, or auto"};
+        if (!ceilingsOf(cell))
+            return Refusal{"--rung: a DATA rung's code the band carries, or auto"};
     }
     return std::nullopt;
 }
