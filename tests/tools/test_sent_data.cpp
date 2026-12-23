@@ -187,7 +187,7 @@ ULTRA_TEST(aCrossingUsesTheLayoutOfEachTransmittedRung) {
     }
 }
 
-ULTRA_TEST(theCapacityFollowsEachSentRungAndStopsAtTheLastCompleteFrame) {
+ULTRA_TEST(theCapacityFollowsEachSentRungAndStopsWhereAFrameCouldNotDecode) {
     std::vector<CallTrace> records;
     send(records, 0, kLow);
     send(records, records.back().at, kHigh);
@@ -207,14 +207,24 @@ ULTRA_TEST(theCapacityFollowsEachSentRungAndStopsAtTheLastCompleteFrame) {
     call.elapsed_s = airSeconds(end - 1, call.sender.clock_ppm);
     CHECK(sentData(call, true, limits()).capacity_bytes == payload(kLow));
     call.elapsed_s = 60.0;
-    for (std::size_t i = 3; i < records.size(); ++i)
-        records[i].at = end - 1;
-    CHECK(sentData(call, true, limits()).capacity_bytes == payload(kLow));
+    // Stopped with as many coded bits on the air as it holds information bits, the last frame
+    // can decode; one sample earlier it cannot. Either way it is no sent member.
+    const auto& last = full.members.back();
+    const CodeRate rate = rungOfCode(kHigh)->rate;
+    const auto needed =
+        ((last.end - last.begin) * rate.numerator + rate.denominator - 1) / rate.denominator;
+    for (const SampleTime short_by : {SampleTime{0}, SampleTime{1}}) {
+        for (std::size_t i = 3; i < records.size(); ++i)
+            records[i].at = last.begin + needed - short_by;
+        const auto stopped = sentData(call, true, limits());
+        CHECK(stopped.members.size() == 1);
+        CHECK(stopped.capacity_bytes == (short_by == 0 ? bytes : payload(kLow)));
+    }
 }
 
-// The decoder can recover a frame cut short on air. Only a complete frame earns
-// capacity, and even a fully held byte range cannot prove a slot that never started.
-ULTRA_TEST(aStoppedMemberCanBeAcknowledgedWithoutEarningCapacity) {
+// The decoder can recover a frame cut short on air: it earns capacity and is no sent member,
+// and even a fully held byte range cannot prove a slot that never started.
+ULTRA_TEST(aStoppedMemberCanBeAcknowledgedWithoutBeingASentMember) {
     std::vector<CallTrace> records;
     send(records, 0, kLow);
     std::vector<CallTrace> rx(3);
@@ -234,7 +244,7 @@ ULTRA_TEST(aStoppedMemberCanBeAcknowledgedWithoutEarningCapacity) {
     rx[2].word_set = true;
     rx[2].word.group = 1;
     const auto partial = sentData(call, false, limits());
-    CHECK(partial.members.empty() && partial.capacity_bytes == 0);
+    CHECK(partial.members.empty() && partial.capacity_bytes == payload(kLow));
     CHECK(!checkAcks(call, partial).false_ack_s);
     --rx[0].length;
     CHECK(checkAcks(call, partial).false_ack_s.has_value());

@@ -54,8 +54,16 @@ MemberLayout layoutOf(Band band, const engine::CallTrace& burst) {
                        static_cast<SampleTime>(tx::kPeakControlTailSamples)};
 }
 
-// The engine reports its planned slots even when playout stops early. Only count frames
-// through their last sample, using the same frame boundaries as the renderer.
+// Whether a member stopped `sent` samples into its `stride` can still decode: as many coded bits
+// on the air as it holds information bits, its share at least the code's rate.
+bool mayDecodeStopped(RungCode code, SampleTime sent, SampleTime stride) {
+    const Rung* rung = rungOfCode(code);
+    return rung != nullptr && sent * rung->rate.denominator >= stride * rung->rate.numerator;
+}
+
+// The engine reports its planned slots even when playout stops early. Only frames through their
+// last sample are sent members, on the renderer's frame boundaries; one stopped later than its
+// information needs still counts in what the calls can deliver.
 void addBurst(SentData& result, const AuditCall& call, std::size_t index,
               const FileCoverage& known) {
     const auto records = call.sender.records;
@@ -80,7 +88,13 @@ void addBurst(SentData& result, const AuditCall& call, std::size_t index,
         const auto end = begin + stride;
         result.planned.push_back(
             {index, index + slot + 1, std::min(end, burst.at), begin < burst.at});
-        if (end > burst.at || airSeconds(end, call.sender.clock_ppm) > call.elapsed_s) continue;
+        const auto on_air = std::min(end, burst.at);
+        if (airSeconds(on_air, call.sender.clock_ppm) > call.elapsed_s) continue;
+        if (end > burst.at) {
+            if (mayDecodeStopped(burst.rung, on_air - begin, stride))
+                result.capacity_bytes += capacity;
+            continue;
+        }
         result.members.push_back(
             {index, index + slot + 1, begin, end, known.holds(member.offset, member.length)});
         result.capacity_bytes += capacity;

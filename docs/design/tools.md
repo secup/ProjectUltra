@@ -1193,8 +1193,9 @@ still starts there with its chirp. Robust members start after the wide
 chirp, with a single peak-control tail after the final member. The chirp's length (an OFDM
 anchor's, a robust head's) is the record's `CallTrace::chirp`, never inferred from where the
 audio ended: a Full burst cut short looks like a whole Short one. A crossing can
-change both frame lengths and capacity. Count capacity only for complete frames
-through the actual end and the call cutoff. Each contributes its rung's stream
+change both frame lengths and capacity. Count capacity for complete frames
+through the actual end and the call cutoff, and for a frame stopped once its share on the air
+reached its code's rate: as many coded bits sent as it holds information bits, so it can decode. Each contributes its rung's stream
 capacity, repeats included. Reproduce each sender's deterministic `link::encodeFile`
 offline, even after a lost handshake. Select the stream by the caller's final
 Connected and match the answerer's setup by sequence. A short file identifies
