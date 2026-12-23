@@ -369,6 +369,23 @@ seed (mean and its 95 % t interval over the 10 seeds): it pairs the seeds the me
 - **Up only on a burst that carried.** A step up needs a decoded frame at the burst's own rung.
   Readings from a burst that carried nothing may be misreadings: a lost chirp, or a frame read as
   the wrong shape.
+- **The crossing up counts a failed copy.** rx joins a frame's failed copies, and the OFDM side and
+  the connect pick weigh a rung by the sends a frame then takes (The OFDM controller, Sends a frame
+  takes; `rate/frame_sends.hpp`). The step from rung 3 to rung 4 is weighed the same way, both rungs
+  alike, over the window's frames and their pairs (`joinedGoodput`). A pair is the power sum of the
+  two readings the odds are taken from, and never less than two tries apart (`joinedOdds`). By the
+  full rate times the mean odds the crossing was held back: at odds of 0.12 rung 4 looked worth 11
+  bytes a second against rung 3's 15, joined it is worth 34.
+  - **Two rules, not one ranking.** The steps among rungs 1 to 3 keep the full rate times the mean
+    odds. Weighed joined too, files of 1,000 bytes at -6 dB took 6 % longer on Good, 12 % on Moderate
+    and 14 % on Poor (8 calls each, seeds 23000911-918): rung 3 came too early. A step down that
+    rule asks for stands before the crossing: only a burst that keeps its rung may cross.
+  - **It needs link's half.** A crossing carries only if the sender stays for the second copy and the
+    receiver credits it (link.md, Rung changes and crossings). With both, files of 5,000 and 16,000
+    bytes from -3 to 3 dB on AWGN, Good, Moderate and Poor took 9.0 % less time (standard error 1.4,
+    28 cells of 8 calls, seeds 23000941-948); no cell was slower by 3 % and two standard errors.
+  - **No margin.** Asking rung 4 to beat rung 3 by half took 7.2 % off the same calls, less than no
+    margin did: a crossing that fails comes back after two turns and waits.
 - **A failed up step waits longer each time.** An up step whose burst carried nothing makes that
   rung wait 1, 2, 4 .. 16 bursts (`kMaxHoldBursts`) before the next try. A burst that carries at
   the rung clears its wait.
@@ -1287,7 +1304,7 @@ call start at a measured rung.
   carried: the next 1, 2, 4 .. 16 robust bursts settled, the return burst first, may not cross
   again. Holding that window with an accepted DATA member in it clears the wait; four bursts
   without one do not.
-- **A crossing that never settles fails too** (Codex on #328): the first OFDM burst lost whole,
+- **A crossing that never settles fails too** (Codex on #328): its two OFDM bursts lost whole,
   probation steps the sender back, and no OFDM rung ever settles. The engine tracks the pending
   crossing until the next proof. Hearing only the flipped chirp can make link request the
   previous rung even though the receiver has no proof and sends no ACK. The attempt stays
@@ -1322,8 +1339,8 @@ call start at a measured rung.
   LTS pair's resolution), nor spread to rung 4 (spread's carrier SNR saturates). Spread reads the
   OFDM rungs by its chirp instead, which passes at every rung; OFDM to DQPSK has no odds, so a
   drop lands on spread and the robust controller climbs. A spread frame in the robust window reads
-  rung 4 at its chirp's odds; the crossing waits until rung 4's full rate times the window's mean
-  odds beats rung 3's, and probation answers a crossing that fails; the acceptance measures it.
+  rung 4 at its chirp's odds; the crossing waits until rung 4's worth beats rung 3's, both with
+  failed copies joined, and probation answers a crossing that fails.
 
 ### The connect pick
 
@@ -1386,12 +1403,11 @@ call start at a measured rung.
   (the pick) and the crossing cells in the S5a plan.
 - **Windows (engine, link, session):** `DataReceiver` owning both controllers with an active
   side and the failed-climb carry-over, `DataSender` with no call-type floor (rung 1) and any
-  catalog rung obeyable, probation (the first missing ACK after a crossing up steps back, its count
-  traced), `RungCommander`'s mark and parity at a crossing (the mark flips at a change touching a
+  catalog rung obeyable, probation (two missing ACKs after a crossing up step back), `RungCommander`'s mark and parity at a crossing (the mark flips at a change touching a
   robust rung, already the rule), the pick in ConnectAck in place of `CallSettings::data_rung`.
   The anchor after a crossing up is written and tested as a trace fact now; every OFDM burst
   carries the anchor until S7, so it bites from S7.
 - Tests before a station changes: a crossing down and back on a level step, a lost crossing
-  command, a lost first OFDM burst after a crossing up (probation), a pick lost in the ConnectAck,
+  command, lost first OFDM bursts after a crossing up (probation), a pick lost in the ConnectAck,
   and on a stationary channel clearly on one side of the boundary at most one crossing per call
   (near it, no more tries than the robust back-off allows).

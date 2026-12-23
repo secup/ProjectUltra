@@ -67,7 +67,7 @@ struct BurstSettled {
 
 // What one event did.
 // How one DATA member of a burst was read (the trace's): Refused is an FEC-decoded block wire
-// would not parse, a stale or foreign frame or a bug, never a channel loss.
+// would not parse or ARQ cannot place, a stale or foreign frame or a bug, never a channel loss.
 enum class MemberReading : std::uint8_t { Failed, Decoded, Refused };
 
 struct MemberRead {
@@ -75,6 +75,7 @@ struct MemberRead {
     MemberReading reading = MemberReading::Failed;
     std::uint8_t epoch = 0;  // Decoded: its header's
     std::uint16_t seq = 0;   // Decoded: as on the wire
+    std::size_t copies = 1;  // Decoded: the receptions joined to decode it
 };
 
 struct DataOutcome {

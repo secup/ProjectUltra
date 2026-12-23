@@ -1,6 +1,7 @@
 // RungCommander alone: what each burst's mark and evidence do to the receiver's rung and command
 // (docs/design/link.md, Rung changes). The sender's side is in test_turns.cpp.
 
+#include <array>
 #include <optional>
 #include <utility>
 
@@ -113,6 +114,42 @@ ULTRA_TEST(anUpStepTheChannelCannotCarryIsCommandedBack) {
     CHECK(commander.ackRung() == kRung1);
     CHECK(commander.burst(0, false, kRung1) == lengthOf(kRung1));  // the sender came back
     CHECK(commander.current() == kRung1 && !commander.mark() && commander.ackRung() == kNoRung);
+}
+
+// The command back answers a burst that brought nothing. A member decoded at the rung later, its
+// two copies joined, withdraws it: the ACK it earns must not send the sender away. A command rate
+// gave for the rung below stands.
+constexpr std::array kUpSteps{std::pair{kRung1, kRung2}, std::pair{kRung2, kRung3},
+                              std::pair{kRung3, RungCode{4}}};
+ULTRA_TEST(aRungThatCarriesAfterAllWithdrawsItsCommandBack) {
+    for (const auto& [from, to] : kUpSteps) {
+        link::RungCommander commander(from, lengthOf);
+        commander.want(to);
+        commander.burst(0, true, kNothing);
+        CHECK(commander.ackRung() == from);
+        CHECK(commander.burst(0, true, to) == lengthOf(to));
+        CHECK(commander.current() == to && commander.ackRung() == kNoRung);
+        commander.want(from);
+        commander.burst(0, true, to);
+        CHECK(commander.ackRung() == from);
+    }
+}
+
+// A misread mark in between adopts the way back provisionally, and the decode ends that too. A
+// second misread restores the command first; the decode withdraws it all the same.
+ULTRA_TEST(misreadsNeverKeepACommandBackFromARungThatCarries) {
+    for (const auto& [from, to] : kUpSteps) {
+        for (const int misreads : {1, 2}) {
+            link::RungCommander commander(from, lengthOf);
+            commander.want(to);
+            commander.burst(0, true, kNothing);
+            for (int n = 0; n < misreads; ++n)
+                commander.burst(0, n % 2 != 0, kNothing);
+            CHECK(commander.provisional() == (misreads == 1));
+            commander.burst(0, true, to);
+            CHECK(commander.current() == to && commander.ackRung() == kNoRung);
+        }
+    }
 }
 
 ULTRA_TEST(aFailedReturnFromAnUpStepIsADownStep) {

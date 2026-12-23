@@ -129,27 +129,44 @@ ULTRA_TEST(theSenderPathCountsOnlyReportedBurstsAndLabelsBothDirections) {
                           move(2, 4, 4, 1),
                           burst(3, 4, 1),
                           reply(3, TraceDisposition::Missed),
-                          move(3, 3, 3, 2, link::MoveCause::Unheard),
-                          burst(4, 3, 2),
-                          reply(4, TraceDisposition::Applied, 2),
-                          move(4, 2, 2, 2)};
-    CHECK(sentPath(records) == "3x2 command 4x1 local 3x1");
+                          burst(4, 4, 1),
+                          reply(4, TraceDisposition::Missed),
+                          move(4, 3, 3, 2, link::MoveCause::Unheard),
+                          burst(5, 3, 2),
+                          reply(5, TraceDisposition::Applied, 2),
+                          move(5, 2, 2, 2)};
+    CHECK(sentPath(records) == "3x2 command 4x2 local 3x1");
 }
 
 ULTRA_TEST(aSenderCanReturnSeveralRungsOnProbation) {
     // Even a refused word naming the destination does not make the return a command.
     for (const auto& answer :
-         {reply(2, TraceDisposition::Unusable), reply(2, TraceDisposition::Unusable, 2),
-          reply(2, TraceDisposition::OwnRung, 10)}) {
-        const auto records = {burst(1, 2),
-                              reply(1, TraceDisposition::Applied, 10),
-                              move(1, 10, 10, 1),
-                              burst(2, 10, 1),
-                              answer,
-                              move(2, 2, 2, 2, link::MoveCause::Unheard),
-                              burst(3, 2, 2)};
-        CHECK(sentPath(records) == "2x1 command 10x1 local 2x1");
+         {reply(3, TraceDisposition::Unusable), reply(3, TraceDisposition::Unusable, 2),
+          reply(3, TraceDisposition::OwnRung, 10)}) {
+        const auto records = {
+            burst(1, 2),     reply(1, TraceDisposition::Applied, 10),    move(1, 10, 10, 1),
+            burst(2, 10, 1), reply(2, TraceDisposition::Missed),         burst(3, 10, 1),
+            answer,          move(3, 2, 2, 2, link::MoveCause::Unheard), burst(4, 2, 2)};
+        CHECK(sentPath(records) == "2x1 command 10x2 local 2x1");
     }
+}
+
+// The sender's own step down takes two unheard turns in a row at the rung: one is refused, on
+// probation too, and so are two with an answer between them or a change before the second. A
+// refused re-cut keeps the count: the next unheard turn may step down.
+ULTRA_TEST(anUnheardMoveTakesTwoUnheardTurnsAtTheRung) {
+    constexpr auto kUnheard = link::MoveCause::Unheard;
+    const auto missed = [](std::uint32_t turn) { return reply(turn, TraceDisposition::Missed); };
+    const auto up = reply(1, TraceDisposition::Applied, 4);
+    CHECK(rejected({burst(1, 3), up, move(1, 4, 4, 1), burst(2, 4, 1), missed(2),
+                    move(2, 3, 3, 2, kUnheard), burst(3, 3, 2)}));
+    CHECK(rejected({burst(1, 4), missed(1), burst(2, 4), reply(2, TraceDisposition::Applied),
+                    burst(3, 4), missed(3), move(3, 3, 3, 1, kUnheard), burst(4, 3, 1)}));
+    CHECK(rejected({burst(1, 4), missed(1), burst(2, 4), missed(2), move(2, 3, 3, 1, kUnheard),
+                    burst(3, 3, 1), missed(3), move(3, 2, 2, 1, kUnheard), burst(4, 2, 1)}));
+    CHECK(pathOf({burst(1, 4), missed(1), burst(2, 4), missed(2), move(2, 3, 4, 0, kUnheard),
+                  burst(3, 4), missed(3), move(3, 3, 3, 1, kUnheard), burst(4, 3, 1)}) ==
+          "4x3 local 3x1");
 }
 
 ULTRA_TEST(aRefusedRecutKeepsTheRunAndADownCommandIsNotLocal) {

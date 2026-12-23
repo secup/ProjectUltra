@@ -28,8 +28,8 @@ struct Case {
 struct V2Evidence {
     std::string_view policy{};
     std::string_view costs{};  // the profile both stations ran at
-    // The caller's connection by the cutoff: burst, short, full, fallback, or burst-fallback (a
-    // full Connect after first bursts nobody answered).
+    // The caller's connection by the cutoff: burst, short, full, fallback, burst-short (frame 4
+    // after a first burst nobody answered), or burst-fallback (a full Connect after one).
     std::string_view setup = "none";
     bool fallback = false;  // sent a full Connect after a call signature, even if unanswered
     RungCode picked_rung = kNoRung;

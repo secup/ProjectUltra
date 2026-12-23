@@ -194,7 +194,7 @@ class ArqReceiver {
     bool receiveIn(std::uint8_t epoch, std::uint16_t seq, const StreamPiece& piece);
 
     // A new epoch from its first seq: `base_field` is that seq's low `bits` bits (the descriptor's
-    // 13, a robust epoch_rebase frame's whole 16), expanded to the seq nearest next in
+    // 13, a member's whole 16), expanded to the seq nearest next in
     // next .. next + kMaxSpan. Only an epoch other than the adopted one is adopted (a repeat is
     // idempotent, its base only compared: atOrigin); false if not adopted. On adoption the seqs
     // below the base are abandoned: frames held among them give their bytes up (placed by offset),
@@ -229,6 +229,11 @@ class ArqReceiver {
     // first hole, and the sender's oldest due piece is the epoch's first. False once a repeat of
     // the epoch named another base: one of the two is not this sender's.
     bool atOrigin() const { return next_ == origin_ && !origin_disputed_; }
+    // Whether frame `seq` of `epoch` belongs to the stream held, by its header's distance from its
+    // epoch's first seq. A near frame names that first seq as a descriptor does, adopted here. Of
+    // the adopted epoch, the distance must be the one its origin gives; of a later one, too far
+    // from its start to name it, the seq must lie where such an epoch can have sent one.
+    bool belongs(std::uint8_t epoch, std::uint16_t seq, std::uint8_t from_origin);
     // The sequence window's epoch: a data frame of another is not this window's.
     std::uint8_t epoch() const { return epoch_; }
 

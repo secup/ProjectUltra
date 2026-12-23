@@ -107,7 +107,11 @@ def check_stream(rows, received, case):
     capacity = CAPACITY[sent - 1]
     raw = RAW[sent - 1]
     extra = capacity if row["bursts"] == 1 else max(CAPACITY)
-    require(needed <= capacity + (row["members"] - 1) * extra, "receipt exceeds DATA capacity")
+    # Frame 4 answers a caller whose first burst was not read: its members carried nothing.
+    missed = row["setup"] == "burst-short"
+    require(not missed or row["bursts"] > 1, "receipt from a missed first burst")
+    require(needed <= (0 if missed else capacity) + (row["members"] - 1) * extra,
+            "receipt exceeds DATA capacity")
     rate = 8 * needed * HZ / row["elapsed"]
     require(rate <= shannon(case.snr_db) and rate <= (raw if row["bursts"] == 1 else max(RAW)),
             "impossible encoded rate")

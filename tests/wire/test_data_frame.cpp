@@ -16,8 +16,7 @@ namespace ultra::wire {
 
 namespace {
 
-constexpr DataHeader kHeader{
-    .seq = 0xBEEF, .offset = 0x123456, .epoch_rebase = false, .move_epoch = 2};
+constexpr DataHeader kHeader{.seq = 0xBEEF, .offset = 0x123456, .from_origin = 19, .move_epoch = 2};
 
 std::vector<std::uint8_t> packed(const DataHeader& header, const std::vector<std::uint8_t>& payload,
                                  std::size_t content_bytes) {
@@ -27,7 +26,7 @@ std::vector<std::uint8_t> packed(const DataHeader& header, const std::vector<std
 }
 
 bool sameHeader(const DataHeader& a, const DataHeader& b) {
-    return a.seq == b.seq && a.offset == b.offset && a.epoch_rebase == b.epoch_rebase &&
+    return a.seq == b.seq && a.offset == b.offset && a.from_origin == b.from_origin &&
            a.move_epoch == b.move_epoch;
 }
 
@@ -43,7 +42,7 @@ bool roundTrips(const DataHeader& header, const std::vector<std::uint8_t>& paylo
 
 // A partial frame: its payload holds a zero and a 0x80 of its own, then the mark and zeros.
 ULTRA_TEST(aPackedFrameMatchesThePinnedVector) {
-    const std::vector<std::uint8_t> expected = {0x84, 0xbe, 0xef, 0x12, 0x34, 0x56, 0x00,
+    const std::vector<std::uint8_t> expected = {0xb3, 0xbe, 0xef, 0x12, 0x34, 0x56, 0x00,
                                                 0x80, 0x01, 0x80, 0x00, 0x00, 0x00};
     CHECK(packed(kHeader, {0x00, 0x80, 0x01}, 13) == expected);
     CHECK(roundTrips(kHeader, {0x00, 0x80, 0x01}, 13));
@@ -54,11 +53,21 @@ ULTRA_TEST(everyHeaderFieldRoundTrips) {
     for (int n = 0; n < 64; ++n) {
         DataHeader header = kHeader;
         header.move_epoch = static_cast<std::uint8_t>(n % 4);
-        header.epoch_rebase = n % 3 == 0;
+        header.from_origin = static_cast<std::uint8_t>(n % 32);
         header.seq = static_cast<std::uint16_t>(0xFFFF - n * 1031);
         header.offset = static_cast<std::uint32_t>(n * 262139) % (kStreamLimit - 3);
         CHECK(roundTrips(header, payload, 12));
     }
+}
+
+// The distance counts across the seq wrap and saturates: past 30 a frame says only that its epoch
+// started further back.
+ULTRA_TEST(theDistanceFromTheEpochsStartSaturates) {
+    for (const std::uint16_t origin : {std::uint16_t{0}, std::uint16_t{65530}})
+        for (unsigned ahead = 0; ahead < 70; ++ahead)
+            CHECK(fromOrigin(static_cast<std::uint16_t>(origin + ahead), origin) ==
+                  std::min(ahead, 31U));
+    CHECK(fromOrigin(0, 1) == kFarFromOrigin);
 }
 
 // Full and partial at every payload length, payloads ending in zeros and in 0x80 included.
@@ -76,12 +85,6 @@ ULTRA_TEST(aMalformedFrameIsRefused) {
     const std::vector<std::uint8_t> good = packed(kHeader, {0x00, 0x80, 0x01}, 13);
     CHECK(parseData(good).has_value());
     CHECK(!parseData(std::span(good).first(kDataHeaderBytes - 1)));  // shorter than its header
-    for (const std::uint8_t bit :
-         {std::uint8_t{0x01}, std::uint8_t{0x08}, std::uint8_t{0x10}, std::uint8_t{0x20}}) {
-        auto reserved = good;
-        reserved[0] = static_cast<std::uint8_t>(reserved[0] | bit);
-        CHECK(!parseData(reserved));
-    }
     auto no_mark = good;
     no_mark[9] = 0x00;  // the payload's own 0x01 is then its last nonzero byte
     CHECK(!parseData(no_mark));

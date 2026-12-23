@@ -102,6 +102,9 @@ inline tx::OfdmAirSettings settings(const phy::OfdmGeometry& geometry, RungCode 
             .final_limit = clip.limit};
 }
 
+// The first seq of the fixture's bursts and of their epoch.
+inline constexpr std::uint16_t kFirstSeq = 8191;
+
 // full_anchor false: a chirpless burst's descriptor (S7, rx.md, OFDM bursts without the anchor).
 inline wire::ControlFrame announce(std::size_t members, RungCode rung, bool full_anchor = true) {
     const auto data = ofdmDataCode(*rungOfCode(rung));
@@ -110,7 +113,7 @@ inline wire::ControlFrame announce(std::size_t members, RungCode rung, bool full
         .codewords = static_cast<std::uint8_t>(data.air_bits / tx::kShortControlAirBits),
         .rung = rung,
         .full_anchor = full_anchor,
-        .window_base = 8191,
+        .window_base = kFirstSeq,
         .move_epoch = 3};
     return {0, {1}, {2}, body};
 }
@@ -166,8 +169,8 @@ inline Burst render(const phy::OfdmGeometry& g, sync::ChirpOrder order, std::siz
         const auto payload =
             test::randomInfo(wire::dataCapacityBytes(content.size()), 52001 + index);
         wire::DataHeader fields{};
-        fields.seq = static_cast<std::uint16_t>(8191 + index);
-        fields.epoch_rebase = true;
+        fields.seq = static_cast<std::uint16_t>(kFirstSeq + index);
+        fields.from_origin = wire::fromOrigin(fields.seq, kFirstSeq);
         fields.move_epoch = 3;
         wire::packData(fields, payload, content);
         wire::sealInfoBlock(content, data_key, block);
