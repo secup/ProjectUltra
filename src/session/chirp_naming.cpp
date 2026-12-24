@@ -13,11 +13,10 @@ namespace ultra::session {
 
 sync::ChirpLength chirpFor(Band band, const rx::RobustShape& next, PeerReading reading,
                            SampleTime retry) {
-    if (!sync::hasShortChirp(band)) return sync::ChirpLength::Full;
     const SampleTime saved =
         static_cast<SampleTime>(sync::anchorSamples(sync::chirpOf(band, sync::ChirpLength::Full)) -
                                 sync::anchorSamples(sync::chirpOf(band, sync::ChirpLength::Short)));
-    return rate::shortChirpPays(next, reading.channel_snr_db, reading.prior_bound_hz,
+    return rate::shortChirpPays(band, next, reading.channel_snr_db, reading.prior_bound_hz,
                                 secondsFromSamples(retry), secondsFromSamples(saved))
                ? sync::ChirpLength::Short
                : sync::ChirpLength::Full;

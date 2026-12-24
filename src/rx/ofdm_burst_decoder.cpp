@@ -55,11 +55,9 @@ OfdmBurstDecoder::OfdmBurstDecoder(const phy::OfdmShape& settled, const OfdmBurs
     : front(settled.geometry),
       places(
           sync::ofdmBurstPlaces(settled, burst.window, phy::frameSamples(burst.descriptor_shape))),
-      short_places(sync::hasShortChirp(sync::ofdmChirpBand(settled.geometry))
-                       ? std::optional(sync::ofdmBurstPlaces(
-                             settled, burst.window, phy::frameSamples(burst.descriptor_shape),
-                             sync::ChirpLength::Short))
-                       : std::nullopt),
+      short_places(sync::ofdmBurstPlaces(settled, burst.window,
+                                         phy::frameSamples(burst.descriptor_shape),
+                                         sync::ChirpLength::Short)),
       chirpless(sync::ofdmChirplessPlaces(settled, burst.window,
                                           phy::frameSamples(burst.descriptor_shape))),
       expected(burst),

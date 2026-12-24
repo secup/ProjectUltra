@@ -280,11 +280,8 @@ Reception FrameRunner::hear(
     expected.burst = rx::BurstExpectation{.member = shape_, .members = 1};
     expected.read_budget = setup_.read_budget;
     // The station's receiver, both chirp lengths (sync::chirpOf): a full chirp is read anywhere.
-    rx::RobustReceiver receiver(
-        setup_.band, shapes_, expected.accepts, std::nullopt,
-        sync::hasShortChirp(setup_.band)
-            ? std::optional(sync::chirpOf(setup_.band, sync::ChirpLength::Short))
-            : std::nullopt);
+    rx::RobustReceiver receiver(setup_.band, shapes_, expected.accepts, std::nullopt,
+                                sync::chirpOf(setup_.band, sync::ChirpLength::Short));
     receiver.setExpectation(expected, 0);
     if (chirp == sync::ChirpLength::Full) return throughAir(setup_, draw, audio, receiver);
     return throughAir(setup_, draw, audio, receiver, [&](const sim::LinkTruth& link) {

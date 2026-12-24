@@ -57,8 +57,9 @@ constexpr const ChirpGeometry& chirpOf(Band band) {
 }
 
 // A chirp's length. Full: the band's chirp above, for every frame a receiver may meet cold. Short:
-// a quarter of the wideband sweep, for a frame whose sender has just heard its peer inside a call
-// (sync.md, Short chirps): a quarter of the energy (6 dB) for 0.82 s less per frame.
+// a quarter of the band's sweep, for a frame whose sender has just heard its peer inside a call
+// (sync.md, Short chirps): a quarter of the energy (6 dB) for 0.82 s less per frame, 1.57 s at
+// 500 Hz.
 enum class ChirpLength : std::uint8_t { Full, Short };
 
 // The wideband band and sweep rate's quarter: found 97-98.5 % from 0 dB on every fading channel
@@ -72,17 +73,25 @@ inline constexpr ChirpGeometry kWideShortChirp{.low_hz = 300.0,
                                                .ramp_s = 0.01,
                                                .lock_spread_samples = 37.0};
 
-// Whether a band has a Short chirp: the 500 Hz one waits for its own measurement.
-constexpr bool hasShortChirp(Band band) {
-    return band == Band::Wide;
-}
+// The 500 Hz band and sweep's quarter, 0.628 s in all: found 98-100 % from 0 dB on every fading
+// channel, its lock's spread largest on ITU Poor, 36.4 samples from -3 dB up.
+inline constexpr ChirpGeometry kNarrowShortChirp{.low_hz = 1250.0,
+                                                 .high_hz = 1750.0,
+                                                 .sweep_s = 0.25,
+                                                 .gap_s = 0.064,
+                                                 .ramp_s = 0.01,
+                                                 .lock_spread_samples = 37.0};
 
-// A band's chirp of `length`. Throws std::invalid_argument for a Short chirp on a band without one
-// (hasShortChirp).
+// A band's chirp of `length`. Throws std::invalid_argument for a value that is no band.
 constexpr const ChirpGeometry& chirpOf(Band band, ChirpLength length) {
     if (length == ChirpLength::Full) return chirpOf(band);
-    if (!hasShortChirp(band)) throw std::invalid_argument("no short chirp on this band");
-    return kWideShortChirp;
+    switch (band) {
+        case Band::Wide:
+            return kWideShortChirp;
+        case Band::Narrow:
+            return kNarrowShortChirp;
+    }
+    throw std::invalid_argument("not a band");
 }
 
 // The dual chirp's sweep order: UpDown on every frame, DownUp a burst's mark (link: the sender's

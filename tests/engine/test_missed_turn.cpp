@@ -91,7 +91,7 @@ ULTRA_TEST(aSlowAnswerersRecoveryKeepsTheFirstAnchorFull) {
         sync::anchorSamples(sync::chirpOf(Band::Wide, sync::ChirpLength::Short)));
     const auto pays = [&](SampleTime answerer) {
         const SampleTime retry = engine::missedTurnSamples(Band::Wide, kRung, kSlowDeaf, answerer);
-        return rate::shortChirpPays(rx::robustDataShape(*rungOfCode(kRung)), kReadingDb,
+        return rate::shortChirpPays(Band::Wide, rx::robustDataShape(*rungOfCode(kRung)), kReadingDb,
                                     kReadBoundHz, secondsOf(retry), secondsOf(saved));
     };
     CHECK(!pays(kSlowDeaf));
@@ -99,6 +99,6 @@ ULTRA_TEST(aSlowAnswerersRecoveryKeepsTheFirstAnchorFull) {
     // The ordinary turn, which overlaps the answerer's recovery with the ACK window, names Short
     // even for the slow one: the under-pricing this guards.
     CHECK(rate::shortChirpPays(
-        rx::robustDataShape(*rungOfCode(kRung)), kReadingDb, kReadBoundHz,
+        Band::Wide, rx::robustDataShape(*rungOfCode(kRung)), kReadingDb, kReadBoundHz,
         secondsOf(engine::turnSamples(Band::Wide, kRung, kSlowDeaf, kSlowDeaf)), secondsOf(saved)));
 }

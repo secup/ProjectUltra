@@ -26,7 +26,7 @@ PeakControl robustPeakControl(Band band, Modulation modulation);
 std::vector<float> robustFrame(Band band, Modulation modulation, std::span<const std::uint8_t> air,
                                std::size_t air_bits, double peak);
 
-// A burst's dual chirp: its band's at `length` (a Short one only where sync::hasShortChirp), in
+// A burst's dual chirp: its band's at `length`, in
 // `order` (DownUp: link's mark).
 struct RobustAnchor {
     Band band;

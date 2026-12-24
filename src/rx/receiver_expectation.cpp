@@ -149,10 +149,7 @@ void RobustReceiver::armBurst(Candidate& candidate,
     if (!candidate.ledger && candidate.expected.read_budget)
         candidate.ledger = std::make_shared<ReadLedger>();
     const auto& expected = candidate.expected.ofdm_burst;
-    // A short chirp anchors a burst only where the burst's band has one (its places).
-    const bool anchors = candidate.length == sync::ChirpLength::Full ||
-                         (decoder && decoder->short_places.has_value());
-    if (decoder && expected && expected->order == candidate.chirp.order && anchors) {
+    if (decoder && expected && expected->order == candidate.chirp.order) {
         candidate.ledger_limits = true;
         candidate.ofdm.emplace(
             decoder,

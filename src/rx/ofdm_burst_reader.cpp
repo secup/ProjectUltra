@@ -23,12 +23,10 @@ namespace ultra::rx {
 
 namespace {
 
-// The places after an anchor of `length`: a short one only on a decoder that has them (armBurst).
+// The places after an anchor of `length`.
 const sync::OfdmBurstPlaces* anchoredPlaces(const OfdmBurstDecoder& decoder,
                                             sync::ChirpLength length) {
-    if (length == sync::ChirpLength::Short && decoder.short_places) return &*decoder.short_places;
-    assert(length == sync::ChirpLength::Full);
-    return &decoder.places;
+    return length == sync::ChirpLength::Short ? &decoder.short_places : &decoder.places;
 }
 
 // What an anchor's frames are read at: its CFO, within the span it was read over, else its

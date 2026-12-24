@@ -152,14 +152,14 @@ void DataSender::trackItems(std::span<const std::uint32_t> unprefixed_ends) {
     receipts_ = link::ReceiptTracker::make(ends);
 }
 
-// The anchor the receiver named for this burst (BurstPlan::short_chirp), where the band has a
-// short chirp; every retry and RTO resend goes Full (link left the name clear), and so does an
-// OFDM burst this station cannot render behind the Short one in time.
+// The anchor the receiver named for this burst (BurstPlan::short_chirp); every retry
+// and RTO resend goes Full (link left the name clear), and so does an OFDM burst this station
+// cannot render behind the Short one in time.
 sync::ChirpLength DataSender::chirpOf(const link::BurstPlan& plan,
                                       const std::optional<phy::OfdmShape>& shape,
                                       const std::optional<RenderRoom>& room) const {
     using enum sync::ChirpLength;
-    if (!plan.short_chirp || !sync::hasShortChirp(band_)) return Full;
+    if (!plan.short_chirp) return Full;
     if (shape && room && !rendersInTime(*shape, plan.seqs.size(), Short, *room)) return Full;
     return Short;
 }
@@ -168,7 +168,7 @@ sync::ChirpLength DataSender::chirpOf(const link::BurstPlan& plan,
 // time, and the burst surely keeps its anchor, whose report is what the floor rests on.
 bool DataSender::aloneShort(const Rung& rung, const std::optional<phy::OfdmShape>& shape,
                             const std::optional<RenderRoom>& room) const {
-    if (!shape || !sync::hasShortChirp(band_)) return false;
+    if (!shape) return false;
     if (operatingSnrDb(band_, rung.code) >= chirpless_floor_db_) return false;
     return !room || rendersInTime(*shape, 1, sync::ChirpLength::Short, *room);
 }

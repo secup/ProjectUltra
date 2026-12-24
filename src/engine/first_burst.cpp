@@ -37,12 +37,11 @@ RungCode firstBurstRung(Band band, RungCode cap, std::size_t bytes) {
 rate::FirstBurstTimes firstBurstTimes(Band band, SampleTime caller_deaf_after,
                                       SampleTime callee_deaf_after, std::size_t members) {
     const RungCode rung = kOfdmRungCodes.front();
-    const auto chirp =
-        sync::hasShortChirp(band) ? sync::ChirpLength::Short : sync::ChirpLength::Full;
     const SampleTime turns = caller_deaf_after + callee_deaf_after + 2 * wire::kReplyGuard;
     SampleTime setup = turns;
     for (const tx::ShortCallCode& code : tx::kShortCallCodes)
-        setup += tx::robustFrameSamples(band, tx::kControlModulation, code.spec.air_bits, chirp);
+        setup += tx::robustFrameSamples(band, tx::kControlModulation, code.spec.air_bits,
+                                        sync::ChirpLength::Short);
     const SampleTime wait = missedTurnSamples(band, rung, caller_deaf_after, callee_deaf_after) -
                             fullBurstSamples(band, rung);
     return {.setup = setup,

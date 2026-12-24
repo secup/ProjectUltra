@@ -65,7 +65,7 @@ bool CallControl::startFirstBurst(const HeardSignature& heard) {
     by_burst_ = true;
     callsign_item_ = true;
     first_rung_ = *rung;
-    first_chirp_ = requested(heard.signature.reply_short);
+    first_chirp_ = chirpNamed(heard.signature.reply_short);
     publishSetup(CallRole::Caller, bytes);
     return true;
 }

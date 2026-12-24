@@ -47,8 +47,8 @@ class FormatCache {
 struct OfdmBurstDecoder {
     phy::OfdmFrontEnd front;
     sync::OfdmBurstPlaces places;
-    // The same burst after a short anchor, where the band has one (sync.md, Short chirps).
-    std::optional<sync::OfdmBurstPlaces> short_places;
+    // The same burst after a short anchor (sync.md, Short chirps).
+    sync::OfdmBurstPlaces short_places;
     sync::OfdmBurstPlaces chirpless;  // the same burst without its anchor
     OfdmBurstExpectation expected;
     std::optional<ReadBudget> budget;  // the station's (rx.md, Read budget); none: every read runs

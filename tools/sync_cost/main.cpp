@@ -126,7 +126,9 @@ std::optional<Plan> parse(std::span<const std::string> args) {
         return std::nullopt;
     const auto snrs = levels(get("snr-db"));
     if (!snrs || !acquired) return std::nullopt;
-    if (acquired->acquire == Acquire::ShortChirp && geometry != "wide") return std::nullopt;
+    const double own_bound = sync::phantomBoundHz(sync::ofdmChirp(shape, sync::ChirpLength::Short));
+    if (acquired->acquire == Acquire::ShortChirp && std::abs(acquired->prior_error_hz) > own_bound)
+        return std::nullopt;
     Plan plan{{*rung, shape, std::nullopt, tx_clip->control,
                order == "down-up" ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown, *dial,
                *clock, acquired->acquire, acquired->prior_error_hz, tx_clip->station},

@@ -37,7 +37,7 @@ std::uint8_t CallControl::deafClass() const {
 // the full Connect series' first exchange, which gets the call where that frame would have
 // (session.md, A short call: every failed step goes to the full Connect).
 sync::ChirpLength CallControl::nameChirp(wire::ControlCode code, PeerReading reading) const {
-    if (settings_.named_chirp) return requested(*settings_.named_chirp == sync::ChirpLength::Short);
+    if (settings_.named_chirp) return *settings_.named_chirp;
     const std::optional<fec::CodeSpec> spec = tx::shortCallCode(code);
     if (!spec) return sync::ChirpLength::Full;
     const SampleTime latest = link::replyWindow(0, peer_deaf_after_, settings_.reply_slack).latest;
@@ -53,13 +53,6 @@ sync::ChirpLength CallControl::nameDataChirp(RungCode rung, PeerReading reading)
     if (!settings_.first_burst_retry) return sync::ChirpLength::Full;
     return dataChirpFor(band_, rung, reading,
                         settings_.first_burst_retry(band_, rung, peer_deaf_after_));
-}
-
-// A peer's request for the Short chirp, honoured where the call's band has one: the wire carries
-// the bit on every band, and a 500 Hz call has only the Full chirp (sync::hasShortChirp).
-sync::ChirpLength CallControl::requested(bool named_short) const {
-    return named_short && sync::hasShortChirp(band_) ? sync::ChirpLength::Short
-                                                     : sync::ChirpLength::Full;
 }
 
 bool CallControl::takesSignatureCalls() const {
@@ -162,7 +155,7 @@ void CallControl::requestShort(const HeardSignature& heard, sync::ChirpLength re
         .reply_short = awaited_chirp_ == sync::ChirpLength::Short};
     const bool declines = heard.signature.first_burst_cap.has_value();
     if (queue(ControlJob::ShortConnect, {request}, peer_free_at_, heard.signature.reply_code,
-              requested(!declines && heard.signature.reply_short)) &&
+              chirpNamed(!declines && heard.signature.reply_short)) &&
         declines)
         jobs_.back().job.order = sync::ChirpOrder::DownUp;
 }
@@ -199,7 +192,7 @@ void CallControl::onShortConnect(const Heard& heard) {
     ack.data_short = first_chirp_ == sync::ChirpLength::Short;
     ack.deaf_after_ms = static_cast<std::uint16_t>(announced_ / kSamplesPerMs);
     queue(ControlJob::ShortConnectAck, {ack}, peer_free_at_, request.answer_code,
-          requested(request.reply_short));
+          chirpNamed(request.reply_short));
 }
 
 // Frame 4: connected at the answer's rung. Only a caller without content keys a separate Ident.
@@ -226,7 +219,7 @@ void CallControl::onShortConnectAck(const Heard& heard) {
     resumes_ = resumed;
     notePeer(heard, ack.deaf_after_ms);
     first_rung_ = ack.rung;
-    first_chirp_ = requested(ack.data_short);
+    first_chirp_ = chirpNamed(ack.data_short);
     setup_code_ = frame4_code;
     callsign_item_ = bytes != 0;
     if (!callsign_item_ && !queue(ControlJob::Ident, {ident()}, peer_free_at_)) return;

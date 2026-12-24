@@ -30,7 +30,7 @@ ULTRA_TEST(aShortChirpIsAQuarterOfTheWidebandSweep) {
     CHECK(&chirpOf(Band::Wide, ChirpLength::Full) == &kWideChirp);
     CHECK(&chirpOf(Band::Narrow, ChirpLength::Full) == &kNarrowChirp);
     CHECK(&chirpOf(Band::Wide, ChirpLength::Short) == &kWideShortChirp);
-    CHECK(hasShortChirp(Band::Wide) && !hasShortChirp(Band::Narrow));
+    CHECK(&chirpOf(Band::Narrow, ChirpLength::Short) == &kNarrowShortChirp);
     bool refused = false;
     try {
         (void)chirpOf(Band::Narrow, ChirpLength::Short);

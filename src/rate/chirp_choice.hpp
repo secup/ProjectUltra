@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <span>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/robust_receiver.hpp"
@@ -64,6 +65,16 @@ inline constexpr std::array<ExtraMiss, 1> kOfdmAnchorExtraMiss{{
     {.reading_db = 3.0, .share = 0.015},
 }};
 
+// The same at 500 Hz, behind its own short anchor: chirp_probe, 200 seeds a point from 27910001,
+// what the short chirp misses beyond the full one, the worst of ITU Good, Moderate and Poor (Good
+// at each; sync.md, Short chirps). The lock of either length spreads inside the prefix's spare
+// half.
+inline constexpr std::array<ExtraMiss, 3> kNarrowOfdmAnchorExtraMiss{{
+    {.reading_db = -3.0, .share = 0.025},
+    {.reading_db = 0.0, .share = 0.02},
+    {.reading_db = 3.0, .share = 0.005},
+}};
+
 // The short call's frames 3 and 4, whose shape their code gives: 160 information bits in 224 or 336
 // (16 or 24 spread blocks). robust_fer --control short-chirp: frame 3 at first contact, behind each
 // chirp on one draw, at the prior the station keeps from the call signature it decoded before; 200
@@ -101,7 +112,7 @@ constexpr std::span<const ExtraMiss> shortChirpTableOf(const Rung& rung) {
     return kDqpskDataExtraMiss;
 }
 
-inline constexpr std::array<ShortChirpLoss, kRungs.size() + 2> kShortChirpLosses = [] {
+inline constexpr std::array<ShortChirpLoss, kRungs.size() + 2> kWideShortChirpLosses = [] {
     std::array<ShortChirpLoss, kRungs.size() + 2> rows{};
     for (std::size_t k = 0; k < kRungs.size(); ++k)
         rows[k] = {.shape = rx::dataShapeOf(kRungs[k]), .table = shortChirpTableOf(kRungs[k])};
@@ -114,15 +125,27 @@ inline constexpr std::array<ShortChirpLoss, kRungs.size() + 2> kShortChirpLosses
     return rows;
 }();
 
+// 500 Hz's: OFDM's rungs. A robust frame there, unmeasured, keeps the full chirp.
+inline constexpr std::array<ShortChirpLoss, kOfdmRungCodes.size()> kNarrowShortChirpLosses = [] {
+    std::array<ShortChirpLoss, kOfdmRungCodes.size()> rows{};
+    std::size_t k = 0;
+    for (const Rung& rung : kRungs)
+        if (isOfdm(rung))
+            rows[k++] = {.shape = rx::dataShapeOf(rung), .table = kNarrowOfdmAnchorExtraMiss};
+    return rows;
+}();
+
 // The measured extra misses of `next`'s frames at `reading_db`: linear between its table's points,
 // its last share above them, and every frame (1) below its first, without a reading (NaN) or for
-// a shape kShortChirpLosses has no row for.
-double shortChirpExtraMiss(const rx::RobustShape& next, double reading_db);
+// a shape `band` has no row for.
+double shortChirpExtraMiss(Band band, const rx::RobustShape& next, double reading_db);
 
 // Whether `next`'s table holds at the prior the station's receiver would read the named frame at,
-// by its bound (engine::namedChirpPrior's): the shape has a row and rx reads at that prior (under
-// rx::kWideShortPriorLimitHz). NaN: no.
-bool shortChirpReadable(const rx::RobustShape& next, double prior_bound_hz);
+// by its bound (engine::namedChirpPrior's): the shape has a row and, wideband, rx reads at that
+// prior (under rx::kWideShortPriorLimitHz). At 500 Hz any prior: past the short chirp's own 2 Hz
+// bound rx reads at the chirp's estimate, whose errors (1.3 Hz rms on Poor) and bound the LTS
+// corrects as it does the full chirp's. NaN or infinite: no.
+bool shortChirpReadable(Band band, const rx::RobustShape& next, double prior_bound_hz);
 
 // Whether the short chirp pays for the peer's next frame, of shape `next` (its modulation and code;
 // an OFDM frame's are its rung's modulation and rx::ofdmDataCode): read as its table was measured
@@ -132,9 +155,8 @@ bool shortChirpReadable(const rx::RobustShape& next, double prior_bound_hz);
 // of the prior the station's receiver would read the named frame at, +inf without one; retry_s:
 // what a missed frame costs the call (the sender's wait and the full resend); saved_s: the full
 // chirp's airtime less the short one's. Without a measurement (the shape's, at that prior, at a
-// reading below it, or no reading), never. A band without a short chirp is the caller's
-// (sync::hasShortChirp).
-bool shortChirpPays(const rx::RobustShape& next, double reading_db, double prior_bound_hz,
-                    double retry_s, double saved_s);
+// reading below it, or no reading), never.
+bool shortChirpPays(Band band, const rx::RobustShape& next, double reading_db,
+                    double prior_bound_hz, double retry_s, double saved_s);
 
 }  // namespace ultra::rate

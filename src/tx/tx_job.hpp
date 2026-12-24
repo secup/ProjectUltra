@@ -74,7 +74,7 @@ struct TxJob {
     // that says so; link.md, The anchor).
     bool anchored = true;
     // Every robust frame's chirp, a RobustBurst's, or an anchored OfdmBurst's anchor: Short only
-    // where the receiver named it and sync::hasShortChirp(band) (sync.md, Short chirps).
+    // where the receiver named it (sync.md, Short chirps).
     sync::ChirpLength chirp = sync::ChirpLength::Full;
 };
 

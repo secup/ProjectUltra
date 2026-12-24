@@ -24,13 +24,11 @@ BandReceiver::BandReceiver(std::span<const BandListening> bands, const Acceptanc
     for (const BandListening& listening : bands) {
         if (std::ranges::count(listeners_, listening.band, &Listener::band) > 0)
             throw std::invalid_argument("a band is listened on once");
-        const std::optional<sync::ChirpGeometry> short_chirp =
-            sync::hasShortChirp(listening.band)
-                ? std::optional(sync::chirpOf(listening.band, sync::ChirpLength::Short))
-                : std::nullopt;
-        listeners_.push_back({.band = listening.band,
-                              .receiver = RobustReceiver(listening.band, listening.shapes, accepts,
-                                                         listening.max_report_lag, short_chirp)});
+        listeners_.push_back(
+            {.band = listening.band,
+             .receiver =
+                 RobustReceiver(listening.band, listening.shapes, accepts, listening.max_report_lag,
+                                sync::chirpOf(listening.band, sync::ChirpLength::Short))});
     }
     decided_ = std::numeric_limits<SampleTime>::min();
     follow(std::nullopt);

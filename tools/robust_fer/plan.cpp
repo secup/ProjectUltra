@@ -141,7 +141,7 @@ bool readChirp(const sweep::Options& options, Plan& plan) {
     if (const auto found = options.find("prior-bound-hz"); found != options.end()) {
         const std::optional<double> bound = sweep::parseNumber(found->second);
         if (plan.chirp != sync::ChirpLength::Short || !bound || !(*bound > 0.0) ||
-            !(*bound < sync::phantomBoundHz(sync::kWideShortChirp)))
+            !(*bound < sync::phantomBoundHz(sync::chirpOf(plan.band, sync::ChirpLength::Short))))
             return false;
         plan.prior_bound_hz = bound;
     }
@@ -213,8 +213,6 @@ std::optional<Plan> planOf(std::span<const std::string> args) {
     if (!rungs || !readSweep(*options, plan) || !readBudget(*options, plan)) return std::nullopt;
     plan.rungs = *rungs;
     if (!readBand(*options, plan) || !readChirp(*options, plan)) return std::nullopt;
-    if (plan.chirp == sync::ChirpLength::Short && !sync::hasShortChirp(plan.band))
-        return std::nullopt;
     if (const auto found = options->find("tx-label"); found != options->end()) {
         // A CSV field and a paired_outcomes arm: letters, digits and dots, never empty.
         const bool plain = !found->second.empty() && std::ranges::all_of(found->second, [](char c) {

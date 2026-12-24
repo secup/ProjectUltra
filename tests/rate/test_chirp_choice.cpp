@@ -2,7 +2,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <vector>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "rate/chirp_choice.hpp"
@@ -19,6 +21,20 @@ namespace {
 // A prior every row's table holds at: a frame just read at its own chirp, in a call's turn.
 constexpr double kReadableBoundHz = 1.0;
 
+struct BandRow {
+    Band band;
+    ShortChirpLoss row;
+};
+
+std::vector<BandRow> everyRow() {
+    std::vector<BandRow> rows;
+    for (const ShortChirpLoss& row : kWideShortChirpLosses)
+        rows.push_back({Band::Wide, row});
+    for (const ShortChirpLoss& row : kNarrowShortChirpLosses)
+        rows.push_back({Band::Narrow, row});
+    return rows;
+}
+
 }  // namespace
 
 // One row per DATA rung, its frame's shape as rx reads it: spread's two on one table, DQPSK's on
@@ -26,12 +42,12 @@ constexpr double kReadableBoundHz = 1.0;
 ULTRA_TEST(everyDataRungHasItsRow) {
     for (std::size_t k = 0; k < kRungs.size(); ++k) {
         const Rung& rung = kRungs[k];
-        CHECK(rx::sameShape(kShortChirpLosses[k].shape, rx::dataShapeOf(rung)));
+        CHECK(rx::sameShape(kWideShortChirpLosses[k].shape, rx::dataShapeOf(rung)));
         const ExtraMiss* table = isOfdm(rung) ? kOfdmAnchorExtraMiss.data()
                                  : rung.modulation == Modulation::Spread
                                      ? kSpreadDataExtraMiss.data()
                                      : kDqpskDataExtraMiss.data();
-        CHECK(kShortChirpLosses[k].table.data() == table);
+        CHECK(kWideShortChirpLosses[k].table.data() == table);
     }
 }
 
@@ -41,6 +57,7 @@ ULTRA_TEST(theShortCallsFramesHaveTheirRows) {
     constexpr double kFallbackS = 30.0;
     const auto pays = [](std::size_t air_bits, double reading_db) {
         return shortChirpPays(
+            Band::Wide,
             {.modulation = Modulation::Spread, .code = {.info_bits = 160, .air_bits = air_bits}},
             reading_db, kReadableBoundHz, kFallbackS, 0.82);
     };
@@ -55,11 +72,28 @@ ULTRA_TEST(anOfdmBurstIsShortFromThreeDb) {
     for (const Rung& rung : kRungs) {
         if (!isOfdm(rung)) continue;
         const rx::RobustShape shape = rx::dataShapeOf(rung);
-        CHECK(shortChirpExtraMiss(shape, 2.9) == 1.0);
-        CHECK(!shortChirpPays(shape, 2.9, kReadableBoundHz, 0.1, 0.82));
-        CHECK(shortChirpExtraMiss(shape, 3.0) == 0.015);
-        CHECK(shortChirpPays(shape, 3.0, kReadableBoundHz, 20.0, 0.82));
-        CHECK(!shortChirpPays(shape, 30.0, kReadableBoundHz, 60.0, 0.82));
+        CHECK(shortChirpExtraMiss(Band::Wide, shape, 2.9) == 1.0);
+        CHECK(!shortChirpPays(Band::Wide, shape, 2.9, kReadableBoundHz, 0.1, 0.82));
+        CHECK(shortChirpExtraMiss(Band::Wide, shape, 3.0) == 0.015);
+        CHECK(shortChirpPays(Band::Wide, shape, 3.0, kReadableBoundHz, 20.0, 0.82));
+        CHECK(!shortChirpPays(Band::Wide, shape, 30.0, kReadableBoundHz, 60.0, 0.82));
+    }
+}
+
+// At 500 Hz every OFDM rung goes Short from -3 dB at a lost burst's 26 s, for the 1.572 s its chirp
+// saves, at any prior; a robust frame, unmeasured there, never.
+ULTRA_TEST(anOfdmBurstAt500HzIsShortFromMinusThreeDb) {
+    constexpr double kSaved = 1.572;
+    for (const Rung& rung : kRungs) {
+        const rx::RobustShape shape = rx::dataShapeOf(rung);
+        const auto pays = [&shape](double reading_db, double bound_hz) {
+            return shortChirpPays(Band::Narrow, shape, reading_db, bound_hz, 26.0, kSaved);
+        };
+        CHECK(pays(-3.0, kReadableBoundHz) == isOfdm(rung));
+        CHECK(pays(20.0, 5.0) == isOfdm(rung));
+        CHECK(!pays(-3.1, kReadableBoundHz));
+        CHECK(!pays(20.0, std::numeric_limits<double>::infinity()));
+        CHECK(!pays(20.0, std::numeric_limits<double>::quiet_NaN()));
     }
 }
 
@@ -67,10 +101,12 @@ ULTRA_TEST(anOfdmBurstIsShortFromThreeDb) {
 // below the lowest point, the last share held above the highest; fewer misses at every higher
 // reading.
 ULTRA_TEST(theShortChirpsExtraMissFollowsItsMeasurement) {
-    for (const ShortChirpLoss& row : kShortChirpLosses) {
+    for (const BandRow& each : everyRow()) {
+        const Band band = each.band;
+        const ShortChirpLoss& row = each.row;
         const auto& table = row.table;
-        const auto miss = [&row](double reading_db) {
-            return shortChirpExtraMiss(row.shape, reading_db);
+        const auto miss = [band, &row](double reading_db) {
+            return shortChirpExtraMiss(band, row.shape, reading_db);
         };
         for (const ExtraMiss& point : table)
             CHECK_NEAR(miss(point.reading_db), point.share, 1e-12);
@@ -91,9 +127,11 @@ ULTRA_TEST(theShortChirpsExtraMissFollowsItsMeasurement) {
 // higher reading pays at any retry a lower one pays at; no reading, no short chirp.
 ULTRA_TEST(aShortChirpPaysWhereItsMissesCostLessThanItSaves) {
     constexpr double kSaved = 0.82;
-    for (const ShortChirpLoss& row : kShortChirpLosses) {
-        const auto pays = [&row](double reading_db, double retry_s) {
-            return shortChirpPays(row.shape, reading_db, kReadableBoundHz, retry_s, kSaved);
+    for (const BandRow& each : everyRow()) {
+        const Band band = each.band;
+        const ShortChirpLoss& row = each.row;
+        const auto pays = [band, &row](double reading_db, double retry_s) {
+            return shortChirpPays(band, row.shape, reading_db, kReadableBoundHz, retry_s, kSaved);
         };
         for (const ExtraMiss& point : row.table) {
             const double edge = kSaved / point.share;
@@ -111,19 +149,19 @@ ULTRA_TEST(aShortChirpPaysWhereItsMissesCostLessThanItSaves) {
 // (NaN) and no row, never.
 ULTRA_TEST(aTableHoldsAtThePriorsRxReadsAt) {
     CHECK(rx::kWideShortPriorLimitHz == sync::phantomBoundHz(sync::kWideShortChirp));
-    for (const ShortChirpLoss& row : kShortChirpLosses) {
-        CHECK(shortChirpReadable(row.shape, rx::kWideShortPriorLimitHz - 0.01));
-        CHECK(!shortChirpReadable(row.shape, rx::kWideShortPriorLimitHz));
+    for (const ShortChirpLoss& row : kWideShortChirpLosses) {
+        CHECK(shortChirpReadable(Band::Wide, row.shape, rx::kWideShortPriorLimitHz - 0.01));
+        CHECK(!shortChirpReadable(Band::Wide, row.shape, rx::kWideShortPriorLimitHz));
     }
     // Where the price pays, a prior the table was not read at still takes the full chirp.
-    for (const ShortChirpLoss& row : kShortChirpLosses) {
-        CHECK(shortChirpReadable(row.shape, kReadableBoundHz));
-        CHECK(shortChirpPays(row.shape, 30.0, kReadableBoundHz, 0.1, 0.82));
+    for (const ShortChirpLoss& row : kWideShortChirpLosses) {
+        CHECK(shortChirpReadable(Band::Wide, row.shape, kReadableBoundHz));
+        CHECK(shortChirpPays(Band::Wide, row.shape, 30.0, kReadableBoundHz, 0.1, 0.82));
         for (const double unread :
              {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
               rx::kWideShortPriorLimitHz}) {
-            CHECK(!shortChirpReadable(row.shape, unread));
-            CHECK(!shortChirpPays(row.shape, 30.0, unread, 0.1, 0.82));
+            CHECK(!shortChirpReadable(Band::Wide, row.shape, unread));
+            CHECK(!shortChirpPays(Band::Wide, row.shape, 30.0, unread, 0.1, 0.82));
         }
     }
 }
@@ -133,9 +171,9 @@ ULTRA_TEST(aTableHoldsAtThePriorsRxReadsAt) {
 ULTRA_TEST(anUnmeasuredShapeTakesTheFullChirp) {
     const rx::RobustShape next{.modulation = Modulation::Spread,
                                .code = {.info_bits = 304, .air_bits = 1408}};
-    CHECK(!shortChirpReadable(next, kReadableBoundHz));
-    CHECK(shortChirpExtraMiss(next, 30.0) == 1.0);
-    CHECK(!shortChirpPays(next, 30.0, kReadableBoundHz, 0.1, 0.82));
+    CHECK(!shortChirpReadable(Band::Wide, next, kReadableBoundHz));
+    CHECK(shortChirpExtraMiss(Band::Wide, next, 30.0) == 1.0);
+    CHECK(!shortChirpPays(Band::Wide, next, 30.0, kReadableBoundHz, 0.1, 0.82));
 }
 
 }  // namespace ultra::rate

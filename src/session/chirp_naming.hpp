@@ -20,7 +20,12 @@ struct PeerReading {
     double prior_bound_hz;
 };
 
-// Short where `band` has a short chirp and rate's verdict pays (rate::shortChirpPays): the frame's
+// The chirp a peer's one-bit request names.
+constexpr sync::ChirpLength chirpNamed(bool named_short) {
+    return named_short ? sync::ChirpLength::Short : sync::ChirpLength::Full;
+}
+
+// Short where rate's verdict pays (rate::shortChirpPays): the frame's
 // shape `next` missed behind it, at the reading and the prior, costs less in expected retries
 // (`retry` each) than the two chirps' difference saves.
 sync::ChirpLength chirpFor(Band band, const rx::RobustShape& next, PeerReading reading,

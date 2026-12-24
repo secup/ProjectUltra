@@ -243,13 +243,12 @@ class CallControl {
                SampleTime not_before, std::optional<wire::ControlCode> code = std::nullopt,
                sync::ChirpLength chirp = sync::ChirpLength::Full);
     // The chirp this station names for the peer's next short-call frame from its reading of the
-    // peer (call_short.cpp): Short where the band has one and rate's verdict pays at what a missed
+    // peer (call_short.cpp): Short where rate's verdict pays at what a missed
     // frame costs the call.
     sync::ChirpLength nameChirp(wire::ControlCode code, PeerReading reading) const;
     // The same verdict for the first DATA burst's anchor, at its rung's modulation and what a lost
     // first burst costs (CallSettings::first_burst_retry).
     sync::ChirpLength nameDataChirp(RungCode rung, PeerReading reading) const;
-    sync::ChirpLength requested(bool named_short) const;
     // The call ended: this station identifies, no earlier than `not_before`, if it keyed since
     // its callsign was last on the air and no Ident is already queued to do it.
     void identifyAtEnd(SampleTime not_before);
