@@ -233,14 +233,14 @@ class CallControl {
     void emitWaiting(CallEventKind kind, const Waiting& waiting);
     void tellGone(const Waiting& waiting);  // unless refused
     void endWaiting();
-    void expireWaiting(SampleTime decided_through);
-    // When a caller whose Connect ended at `heard_end` unanswered calls again: the first and the
-    // last start its back-off allows (timeOut), a frame keyed late included.
+    void expireWaiting(SampleTime through);
+    // The first and last start of the next Connect of a caller whose last one ended unanswered at
+    // `heard_end` (timeOut): its back-off counts from `held` if later, and it may key late.
     struct NextConnect {
         SampleTime first;
         SampleTime last;
     };
-    NextConnect nextConnect(Band band, SampleTime heard_end, SampleTime deaf_after) const;
+    NextConnect nextConnect(Band b, SampleTime heard_end, SampleTime deaf, SampleTime held) const;
     bool canAnswerCrossed(const Heard& heard) const;
     bool callUnsent() const;  // Calling: its first frame is still queued
     // Whether an answer may start at `due`, its first legal moment: every reservation of the air is
