@@ -254,9 +254,9 @@ configuration of the same code; the narrow chirp is 2.2 s (session.md, Open).
 - Built: a call takes its caller's band (session.md, The call's band), and a station can answer on
   both (`answers_both_bands`, off: its idle cost on a Pi is not timed).
 - Built: a first burst at 500 Hz, on rate's 500 Hz rows (session.md, A first burst).
-- Measured: a first burst at 500 Hz against the long connect, 960 calls. 150 and 1024 bytes: 1 to
+- Measured: a first burst at 500 Hz against the long connect. 720 pairs, 150 and 1024 bytes: 1 to
   32 % faster from 5 dB up (150 bytes: 30 s for 44); below 0 dB mixed, 12 % slower at 1024 bytes,
-  AWGN -3 dB. 8192 bytes, -3 to 20 dB: 3.5 % faster (se 1.1, ten seeds). It stays.
+  AWGN -3 dB. 240 pairs, 8192 bytes, -3 to 20 dB: 5.3 % faster (se 1.1; session.md). It stays.
 - Built: the short chirp at 500 Hz, 0.63 s for 2.2 s (sync.md and rate.md, Short chirps): 4,000-byte
   calls 3.7 % faster (se 1.2, eight seeds a cell) with it on OFDM's bursts alone. On robust
   bursts and setup frames, with the 336-bit code always taken there, calls showed no gain.
