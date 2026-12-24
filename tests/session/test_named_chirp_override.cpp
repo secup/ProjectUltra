@@ -1,6 +1,6 @@
 // The measurement override of frames 3 and 4's chirp (CallSettings::named_chirp): set, both
-// stations name the given chirp whatever rate would pick, still Full on a band without the short
-// chirp, and the first DATA anchor stays rate's.
+// stations name the given chirp on either band whatever rate would pick, and the first DATA anchor
+// stays rate's.
 
 #include <cstdint>
 #include <optional>
