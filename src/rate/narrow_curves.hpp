@@ -17,7 +17,7 @@ inline constexpr std::array<RobustCurves, 2> kNarrowRobustCurves = {{
     {{2}, {0.430, 0.033}, {3.92, 0.90}},  // spread R3/7
 }};
 
-inline constexpr std::array<OfdmCarrierCurve, 10> kNarrowOfdmCarrierCurves = {{
+inline constexpr std::array<RungCurve, 10> kNarrowOfdmCarrierCurves = {{
     {RungCode{4}, {-0.93, 2.22}},
     {RungCode{5}, {3.19, 2.12}},
     {RungCode{6}, {5.34, 2.11}},
@@ -30,31 +30,39 @@ inline constexpr std::array<OfdmCarrierCurve, 10> kNarrowOfdmCarrierCurves = {{
     {RungCode{13}, {18.25, 2.47}},
 }};
 
-inline constexpr std::array<CarrierShift, 10> kNarrowCarrierShiftDb = {{
-    {ofdmScale(4), kSpreadScale, 8.20},
-    {ofdmScale(5), kSpreadScale, 8.19},
-    {ofdmScale(6), kSpreadScale, 8.37},
-    {ofdmScale(7), kSpreadScale, 8.06},
-    {ofdmScale(8), kSpreadScale, 8.51},
-    {ofdmScale(9), kSpreadScale, 8.86},
-    {ofdmScale(10), kSpreadScale, 8.84},
-    {ofdmScale(11), kSpreadScale, 9.06},
-    {ofdmScale(12), kSpreadScale, 9.12},
-    {ofdmScale(13), kSpreadScale, 9.06},
+// The curves below are not fitted on the source's own reading yet: each is the target's own, moved
+// by the mean difference of the two readings, so its width is the target's.
+inline constexpr std::array<CarriedCurve, 2> kNarrowInformationCurves = {{
+    {RungCode{1}, RungCode{2}, {0.430, 0.033}},
+    {RungCode{2}, RungCode{1}, {0.217, 0.023}},
 }};
 
-inline constexpr std::array<ChirpShift, 11> kNarrowChirpShiftDb = {{
-    {kSpreadScale, 16.89},
-    {ofdmScale(4), 5.83},
-    {ofdmScale(5), 5.31},
-    {ofdmScale(6), 4.50},
-    {ofdmScale(7), 5.25},
-    {ofdmScale(8), 3.83},
-    {ofdmScale(9), 3.12},
-    {ofdmScale(10), 2.42},
-    {ofdmScale(11), 1.25},
-    {ofdmScale(12), 0.56},
-    {ofdmScale(13), -0.27},
+inline constexpr std::array<CarriedCurve, 20> kNarrowCarrierCurves = {{
+    {RungCode{4}, RungCode{1}, {-7.72, 0.64}},  {RungCode{4}, RungCode{2}, {-4.28, 0.90}},
+    {RungCode{5}, RungCode{1}, {-7.71, 0.64}},  {RungCode{5}, RungCode{2}, {-4.27, 0.90}},
+    {RungCode{6}, RungCode{1}, {-7.89, 0.64}},  {RungCode{6}, RungCode{2}, {-4.45, 0.90}},
+    {RungCode{7}, RungCode{1}, {-7.58, 0.64}},  {RungCode{7}, RungCode{2}, {-4.14, 0.90}},
+    {RungCode{8}, RungCode{1}, {-8.03, 0.64}},  {RungCode{8}, RungCode{2}, {-4.59, 0.90}},
+    {RungCode{9}, RungCode{1}, {-8.38, 0.64}},  {RungCode{9}, RungCode{2}, {-4.94, 0.90}},
+    {RungCode{10}, RungCode{1}, {-8.36, 0.64}}, {RungCode{10}, RungCode{2}, {-4.92, 0.90}},
+    {RungCode{11}, RungCode{1}, {-8.58, 0.64}}, {RungCode{11}, RungCode{2}, {-5.14, 0.90}},
+    {RungCode{12}, RungCode{1}, {-8.64, 0.64}}, {RungCode{12}, RungCode{2}, {-5.20, 0.90}},
+    {RungCode{13}, RungCode{1}, {-8.58, 0.64}}, {RungCode{13}, RungCode{2}, {-5.14, 0.90}},
+}};
+
+inline constexpr std::array<RungCurve, 12> kNarrowChirpCurves = {{
+    {RungCode{1}, {-16.41, 0.64}},
+    {RungCode{2}, {-12.97, 0.90}},
+    {RungCode{4}, {-6.76, 2.22}},
+    {RungCode{5}, {-2.12, 2.12}},
+    {RungCode{6}, {0.84, 2.11}},
+    {RungCode{7}, {2.71, 2.07}},
+    {RungCode{8}, {5.33, 2.14}},
+    {RungCode{9}, {8.15, 2.09}},
+    {RungCode{10}, {10.02, 2.19}},
+    {RungCode{11}, {12.89, 2.18}},
+    {RungCode{12}, {15.13, 2.26}},
+    {RungCode{13}, {18.52, 2.47}},
 }};
 
 }  // namespace ultra::rate

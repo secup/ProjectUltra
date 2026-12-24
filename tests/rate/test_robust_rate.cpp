@@ -61,22 +61,18 @@ ULTRA_TEST(goodputIsTheFullRateTimesTheMeanOdds) {
 
 // Frames that read the rung above six widths over its x50 give it 1 / (1 + e^-6) of its full rate
 // (99.75 %): rung 2 from spread R3/14 frames through their bit information alone (one modulation:
-// no carrier SNR heard), rung 3 from spread R3/7 frames through their carrier SNR and the pair's
-// shift.
+// no carrier SNR heard), rung 3 from spread R3/7 frames through their carrier SNR.
 ULTRA_TEST(sixWidthsOverTheRungAbovesX50GiveItNearlyItsFullRate) {
     const double nearly = 1.0 / (1.0 + std::exp(-6.0));
-    const std::optional<RobustCurves> curves_two = robustCurves(Band::Wide, RungCode{2});
-    const std::optional<RobustCurves> curves_three = robustCurves(Band::Wide, RungCode{3});
-    const std::optional<double> shift = carrierShiftDb(Band::Wide, kSpreadScale, kDqpskScale);
-    CHECK(curves_two.has_value() && curves_three.has_value() && shift.has_value());
-    if (!curves_two || !curves_three || !shift) return;
-    const DecodeCurve two = curves_two->information;
+    const DecodeCurve two = kInformationCurves[0].curve;  // rung 2 on rung 1's bit information
+    const std::optional<DecodeCurve> three = carriedCurve(Band::Wide, RungCode{2}, RungCode{3});
+    CHECK(three.has_value());
+    if (!three) return;
     RobustRate rate(Band::Wide, RungCode{1}, kFullRate);
     rate.burst(RungCode{1}, burstAt(1, two.x50 + 6.0 * two.width, kNone, true));
     CHECK_NEAR(rate.goodput(RungCode{2}), fullRate(RungCode{2}) * nearly, 1e-9);
-    const DecodeCurve three = curves_three->carrier_snr_db;
     RobustRate upper(Band::Wide, RungCode{2}, kFullRate);
-    upper.burst(RungCode{2}, burstAt(2, 0.9, three.x50 + 6.0 * three.width - *shift, true));
+    upper.burst(RungCode{2}, burstAt(2, 0.9, three->x50 + 6.0 * three->width, true));
     CHECK_NEAR(upper.goodput(RungCode{3}), fullRate(RungCode{3}) * nearly, 1e-9);
 }
 
@@ -97,10 +93,10 @@ ULTRA_TEST(aStrongChannelClimbsOneRungABurst) {
 
 // A spread frame without a chirp reading counts as no decode at rung 4, yet at the engine's rates
 // it does not hold the crossing for a DQPSK-only window: from rung 2, three strong spread frames
-// wish rung 3, and the first burst of six DQPSK frames at 16.34 dB carrier (rung 4 at 0.9975
-// through the shift) wishes rung 4 with the spread burst still in the window. By hand: a third of
-// the frames fail alone (0.335) and the 6 pairs of 45 with no reading in them fail joined (0.134),
-// so a frame takes 1 + 0.335 / (1 - 0.134 / 0.335) = 1.56 sends and rung 4 is worth 93.26 / 1.56.
+// wish rung 3, and the first burst of six DQPSK frames at 16.34 dB carrier (rung 4 at 0.992) wishes
+// rung 4 with the spread burst still in the window. By hand: a third of the frames fail alone
+// (0.339) and the 6 pairs of 45 with no reading in them fail joined (0.137), so a frame takes 1 +
+// 0.339 / (1 - 0.137 / 0.339) = 1.57 sends and rung 4 is worth 93.26 / 1.57.
 ULTRA_TEST(atTheEnginesRatesOneStrongDqpskBurstCrossesBesideASpreadBurst) {
     const RungCode four = kOfdmRungCodes.front();
     RobustRate rate(Band::Wide, RungCode{2}, kEngineRate);
@@ -110,7 +106,7 @@ ULTRA_TEST(atTheEnginesRatesOneStrongDqpskBurstCrossesBesideASpreadBurst) {
                                                           .carrier_snr_db = 16.34,
                                                           .decoded = true});
     CHECK(rate.burst(RungCode{3}, dqpsk) == four);
-    CHECK_NEAR(rate.joinedGoodput(four), 59.8, 0.1);
+    CHECK_NEAR(rate.joinedGoodput(four), 59.5, 0.1);
     CHECK(rate.joinedGoodput(four) > 3.5 * rate.joinedGoodput(RungCode{3}));
 }
 
@@ -124,7 +120,7 @@ ULTRA_TEST(aSpreadBurstInTheWindowReadsRungFourByItsChirp) {
         frame.chirp_snr_db = 30.0;
     RobustRate rate(Band::Wide, RungCode{2}, kEngineRate);
     CHECK(rate.burst(RungCode{2}, spread) == RungCode{3});
-    const std::vector<FrameReading> dqpsk = burstAt(3, 0.95, 16.34, true);
+    const std::vector<FrameReading> dqpsk = burstAt(3, 0.95, 30.0, true);
     CHECK(rate.burst(RungCode{3}, dqpsk) == four);
     const double chirp = decodeOdds(spread.front(), four);
     CHECK(chirp > 0.99);
@@ -135,19 +131,17 @@ ULTRA_TEST(aSpreadBurstInTheWindowReadsRungFourByItsChirp) {
 
 // A weak fading channel at the engine's rates: rung 3 decodes everything and its frames read rung 4
 // at odds of 0.12. Copies never joined would make it worth 0.12 x 93.3 = 11.2 of rung 3's 15.1. A
-// second copy joined with the first lies 3 dB higher and decodes at 0.56, so a frame takes
-// 1 + 0.88 / (1 - 0.44 / 0.88) = 2.7 sends, 34 a second: the receiver crosses.
+// second copy joined with the first lies 3 dB higher and decodes at 0.44, so a frame takes
+// 1 + 0.88 / (1 - 0.56 / 0.88) = 3.4 sends, 27 a second: the receiver crosses.
 ULTRA_TEST(aJoinedSecondCopyIsWorthTheCrossing) {
     const RungCode four = kOfdmRungCodes.front();
-    const std::optional<double> shift =
-        carrierShiftDb(Band::Wide, kDqpskScale, CarrierScale{rungOfCode(four)->modulation, four});
-    const std::optional<DecodeCurve> curve = carrierCurve(Band::Wide, four);
-    CHECK(shift.has_value() && curve.has_value());
-    if (!shift || !curve) return;
+    const std::optional<DecodeCurve> curve = carriedCurve(Band::Wide, RungCode{3}, four);
+    CHECK(curve.has_value());
+    if (!curve) return;
     const double at = curve->x50 + curve->width * std::log(0.12 / 0.88);
     RobustRate rate(Band::Wide, RungCode{3}, kEngineRate);
-    CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, at - *shift, true)) == four);
-    CHECK_NEAR(rate.joinedGoodput(four), 33.9, 0.5);
+    CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, at, true)) == four);
+    CHECK_NEAR(rate.joinedGoodput(four), 27.3, 0.5);
 }
 
 // A long clean run on AWGN at -11 dB, where rung 2 decodes all its frames, at the readings measured
@@ -261,22 +255,18 @@ ULTRA_TEST(aCrossingThatDoesNotHoldSkipsOneTwoFourToSixteenRobustBursts) {
 namespace ultra::rate {
 
 // Above rung 3 the robust side's up neighbour is OFDM rung 4 (rate.md, The crossing and the connect
-// pick): DQPSK frames read rung 4 on its carrier curve through the DQPSK-to-rung-4 shift, and a
+// pick): DQPSK frames read rung 4 through their carrier SNR, and a
 // carried burst there, six widths over rung 4's x50, crosses up. Rung 2 never skips to it.
 ULTRA_TEST(rungFourIsTheUpNeighbourOfRungThree) {
     const RungCode four = kOfdmRungCodes.front();
-    const std::optional<DecodeCurve> curve = carrierCurve(Band::Wide, four);
-    const std::optional<CarrierScale> scale = carrierScale(four);
-    CHECK(curve && scale);
-    if (!curve || !scale) return;
-    const std::optional<double> shift = carrierShiftDb(Band::Wide, kDqpskScale, *scale);
-    CHECK(shift.has_value());
-    if (!shift) return;
-    const double carrier = curve->x50 + 6.0 * curve->width - *shift;
+    const std::optional<DecodeCurve> curve = carriedCurve(Band::Wide, RungCode{3}, four);
+    CHECK(curve.has_value());
+    if (!curve) return;
+    const double carrier = curve->x50 + 6.0 * curve->width;
     RobustRate rate(Band::Wide, RungCode{3}, kFullRate);
     const std::vector<FrameReading> frames = burstAt(3, 0.95, carrier, true);
     CHECK(rate.burst(RungCode{3}, frames) == four);
-    CHECK_NEAR(rate.joinedGoodput(four), fullRate(four) * curve->at(carrier + *shift), 1e-9);
+    CHECK_NEAR(rate.joinedGoodput(four), fullRate(four) * curve->at(carrier), 1e-9);
     RobustRate two(Band::Wide, RungCode{2}, kFullRate);
     CHECK(two.burst(RungCode{2}, burstAt(2, 0.95, 40.0, true)) == RungCode{3});
 }
@@ -306,10 +296,10 @@ ULTRA_TEST(aRungTheBandDoesNotCarryIsSteppedOver) {
     CHECK(wide.burst(RungCode{2}, frames) == RungCode{3});
 }
 
-// At the engine's rates the crossing's own step: a window of DQPSK frames at 4.5 dB carrier
-// crosses, joined copies counted and no margin asked; at 3.5 dB it stays.
+// At the engine's rates the crossing's own step: a window of DQPSK frames at 3.5 dB carrier
+// crosses, joined copies counted and no margin asked; at 2.5 dB it stays.
 ULTRA_TEST(theCrossingComesWhereJoinedCopiesMakeRungFourWorthMore) {
-    for (const auto& [carrier, wanted] : {std::pair{4.5, 4}, std::pair{3.5, 3}}) {
+    for (const auto& [carrier, wanted] : {std::pair{3.5, 4}, std::pair{2.5, 3}}) {
         RobustRate rate(Band::Wide, RungCode{3}, kEngineRate);
         const std::vector<FrameReading> frames(6, burstAt(3, 0.50, carrier, true).front());
         CHECK(rate.burst(RungCode{3}, frames).value == wanted);

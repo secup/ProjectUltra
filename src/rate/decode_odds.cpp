@@ -32,14 +32,35 @@ double DecodeCurve::at(double x) const {
 const RateCurves& rateCurves(Band band) {
     static constexpr RateCurves kWide{.robust = kRobustCurves,
                                       .ofdm = kOfdmCarrierCurves,
-                                      .carrier_shifts = kCarrierShiftDb,
-                                      .chirp_shifts = kChirpShiftDb};
+                                      .information = kInformationCurves,
+                                      .carrier = kCarrierCurves,
+                                      .chirp = kChirpCurves};
     static constexpr RateCurves kNarrow{.robust = kNarrowRobustCurves,
                                         .ofdm = kNarrowOfdmCarrierCurves,
-                                        .carrier_shifts = kNarrowCarrierShiftDb,
-                                        .chirp_shifts = kNarrowChirpShiftDb};
+                                        .information = kNarrowInformationCurves,
+                                        .carrier = kNarrowCarrierCurves,
+                                        .chirp = kNarrowChirpCurves};
     return band == Band::Narrow ? kNarrow : kWide;
 }
+
+namespace {
+
+std::optional<DecodeCurve> curveOf(std::span<const RungCurve> curves, RungCode rung) {
+    for (const RungCurve& entry : curves) {
+        if (entry.rung == rung) return entry.curve;
+    }
+    return std::nullopt;
+}
+
+std::optional<DecodeCurve> curveOf(std::span<const CarriedCurve> curves, RungCode source,
+                                   RungCode target) {
+    for (const CarriedCurve& entry : curves) {
+        if (entry.source == source && entry.target == target) return entry.curve;
+    }
+    return std::nullopt;
+}
+
+}  // namespace
 
 std::optional<RobustCurves> robustCurves(Band band, RungCode rung) {
     for (const RobustCurves& curves : rateCurves(band).robust) {
@@ -51,82 +72,72 @@ std::optional<RobustCurves> robustCurves(Band band, RungCode rung) {
 std::optional<DecodeCurve> carrierCurve(Band band, RungCode rung) {
     if (const std::optional<RobustCurves> robust = robustCurves(band, rung))
         return robust->carrier_snr_db;
-    for (const OfdmCarrierCurve& curve : rateCurves(band).ofdm) {
-        if (curve.rung == rung) return curve.carrier_snr_db;
-    }
-    return std::nullopt;
+    return curveOf(rateCurves(band).ofdm, rung);
 }
 
-std::optional<CarrierScale> carrierScale(RungCode rung) {
-    const Rung* found = rungOfCode(rung);
-    if (found == nullptr) return std::nullopt;
-    if (found->waveform != Waveform::Ofdm) return CarrierScale{found->modulation};
-    return CarrierScale{found->modulation, rung};
+std::optional<DecodeCurve> carriedCurve(Band band, RungCode source, RungCode target) {
+    return curveOf(rateCurves(band).carrier, source, target);
 }
 
-std::optional<double> carrierShiftDb(Band band, CarrierScale source, CarrierScale target) {
-    for (const CarrierShift& shift : rateCurves(band).carrier_shifts) {
-        if (shift.source == source && shift.target == target) return shift.db;
-    }
-    return std::nullopt;
+std::optional<DecodeCurve> chirpCurve(Band band, RungCode target) {
+    return curveOf(rateCurves(band).chirp, target);
 }
 
-std::optional<double> chirpShiftDb(Band band, CarrierScale target) {
-    for (const ChirpShift& shift : rateCurves(band).chirp_shifts) {
-        if (shift.target == target) return shift.db;
-    }
-    return std::nullopt;
+double Margin::odds() const {
+    return std::isfinite(db) ? 1.0 / (1.0 + std::exp(-db / width_db)) : 0.0;
+}
+
+Margin marginOn(const DecodeCurve& curve, double reading_db) {
+    return {.db = reading_db - curve.x50, .width_db = curve.width};
+}
+
+Margin joined(const Margin& a, const Margin& b) {
+    const double power = std::pow(10.0, a.db / 10.0) + std::pow(10.0, b.db / 10.0);
+    return {.db = 10.0 * std::log10(power), .width_db = std::max(a.width_db, b.width_db)};
 }
 
 namespace {
 
-// Where the frame lies on the target's carrier curve, dB; none: it says nothing there. A rung of
-// its own robust modulation reads its bit information, as its odds do, at the point of the carrier
-// curve with the same odds. A pair of scales with a carrier shift reads the carrier SNR (-inf, no
-// payload symbol heard: nothing). Any other reads the frame's chirp, the one every robust frame is
-// found by and the connect pick reads (spread's carrier SNR saturates with the channel's; S6
-// checked spread's chirps against every rung held out). Any robust frame's chirp is that one
-// measurement (DQPSK's and spread's agree to 0.0001 dB on paired frames); only spread's is asked
-// for, the robust controller climbing no higher than rung 4. An OFDM member has no chirp.
-std::optional<double> onTargetDb(const FrameReading& frame, RungCode target) {
-    if (frame.silent) return std::nullopt;  // its burst's chirp says nothing of it
-    const std::optional<CarrierScale> source = carrierScale(frame.rung);
-    const std::optional<CarrierScale> aim = carrierScale(target);
-    if (!source || !aim) return std::nullopt;
-    const std::optional<RobustCurves> robust = robustCurves(frame.band, target);
-    if (robust && source == aim) {
-        const double widths =
-            (frame.bit_information - robust->information.x50) / robust->information.width;
-        return robust->carrier_snr_db.x50 + widths * robust->carrier_snr_db.width;
-    }
-    if (const std::optional<double> shift = carrierShiftDb(frame.band, *source, *aim))
-        return std::isfinite(frame.carrier_snr_db) ? std::optional(frame.carrier_snr_db + *shift)
-                                                   : std::nullopt;
-    const std::optional<double> chirp = chirpShiftDb(frame.band, *aim);
-    if (source->ofdm != kNoRung || !chirp || !std::isfinite(frame.chirp_snr_db))
-        return std::nullopt;
-    return frame.chirp_snr_db + *chirp;
+// The bit information that decides at a robust rung, in dB: the slope between the rung's own two
+// curves, which fall from decoded to lost over the same frames.
+Margin informationMargin(const RobustCurves& target, const DecodeCurve& curve, double information) {
+    const double db_per_bit = target.carrier_snr_db.width / target.information.width;
+    return {.db = (information - curve.x50) * db_per_bit, .width_db = curve.width * db_per_bit};
 }
 
-double powerSumDb(double a_db, double b_db) {
-    return 10.0 * std::log10(std::pow(10.0, a_db / 10.0) + std::pow(10.0, b_db / 10.0));
+// The frame's margin at the target; none: it says nothing there. Its bit information on a rung of
+// its own robust modulation, its carrier SNR where the pair has a curve (-inf, no payload symbol
+// heard: nothing), else the chirp a robust frame was found by. An OFDM member has no chirp.
+std::optional<Margin> marginAt(const FrameReading& frame, RungCode target) {
+    if (frame.silent) return std::nullopt;  // its burst's chirp says nothing of it
+    if (const std::optional<RobustCurves> robust = robustCurves(frame.band, target)) {
+        const std::optional<DecodeCurve> information =
+            frame.rung == target ? robust->information
+                                 : curveOf(rateCurves(frame.band).information, frame.rung, target);
+        if (information) return informationMargin(*robust, *information, frame.bit_information);
+    }
+    if (const std::optional<DecodeCurve> carrier = carriedCurve(frame.band, frame.rung, target))
+        return std::isfinite(frame.carrier_snr_db)
+                   ? std::optional(marginOn(*carrier, frame.carrier_snr_db))
+                   : std::nullopt;
+    const std::optional<DecodeCurve> chirp = chirpCurve(frame.band, target);
+    if (!isRobust(frame.rung) || !chirp || !std::isfinite(frame.chirp_snr_db)) return std::nullopt;
+    return marginOn(*chirp, frame.chirp_snr_db);
 }
 
 }  // namespace
 
 double decodeOdds(const FrameReading& frame, RungCode target) {
-    const std::optional<DecodeCurve> curve = carrierCurve(frame.band, target);
-    const std::optional<double> at = onTargetDb(frame, target);
-    return curve && at ? curve->at(*at) : 0.0;
+    return marginAt(frame, target).value_or(Margin{}).odds();
 }
 
 double joinedOdds(const FrameReading& a, const FrameReading& b, RungCode target) {
-    const double either = 1.0 - (1.0 - decodeOdds(a, target)) * (1.0 - decodeOdds(b, target));
-    const std::optional<DecodeCurve> curve = carrierCurve(a.band, target);
-    const std::optional<double> at_a = onTargetDb(a, target);
-    const std::optional<double> at_b = onTargetDb(b, target);
-    if (!curve || !at_a || !at_b) return either;
-    return std::max(either, curve->at(powerSumDb(*at_a, *at_b)));
+    const std::optional<Margin> at_a = marginAt(a, target);
+    const std::optional<Margin> at_b = marginAt(b, target);
+    const double either =
+        1.0 - (1.0 - at_a.value_or(Margin{}).odds()) * (1.0 - at_b.value_or(Margin{}).odds());
+    if (!at_a || !at_b) return either;
+    return std::max(either, joined(*at_a, *at_b).odds());
 }
 
 }  // namespace ultra::rate

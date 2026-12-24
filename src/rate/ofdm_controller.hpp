@@ -78,7 +78,8 @@ inline constexpr std::size_t kOfdmWindowBursts = 4;
 using SurplusBound = std::array<double, kOfdmWindowBursts>;
 
 inline constexpr std::size_t kOfdmRungs = kOfdmRungCodes.size();
-using PerOfdmRung = std::array<double, kOfdmRungs>;  // in kOfdmRungCodes order
+using PerOfdmRung = std::array<double, kOfdmRungs>;                     // in kOfdmRungCodes order
+inline constexpr std::size_t kRobustRungs = kLadderRungs - kOfdmRungs;  // the ladder's first
 
 // The controller's measured policy: H, C_sr and the climb bound (rate.md, Measured before the
 // switch turns on). No defaults exist in src: a station without one holds its first rung, and the
@@ -125,10 +126,11 @@ class OfdmController {
     double expected(RungCode rung) const;
 
    private:
-    // One member as evidence at every rung of the ladder: a power ratio on that rung's own scale,
-    // which joined copies add. Zero: nothing usable arrived there.
+    // One member as evidence at every rung of the ladder. Zero power, or no margin: nothing usable
+    // arrived there.
     struct Copy {
-        LadderRate power{};
+        PerOfdmRung power{};  // a ratio on each OFDM rung's own scale, which joined copies add
+        std::array<Margin, kRobustRungs> robust{};  // by ladderIndex
         bool robust_vote = false;  // the member's LTS was read: it speaks for the robust rungs
     };
     struct Weighed {
@@ -145,6 +147,7 @@ class OfdmController {
     void remember(Weighed weighed);
     RungCode choose(bool may_climb);
     FrameSends sends(std::size_t index) const;
+    FrameSends robustSends(std::size_t index) const;
     double meanRate(std::size_t index) const {  // index: ladderIndex
         return config_.full_rate[index] / sends_[index].mean;
     }

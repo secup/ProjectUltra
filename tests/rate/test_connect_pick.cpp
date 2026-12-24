@@ -1,5 +1,5 @@
-#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <optional>
 
@@ -59,20 +59,11 @@ ULTRA_TEST(thePickRisesWithTheConnectsChirpSnr) {
     }
 }
 
-// The chirp reaches every rung's scale, each once: the pick weighs the whole ladder.
-ULTRA_TEST(theChirpReachesEveryRungsScaleOnce) {
-    for (const Rung& rung : kRungs) {
-        const std::optional<CarrierScale> scale = carrierScale(rung.code);
-        CHECK(scale.has_value() && carrierCurve(Band::Wide, rung.code).has_value());
-        if (!scale) continue;
-        CHECK(chirpShiftDb(Band::Wide, *scale).has_value());
-        CHECK(std::ranges::count_if(kChirpShiftDb, [&](const ChirpShift& shift) {
-                  return shift.target == *scale;
-              }) == 1);
-    }
-    for (const ChirpShift& shift : kChirpShiftDb)
-        CHECK(std::ranges::any_of(
-            kRungs, [&](const Rung& rung) { return carrierScale(rung.code) == shift.target; }));
+// The chirp reads every rung, each on one curve: the pick weighs the whole ladder.
+ULTRA_TEST(theChirpReadsEveryRungOnce) {
+    CHECK(kChirpCurves.size() == kRungs.size());
+    for (std::size_t i = 0; i < kRungs.size(); ++i)
+        CHECK(kChirpCurves[i].rung == kRungs[i].code);
 }
 
 // A Connect without a chirp reading gives no pick and no odds: the call's configured rung stands.
@@ -87,19 +78,17 @@ ULTRA_TEST(noChirpReadingNoPick) {
 }
 
 // Every rung's member odds are a probability that never falls as the Connect reads stronger, on
-// the carrier curve at the rung's chirp shift (a short payload's pick weighs them per rung).
+// the rung's chirp curve (a short payload's pick weighs them per rung).
 ULTRA_TEST(eachRungsOddsRiseWithTheConnectsChirpSnr) {
     for (const Rung& rung : kRungs) {
-        const std::optional<CarrierScale> scale = carrierScale(rung.code);
-        const std::optional<DecodeCurve> curve = carrierCurve(Band::Wide, rung.code);
-        CHECK(scale && curve);
-        if (!scale || !curve) continue;
-        const std::optional<double> shift = chirpShiftDb(Band::Wide, *scale);
+        const std::optional<DecodeCurve> curve = chirpCurve(Band::Wide, rung.code);
+        CHECK(curve.has_value());
+        if (!curve) continue;
         double last = 0.0;
         for (int half_db = -20; half_db <= 80; ++half_db) {
             const double db = 0.5 * half_db;
             const std::optional<double> odds = connectOdds(Band::Wide, db, rung.code);
-            CHECK(odds && shift && *odds == curve->at(db + *shift));
+            CHECK(odds && *odds == curve->at(db));
             if (!odds) continue;
             CHECK(*odds >= 0.0 && *odds <= 1.0 && *odds >= last);
             last = *odds;

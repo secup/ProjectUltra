@@ -72,7 +72,7 @@ ULTRA_TEST(theOddsAllowForTheReadingsSpread) {
         const double spread = firstBurstOdds(Band::Wide, snr, rung).value_or(-1.0);
         CHECK(sharp > 0.5 ? spread < sharp : spread > sharp);
     }
-    CHECK(std::abs(firstBurstOdds(Band::Wide, 10.0, rung).value_or(0.0) - 0.925477) < 1e-6);
+    CHECK(std::abs(firstBurstOdds(Band::Wide, 10.0, rung).value_or(0.0) - 0.918612) < 1e-6);
     CHECK(std::abs(firstBurstOdds(Band::Wide, 60.0, rung).value_or(0.0) - 1.0) <
           1e-9);  // the weights' sum
 }

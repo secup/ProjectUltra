@@ -47,14 +47,15 @@ std::optional<PerOfdmRung> memberSnrDb(const OfdmReducer& reducer,
     return db;
 }
 
-// A carrier SNR read at `from`, as a power ratio on the robust rung `to`'s scale; 0 without a
-// reading or a shift between the two scales.
-double robustPower(Band band, std::optional<double> carrier_snr_db, RungCode from, RungCode to) {
-    const std::optional<CarrierScale> source = carrierScale(from);
-    const std::optional<CarrierScale> target = carrierScale(to);
-    if (!carrier_snr_db || !source || !target) return 0.0;
-    const std::optional<double> shift = carrierShiftDb(band, *source, *target);
-    return shift ? powerRatio(*carrier_snr_db + *shift) : 0.0;
+// A member's margins at the robust rungs from its carrier SNR, read at `from`: none where the pair
+// has no curve.
+std::array<Margin, kRobustRungs> robustMargins(Band band, RungCode from, double carrier_snr_db) {
+    std::array<Margin, kRobustRungs> margins{};
+    for (std::size_t i = 0; i < kRobustRungs; ++i) {
+        if (const std::optional<DecodeCurve> curve = carriedCurve(band, from, kRungs[i].code))
+            margins[i] = marginOn(*curve, carrier_snr_db);
+    }
+    return margins;
 }
 
 struct Mean {
@@ -94,14 +95,13 @@ OfdmController::Weighed OfdmController::weigh(const OfdmBurstView& burst) const 
         weighed.valid_reading = true;
         Copy copy;
         for (std::size_t i = 0; i < kOfdmRungs; ++i)
-            copy.power[ladderIndex(kOfdmRungCodes[i])] = powerRatio((*snr_db)[i]);
-        // The robust rungs read the member's carrier SNR, moved to each one's scale
-        // (decode_odds.hpp; no shift, no odds there). An LTS the meter reads none is below its
-        // resolution (rx.md, What the LTS meter reads), no evidence.
+            copy.power[i] = powerRatio((*snr_db)[i]);
+        // The robust rungs read the member's carrier SNR on the pair's own curve (decode_odds.hpp;
+        // no curve, no odds there). An LTS the meter reads none is below its resolution (rx.md,
+        // What the LTS meter reads), no evidence.
         copy.robust_vote = slot.carrier_snr_db.has_value();
-        for (const RobustCurves& robust : rateCurves(band_).robust)
-            copy.power[ladderIndex(robust.rung)] =
-                robustPower(band_, slot.carrier_snr_db, burst.read_rung, robust.rung);
+        if (const std::optional<double> carrier_db = slot.carrier_snr_db)
+            copy.robust = robustMargins(band_, burst.read_rung, *carrier_db);
         weighed.copies.push_back(copy);
     }
     // An announced member rx never reported delivered nothing at any rung and left no copy.
@@ -141,12 +141,12 @@ void OfdmController::remember(Weighed weighed) {
 // 1 + F1 + F2 + F3 + ...: Fk, the chance that k joined copies still fail, over the window's
 // members (F2 over its pairs), the rest estimated from their ratio (rate.md, Sends a frame takes).
 FrameSends OfdmController::sends(std::size_t index) const {
-    const RungCode rung = kRungs[index].code;
-    const std::optional<RobustCurves> robust = robustCurves(band_, rung);
-    std::vector<double> power;  // the members with a vote, 0 where nothing arrived
+    const std::optional<std::size_t> ofdm = ofdmRungIndex(kRungs[index].code);
+    if (!ofdm) return robustSends(index);
+    std::vector<double> power;  // every member's, 0 where nothing arrived
     for (const std::vector<Copy>& burst : window_)
         for (const Copy& copy : burst)
-            if (!robust || copy.robust_vote) power.push_back(copy.power[index]);
+            power.push_back(copy.power[*ofdm]);
     std::vector<double> once;
     std::vector<double> twice;
     for (std::size_t a = 0; a < power.size(); ++a) {
@@ -158,21 +158,26 @@ FrameSends OfdmController::sends(std::size_t index) const {
     const auto members = static_cast<double>(power.size());
     const double one_reads = static_cast<double>(once.size()) / members;
     const double two_read = static_cast<double>(twice.size()) / (members * (members + 1.0) / 2.0);
-    if (robust) {
-        const auto share = [&](std::span<const double> readings_db) {
-            Mean odds;
-            for (const double x : readings_db)
-                odds.add(robust->carrier_snr_db.at(x));
-            return odds.value();
-        };
-        return frameSends(1.0 - one_reads * share(once), 1.0 - two_read * share(twice));
-    }
-    const std::optional<std::size_t> ofdm = ofdmRungIndex(rung);
-    if (!ofdm) return frameSends(1.0, 1.0);
     const ReadingLaw& law = laws_[*ofdm];
     const double fading = fadingShare(law, once);
     return frameSends(1.0 - one_reads * decodedShare(law, once, fading, once.size()),
                       1.0 - two_read * decodedShare(law, twice, fading, once.size()));
+}
+
+// The same of a robust rung, over the members whose LTS was read.
+FrameSends OfdmController::robustSends(std::size_t index) const {
+    std::vector<Margin> margins;
+    for (const std::vector<Copy>& burst : window_)
+        for (const Copy& copy : burst)
+            if (copy.robust_vote) margins.push_back(copy.robust[index]);
+    Mean once;
+    Mean twice;
+    for (std::size_t a = 0; a < margins.size(); ++a) {
+        once.add(margins[a].odds());
+        for (std::size_t b = a; b < margins.size(); ++b)
+            twice.add(joined(margins[a], margins[b]).odds());
+    }
+    return frameSends(1.0 - once.value(), 1.0 - twice.value());
 }
 
 double OfdmController::recutBytes(const OfdmBurstView& burst) const {

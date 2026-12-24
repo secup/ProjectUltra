@@ -15,12 +15,9 @@ constexpr double kTwoCopiesDb = 3.010299956639812;  // 10 lg 2: two copies joine
 
 std::optional<double> connectOdds(Band band, double connect_chirp_snr_db, RungCode rung) {
     if (!std::isfinite(connect_chirp_snr_db)) return std::nullopt;
-    const std::optional<CarrierScale> scale = carrierScale(rung);
-    const std::optional<DecodeCurve> curve = carrierCurve(band, rung);
-    if (!scale || !curve) return std::nullopt;
-    const std::optional<double> shift = chirpShiftDb(band, *scale);
-    if (!shift) return std::nullopt;
-    return curve->at(connect_chirp_snr_db + *shift);
+    const std::optional<DecodeCurve> curve = chirpCurve(band, rung);
+    if (!curve) return std::nullopt;
+    return curve->at(connect_chirp_snr_db);
 }
 
 std::optional<RungCode> connectPick(Band band, double connect_chirp_snr_db,
