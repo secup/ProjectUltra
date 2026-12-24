@@ -206,7 +206,7 @@ ULTRA_TEST(aLineThatCannotReleaseItsRadioSaysSoAtTheEnd) {
 ULTRA_TEST(aCommandThatHangsIsToldUntilTheRadioIsReleased) {
     struct Gates {
         std::atomic<bool> key{false};
-        std::atomic<bool> release{true};  // the line's first command passes
+        std::atomic<bool> release{false};  // the line's first command passes it
         std::atomic<int> releases{0};
         std::atomic<int> keys{0};
     };
@@ -214,8 +214,8 @@ ULTRA_TEST(aCommandThatHangsIsToldUntilTheRadioIsReleased) {
        public:
         explicit GatedRadio(Gates& gates) : gates_(gates) {}
         bool set(bool keyed) override {
-            ++(keyed ? gates_.keys : gates_.releases);
-            while (!(keyed ? gates_.key : gates_.release).load())
+            const bool first = ++(keyed ? gates_.keys : gates_.releases) == 1 && !keyed;
+            while (!first && !(keyed ? gates_.key : gates_.release).load())
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             return true;
         }
@@ -234,9 +234,8 @@ ULTRA_TEST(aCommandThatHangsIsToldUntilTheRadioIsReleased) {
     PttLine line(std::make_unique<GatedRadio>(gates),
                  {.edges = [&] { return edges.load(); }, .periods = [&] { return ++periods; }},
                  kLimits, samplesFromMs(300));
-    CHECK(until([&] { return gates.releases == 1; }));
-    gates.release = false;
     edges = 1;
+    CHECK(until([&] { return gates.keys == 1; }) && gates.releases == 1);
     CHECK(until([&] { return line.fault() == PttFault::CommandHangs; }) && !line.keyed());
     gates.key = true;  // it answers, late: the release that follows is out, inside its own bound
     CHECK(until([&] { return gates.releases == 2; }));
