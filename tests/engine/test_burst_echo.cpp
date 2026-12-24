@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 
 #include "base/rung.hpp"
@@ -59,6 +60,11 @@ ULTRA_TEST(twoReadingsSideBySideAreKeptApartAndAnsweredOnce) {
         for (const SampleTime start : starts) {
             const engine::DataOutcome read =
                 receiver.event(receiver_events::failedMember(kRung, start, k), 0);
+            // Each burst's number, from its first event to its ACK.
+            const std::uint32_t number = start == kStart ? 1 : 2;
+            CHECK(read.rx_burst == number && read.read && read.read->slot == k);
+            CHECK(!read.settled || read.settled->rx_burst == number);
+            CHECK(!read.ack || read.ack->rx_burst == number);
             if (read.ack) ++answers;
             const auto& settled = read.settled;
             if (settled && settled->failed == members && settled->descriptor_rung == kRung) ++whole;

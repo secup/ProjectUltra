@@ -91,7 +91,7 @@ struct CallTrace {
     // AckSent), else the control step that decided it (the time of the station's own event).
     SampleTime at = 0;
     std::uint32_t turn = 0;      // the sender's turn: one per DATA key-down reported
-    std::uint32_t rx_burst = 0;  // the receiver's burst: one per burst closed
+    std::uint32_t rx_burst = 0;  // the receiver's burst: one per burst opened
     // The anchor's first chirp sample on the air (a burst without one: its descriptor's first
     // sample): the sender's key-down, or the receiver's sync less its input latency.
     SampleTime chirp_at = kTraceUnsetTime;

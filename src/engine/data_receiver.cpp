@@ -109,9 +109,9 @@ bool DataReceiver::isData(const rx::RxEvent& event) {
 DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_latency) {
     assert(isData(event));
     DataOutcome outcome;
-    outcome.rx_burst = bursts_closed_ + 1;
     if (event.path_cfo) path_cfo_ = event.path_cfo;
     OpenBurst& burst = open_.of(event);
+    outcome.rx_burst = burst.number;
     // A decoded descriptor announces the sender's epoch (link.md, The receiver adopts a re-cut from
     // the descriptor): a new one is adopted from its window base, a repeat is not read.
     if (event.kind == rx::RxEventKind::DescriptorDecoded && event.descriptor)
@@ -129,7 +129,7 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
         read.reading == MemberReading::Decoded || event.kind == rx::RxEventKind::DescriptorDecoded;
     // A second burst's, not the first one's read again: it follows the first one's answer.
     const bool follows = event.evidence.start - input_latency > answered_from_.value_or(0);
-    if (outcome.evidence && bursts_closed_ > 0 && follows) caller_went_on_ = true;
+    if (outcome.evidence && burst_closed_ && follows) caller_went_on_ = true;
     outcome.accepted = arq_.takeAccepted();
     for (const link::StreamPiece& piece : arq_.takeDelivered()) {
         file_.add(piece.offset, piece.bytes);
@@ -142,6 +142,7 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
         const auto before = marks();
         const bool may_be_asked = asked_code_.has_value();
         outcome.ack = close(open_.take(event), input_latency, outcome);
+        if (outcome.ack) outcome.ack->rx_burst = outcome.rx_burst;
         outcome.expectation_changed = marks() != before || may_be_asked != asked_code_.has_value();
     }
     return outcome;
@@ -204,7 +205,8 @@ std::optional<AckJob> DataReceiver::close(const OpenBurst& burst, SampleTime inp
     const std::vector<bool>& refused = burst.refused;
     const ClosedBurst closed{
         .events = &events, .refused = &refused, .input_latency = input_latency};
-    outcome.settled = settlementOf(closed, ++bursts_closed_);
+    outcome.settled = settlementOf(closed, burst.number);
+    burst_closed_ = true;
     if (caller_went_on_) asked_code_.reset();
     // An OFDM burst opens with its descriptor's verdict; the rung is its members' (M5 S3).
     const auto first_member = std::find_if(events.begin(), events.end(),
@@ -268,7 +270,6 @@ AckJob DataReceiver::answer(const tx::AckShape& shape, SampleTime end, ClosedBur
                   .key = ack_key_,
                   .shape = &shape,
                   .not_before = plan.not_before,
-                  .rx_burst = bursts_closed_,
                   .named_from = named_from};
 }
 

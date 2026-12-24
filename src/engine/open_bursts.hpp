@@ -5,6 +5,7 @@
 // their events.
 
 #include <algorithm>
+#include <cstdint>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -19,6 +20,7 @@ namespace ultra::engine {
 // A burst's events, in rx's order and all at one shape, and whether a member decoded but wire
 // refused it (rate then counts it as not decoded).
 struct OpenBurst {
+    std::uint32_t number;  // the call trace's rx_burst, from 1 in the order the bursts opened
     std::vector<rx::RxEvent> events;
     std::vector<bool> refused;
 };
@@ -33,7 +35,8 @@ class OpenBursts {
             return startOf(burst) + kMaxBurstSamples < start;
         });
         const auto known = std::ranges::find(open_, start, startOf);
-        return known != open_.end() ? *known : open_.emplace_back(OpenBurst{{}, {}});
+        if (known != open_.end()) return *known;
+        return open_.emplace_back(OpenBurst{.number = ++opened_, .events = {}, .refused = {}});
     }
 
     // Closes the burst `event`, its last, belongs to.
@@ -58,6 +61,7 @@ class OpenBursts {
     }
 
     std::vector<OpenBurst> open_;  // each with an event
+    std::uint32_t opened_ = 0;
 };
 
 }  // namespace ultra::engine

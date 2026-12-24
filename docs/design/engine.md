@@ -928,7 +928,9 @@ The receiver (B) records:
   can lag it across a gap. Seqs an adoption abandons are claimed by no ACK: the sender re-cut their
   bytes under the new epoch.
 - **Covered**: each stream interval ARQ delivered, with the burst it was read in.
-- **Settled**: each burst it closed (one per closing event, answered or not): its local burst number,
+- **Settled**: each burst it closed (one per closing event, answered or not): its local burst number
+  (given when the burst opens, and the same in every record of it: bursts read side by side settle
+  in the order they end, and one rx gives up leaves a gap),
   the chirp's sync less the input latency (on B's air clock), the rung its members were read at, the
   descriptor's rung and epoch (unset when the descriptor was lost), and how many members decoded and
   failed.

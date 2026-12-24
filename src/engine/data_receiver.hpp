@@ -220,7 +220,7 @@ class DataReceiver {
     // a full burst otherwise: a receiver that lost the descriptor answers from the W end.
     std::optional<std::size_t> burst_members_;
     sync::ChirpLength burst_chirp_ = sync::ChirpLength::Full;
-    std::uint32_t bursts_closed_ = 0;              // the call trace's rx_burst
+    bool burst_closed_ = false;                    // one has, answered or not
     std::optional<SampleTime> answered_from_;      // the last answer's AckJob::not_before
     std::optional<rx::ReplyWindow> reply_window_;  // the last ACK's, until a burst closes
     std::optional<sync::CfoTracker> path_cfo_;     // the latest OFDM burst's (RxEvent::path_cfo)
