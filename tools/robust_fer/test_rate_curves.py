@@ -11,6 +11,7 @@ catalog's), every OFDM rung its own; a shift missing a channel has no mean; a ch
 target never decides (OFDM 13 failing every Poor frame) is named missing and withholds the shift
 and the prediction, while one deciding on every channel is the four channels' plain mean;
 frames pair only at one dial; a channel whose decodes are separable shows no curve of its own and leaves the pooled one; a
+curve much steeper than the readings' spread is found, where full Newton steps overshoot; a
 chirp's reading carries onto a carrier scale through its own shift and predicts there, a frame
 without one left out; a file of the header before the chirp reads it as none, one with the
 readings out of order is refused; a line of another width is refused. Predictions match each
@@ -173,6 +174,24 @@ def separating(work):
              2.0 < fitted["carrier"][0][0] < 4.0, "a separable channel leaves the pooled curve")]
 
 
+def steep():
+    """A curve of width 0.024 at 0.1, each reading weighted by its true shares: three in ten spread
+    over 0 to 1, the rest at 1. The likelihood's maximum is the curve itself."""
+    readings = [(i / 200.0, 3.0) for i in range(201)] + [(1.0, 7.0 * 201)]
+    total = sum(w for _, w in readings)
+    mean = sum(x * w for x, w in readings) / total
+    scale = math.sqrt(sum(w * (x - mean) ** 2 for x, w in readings) / total)
+    points = []
+    for x, w in readings:
+        share = 1.0 / (1.0 + math.exp(-(x - 0.1) / 0.024))
+        points += [((x - mean) / scale, 1.0, w * share), ((x - mean) / scale, 0.0, w * (1.0 - share))]
+    fit = rc.newton(points)
+    return [(fit is not None and abs(mean - fit[0] * scale / fit[1] - 0.1) < 1e-6 and
+             abs(scale / fit[1] - 0.024) < 1e-6, "a steep curve is found"),
+            (rc.newton([(z / 10.0, float(z > 3), 1.0) for z in range(-20, 20)]) is None,
+             "separable decodes have no curve")]
+
+
 def deciding(work):
     """Spread, DQPSK and OFDM 4 and 13 on every channel, OFDM 13 failing every Poor frame: spread
     to 13 names Poor missing, prints no mean and predicts nothing; spread to 4 is the plain mean of
@@ -306,7 +325,7 @@ def main():
     robust_fer, work = (os.path.abspath(a) for a in sys.argv[1:3])
     os.makedirs(work, exist_ok=True)
     checks = (fitting(work) + carrying(work) + modems(robust_fer, work) + covering(work) +
-              saturating() + separating(work) + deciding(work) + chirping(work) + predicting(work) +
+              saturating() + separating(work) + steep() + deciding(work) + chirping(work) + predicting(work) +
               refusing(work))
     failed = [what for ok, what in checks if not ok]
     print("rate_curves: " + ("failed: " + ", ".join(failed) if failed else "passed"))

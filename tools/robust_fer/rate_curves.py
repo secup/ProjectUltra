@@ -68,19 +68,33 @@ MODEMS = {**ROBUST_MODEMS, **{str(r): f"OFDM{r}" for r in range(4, 14)}}
 DRAWS = 1000  # bootstrap draws: nearest ranks 2.5 % and 97.5 % bound the 95 % interval
 
 
+def likelihood(points, a, b):
+    """sum w log P(y | sigma(a + b z)) over points [(z, y, w)], its gradient and its curvature."""
+    total = ga = gb = haa = hab = hbb = 0.0
+    for z, y, w in points:
+        s = min(max(a + b * z, -700.0), 700.0)
+        p = 1.0 / (1.0 + math.exp(-s))
+        total += w * (y * s - max(s, 0.0) - math.log1p(math.exp(-abs(s))))
+        r, v = w * (y - p), w * p * (1.0 - p)
+        ga, gb, haa, hab, hbb = ga + r, gb + r * z, haa + v, hab + v * z, hbb + v * z * z
+    return total, ga, gb, haa, hab, hbb
+
+
 def newton(points, a=0.0, b=1.0):
-    """(a, b) maximizing sum w log P(y | sigma(a + b z)) over points [(z, y, w)]; None when the
-    decodes are separable (the likelihood has no maximum) or it does not settle."""
+    """(a, b) maximizing the likelihood of points [(z, y, w)]; None when the decodes are separable
+    (it has no maximum) or it does not settle. A step that lowers it is halved: a full one
+    overshoots on a curve much steeper than the first guess, and never comes back."""
+    here = likelihood(points, a, b)
     for _ in range(100):
-        ga = gb = haa = hab = hbb = 0.0
-        for z, y, w in points:
-            p = 1.0 / (1.0 + math.exp(-min(max(a + b * z, -700.0), 700.0)))
-            r, v = w * (y - p), w * p * (1.0 - p)
-            ga, gb, haa, hab, hbb = ga + r, gb + r * z, haa + v, hab + v * z, hbb + v * z * z
+        total, ga, gb, haa, hab, hbb = here
         det = haa * hbb - hab * hab
         if det <= 0.0:
             return None
         da, db = (hbb * ga - hab * gb) / det, (haa * gb - hab * ga) / det
+        here = likelihood(points, a + da, b + db)
+        while here[0] < total - 1e-12 * abs(total) and abs(da) + abs(db) >= 1e-10:
+            da, db = da / 2.0, db / 2.0
+            here = likelihood(points, a + da, b + db)
         a, b = a + da, b + db
         if abs(b) > 1e6:
             return None
