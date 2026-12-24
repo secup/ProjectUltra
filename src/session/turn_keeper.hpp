@@ -5,6 +5,7 @@
 // to its transmitter and what it heard, and asks what this station may start.
 
 #include <cstdint>
+#include <optional>
 
 #include "base/sample_time.hpp"
 #include "link/turn_timing.hpp"
@@ -46,19 +47,24 @@ class TurnKeeper {
 
     // The holder. Every byte of its batch is acknowledged.
     void batchDone();
-    // Whether it may key a Grant at `now`: holding, or once an unanswered one's span has passed.
-    // None after the last attempt, nor past the last turn number: the call closes.
-    bool mayGrant(SampleTime now) const;
-    // Whether it may start anything else at `now`, the Disconnect included: a grant out, its last
+    // `decided`: everything that arrived up to there is decided, so no burst of the granted turn is
+    // still being read. Whether it may key a Grant: holding, or once an unanswered one's span has
+    // passed. None after the last attempt, nor past the last turn number: the call closes.
+    bool mayGrant(SampleTime decided) const;
+    // Whether it may start anything else, the Disconnect included: a grant out, its last
     // attempt too, holds the air until its span has passed.
-    bool mayStart(SampleTime now) const;
+    bool mayStart(SampleTime decided) const;
     // The Grant is handed to the transmitter: from here the turn is given, whatever its report
     // says.
     void grantTaken();
     // Its report: the end it had planned or reached, the later, on this station's clock.
     void grantSent(SampleTime end, const link::GrantTiming& timing);
-    // An answer to a burst of the granted turn is handed over: no more grants of it.
-    void answerTaken();
+    // The next Grant's numbers: a new turn's first attempt, or the same turn's next.
+    struct Grant {
+        std::uint16_t turn;
+        std::uint8_t attempt;
+    };
+    Grant nextGrant() const;
     // Its next batch may start without a grant: only behind the peer's Empty, which left it
     // listening for that turn. Behind this station's own batch the peer still listens for that one.
     bool maySendNext() const;
@@ -71,12 +77,21 @@ class TurnKeeper {
     // answer inside the span.
     bool mayBurst(SampleTime burst_end) const;
     void burstTaken();
-    // Whether an Empty, its end planned at `end`, still falls inside the first burst's place.
-    bool mayDecline(SampleTime end) const;
+    // The span's end; no burst of it is unanswered later than that.
+    SampleTime until() const { return until_; }
+    // The end of the air a grant holds, while mayStart waits for it: known once it is reported.
+    std::optional<SampleTime> fence() const {
+        return state_ == TurnState::Granting && reported_ ? std::optional(fence_) : std::nullopt;
+    }
+    // Whether an Empty may start at `start`: where a reply to the grant may, and only if no burst
+    // of this turn went out in any attempt.
+    bool mayDecline(SampleTime start) const;
     void emptyTaken();
     // A usable ACK of this turn: the bound is lifted.
     void acknowledged();
-    // After an Empty: a burst of the peer's next turn was read.
+    // Either way of waiting for the peer: a burst of its turn was read, or an answer to one is due.
+    // The peer has the turn; a granter grants it no more, so a repeated Grant always means that
+    // nothing of the turn was read and both ends start its transfer afresh.
     void burstHeard();
     // Everything heard up to here is decided.
     void advance(SampleTime decided_through);
@@ -89,11 +104,13 @@ class TurnKeeper {
     std::uint16_t turn_ = 0;
     bool peer_waits_ = false;  // Holding: the peer said Empty
     std::uint8_t attempt_ = 0;
-    int bursts_ = 0;          // Granted: handed over, unanswered
-    bool reported_ = false;   // Granting: the grant's end is known
-    SampleTime fence_ = 0;    // Granting: nothing starts before it
-    SampleTime until_ = 0;    // Granted: the span's end
-    SampleTime reserve_ = 0;  // and what a burst reserves past its own end
+    bool begun_ = false;       // this turn, in any attempt: a burst was handed over
+    SampleTime reply_by_ = 0;  // Granted: the latest start of a reply to the grant
+    int bursts_ = 0;           // Granted: handed over, unanswered
+    bool reported_ = false;    // Granting: the grant's end is known
+    SampleTime fence_ = 0;     // Granting: nothing starts before it
+    SampleTime until_ = 0;     // Granted: the span's end
+    SampleTime reserve_ = 0;   // and what a burst reserves past its own end
 };
 
 }  // namespace ultra::session

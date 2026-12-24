@@ -72,15 +72,21 @@ constexpr SampleTime grantSpan(const GrantTiming& t) {
            2 * (wire::kMaxAnswerLateness + t.burst + grantAnswerSpan(t));
 }
 
+// How much longer a span counted on the peer's clock can last on this station's, both clocks up to
+// kMaxClockPpm off: S x 2p / (10^6 - p), rounded up.
+inline constexpr SampleTime kMaxClockPpm = 200;
+constexpr SampleTime clockStretch(SampleTime span) {
+    constexpr SampleTime kSlowest = 1'000'000 - kMaxClockPpm;
+    return (span * 2 * kMaxClockPpm + kSlowest - 1) / kSlowest;
+}
+
 // When the granter may key again after a grant ending at `end` on its own clock that nobody took:
-// the grantee read that end within the guard and counted the span on a clock up to
-// kClockSkewDivisor slower, both paths lie between, and the grantee is deaf past its last key-down.
-inline constexpr SampleTime kClockSkewDivisor = 2500;  // 400 ppm: both clocks at their 200 ppm
+// the grantee read that end within the guard and counted the span on its own clock, both paths lie
+// between, and the grantee is deaf past its last key-down.
 constexpr SampleTime grantFence(SampleTime end, const GrantTiming& t) {
     const SampleTime span = grantSpan(t);
-    return replyNotBefore(
-        end + kRoundTrip + span + span / kClockSkewDivisor + 1 + wire::kReplyGuard,
-        t.grantee_deaf_after);
+    return replyNotBefore(end + kRoundTrip + span + clockStretch(span) + wire::kReplyGuard,
+                          t.grantee_deaf_after);
 }
 
 }  // namespace ultra::link

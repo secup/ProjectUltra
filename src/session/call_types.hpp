@@ -145,6 +145,7 @@ enum class ControlJob : std::uint8_t {
     ShortConnect,
     ShortConnectAck,
     Ident,
+    TurnOver,
 };
 
 // The next job to take (monitoring, sweeps): its kind, the station it goes to (the call's when it

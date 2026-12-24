@@ -123,7 +123,7 @@ void CallControl::dataUnanswered(SampleTime peer_free_at) {
     }
     if (!ident_unconfirmed_ || state_ != CallState::Connected) return;
     const bool queued =
-        std::ranges::any_of(jobs_, [](const Queued& q) { return q.kind == ControlJob::Ident; });
+        std::ranges::any_of(jobs_, [](const QueuedJob& q) { return q.kind == ControlJob::Ident; });
     if (!queued) queue(ControlJob::Ident, {ident()}, peer_free_at_);
 }
 

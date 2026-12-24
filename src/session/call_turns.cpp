@@ -1,0 +1,94 @@
+// The turn hand-over's frames and setups (docs/design/link.md, Turn hand-over). Whose turn it is:
+// TurnKeeper. What a turn carries, and when: the engine.
+
+#include <algorithm>
+#include <cassert>
+#include <cstdint>
+#include <variant>
+
+#include "link/turn_timing.hpp"
+#include "session/call_control.hpp"
+#include "session/turn_keeper.hpp"
+#include "wire/control_frame.hpp"
+
+namespace ultra::session {
+
+link::GrantTiming CallControl::grantTiming(SampleTime granter, SampleTime grantee) const {
+    return settings_.grant_timing(band_, turn_rung_, granter, grantee);
+}
+
+void CallControl::queueWord(wire::TurnWord word, RungCode rung) {
+    assert(setup_published_ && settings_.grant_timing);
+    const TurnKeeper::Grant grant = word == wire::TurnWord::Grant
+                                        ? turns_.nextGrant()
+                                        : TurnKeeper::Grant{turns_.turn(), turns_.attempt()};
+    const wire::TurnOver body{word, grant.turn, grant.attempt, rung,
+                              static_cast<std::uint16_t>(announced_ / kSamplesPerMs)};
+    if (queue(ControlJob::TurnOver, {body}, peer_free_at_)) jobs_.back().word = body;
+}
+
+// The word is on its way: from here the peer may key, so this station listens under the setup of
+// the turn it may key in.
+void CallControl::turnTaken(const wire::TurnOver& word) {
+    turn_rung_ = word.rung;
+    if (word.word == wire::TurnWord::Grant) {
+        turns_.grantTaken();
+        taken_.back().grant = grantTiming(announced_, peer_deaf_after_);
+        publishTurn(DataRole::Receiver, turns_.turn(), word.rung);
+    } else {
+        turns_.emptyTaken();
+        publishTurn(DataRole::Receiver, static_cast<std::uint16_t>(turns_.turn() + 1), word.rung);
+    }
+}
+
+// Its report. A call that ended since still owes the grantee the air it was promised.
+void CallControl::turnSent(const TakenJob& taken, const Sent& sent) {
+    if (!taken.grant) return;  // an Empty
+    const SampleTime end = std::max(sent.frame_end, sent.planned_end);
+    if (taken.exchange != exchange_)
+        holdJobsUntil(link::grantFence(end, *taken.grant));
+    else
+        turns_.grantSent(end, *taken.grant);
+}
+
+void CallControl::onTurnOver(const Heard& heard) {
+    const wire::ControlFrame& frame = heard.frame;
+    if (state_ != CallState::Connected || frame.from != peer_ || frame.seq != seq_ ||
+        !setup_published_ || !settings_.grant_timing ||
+        lacks(band_, std::get<wire::TurnOver>(frame.body).rung))
+        return;
+    const auto& word = std::get<wire::TurnOver>(frame.body);
+    const RungCode before = turn_rung_;
+    turn_rung_ = word.rung;
+    const link::GrantTiming timing = grantTiming(samplesFromMs(word.deaf_after_ms), announced_);
+    if (!turns_.heard(word, heard.start + heard.samples, timing)) {
+        turn_rung_ = before;
+        return;
+    }
+    notePeer(heard, word.deaf_after_ms);
+}
+
+void CallControl::takeTurn() {
+    if (turns_.maySendNext()) turns_.sendNext();
+    publishTurn(DataRole::Sender, turns_.turn(), turn_rung_);
+}
+
+// A turn's setup is the call's with the roles as they now are: a stream of unknown length from its
+// own first byte, its first burst behind the Full chirp.
+void CallControl::publishTurn(DataRole role, std::uint16_t turn, RungCode rung) {
+    setup_ = DataSetup{.role = role,
+                       .peer = peer_,
+                       .seq = seq_,
+                       .generation = ++generation_,
+                       .band = band_,
+                       .first_rung = rung,
+                       .deaf_after = announced_,
+                       .peer_deaf_after = peer_deaf_after_,
+                       .peer_free_at = peer_free_at_,
+                       .peer_frame_start = last_peer_start_,
+                       .peer_snr_db = last_peer_snr_db_,
+                       .keys = keys(),
+                       .turn = turn};
+}
+
+}  // namespace ultra::session

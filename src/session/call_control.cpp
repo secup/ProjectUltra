@@ -53,7 +53,7 @@ void CallControl::endExchange() {
     ++exchange_;
     // The exchange's answers and retries are revoked. A teardown (a Disconnect, a closing Ident)
     // is already committed: it still goes, first, to its call's peer with its call's seq.
-    std::erase_if(jobs_, [](const Queued& q) { return !q.teardown; });
+    std::erase_if(jobs_, [](const QueuedJob& q) { return !q.teardown; });
     deadline_.reset();
     retry_at_.reset();
     connect_end_.reset();
@@ -67,10 +67,12 @@ void CallControl::endExchange() {
     last_peer_snr_db_ = -std::numeric_limits<double>::infinity();
     identified_ = false;
     setup_published_ = false;
+    turns_ = TurnKeeper(DataRole::Receiver);
     setup_.reset();  // a setup not yet taken belongs to the exchange that ended
 }
 
-bool CallControl::call(const wire::Callsign& peer, std::size_t stream_bytes, std::uint32_t dial) {
+bool CallControl::call(const wire::Callsign& peer, std::size_t stream_bytes, std::uint32_t dial,
+                       bool keep_open) {
     assert(dial != 0);
     if (state_ != CallState::Idle) return false;
     const auto address = wire::hashCallsign(peer);
@@ -95,7 +97,11 @@ bool CallControl::call(const wire::Callsign& peer, std::size_t stream_bytes, std
     attempt_ = 0;
     short_attempt_ = 0;
     emit(CallEventKind::Calling);
-    if (settings_.short_attempts > 0 && link::fitsBehindCallsign(stream_bytes))
+    keep_open_ = keep_open;
+    // A call kept open with nothing to send yet names its caller in the call itself: the Ident
+    // behind frame 4 can be lost, and the peer picks its queue by the callsign.
+    const bool names_itself = keep_open && stream_bytes == 0;
+    if (settings_.short_attempts > 0 && !names_itself && link::fitsBehindCallsign(stream_bytes))
         sendCallSignature(0);
     else
         sendConnect(0);
@@ -111,11 +117,14 @@ void CallControl::hangUp() {
         (onAir(ControlJob::ConnectAck) || onAir(ControlJob::ShortConnectAck));
     // A first burst may have connected its callee, whose answer was lost.
     const bool connected = state_ == CallState::Connected || answer_on_air || by_burst_;
+    // Past the first hand-over only the turn's holder may close, and not into a grant's span.
+    const bool closes = connected && (turns_.turn() == 0 || turns_.holds());
+    peerBusyUntil(turns_.fence().value_or(0));
     leaveReplyTurn();
     endExchange();
     state_ = CallState::Idle;
     // The Disconnect names this station behind it: it leaves the frequency identified.
-    if (connected) {
+    if (closes) {
         if (!queue(ControlJob::Disconnect, {wire::Disconnect{}, ident()}, peer_free_at_)) return;
     } else {
         identifyAtEnd(peer_free_at_);
@@ -154,6 +163,7 @@ void CallControl::heard(const Heard& heard) {
     if (std::holds_alternative<wire::ConnectAck>(frame.body)) onConnectAck(heard);
     if (std::holds_alternative<wire::Disconnect>(frame.body)) onDisconnect(heard);
     if (std::holds_alternative<wire::Ident>(frame.body)) onIdent(heard);
+    if (std::holds_alternative<wire::TurnOver>(frame.body)) onTurnOver(heard);
     if (std::holds_alternative<wire::ShortConnect>(frame.body)) onShortConnect(heard);
     if (std::holds_alternative<wire::ShortConnectAck>(frame.body)) onShortConnectAck(heard);
 }
@@ -200,7 +210,7 @@ void CallControl::onConnect(const Heard& heard) {
     // A renewed call ends the session the operator saw open.
     if (renewed && state_ == CallState::Connected) emit(CallEventKind::Disconnected);
     // The higher hash never answers a crossed call: our Connect still on the air awaits no reply.
-    for (Taken& job : taken_)
+    for (TakenJob& job : taken_)
         if (crossed && job.exchange == exchange_) job.answered = true;
     endExchange();
     becomeAnswerer(heard.band);
@@ -237,7 +247,7 @@ void CallControl::answerAgain(const Heard& heard) {
 }
 
 bool CallControl::ackWaiting() const {
-    return std::any_of(jobs_.begin(), jobs_.end(), [this](const Queued& q) {
+    return std::any_of(jobs_.begin(), jobs_.end(), [this](const QueuedJob& q) {
         return q.kind == ControlJob::ConnectAck && q.exchange == exchange_;
     });
 }
@@ -252,7 +262,7 @@ void CallControl::queueAck() {
 }
 
 bool CallControl::onAir(ControlJob kind) const {
-    return std::any_of(taken_.begin(), taken_.end(), [this, kind](const Taken& t) {
+    return std::any_of(taken_.begin(), taken_.end(), [this, kind](const TakenJob& t) {
         return t.kind == kind && t.exchange == exchange_;
     });
 }
@@ -292,7 +302,7 @@ void CallControl::onDisconnect(const Heard& heard) {
 
 void CallControl::sent(const Sent& sent) {
     if (taken_.empty()) return;
-    const Taken taken = taken_.front();
+    const TakenJob taken = taken_.front();
     taken_.pop_front();
     // On the air, in order: a frame carrying this station's callsign (a Connect, ConnectAck, Ident,
     // or a Disconnect with its Ident) identifies it; any other owes an Ident at the call's end.
@@ -305,6 +315,10 @@ void CallControl::sent(const Sent& sent) {
     if (taken.kind == ControlJob::Disconnect) {
         return_ident_ = {taken.peer, missedAnswerOver(taken.band, replyLatest(sent, announced_))};
         if (!sent.whole) identifyAtEnd(sent.hears_again);
+        return;
+    }
+    if (taken.kind == ControlJob::TurnOver) {
+        turnSent(taken, sent);
         return;
     }
     shortSent(taken, sent);
@@ -369,7 +383,7 @@ void CallControl::timeOut(SampleTime deadline, SampleTime decided_through) {
 }
 
 void CallControl::retimeDisconnect(SampleTime not_before) {
-    for (Queued& queued : jobs_)
+    for (QueuedJob& queued : jobs_)
         if (queued.kind == ControlJob::Disconnect) {
             queued.job.not_before = not_before;
             return;
@@ -377,7 +391,7 @@ void CallControl::retimeDisconnect(SampleTime not_before) {
 }
 
 void CallControl::dropDisconnect() {
-    std::erase_if(jobs_, [](const Queued& q) { return q.kind == ControlJob::Disconnect; });
+    std::erase_if(jobs_, [](const QueuedJob& q) { return q.kind == ControlJob::Disconnect; });
     identifyAtEnd(0);
 }
 

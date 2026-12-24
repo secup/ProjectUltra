@@ -27,6 +27,7 @@ constexpr SampleTime kWordSamples = 100'000;  // a Grant, an Empty, a Disconnect
 constexpr SampleTime kAnswerSamples = 60'000;
 constexpr SampleTime kBurstSamples = 250'000;
 constexpr SampleTime kQuiet = 12'000'000;  // nothing keyed this long: the call is over
+constexpr SampleTime kDecodeLag = 20'000;  // the longest from a frame's arrival to its decision
 constexpr int kSenderTries = 6;
 constexpr int kBatchBursts = 3;
 
@@ -58,6 +59,7 @@ struct Station {
     TurnKeeper keeper;
     SampleTime deaf_after = 0;
     int batches = 0;  // still to send
+    int unsent = 0;   // of all it had, not yet acknowledged whole
     int bursts = 0;   // of the running batch, not yet answered
     int tries = 0;
     SampleTime ready = 0;             // the peer hears again
@@ -66,6 +68,8 @@ struct Station {
     std::optional<KeyDown> on_air{};
     SampleTime hears_at = 0;
     bool ended = false;
+    std::optional<KeyDown> arriving{};  // the peer's, not yet decided
+    SampleTime decided_at = 0;
 };
 
 struct Outcome {
@@ -85,6 +89,7 @@ class Exchange {
         for (Station& s : stations_) {
             s.deaf_after = dice_.below(50'000);
             s.batches = 1 + static_cast<int>(dice_.below(4));
+            s.unsent = s.batches;
         }
         --stations_[0].batches;  // the call's first transfer
         stations_[0].bursts = kBatchBursts;
@@ -94,11 +99,12 @@ class Exchange {
         for (now_ = 0; now_ < last_key_ + kQuiet; now_ += kStep) {
             for (std::size_t me = 0; me < 2; ++me) {
                 land(me);
+                decide(me);
                 if (!stations_[me].ended && !stations_[me].on_air) act(me);
             }
             if (stations_[0].keeper.holds() && stations_[1].keeper.holds()) ++outcome_.two_holders;
         }
-        outcome_.batches_left = stations_[0].batches + stations_[1].batches;
+        outcome_.batches_left = stations_[0].unsent + stations_[1].unsent;
         outcome_.turns = std::max(stations_[0].keeper.turn(), stations_[1].keeper.turn());
         return outcome_;
     }
@@ -135,11 +141,21 @@ class Exchange {
         if (sent.kind == Kind::Word && sent.word.word == wire::TurnWord::Grant)
             self.keeper.grantSent(sent.end, timing(me));
         if (sent.kind == Kind::Burst)
-            self.waits = link::replyWindow(sent.end, self.deaf_after).latest + kAnswerSamples;
-        const Station& peer = stations_[1 - me];
+            self.waits =
+                link::replyWindow(sent.end, self.deaf_after).latest + kAnswerSamples + kDecodeLag;
+        Station& peer = stations_[1 - me];
         if (peer.ended || peer.on_air || dice_.percent(loss_)) return;
+        peer.arriving = sent;
+        peer.decided_at = now_ + path_ + dice_.below(kDecodeLag - path_);
+    }
+
+    void decide(std::size_t me) {
+        Station& self = stations_[me];
+        if (!self.arriving || now_ < self.decided_at) return;
+        const KeyDown sent = *self.arriving;
+        self.arriving.reset();
         const SampleTime error = dice_.below(2 * wire::kReplyGuard + 1) - wire::kReplyGuard;
-        hear(1 - me, sent, sent.end + path_ + error);
+        hear(me, sent, sent.end + path_ + error);
     }
 
     void hear(std::size_t me, const KeyDown& sent, SampleTime end) {
@@ -157,11 +173,11 @@ class Exchange {
                 self.ready = free_at + (state == TurnState::Granting ? 0 : lateness());
                 return;
             case Kind::Burst:
-                if (state == TurnState::Waiting && sent.turn == self.keeper.turn() + 1)
-                    self.keeper.burstHeard();
-                else if (sent.turn != self.keeper.turn() ||
-                         (state != TurnState::Granting && state != TurnState::Receiving))
+                if (state == TurnState::Waiting ? sent.turn != self.keeper.turn() + 1
+                                                : sent.turn != self.keeper.turn())
                     return;
+                if (self.keeper.holds() && state != TurnState::Granting) return;
+                self.keeper.burstHeard();
                 self.owes = free_at + lateness();
                 return;
             case Kind::Answer:
@@ -170,17 +186,18 @@ class Exchange {
                 self.waits.reset();
                 self.tries = 0;
                 self.ready = free_at;
-                if (--self.bursts == 0) self.keeper.batchDone();
+                if (--self.bursts > 0) return;
+                self.keeper.batchDone();
+                --self.unsent;
                 return;
         }
     }
 
     void act(std::size_t me) {
         Station& self = stations_[me];
-        self.keeper.advance(now_ - kAnswerSamples);
+        self.keeper.advance(now_ - kDecodeLag);
         if (self.owes && now_ >= *self.owes) {
             self.owes.reset();
-            self.keeper.answerTaken();
             key(me, {Kind::Answer, self.keeper.turn()}, kAnswerSamples);
             return;
         }
@@ -221,7 +238,7 @@ class Exchange {
             }
             self.keeper.burstTaken();
             key(me, {Kind::Burst, self.keeper.turn()}, kBurstSamples);
-        } else if (!sends && self.keeper.mayDecline(now_ + kWordSamples)) {
+        } else if (!sends && self.keeper.mayDecline(now_)) {
             word(me, wire::TurnWord::Empty);
             self.keeper.emptyTaken();
         }
@@ -234,11 +251,11 @@ class Exchange {
             --self.batches;
             self.bursts = kBatchBursts;
             self.keeper.sendNext();
-        } else if (self.keeper.mayGrant(now_) &&
+        } else if (self.keeper.mayGrant(now_ - kDecodeLag) &&
                    !(idle && self.keeper.state() == TurnState::Holding)) {
             self.keeper.grantTaken();
             word(me, wire::TurnWord::Grant);
-        } else if (self.keeper.mayStart(now_)) {
+        } else if (self.keeper.mayStart(now_ - kDecodeLag)) {
             key(me, {Kind::Disconnect, self.keeper.turn()}, kWordSamples);
         }
     }

@@ -1218,7 +1218,7 @@ first burst at, its deaf-after, and which of two things it says:
 | --- | --- | --- |
 | Sending k | DATA, its Ident | every byte acknowledged: kept open, to Granting k + 1; else the Disconnect |
 | Receiving k | the answer to a burst heard: ACK, Close, Ident | a Grant of k + 1, to Granted; link loss |
-| Granting k | nothing until the span is over, then the Grant again, one attempt higher | its answer to a burst of k handed over, to Receiving k; Empty of k at this attempt, to Holding k; the last attempt's span over: the Disconnect |
+| Granting k | nothing until the span is over, then the Grant again, one attempt higher | a burst of k read, or its answer due, to Receiving k; Empty of k at this attempt, to Holding k; the last attempt's span over: the Disconnect |
 | Granted k | its first burst and one retry inside the span, or one Empty | a usable ACK of k, to Sending k; Empty keyed, to Waiting k; the span over, to Silent k |
 | Silent k | nothing | a Grant of k at a higher attempt, to Granted; link loss, which ends the call unkeyed |
 | Holding k (the peer said Empty) | DATA of k + 1, a Grant of k + 1, its Ident, the Disconnect | data queued, to Sending k + 1; the poll due, to Granting k + 1; idle too long: the Disconnect |
@@ -1243,24 +1243,27 @@ A Disconnect heard ends the call from every state.
 - **The last attempt is fenced like every other.** Nothing ends a grant early: not a hang-up, an
   idle or a link-lost timer, nor a redial. The wish to close is kept, and the Disconnect goes when
   the same bound has passed, or as a receiver's if an answer went out first.
-- **An answer committed ends the grants of its turn.** Once an ACK to a burst of turn k is handed
-  over, the granter is the receiver, whatever becomes of that ACK and even if it claims no new byte.
+- **A burst read ends the grants of its turn**, or an answer due to one it could not read: the
+  granter is the receiver from then on, whatever becomes of that answer and even if it claims no
+  byte.
 - **Whoever does not hold the turn starts nothing**, link loss included: from the first Grant on it
   ends such a call without a Disconnect. An Ident it still owes goes on a quiet channel, once the
   holder's longest silence between two bursts has passed as well.
 - **Two ends that both lost the call** (both answers to a first burst lost) may both owe an Ident.
   The grantee, Silent, counts its link-lost time from the Grant, the last it heard. The granter,
-  Receiving, counts from a burst that began after that Grant, so never from earlier, and adds the
-  longest Ident, both paths, the deaf-after, the guard and the clocks' worst ratio over the wait:
-  its Ident starts after the other's has ended. A redial waits as long as the Ident would.
+  Receiving, counts from its last evidence or the end of its last Grant, the later: it can have
+  answered a burst it never read, which is no evidence. It adds the longest Ident at its latest
+  start, both paths, the deaf-after, the guard and the clocks' stretch over the wait, so its place
+  starts after the other's has ended. A place the channel's noise or a stall used up is not taken
+  late: the Ident stays owed to the next transmission. A redial waits as long as the Ident would.
 - **Only a usable ACK of this turn lifts the bound.** A stale one, a duplicate Grant, or carrier
   sense never does.
 
-**A repeated Grant** is a new attempt at the same transfer, not a new setup: bytes, epoch, receipts
-and send budgets stand, and the step-down of a second unheard turn waits for the next Grant. Only
-the rung of the first burst is named anew: one robuster at each attempt, down to the most robust.
-A grantee that cannot recut to it (`kMaxOpenEpochs`) stays silent. The receiver of turn k likewise
-keeps its coverage and what it delivered through every attempt.
+**A repeated Grant means that nothing of the turn was read.** Once the granter has read a burst of
+turn k it grants k no more, whatever becomes of its answer. So each attempt starts the transfer
+afresh at both ends, the same frozen bytes from their first, at the rung that attempt names: one
+more robust than the last, down to the most robust. Nothing can be delivered twice, and no window,
+epoch or receipt has to outlive an attempt.
 
 **The rung a Grant or an Empty names** is `connectPick` on its sender's latest reading of the peer's
 chirp. A station that has heard only tone ACKs since then uses the last chirp's. Never zero, always

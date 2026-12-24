@@ -3,6 +3,8 @@
 #include <cassert>
 #include <limits>
 
+#include "wire/reply_timing.hpp"
+
 namespace ultra::session {
 
 void TurnKeeper::pass(TurnState next) {
@@ -10,6 +12,7 @@ void TurnKeeper::pass(TurnState next) {
     ++turn_;
     peer_waits_ = false;
     attempt_ = 0;
+    begun_ = false;
     state_ = next;
 }
 
@@ -25,13 +28,13 @@ bool TurnKeeper::maySendNext() const {
     return peer_waits_ && turnsLeft();
 }
 
-bool TurnKeeper::mayStart(SampleTime now) const {
-    if (state_ == TurnState::Granting) return reported_ && now >= fence_;
+bool TurnKeeper::mayStart(SampleTime decided) const {
+    if (state_ == TurnState::Granting) return reported_ && decided >= fence_;
     return state_ == TurnState::Holding || state_ == TurnState::Sending;
 }
 
-bool TurnKeeper::mayGrant(SampleTime now) const {
-    if (state_ == TurnState::Granting) return attempt_ < kMaxAttempts && mayStart(now);
+bool TurnKeeper::mayGrant(SampleTime decided) const {
+    if (state_ == TurnState::Granting) return attempt_ < kMaxAttempts && mayStart(decided);
     return state_ == TurnState::Holding && turnsLeft();
 }
 
@@ -48,8 +51,9 @@ void TurnKeeper::grantSent(SampleTime end, const link::GrantTiming& timing) {
     reported_ = true;
 }
 
-void TurnKeeper::answerTaken() {
-    if (state_ == TurnState::Granting) state_ = TurnState::Receiving;
+TurnKeeper::Grant TurnKeeper::nextGrant() const {
+    if (state_ == TurnState::Granting) return {turn_, static_cast<std::uint8_t>(attempt_ + 1)};
+    return {static_cast<std::uint16_t>(turn_ + 1), 1};
 }
 
 void TurnKeeper::sendNext() {
@@ -76,6 +80,7 @@ bool TurnKeeper::heard(const wire::TurnOver& word, SampleTime end,
     state_ = TurnState::Granted;
     attempt_ = word.attempt;
     bursts_ = 0;
+    reply_by_ = link::replyNotBefore(end, timing.granter_deaf_after) + wire::kMaxAnswerLateness;
     until_ = end + link::grantSpan(timing);
     reserve_ = link::grantAnswerSpan(timing);
     return true;
@@ -89,14 +94,15 @@ bool TurnKeeper::mayBurst(SampleTime burst_end) const {
 void TurnKeeper::burstTaken() {
     assert(state_ == TurnState::Granted && bursts_ < kMaxUnanswered);
     ++bursts_;
+    begun_ = true;
 }
 
-bool TurnKeeper::mayDecline(SampleTime end) const {
-    return bursts_ == 0 && mayBurst(end);
+bool TurnKeeper::mayDecline(SampleTime start) const {
+    return state_ == TurnState::Granted && !begun_ && start <= reply_by_;
 }
 
 void TurnKeeper::emptyTaken() {
-    assert(state_ == TurnState::Granted && bursts_ == 0);
+    assert(state_ == TurnState::Granted && !begun_);
     state_ = TurnState::Waiting;
 }
 
@@ -106,6 +112,7 @@ void TurnKeeper::acknowledged() {
 }
 
 void TurnKeeper::burstHeard() {
+    if (state_ == TurnState::Granting) state_ = TurnState::Receiving;
     if (state_ == TurnState::Waiting) pass(TurnState::Receiving);
 }
 

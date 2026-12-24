@@ -19,26 +19,27 @@ void CallControl::takeCalls(Answering answering) {
 }
 
 void CallControl::acceptCall(const wire::Callsign& caller, std::uint16_t seq, Band band) {
-    Waiting* waiting = waitingFor(caller);
-    if (waiting && waiting->isCall(seq, band) && waiting->verdict == Waiting::Verdict::None)
-        waiting->verdict = Waiting::Verdict::Accepted;
+    WaitingCall* waiting = waitingFor(caller);
+    if (waiting && waiting->isCall(seq, band) && waiting->verdict == WaitingCall::Verdict::None)
+        waiting->verdict = WaitingCall::Verdict::Accepted;
 }
 
 void CallControl::refuseCall(const wire::Callsign& caller, std::uint16_t seq, Band band) {
-    Waiting* waiting = waitingFor(caller);
-    if (!waiting || !waiting->isCall(seq, band) || waiting->verdict == Waiting::Verdict::Refused)
+    WaitingCall* waiting = waitingFor(caller);
+    if (!waiting || !waiting->isCall(seq, band) ||
+        waiting->verdict == WaitingCall::Verdict::Refused)
         return;
-    waiting->verdict = Waiting::Verdict::Refused;
+    waiting->verdict = WaitingCall::Verdict::Refused;
     emitWaiting(CallEventKind::IncomingGone, *waiting);
 }
 
-CallControl::Waiting* CallControl::waitingFor(const wire::Callsign& caller) {
+WaitingCall* CallControl::waitingFor(const wire::Callsign& caller) {
     const auto found = std::ranges::find_if(
-        waiting_, [&](const Waiting& waiting) { return waiting.call.caller == caller; });
+        waiting_, [&](const WaitingCall& waiting) { return waiting.call.caller == caller; });
     return found == waiting_.end() ? nullptr : &*found;
 }
 
-void CallControl::emitWaiting(CallEventKind kind, const Waiting& waiting) {
+void CallControl::emitWaiting(CallEventKind kind, const WaitingCall& waiting) {
     CallEvent event{};
     event.kind = kind;
     event.peer = wire::hashCallsign(waiting.call.caller);
@@ -47,8 +48,8 @@ void CallControl::emitWaiting(CallEventKind kind, const Waiting& waiting) {
     events_.push_back(event);
 }
 
-void CallControl::tellGone(const Waiting& waiting) {
-    if (waiting.verdict != Waiting::Verdict::Refused)  // a refusal was its end, told then
+void CallControl::tellGone(const WaitingCall& waiting) {
+    if (waiting.verdict != WaitingCall::Verdict::Refused)  // a refusal was its end, told then
         emitWaiting(CallEventKind::IncomingGone, waiting);
 }
 
@@ -59,15 +60,16 @@ bool CallControl::answersCall(const Heard& heard, SampleTime due) {
     if (answering_ == Answering::Automatic) return airFreeBy(due, true);
     if (answering_ == Answering::Off) return false;
     const auto& request = std::get<wire::Connect>(heard.frame.body);
-    Waiting* waiting = waitingFor(request.caller);
+    WaitingCall* waiting = waitingFor(request.caller);
     if (waiting && heard.start <= waiting->heard_at) return false;  // one chirp, read twice
     if (waiting && !waiting->isCall(heard.frame.seq, heard.band)) {
         // Not that call's retry: the caller dialled anew, and the operator's word was on the last.
         tellGone(*waiting);
-        *waiting = Waiting{};
+        *waiting = WaitingCall{};
     }
-    if (waiting && waiting->verdict == Waiting::Verdict::Accepted && airFreeBy(due, true)) {
-        std::erase_if(waiting_, [&](const Waiting& w) { return w.call.caller == request.caller; });
+    if (waiting && waiting->verdict == WaitingCall::Verdict::Accepted && airFreeBy(due, true)) {
+        std::erase_if(waiting_,
+                      [&](const WaitingCall& w) { return w.call.caller == request.caller; });
         return true;
     }
     const SampleTime deaf_after = samplesFromMs(request.deaf_after_ms);
@@ -83,7 +85,7 @@ bool CallControl::answersCall(const Heard& heard, SampleTime due) {
     waiting->seq = heard.frame.seq;
     waiting->heard_at = heard.start;
     waiting->until = after.last;
-    if (waiting->verdict == Waiting::Verdict::None)
+    if (waiting->verdict == WaitingCall::Verdict::None)
         emitWaiting(CallEventKind::IncomingCall, *waiting);
     return false;
 }
@@ -93,7 +95,7 @@ void CallControl::endWaiting() {
 }
 
 void CallControl::expireWaiting(SampleTime through) {
-    std::erase_if(waiting_, [&](const Waiting& waiting) {
+    std::erase_if(waiting_, [&](const WaitingCall& waiting) {
         if (through <= waiting.until) return false;
         tellGone(waiting);
         return true;

@@ -53,17 +53,17 @@ bool CallControl::queue(ControlJob kind, std::initializer_list<wire::FrameBody> 
     // not needed, and would push the answer past the caller's reply window.
     if (names_me)
         std::erase_if(jobs_,
-                      [](const Queued& q) { return q.teardown && q.kind == ControlJob::Ident; });
-    jobs_.push_back(Queued{kind, exchange_, std::move(job), code, to,
-                           kind == ControlJob::Disconnect,
-                           kind == ControlJob::Disconnect ? peer_callsign_ : std::nullopt});
+                      [](const QueuedJob& q) { return q.teardown && q.kind == ControlJob::Ident; });
+    jobs_.push_back(QueuedJob{kind, exchange_, std::move(job), code, to,
+                              kind == ControlJob::Disconnect,
+                              kind == ControlJob::Disconnect ? peer_callsign_ : std::nullopt});
     return true;
 }
 
 void CallControl::identifyAtEnd(SampleTime not_before) {
     // A frame still to go that carries the callsign identifies the station: a Disconnect (its
     // Ident), a closing Ident, or a redial's Connect or ConnectAck.
-    const bool queued = std::ranges::any_of(jobs_, [](const Queued& q) {
+    const bool queued = std::ranges::any_of(jobs_, [](const QueuedJob& q) {
         return q.teardown || q.kind == ControlJob::Connect || q.kind == ControlJob::ConnectAck;
     });
     if (!naming_.owed() || queued || state_ == CallState::Calling) return;
@@ -72,7 +72,7 @@ void CallControl::identifyAtEnd(SampleTime not_before) {
 
 bool CallControl::closingWork() const {
     return naming_.owed() ||
-           std::ranges::any_of(jobs_, [](const Queued& q) { return !q.teardown; });
+           std::ranges::any_of(jobs_, [](const QueuedJob& q) { return !q.teardown; });
 }
 
 std::optional<SampleTime> CallControl::nextJobAt() const {
@@ -82,37 +82,39 @@ std::optional<SampleTime> CallControl::nextJobAt() const {
 
 std::optional<ControlJobInfo> CallControl::nextJob() const {
     if (jobs_.empty()) return std::nullopt;
-    const Queued& next = jobs_.front();
+    const QueuedJob& next = jobs_.front();
     return ControlJobInfo{next.kind, next.to, next.code};
 }
 
 std::optional<tx::TxJob> CallControl::takeJob() {
     const auto due = nextJobAt();
     if (!due) return std::nullopt;
-    Queued queued = std::move(jobs_.front());
+    QueuedJob queued = std::move(jobs_.front());
     queued.job.not_before = *due;
     jobs_.pop_front();
-    taken_.push_back(Taken{queued.kind, queued.exchange, queued.peer, queued.job.band});
+    taken_.push_back(TakenJob{queued.kind, queued.exchange, queued.peer, queued.job.band});
     // Taken is on the air: the caller may key DATA as soon as it ends.
     const bool answer =
         queued.kind == ControlJob::ConnectAck || queued.kind == ControlJob::ShortConnectAck;
     if (answer && queued.exchange == exchange_) publishSetup(DataRole::Receiver, accepted_bytes_);
+    if (queued.word && queued.exchange == exchange_) turnTaken(*queued.word);
     return std::move(queued.job);
 }
 
 std::optional<std::uint32_t> CallControl::setupGeneration() const {
     if (!setup_published_ || state_ == CallState::Idle) return std::nullopt;
-    return exchange_;
+    return generation_;
 }
 
 void CallControl::publishSetup(DataRole role, std::uint16_t payload_bytes) {
     if (setup_published_) return;  // a repeated answer, same call
     setup_published_ = true;
     naming_.callUp(peer_free_at_);
+    turns_ = TurnKeeper(role);
     setup_ = DataSetup{.role = role,
                        .peer = peer_,
                        .seq = seq_,
-                       .generation = exchange_,
+                       .generation = ++generation_,
                        .band = band_,
                        .first_rung = first_rung_,
                        .deaf_after = announced_,

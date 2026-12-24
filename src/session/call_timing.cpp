@@ -72,10 +72,10 @@ void CallControl::leaveReplyTurn() {
 }
 
 bool CallControl::airFreeBy(SampleTime due, bool names_me) const {
-    const bool committed = std::ranges::any_of(jobs_, [names_me](const Queued& q) {
+    const bool committed = std::ranges::any_of(jobs_, [names_me](const QueuedJob& q) {
         return q.teardown && (!names_me || q.kind != ControlJob::Ident);
     });
-    const bool on_air = std::ranges::any_of(taken_, [this](const Taken& job) {
+    const bool on_air = std::ranges::any_of(taken_, [this](const TakenJob& job) {
         return job.exchange != exchange_ || state_ == CallState::Idle;
     });
     return !committed && !on_air && airFreeAt() <= due;
@@ -98,7 +98,7 @@ bool CallControl::canAnswerCrossed(const Heard& heard) const {
     if (short_ != ShortStep::None && deadline_ && missedAnswerOver(band_, *deadline_) > due)
         return false;
     // An outstanding short report can put that limit later still, even after a redial.
-    return std::ranges::none_of(taken_, [](const Taken& job) {
+    return std::ranges::none_of(taken_, [](const TakenJob& job) {
         return !job.answered &&
                (job.kind == ControlJob::CallSignature || job.kind == ControlJob::AnswerSignature ||
                 job.kind == ControlJob::ShortConnect);
@@ -106,8 +106,9 @@ bool CallControl::canAnswerCrossed(const Heard& heard) const {
 }
 
 bool CallControl::callUnsent() const {
-    return attempt_ + short_attempt_ == 1 &&
-           std::ranges::any_of(jobs_, [this](const Queued& q) { return q.exchange == exchange_; });
+    return attempt_ + short_attempt_ == 1 && std::ranges::any_of(jobs_, [this](const QueuedJob& q) {
+               return q.exchange == exchange_;
+           });
 }
 
 void CallControl::waitForCrossedAnswer(const Heard& heard) {
@@ -123,7 +124,7 @@ void CallControl::waitForCrossedAnswer(const Heard& heard) {
     notePeer(heard, std::get<wire::Connect>(heard.frame.body).deaf_after_ms);
     retry_at_.reset();
     // An untaken Connect never reached the air: it gives its attempt back.
-    const std::size_t untaken = std::erase_if(jobs_, [this](const Queued& q) {
+    const std::size_t untaken = std::erase_if(jobs_, [this](const QueuedJob& q) {
         return q.kind == ControlJob::Connect && q.exchange == exchange_;
     });
     attempt_ -= static_cast<int>(untaken);

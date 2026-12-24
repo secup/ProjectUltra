@@ -10,6 +10,7 @@
 #include "session/call_types.hpp"
 #include "session/turn_keeper.hpp"
 #include "wire/control_frame.hpp"
+#include "wire/reply_timing.hpp"
 
 namespace ultra::session {
 
@@ -55,6 +56,7 @@ ULTRA_TEST(aGrantHoldsTheAirUntilItsSpanIsOver) {
     TurnKeeper keeper(DataRole::Sender);
     CHECK(!keeper.mayGrant(0));  // its batch is not done
     keeper.batchDone();
+    CHECK(keeper.nextGrant().turn == 1 && keeper.nextGrant().attempt == 1);
     keeper.grantTaken();
     constexpr SampleTime kFar = 100 * kSpan;
     CHECK(keeper.turn() == 1 && keeper.attempt() == 1);
@@ -66,9 +68,18 @@ ULTRA_TEST(aGrantHoldsTheAirUntilItsSpanIsOver) {
         CHECK(!keeper.mayStart(fence - 1) && keeper.mayStart(fence));
         CHECK(!keeper.mayGrant(fence - 1));
         CHECK(keeper.mayGrant(fence) == (attempt < TurnKeeper::kMaxAttempts));
+        CHECK(keeper.nextGrant().turn == 1 && keeper.nextGrant().attempt == attempt + 1);
         if (attempt < TurnKeeper::kMaxAttempts) keeper.grantTaken();
     }
     CHECK(keeper.turn() == 1);
+}
+
+// Both clocks 200 ppm off: the grantee's span lasts S x 1.0002 / 0.9998 on the granter's.
+ULTRA_TEST(theClockMarginCoversBothClocks) {
+    for (const SampleTime span : {SampleTime{1'697'248}, SampleTime{2'196'536}, kSpan}) {
+        const SampleTime stretch = link::clockStretch(span);
+        CHECK(stretch * 4999 >= span * 2 && (stretch - 1) * 4999 < span * 2);
+    }
 }
 
 ULTRA_TEST(onlyTheAwaitedWordCounts) {
@@ -86,9 +97,9 @@ ULTRA_TEST(onlyTheAwaitedWordCounts) {
     CHECK(callee.heard(grant(1, 3), 0, kTiming));
 }
 
-ULTRA_TEST(anAnswerEndsTheGrantsOfItsTurn) {
+ULTRA_TEST(aBurstReadEndsTheGrantsOfItsTurn) {
     TurnKeeper keeper = granted();
-    keeper.answerTaken();
+    keeper.burstHeard();
     CHECK(keeper.state() == TurnState::Receiving && !keeper.holds());
     constexpr SampleTime kFar = 100 * kSpan;
     CHECK(!keeper.mayGrant(kFar) && !keeper.mayStart(kFar));
@@ -108,7 +119,7 @@ ULTRA_TEST(aGranteeKeysTwoBurstsInsideTheSpan) {
     keeper.advance(kSpan + 1);
     CHECK(keeper.state() == TurnState::Silent);
     CHECK(keeper.heard(grant(1, 2), 0, kTiming) && keeper.mayBurst(0));
-    CHECK(keeper.turn() == 1);  // the same transfer
+    CHECK(keeper.turn() == 1 && !keeper.mayDecline(0));  // the same batch, never dropped
 }
 
 ULTRA_TEST(aUsableAckMakesTheGranteeTheSender) {
@@ -126,7 +137,9 @@ ULTRA_TEST(aUsableAckMakesTheGranteeTheSender) {
 
 ULTRA_TEST(anEmptyLeavesThePeerTheTurn) {
     TurnKeeper keeper = grantee();
-    CHECK(keeper.mayDecline(0) && !keeper.mayDecline(kSpan));
+    constexpr SampleTime kReplyBy =
+        link::replyNotBefore(0, kTiming.granter_deaf_after) + wire::kMaxAnswerLateness;
+    CHECK(keeper.mayDecline(kReplyBy) && !keeper.mayDecline(kReplyBy + 1));
     keeper.emptyTaken();
     CHECK(!keeper.holds() && !keeper.mayStart(100 * kSpan));
     TurnKeeper lost = keeper;  // its Empty was lost: the same turn again, now with data

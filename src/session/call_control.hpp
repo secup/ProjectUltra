@@ -17,10 +17,12 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "session/call_naming.hpp"
+#include "session/call_records.hpp"
 #include "session/call_settings.hpp"
 #include "session/call_types.hpp"
 #include "session/chirp_naming.hpp"
 #include "session/control_check.hpp"
+#include "session/turn_keeper.hpp"
 #include "sync/chirp.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
@@ -58,7 +60,9 @@ class CallControl {
     // True when an idle station starts a call to a distinct address and queues its first job.
     // Supply the exact encoded byte count before any short-call callsign item, zero if unknown.
     // `dial`, never 0, comes back on every event of this call.
-    bool call(const wire::Callsign& peer, std::size_t stream_bytes = 0, std::uint32_t dial = 1);
+    // `keep_open`: its end does not follow its batch; the turn passes instead (call_turns.cpp).
+    bool call(const wire::Callsign& peer, std::size_t stream_bytes = 0, std::uint32_t dial = 1,
+              bool keep_open = false);
     // Ends the call: if connected, a Disconnect once the peer hears again, this station's Ident
     // behind it; else an Ident if owed (session.md, Identification). Work not yet taken is dropped.
     void hangUp();
@@ -142,6 +146,18 @@ class CallControl {
     // This call sends anew the stream of the first burst of `generation`, whose callee held none of
     // it: that setup was replaced, not ended.
     bool resumes(std::uint32_t generation) const { return resumes_ == generation; }
+    // The turn hand-over (call_turns.cpp; link.md): whether this station keeps the call open, and
+    // whose turn it is, meaningful from the first setup on. The engine notes its bursts and answers
+    // there.
+    bool keepsOpen() const { return keep_open_; }
+    TurnKeeper& turns() { return turns_; }
+    // A Grant (keeper: mayGrant) or the Empty that answers one (mayDecline), once the peer hears
+    // again; `rung`: the peer's next first burst's. Taken, it publishes the setup this station
+    // then listens under.
+    void queueWord(wire::TurnWord word, RungCode rung);
+    // This station's batch goes in the turn it was granted, or in the next one behind the peer's
+    // Empty: its setup, at the rung that word named.
+    void takeTurn();
     // The peer is deaf until `free_at` (learned outside session: a data turn's ACK, its sender's
     // announced deaf-after and the guard); a Disconnect waits for it.
     void peerBusyUntil(SampleTime free_at) { peer_free_at_ = std::max(peer_free_at_, free_at); }
@@ -198,40 +214,20 @@ class CallControl {
         Answering,
         Accepting
     };
-    struct Queued {
-        ControlJob kind;
-        std::uint32_t exchange;
-        tx::TxJob job;
-        std::optional<wire::ControlCode> code;
-        wire::StationHash to;
-        bool teardown = false;  // a Disconnect or a closing Ident: survives its exchange's end
-        std::optional<wire::Callsign> peer{};  // a Disconnect's, if its callsign is known
-    };
-    struct Taken {
-        ControlJob kind;
-        std::uint32_t exchange;
-        std::optional<wire::Callsign> peer;  // a Disconnect's, if its callsign is known
-        Band band;              // it went out on: its reply comes there, whatever call follows
-        bool answered = false;  // no reply to wait for: it came first, or a crossed call has none
-    };
 
     void endExchange();
+    void onTurnOver(const Heard& heard);
+    void turnTaken(const wire::TurnOver& word);
+    void turnSent(const TakenJob& taken, const Sent& sent);
+    void publishTurn(DataRole role, std::uint16_t turn, RungCode rung);
+    link::GrantTiming grantTiming(SampleTime granter, SampleTime grantee) const;
     void sendConnect(SampleTime not_before);
     void onConnect(const Heard& heard);
-    // Incoming calls (call_incoming.cpp): a station whose Connects wait for the operator.
-    struct Waiting {
-        IncomingCall call;
-        std::uint16_t seq;
-        SampleTime heard_at;  // its latest Connect's start
-        SampleTime until;     // no Connect starting by then: it stopped calling
-        enum class Verdict : std::uint8_t { None, Accepted, Refused } verdict = Verdict::None;
-        bool isCall(std::uint16_t s, Band band) const { return seq == s && call.band == band; }
-    };
     // Whether an idle station answers this Connect, due at `due`; if asking, once accepted.
     bool answersCall(const Heard& heard, SampleTime due);
-    Waiting* waitingFor(const wire::Callsign& caller);
-    void emitWaiting(CallEventKind kind, const Waiting& waiting);
-    void tellGone(const Waiting& waiting);  // unless refused
+    WaitingCall* waitingFor(const wire::Callsign& caller);
+    void emitWaiting(CallEventKind kind, const WaitingCall& waiting);
+    void tellGone(const WaitingCall& waiting);  // unless refused
     void endWaiting();
     void expireWaiting(SampleTime through);
     // The first and last start of the next Connect of a caller whose last one ended unanswered at
@@ -306,7 +302,7 @@ class CallControl {
     SampleTime namingAnswerOver(SampleTime latest) const;
     wire::Ident ident() const { return wire::Ident{settings_.me, peer_callsign_}; }
     void drawSeq();
-    void shortSent(const Taken& taken, const Sent& sent);
+    void shortSent(const TakenJob& taken, const Sent& sent);
     SampleTime connectPatience(Band band, SampleTime caller_deaf, SampleTime callee_deaf) const;
     SampleTime calleeIdentOver(Band band, SampleTime answer_end, SampleTime deaf_after,
                                std::optional<RungCode> cap) const;
@@ -344,13 +340,14 @@ class CallControl {
     SampleTime announced_;  // the deaf-after as the frames carry it (whole 10 ms)
     std::uint64_t rng_;
     Answering answering_ = Answering::Off;
-    std::vector<Waiting> waiting_;
+    std::vector<WaitingCall> waiting_;
     // The peer has met this exchange's identification requirement.
     bool identified_ = false;
     std::uint32_t identifications_ = 0;
     Band band_;  // the call's, the last one's after it: the operator's, or the one its caller chose
     CallState state_ = CallState::Idle;
-    std::uint32_t exchange_ = 0;  // a call or an answer; reports of earlier ones change nothing
+    std::uint32_t generation_ = 0;  // the latest setup's: a call has one for each turn
+    std::uint32_t exchange_ = 0;    // a call or an answer; reports of earlier ones change nothing
     wire::StationHash peer_ = wire::kNoStation;
     std::uint16_t seq_ = 0;                 // the exchange's, ours or the peer's
     std::optional<std::uint16_t> own_seq_;  // the last this station drew
@@ -391,10 +388,13 @@ class CallControl {
     std::optional<AnswerWindow> answer_window_;
     RungCode first_rung_{1};  // the first DATA rung agreed during setup
     sync::ChirpLength first_chirp_ = sync::ChirpLength::Full;  // and its first burst's anchor
-    std::deque<Queued> jobs_;                                  // to take
-    std::deque<Taken> taken_;                                  // taken, awaiting their report
+    std::deque<QueuedJob> jobs_;                               // to take
+    std::deque<TakenJob> taken_;                               // taken, awaiting their report
     std::deque<CallEvent> events_;
-    std::optional<DataSetup> setup_;  // published, not yet taken: a later one replaces it
+    bool keep_open_ = false;                // this call's caller, its operator's wish
+    TurnKeeper turns_{DataRole::Receiver};  // the call's, from its first setup on
+    RungCode turn_rung_ = kFirstDataRung;   // the latest word's, either way
+    std::optional<DataSetup> setup_;        // published, not yet taken: a later one replaces it
 };
 
 }  // namespace ultra::session

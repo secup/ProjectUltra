@@ -8,6 +8,7 @@
 #include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "link/turn_timing.hpp"
 #include "link/turns.hpp"
 #include "sync/chirp.hpp"
 #include "wire/station.hpp"
@@ -67,6 +68,11 @@ struct CallSettings {
     std::function<std::optional<RungCode>(Band, double channel_snr_db,
                                           SampleTime caller_deaf_after)>
         first_burst_cap = nullptr;
+    // The grantee's longest first burst at a rung and the longest answer to it (link::grantSpan),
+    // the same at both stations. Unset: this station hands no turn over.
+    std::function<link::GrantTiming(Band, RungCode, SampleTime granter_deaf_after,
+                                    SampleTime grantee_deaf_after)>
+        grant_timing = nullptr;
     // The rung a caller's first burst takes under the answer's offer, or none: frame 3 goes (the
     // engine's chosenFirstBurst). Unset: this station never sends one.
     std::function<std::optional<RungCode>(Band, const FirstBurstOffer&)> first_burst_rung = nullptr;

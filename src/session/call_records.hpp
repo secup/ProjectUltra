@@ -1,0 +1,50 @@
+#pragma once
+
+// What CallControl keeps of its jobs and of the calls waiting for the operator.
+
+#include <cstdint>
+#include <optional>
+
+#include "base/band.hpp"
+#include "base/sample_time.hpp"
+#include "link/turn_timing.hpp"
+#include "session/call_types.hpp"
+#include "tx/tx_job.hpp"
+#include "wire/control_frame.hpp"
+#include "wire/station.hpp"
+
+namespace ultra::session {
+
+// A job on the queue, still revocable.
+struct QueuedJob {
+    ControlJob kind;
+    std::uint32_t exchange;
+    tx::TxJob job;
+    std::optional<wire::ControlCode> code;
+    wire::StationHash to;
+    bool teardown = false;  // a Disconnect or a closing Ident: survives its exchange's end
+    std::optional<wire::Callsign> peer{};  // a Disconnect's, if its callsign is known
+    std::optional<wire::TurnOver> word{};  // a TurnOver's
+};
+
+// A job handed to the transmitter, its report still to come.
+struct TakenJob {
+    ControlJob kind;
+    std::uint32_t exchange;
+    std::optional<wire::Callsign> peer;  // a Disconnect's, if its callsign is known
+    Band band;              // it went out on: its reply comes there, whatever call follows
+    bool answered = false;  // no reply to wait for: it came first, or a crossed call has none
+    std::optional<link::GrantTiming> grant{};  // a Grant's: the air it promises
+};
+
+// Incoming calls (call_incoming.cpp): a station whose Connects wait for the operator.
+struct WaitingCall {
+    IncomingCall call;
+    std::uint16_t seq;
+    SampleTime heard_at;  // its latest Connect's start
+    SampleTime until;     // no Connect starting by then: it stopped calling
+    enum class Verdict : std::uint8_t { None, Accepted, Refused } verdict = Verdict::None;
+    bool isCall(std::uint16_t s, Band band) const { return seq == s && call.band == band; }
+};
+
+}  // namespace ultra::session

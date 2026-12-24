@@ -72,7 +72,7 @@ void CallControl::queueSignature(ControlJob kind, const wire::Signature& signatu
         return;
     }
     job.frames.push_back(std::move(*frame));
-    jobs_.push_back(Queued{kind, exchange_, std::move(job), std::nullopt, peer_});
+    jobs_.push_back(QueuedJob{kind, exchange_, std::move(job), std::nullopt, peer_});
 }
 
 void CallControl::sendCallSignature(SampleTime not_before) {
@@ -205,7 +205,7 @@ void CallControl::onShortConnectAck(const Heard& heard) {
     // The answer signature chose a code, but a queued frame 3 cannot have a reply.
     // Its report opens the deadline. Until then only a taken request can be answered.
     if (!deadline_) {
-        const auto request = std::ranges::find_if(taken_, [this](const Taken& job) {
+        const auto request = std::ranges::find_if(taken_, [this](const TakenJob& job) {
             return job.kind == ControlJob::ShortConnect && job.exchange == exchange_;
         });
         if (request == taken_.end()) return;
@@ -215,7 +215,7 @@ void CallControl::onShortConnectAck(const Heard& heard) {
     const auto bytes = shortPayloadBytes();
     // Behind a first burst the callee read no header, so this call's stream is that burst's anew.
     const std::optional<std::uint32_t> resumed =
-        by_burst_ ? std::optional(exchange_) : std::nullopt;
+        by_burst_ ? std::optional(generation_) : std::nullopt;
     endExchange();
     resumes_ = resumed;
     notePeer(heard, ack.deaf_after_ms);
@@ -248,7 +248,7 @@ void CallControl::endShort() {
 
 // A short frame's report opens the wait for the peer's reply: it starts by the class (a
 // signature's) or the announced deaf-after (frame 3's) past our frame's end, 2 G + slack at most.
-void CallControl::shortSent(const Taken& taken, const Sent& sent) {
+void CallControl::shortSent(const TakenJob& taken, const Sent& sent) {
     // sent() still accounts for identification. The actual answer already set peer_free_at_.
     if (taken.answered) return;
     const ControlJob kind = taken.kind;

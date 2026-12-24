@@ -27,8 +27,8 @@ void CallControl::onIdent(const Heard& heard) {
         identify(proof.station);
     last_peer_start_ = std::max(last_peer_start_, heard.start);
     const SampleTime free_at = peerFreeAfter(heard.start + heard.samples);
-    if (callee_key_ != own_key_) {
-        naming_.answered(free_at);  // this station called
+    if (turns_.holds()) {
+        naming_.answered(free_at);  // this station asked, and holds the turn
     } else if (state_ == CallState::Connected && naming_.answers(heard.start)) {
         peer_free_at_ = free_at;
         queue(ControlJob::Ident, {ident()}, free_at);
