@@ -81,4 +81,9 @@ std::uint32_t callPairKey(StationHash from, StationHash to, std::uint32_t callee
 // and dataKey are its two uses.
 std::uint32_t callKey(std::uint32_t pair_key, std::uint16_t call_seq, std::uint16_t domain);
 
+// The pair key of a call's turn `turn` (link.md, Turn hand-over), for the dataKey and ackKey of its
+// transfer: a late frame or ACK of another turn fails like noise. Turn 0, the caller's first
+// transfer, keeps the pair key itself.
+std::uint32_t turnPairKey(std::uint32_t pair_key, std::uint16_t turn);
+
 }  // namespace ultra::wire

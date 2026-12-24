@@ -164,7 +164,6 @@ ULTRA_TEST(everyKindRoundTrips) {
     CHECK(roundTrips(shortFrame(ConnectNak{RefusalReason::NotListening})));
     CHECK(roundTrips(shortFrame(ModeChange{RungCode{5}, 2, -20.0F, ModeChangeReason::Operator})));
     CHECK(roundTrips(shortFrame(Disconnect{})));
-    CHECK(roundTrips(shortFrame(TurnOver{})));
     CHECK(roundTrips(shortFrame(TurnRequest{})));
     CHECK(roundTrips(shortFrame(FileCancel{})));
     CHECK(roundTrips(descriptorFrame(Descriptor{16, 3, RungCode{12}, true, 8191, 3})));

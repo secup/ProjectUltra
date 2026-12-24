@@ -27,6 +27,12 @@ bool validCallBurst(const ControlFrame& frame) {
            f->frames <= kMaxDescriptorFrames && f->deaf_after_ms <= kMaxDeafMs;
 }
 
+bool validTurnOver(const ControlFrame& frame) {
+    const auto* f = std::get_if<TurnOver>(&frame.body);
+    return f && betweenTwoStations(frame) && f->turn != 0 && f->attempt != 0 &&
+           rungOfCode(f->rung) != nullptr && f->deaf_after_ms <= kMaxDeafMs;
+}
+
 bool validShortCall(const ControlFrame& frame) {
     if (!betweenTwoStations(frame)) return false;
     if (const auto* f = std::get_if<ShortConnect>(&frame.body)) {
@@ -37,6 +43,12 @@ bool validShortCall(const ControlFrame& frame) {
     const auto* f = std::get_if<ShortConnectAck>(&frame.body);
     return f && rungOfCode(f->rung) != nullptr && !std::isnan(f->selection_snr_db) &&
            f->channel <= ChannelVerdict::FastFading && f->deaf_after_ms <= kMaxDeafMs;
+}
+
+bool validCallFrame(const ControlFrame& frame) {
+    if (isShortCall(frame.body)) return validShortCall(frame);
+    if (std::holds_alternative<CallBurst>(frame.body)) return validCallBurst(frame);
+    return !std::holds_alternative<TurnOver>(frame.body) || validTurnOver(frame);
 }
 
 }  // namespace ultra::wire

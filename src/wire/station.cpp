@@ -147,6 +147,11 @@ std::uint32_t callKey(std::uint32_t pair_key, std::uint16_t call_seq, std::uint1
     return static_cast<std::uint32_t>(splitmix64Next(state));
 }
 
+std::uint32_t turnPairKey(std::uint32_t pair_key, std::uint16_t turn) {
+    constexpr std::uint16_t kTurnDomain = 0x544B;  // "TK"
+    return turn == 0 ? pair_key : callKey(pair_key, turn, kTurnDomain);
+}
+
 std::uint32_t callsignKey(const Callsign& callsign) {
     std::uint64_t state = callsignFnv(callsign) ^ kCallsignKeyTag;
     return static_cast<std::uint32_t>(splitmix64Next(state));
