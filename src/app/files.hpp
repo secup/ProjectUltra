@@ -31,9 +31,10 @@ std::string safeFileName(const std::string& name);
 
 enum class Existing : std::uint8_t { Refuse, Replace };
 enum class Saved : std::uint8_t { Yes, Exists, Failed };
-// Writes a new file. One already there is left as it is (Exists) unless it may be replaced.
-// `error` says why it was not saved.
-Saved saveReceived(const std::filesystem::path& file, std::span<const std::uint8_t> bytes,
-                   Existing existing, std::string& error);
+// Writes a file whole or not at all: a failure leaves nothing of it. One already there is left as
+// it is (Exists), also one made at the same moment, unless it may be replaced; it then stays until
+// the new one is on the disk. `error` says why it was not saved.
+Saved saveWhole(const std::filesystem::path& file, std::span<const std::uint8_t> bytes,
+                Existing existing, std::string& error);
 
 }  // namespace ultra::app

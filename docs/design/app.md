@@ -86,10 +86,15 @@ without SDL2 only the window is not built.
 - **Closing** it stops the station first; closing again stops it at once.
 - **Words and files** (`app/words.hpp`, `app/files.hpp`) are every frontend's: the state in words,
   the settings' folder, a received file saved only where the operator says, never over another
-  unasked.
+  unasked. Every file is saved by `saveWhole`: a replaced one is written beside, brought to the disk
+  and renamed over, a new one is created under its own name, which no other file can then take, and
+  removed again if it cannot be written whole.
 
 ## Open
 
+- **Two dials before the core's first step.** The engine's events do not say which dial they are of,
+  so the end of one given up at once ends the next one in the tracker, and what that one carries can
+  be deleted from the log although it goes on the air. The events need the dial's number.
 - The operator's PTT (CAT, RTS/DTR): `audio` has none yet, so a station keys by VOX.
 - An incoming caller's name: the engine's events carry the 24-bit address alone. A station dialled
   before is known by name; any other shows none.

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "app/settings_file.hpp"
+#include "app/words.hpp"
 
 namespace ultra::app::gui {
 
@@ -68,7 +69,7 @@ void Desk::setBand(Band band) {
     OperatorSettings settings = station_.settings();
     settings.band = band;
     std::string error;
-    took(apply(settings, error), error);
+    if (!apply(settings, error)) refuse(error);  // accepted, it may still warn
 }
 
 bool Desk::apply(const OperatorSettings& settings, std::string& error) {
@@ -96,10 +97,14 @@ void Desk::queueFile() {
         form.file.clear();
 }
 
-std::size_t Desk::queuedForCall() const {
+std::string Desk::queuedForCall() const {
     const std::optional<wire::Callsign> to = wire::makeCallsign(form.to);
-    if (!to) return 0;
-    return station_.log().queued(callsignText(*to)).size();
+    if (!to) return {};
+    const std::vector<std::uint64_t> queued = station_.log().queued(callsignText(*to));
+    const auto free = std::ranges::count_if(
+        queued, [this](std::uint64_t id) { return !station_.underWay(station_.log().entry(id)); });
+    const std::size_t going = station_.nextBatch(*to).size();
+    return queuedText(going, static_cast<std::size_t>(free) - going);
 }
 
 void Desk::remove(const std::vector<std::uint64_t>& ids) {

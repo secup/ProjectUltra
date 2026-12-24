@@ -72,13 +72,20 @@ ULTRA_TEST(aFilesReceiverRaisesTheSpeed) {
     CHECK(on.a.sendFile("W1AW", "big.bin", fileOf(24'000), error) && on.a.call("W1AW", error));
     std::optional<RungCode> first;
     std::optional<RungCode> top;
+    std::optional<RungCode> top_heard;  // what the receiving operator is shown
     CHECK(on.runUntil(300.0, [&] {
+        const std::optional<RungCode> heard = on.b.snapshot().call.rung;
+        if (heard && (!top_heard || top_heard->value < heard->value)) top_heard = heard;
         const std::optional<RungCode> rung = on.a.snapshot().call.rung;
         if (rung && !first) first = rung;
         if (rung && (!top || top->value < rung->value)) top = rung;
         return on.a.log().entry(0).progress == Progress::Delivered;
     }));
     CHECK(first && top && first->value < top->value);
+    CHECK(top_heard == top);
+    // A burst heard as the call closes is not the next call's.
+    CHECK(on.runUntilIdle(300.0));
+    CHECK(!on.b.snapshot().call.rung);
 }
 
 ULTRA_TEST(aCallNobodyTakesLeavesItsMessageQueuedForTheNext) {

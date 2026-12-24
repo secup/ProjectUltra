@@ -162,10 +162,8 @@ void View::call() {
             ImGui::InputText("##to", &desk_.form.to,
                              ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_CharsNoBlank |
                                  ImGuiInputTextFlags_EnterReturnsTrue);
-        const std::size_t queued = desk_.queuedForCall();
-        if (queued != 0)
-            quietText(std::to_string(queued) + (queued == 1 ? " item goes" : " items go") +
-                      " with the next call");
+        const std::string queued = desk_.queuedForCall();
+        if (!queued.empty()) quietText(queued);
         const float half =
             (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2.0F;
         const bool idle = now.power == Power::On && now.call.phase == CallPhase::Idle;

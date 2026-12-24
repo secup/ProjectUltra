@@ -21,7 +21,8 @@ ULTRA_TEST(whatIsQueuedLeavesItsFieldAndARefusalKeepsIt) {
     CHECK(!desk.refusal().empty() && desk.form.text == "hello");  // no station to send it to
     desk.form.to = "w1aw";
     desk.queueText();
-    CHECK(desk.refusal().empty() && desk.form.text.empty() && desk.queuedForCall() == 1);
+    CHECK(desk.refusal().empty() && desk.form.text.empty() &&
+          desk.queuedForCall() == "1 item goes with the next call");
 
     const ScratchFile file("ultra_desk_note.txt");
     desk.form.file = pathText(file.path());
@@ -29,10 +30,31 @@ ULTRA_TEST(whatIsQueuedLeavesItsFieldAndARefusalKeepsIt) {
     CHECK(desk.refusal().starts_with("there is no file at") && !desk.form.file.empty());
     file.write("a note");
     desk.queueFile();
-    CHECK(desk.refusal().empty() && desk.form.file.empty() && desk.queuedForCall() == 2);
+    CHECK(desk.refusal().empty() && desk.form.file.empty() &&
+          desk.queuedForCall() == "2 items go with the next call");
     CHECK(on.a.log().entry(1).content.name == "ultra_desk_note.txt");
     desk.form.to = "VE3XYZ";
-    CHECK(desk.queuedForCall() == 0);
+    CHECK(desk.queuedForCall().empty());
+}
+
+// One call's stream holds 16 MiB: the desk says what the next call really takes.
+ULTRA_TEST(whatOneCallCannotHoldIsSaidToWait) {
+    SimulatedComputer computer(1);
+    StationController station(operatorOf("VE2ABC"), computer.machine());
+    Desk desk(station, {});
+    desk.form.to = "W1AW";
+    std::string error;
+    const std::vector<std::uint8_t> file(std::size_t{9} << 20);
+    CHECK(station.sendFile("W1AW", "one.bin", file, error));
+    CHECK(station.sendFile("W1AW", "two.bin", file, error));
+    CHECK(station.sendText("W1AW", "after them", error));
+    CHECK(desk.queuedForCall() == "1 item goes with the next call, 2 with a later one");
+    // The call carries just that one, and no longer counts it for the next.
+    CHECK(station.start(error) && station.call("W1AW", error));
+    const std::vector<std::uint64_t> queued = station.log().queued();
+    CHECK(station.underWay(station.log().entry(queued[0])) &&
+          !station.underWay(station.log().entry(queued[1])));
+    CHECK(desk.queuedForCall() == "2 items go with the next call");
 }
 
 ULTRA_TEST(onlyWhatWouldBeLostIsAskedAbout) {
@@ -76,6 +98,25 @@ ULTRA_TEST(acceptedSettingsAreKeptAndRefusedOnesAreNot) {
     CHECK(!desk.apply(wrong, error) && !error.empty());
     kept = loadSettings(file.path(), error);
     CHECK(kept && *kept == station.settings());
+}
+
+ULTRA_TEST(settingsInUseButNotSavedSaySo) {
+    const ScratchFile file("ultra_desk_no_folder");
+    file.write("a file, where the settings' folder should be");
+    SimulatedComputer computer(1);
+    StationController station(operatorOf("VE2ABC"), computer.machine());
+    Desk desk(station, file.path() / "station.settings");
+    const auto warned = [&desk] {
+        const bool said = desk.refusal().starts_with("the settings are in use but were not saved");
+        desk.dismiss();
+        return said;
+    };
+    std::string error;
+    desk.setBand(Band::Narrow);
+    CHECK(station.settings().band == Band::Narrow && warned());
+    desk.setTakeCalls(false);
+    CHECK(warned());
+    CHECK(desk.apply(station.settings(), error) && warned());
 }
 
 ULTRA_TEST(theFirstStartHasTheDefaultsAndADamagedFileSaysSo) {

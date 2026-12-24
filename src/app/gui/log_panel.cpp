@@ -234,7 +234,7 @@ void LogPanel::saving(const LogEntry& entry) {
     if (ImGui::InputText("##save", &save_to_)) offer_replace_ = false;
     const auto save = [this, &entry](Existing existing) {
         std::string error;
-        const Saved saved = saveReceived(pathOf(save_to_), entry.bytes, existing, error);
+        const Saved saved = saveWhole(pathOf(save_to_), entry.bytes, existing, error);
         offer_replace_ = saved == Saved::Exists;
         save_result_ = saved == Saved::Yes ? "Saved." : sentence(error);
     };

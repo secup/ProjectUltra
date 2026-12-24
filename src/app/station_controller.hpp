@@ -70,7 +70,9 @@ class StationController {
     bool removeQueued(const std::string& to, std::string& error);
     // Queues what was sent, delivered or not, once more, as a new entry.
     bool sendAgain(std::uint64_t id, std::string& error);
-    // Calls `to`, with what is queued for it.
+    // The queued entries `to`'s next call takes, in order: as many as one call's stream holds.
+    std::vector<std::uint64_t> nextBatch(const wire::Callsign& to) const;
+    // Calls `to`, with that batch.
     bool call(const std::string& to, std::string& error);
     bool hangUp(std::string& error);
     bool takeCalls(bool on, std::string& error);

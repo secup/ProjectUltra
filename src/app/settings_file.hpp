@@ -16,8 +16,8 @@ namespace ultra::app {
 // right.
 std::optional<OperatorSettings> loadSettings(const std::filesystem::path& file, std::string& error);
 
-// Replaces the file whole: written beside it, then renamed over it, so a failure leaves the old
-// one. False, and `error`, when it cannot, or when a text setting holds a line break.
+// Replaces the file whole (saveWhole), so a failure leaves the old one. False, and `error`, when it
+// cannot, or when a text setting holds a line break.
 bool saveSettings(const OperatorSettings& settings, const std::filesystem::path& file,
                   std::string& error);
 
