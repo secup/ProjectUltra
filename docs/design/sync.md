@@ -112,7 +112,9 @@ decodes bits. M2 builds the dual chirp.
   Poor both sweeps were cut so: a second chirp came 491 samples after the first, both were read,
   and the second answer was keyed over the sender. Clusters with less than a spread of quiet
   between them now carry one arrival number, pairs compete for arrivals, and a cluster that only
-  falls or only rises is no sweep. Measured, ITU Poor at 500 Hz, 4,000 chirps a point (seeds
+  falls or only rises is no sweep. A pair waits as long
+  for the rivals of its arrival's last piece as for its first's, but never past its report
+  deadline: there the strongest known pair wins, as under a report bound. Measured, ITU Poor at 500 Hz, 4,000 chirps a point (seeds
   880000 on, 7.3 Hz): reported twice, before, 5 at 8 dB and 6 at 25 dB (0 and 1 under the short
   call's report bound), now none; as many found. On 300 chirps a point, -16 to 20 dB, every
   channel, both geometries, nothing else changed.

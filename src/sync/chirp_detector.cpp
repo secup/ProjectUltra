@@ -122,6 +122,10 @@ void ChirpDetector::sweep(const SweepPeak& peak, ChirpOrder begins) {
     const SampleTime rivals_known = peak.position + sweepSpacingSamples(geometry_) + window_ +
                                     2 * kChirpMargin +
                                     1;  // the tracker closes a sweep 2 spreads after it
+    // A later piece of an arrival can begin a pair with a partner as much later.
+    for (Pairing& known : pending_)
+        if (known.second.begins == begins && known.second.peak.arrival == peak.arrival)
+            known.rivals_known = std::max(known.rivals_known, rivals_known);
     for (const Sweep& first : sweeps_) {
         if (first.begins == begins) continue;
         const double moved =
