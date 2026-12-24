@@ -16,8 +16,9 @@ sync::ChirpLength chirpFor(Band band, const rx::RobustShape& next, PeerReading r
     const SampleTime saved =
         static_cast<SampleTime>(sync::anchorSamples(sync::chirpOf(band, sync::ChirpLength::Full)) -
                                 sync::anchorSamples(sync::chirpOf(band, sync::ChirpLength::Short)));
-    return rate::shortChirpPays(band, next, reading.channel_snr_db, reading.prior_bound_hz,
-                                secondsFromSamples(retry), secondsFromSamples(saved))
+    return rate::shortChirpPays(
+               band, next, reading.channel_snr_db, reading.prior_bound_hz,
+               {.retry_s = secondsFromSamples(retry), .saved_s = secondsFromSamples(saved)})
                ? sync::ChirpLength::Short
                : sync::ChirpLength::Full;
 }

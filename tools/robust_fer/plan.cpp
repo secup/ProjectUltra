@@ -118,16 +118,6 @@ bool readBudget(const sweep::Options& options, Plan& plan) {
     return true;
 }
 
-// --band, if given: wide or narrow, and every rung of the plan one it carries.
-bool readBand(const sweep::Options& options, Plan& plan) {
-    if (const auto found = options.find("band"); found != options.end()) {
-        if (found->second != "wide" && found->second != "narrow") return false;
-        plan.band = found->second == "wide" ? Band::Wide : Band::Narrow;
-    }
-    return std::ranges::all_of(plan.rungs,
-                               [&plan](RungCode rung) { return carries(plan.band, rung); });
-}
-
 // --chirp and the short chirp's prior (--prior-error-hz, --prior-bound-hz, --prior) into `plan`,
 // and the short arm's name; false when one is malformed or they conflict.
 bool readChirp(const sweep::Options& options, Plan& plan) {
@@ -169,6 +159,15 @@ bool readChirp(const sweep::Options& options, Plan& plan) {
 }
 
 }  // namespace
+
+bool readBand(const sweep::Options& options, Plan& plan) {
+    if (const auto found = options.find("band"); found != options.end()) {
+        if (found->second != "wide" && found->second != "narrow") return false;
+        plan.band = found->second == "wide" ? Band::Wide : Band::Narrow;
+    }
+    return std::ranges::all_of(plan.rungs,
+                               [&plan](RungCode rung) { return carries(plan.band, rung); });
+}
 
 bool readSweep(const sweep::Options& options, Plan& plan) {
     if (options.contains("snr-db")) {

@@ -70,14 +70,17 @@ struct Acquisition {
 
 // S7: the chirpless arm, its prior within the LTS pair's unambiguous range at 500 Hz; the short
 // chirp's frame, at any prior rx reads one at; the full chirp's takes none.
-std::optional<Acquisition> acquisition(const std::string& name, const std::string& error) {
+std::optional<Acquisition> acquisition(const std::string& name, const std::string& error,
+                                       const phy::OfdmGeometry& geometry) {
     const auto prior_error = sweep::parseNumber(error);
     const std::map<std::string, Acquire> names{{"chirp", Acquire::Chirp},
                                                {"structure", Acquire::Structure},
                                                {"short-chirp", Acquire::ShortChirp}};
     if (!names.contains(name) || !prior_error) return std::nullopt;
     const std::map<std::string, double> furthest{
-        {"chirp", 0.0}, {"structure", 10.0}, {"short-chirp", rx::kWideShortPriorLimitHz}};
+        {"chirp", 0.0},
+        {"structure", 10.0},
+        {"short-chirp", sync::phantomBoundHz(sync::ofdmChirp(geometry, sync::ChirpLength::Short))}};
     if (std::abs(*prior_error) > furthest.at(name)) return std::nullopt;
     return Acquisition{names.at(name), *prior_error};
 }
@@ -118,7 +121,7 @@ std::optional<Plan> parse(std::span<const std::string> args) {
     const auto dial = sweep::parseNumber(get("dial-hz", "7.3"));
     const auto clock = sweep::parseNumber(get("clock-ppm", "0"));
     const auto tx_clip = txClip(get("tx-clip"), shape, *rung);
-    const auto acquired = acquisition(get("acquire", "chirp"), get("prior-error-hz", "0"));
+    const auto acquired = acquisition(get("acquire", "chirp"), get("prior-error-hz", "0"), shape);
     if (!frames || !*frames || *frames > 1000000 || !seed ||
         *seed > std::numeric_limits<std::uint64_t>::max() - (*frames - 1) || !dial ||
         std::abs(*dial) > sync::kMaxChirpCfoHz || !clock || std::abs(*clock) > 200.0 || !tx_clip ||
@@ -126,9 +129,6 @@ std::optional<Plan> parse(std::span<const std::string> args) {
         return std::nullopt;
     const auto snrs = levels(get("snr-db"));
     if (!snrs || !acquired) return std::nullopt;
-    const double own_bound = sync::phantomBoundHz(sync::ofdmChirp(shape, sync::ChirpLength::Short));
-    if (acquired->acquire == Acquire::ShortChirp && std::abs(acquired->prior_error_hz) > own_bound)
-        return std::nullopt;
     Plan plan{{*rung, shape, std::nullopt, tx_clip->control,
                order == "down-up" ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown, *dial,
                *clock, acquired->acquire, acquired->prior_error_hz, tx_clip->station},

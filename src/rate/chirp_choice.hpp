@@ -147,16 +147,21 @@ double shortChirpExtraMiss(Band band, const rx::RobustShape& next, double readin
 // corrects as it does the full chirp's. NaN or infinite: no.
 bool shortChirpReadable(Band band, const rx::RobustShape& next, double prior_bound_hz);
 
+// What the choice weighs: a missed frame's cost to the call (the sender's wait and the full
+// resend) and the full chirp's airtime less the short one's.
+struct ChirpTrade {
+    double retry_s;
+    double saved_s;
+};
+
 // Whether the short chirp pays for the peer's next frame, of shape `next` (its modulation and code;
 // an OFDM frame's are its rung's modulation and rx::ofdmDataCode): read as its table was measured
 // (shortChirpReadable), the frames it loses beyond the full chirp's, at the station's reading of
 // that peer, cost less in expected retries than the airtime it saves. reading_db: the peer's last
 // frame's chirp (rx's FrameEvidence::channel_snr_db), NaN without one; prior_bound_hz: the bound
-// of the prior the station's receiver would read the named frame at, +inf without one; retry_s:
-// what a missed frame costs the call (the sender's wait and the full resend); saved_s: the full
-// chirp's airtime less the short one's. Without a measurement (the shape's, at that prior, at a
-// reading below it, or no reading), never.
+// of the prior the station's receiver would read the named frame at, +inf without one. Without a
+// measurement (the shape's, at that prior, at a reading below it, or no reading), never.
 bool shortChirpPays(Band band, const rx::RobustShape& next, double reading_db,
-                    double prior_bound_hz, double retry_s, double saved_s);
+                    double prior_bound_hz, ChirpTrade trade);
 
 }  // namespace ultra::rate

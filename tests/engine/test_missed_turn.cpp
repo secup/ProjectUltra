@@ -92,7 +92,8 @@ ULTRA_TEST(aSlowAnswerersRecoveryKeepsTheFirstAnchorFull) {
     const auto pays = [&](SampleTime answerer) {
         const SampleTime retry = engine::missedTurnSamples(Band::Wide, kRung, kSlowDeaf, answerer);
         return rate::shortChirpPays(Band::Wide, rx::robustDataShape(*rungOfCode(kRung)), kReadingDb,
-                                    kReadBoundHz, secondsOf(retry), secondsOf(saved));
+                                    kReadBoundHz,
+                                    {.retry_s = secondsOf(retry), .saved_s = secondsOf(saved)});
     };
     CHECK(!pays(kSlowDeaf));
     CHECK(pays(kFastDeaf));
@@ -100,5 +101,6 @@ ULTRA_TEST(aSlowAnswerersRecoveryKeepsTheFirstAnchorFull) {
     // even for the slow one: the under-pricing this guards.
     CHECK(rate::shortChirpPays(
         Band::Wide, rx::robustDataShape(*rungOfCode(kRung)), kReadingDb, kReadBoundHz,
-        secondsOf(engine::turnSamples(Band::Wide, kRung, kSlowDeaf, kSlowDeaf)), secondsOf(saved)));
+        {.retry_s = secondsOf(engine::turnSamples(Band::Wide, kRung, kSlowDeaf, kSlowDeaf)),
+         .saved_s = secondsOf(saved)}));
 }

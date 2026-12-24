@@ -73,6 +73,8 @@ std::optional<Plan> planOf(std::span<const std::string> args);
 
 // The same channel, counts and output path for DATA and call frames. No SNR for listening.
 bool readSweep(const sweep::Options& options, Plan& plan);
+// --band, if given: wide or narrow, and every rung of the plan one it carries.
+bool readBand(const sweep::Options& options, Plan& plan);
 FrameSetup setupOf(const Plan& plan, RungCode rung);
 
 }  // namespace ultra::robustfer

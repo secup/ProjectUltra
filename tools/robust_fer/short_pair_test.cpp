@@ -32,10 +32,9 @@ void checkDeadline() {
     frame.modulation = tx::kControlModulation;
     frame.info = sent;
     capture.events.push_back(frame);
-    const auto scored = [&] { return shortDecoded(capture, kCode, sent, kPeriod); };
+    const SampleTime due = shortFrameDue(Band::Wide, capture.chirp_start, kCode, kPeriod);
+    const auto scored = [&] { return shortDecoded(capture, kCode, sent, due); };
     require(!scored(), "a finish-only signature is late");
-    const auto due = kPeriod + tx::signatureSamples(Band::Wide, wire::SignatureKind::Call) +
-                     engine::kReceiverStep + engine::kAnalyticDelayBound + kPeriod;
     capture.live.push_back({due, 0.0, {}});
     require(scored(), "a live signature exactly at the bound counts");
     ++capture.live.front().at;
@@ -55,10 +54,24 @@ void checkDeadline() {
     require(scored(), "a refusal is not an acceptance");
 }
 
+// The setup's frames on either band, behind the short chirp named at the signature's prior.
+void checkChirpPair() {
+    for (const Band band : kBands) {
+        FrameSetup channel{.rung = RungCode{1}, .fading = std::nullopt};
+        channel.snr_db = 10.0;
+        channel.dial_hz = 7.3;
+        channel.band = band;
+        const ChirpResult row =
+            ChirpRunner({.code = wire::ControlCode::Bits224, .channel = channel}).run(1);
+        require(row.named && row.full && row.brief, "clean setup must decode behind both chirps");
+    }
+}
+
 }  // namespace
 
 void checkShortPair() {
     checkDeadline();
+    checkChirpPair();
     for (const auto code : {wire::ControlCode::Bits224, wire::ControlCode::Bits336}) {
         ShortPoint point{
             .role = std::nullopt, .code = code, .fading = std::nullopt, .snr_db = 10.0};

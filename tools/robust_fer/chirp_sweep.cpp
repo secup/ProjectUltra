@@ -28,14 +28,17 @@ struct ChirpPlan {
 std::optional<ChirpPlan> chirpPlan(std::span<const std::string> args) {
     const std::map<std::string, wire::ControlCode> codes{{"224", wire::ControlCode::Bits224},
                                                          {"336", wire::ControlCode::Bits336}};
-    const auto options = sweep::parseOptions(args, {"control", "code", "snr-db", "frames", "seed",
-                                                    "jobs", "fading", "dial-hz", "clock-ppm"});
+    const auto options =
+        sweep::parseOptions(args, {"control", "code", "snr-db", "frames", "seed", "jobs", "fading",
+                                   "dial-hz", "clock-ppm", "band", "if-filter"});
     if (!options) return std::nullopt;
     for (const auto* key : {"code", "snr-db", "seed", "frames", "fading"})
         if (!options->contains(key)) return std::nullopt;
     const auto code = codes.find(options->at("code"));
     Plan plan;
-    if (code == codes.end() || !readSweep(*options, plan) || plan.snrs.empty()) return std::nullopt;
+    if (code == codes.end() || !readSweep(*options, plan) || !readBand(*options, plan) ||
+        plan.snrs.empty())
+        return std::nullopt;
     return ChirpPlan{.sweep = plan, .code = code->second};
 }
 
@@ -46,17 +49,14 @@ int chirpSweep(std::span<const std::string> args) {
     if (!chirp) {
         std::cerr << "usage: robust_fer --control short-chirp --code 224|336 --fading CHANNEL "
                      "--snr-db S[,S...] --seed N --frames N [--jobs N] [--dial-hz D] "
-                     "[--clock-ppm P]\n";
+                     "[--clock-ppm P] [--band wide|narrow] [--if-filter LOW,HIGH]\n";
         return 2;
     }
     const Plan& plan = chirp->sweep;
     std::cout << "channel,snr_db,code,seed,named,reading_db,full,short\n";
     for (const double snr : plan.snrs) {
-        const ChirpPoint point{.code = chirp->code,
-                               .fading = plan.profile,
-                               .snr_db = snr,
-                               .dial_hz = plan.dial_hz,
-                               .clock_ppm = plan.clock_ppm};
+        ChirpPoint point{.code = chirp->code, .channel = setupOf(plan, RungCode{1})};
+        point.channel.snr_db = snr;
         const auto rows = measureFrames<ChirpRunner>(point, plan.frames, plan.seed, plan.jobs);
         auto seed = plan.seed;
         for (const ChirpResult& row : rows)

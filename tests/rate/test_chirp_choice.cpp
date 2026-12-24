@@ -28,6 +28,7 @@ struct BandRow {
 
 std::vector<BandRow> everyRow() {
     std::vector<BandRow> rows;
+    rows.reserve(kWideShortChirpLosses.size() + kNarrowShortChirpLosses.size());
     for (const ShortChirpLoss& row : kWideShortChirpLosses)
         rows.push_back({Band::Wide, row});
     for (const ShortChirpLoss& row : kNarrowShortChirpLosses)
@@ -59,7 +60,7 @@ ULTRA_TEST(theShortCallsFramesHaveTheirRows) {
         return shortChirpPays(
             Band::Wide,
             {.modulation = Modulation::Spread, .code = {.info_bits = 160, .air_bits = air_bits}},
-            reading_db, kReadableBoundHz, kFallbackS, 0.82);
+            reading_db, kReadableBoundHz, {.retry_s = kFallbackS, .saved_s = 0.82});
     };
     CHECK(pays(224, 2.5) && !pays(224, 1.5));
     CHECK(pays(336, -0.5) && !pays(336, -1.5));
@@ -73,10 +74,13 @@ ULTRA_TEST(anOfdmBurstIsShortFromThreeDb) {
         if (!isOfdm(rung)) continue;
         const rx::RobustShape shape = rx::dataShapeOf(rung);
         CHECK(shortChirpExtraMiss(Band::Wide, shape, 2.9) == 1.0);
-        CHECK(!shortChirpPays(Band::Wide, shape, 2.9, kReadableBoundHz, 0.1, 0.82));
+        CHECK(!shortChirpPays(Band::Wide, shape, 2.9, kReadableBoundHz,
+                              {.retry_s = 0.1, .saved_s = 0.82}));
         CHECK(shortChirpExtraMiss(Band::Wide, shape, 3.0) == 0.015);
-        CHECK(shortChirpPays(Band::Wide, shape, 3.0, kReadableBoundHz, 20.0, 0.82));
-        CHECK(!shortChirpPays(Band::Wide, shape, 30.0, kReadableBoundHz, 60.0, 0.82));
+        CHECK(shortChirpPays(Band::Wide, shape, 3.0, kReadableBoundHz,
+                             {.retry_s = 20.0, .saved_s = 0.82}));
+        CHECK(!shortChirpPays(Band::Wide, shape, 30.0, kReadableBoundHz,
+                              {.retry_s = 60.0, .saved_s = 0.82}));
     }
 }
 
@@ -87,7 +91,8 @@ ULTRA_TEST(anOfdmBurstAt500HzIsShortFromMinusThreeDb) {
     for (const Rung& rung : kRungs) {
         const rx::RobustShape shape = rx::dataShapeOf(rung);
         const auto pays = [&shape](double reading_db, double bound_hz) {
-            return shortChirpPays(Band::Narrow, shape, reading_db, bound_hz, 26.0, kSaved);
+            return shortChirpPays(Band::Narrow, shape, reading_db, bound_hz,
+                                  {.retry_s = 26.0, .saved_s = kSaved});
         };
         CHECK(pays(-3.0, kReadableBoundHz) == isOfdm(rung));
         CHECK(pays(20.0, 5.0) == isOfdm(rung));
@@ -131,7 +136,8 @@ ULTRA_TEST(aShortChirpPaysWhereItsMissesCostLessThanItSaves) {
         const Band band = each.band;
         const ShortChirpLoss& row = each.row;
         const auto pays = [band, &row](double reading_db, double retry_s) {
-            return shortChirpPays(band, row.shape, reading_db, kReadableBoundHz, retry_s, kSaved);
+            return shortChirpPays(band, row.shape, reading_db, kReadableBoundHz,
+                                  {.retry_s = retry_s, .saved_s = kSaved});
         };
         for (const ExtraMiss& point : row.table) {
             const double edge = kSaved / point.share;
@@ -156,12 +162,14 @@ ULTRA_TEST(aTableHoldsAtThePriorsRxReadsAt) {
     // Where the price pays, a prior the table was not read at still takes the full chirp.
     for (const ShortChirpLoss& row : kWideShortChirpLosses) {
         CHECK(shortChirpReadable(Band::Wide, row.shape, kReadableBoundHz));
-        CHECK(shortChirpPays(Band::Wide, row.shape, 30.0, kReadableBoundHz, 0.1, 0.82));
+        CHECK(shortChirpPays(Band::Wide, row.shape, 30.0, kReadableBoundHz,
+                             {.retry_s = 0.1, .saved_s = 0.82}));
         for (const double unread :
              {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
               rx::kWideShortPriorLimitHz}) {
             CHECK(!shortChirpReadable(Band::Wide, row.shape, unread));
-            CHECK(!shortChirpPays(Band::Wide, row.shape, 30.0, unread, 0.1, 0.82));
+            CHECK(!shortChirpPays(Band::Wide, row.shape, 30.0, unread,
+                                  {.retry_s = 0.1, .saved_s = 0.82}));
         }
     }
 }
@@ -173,7 +181,8 @@ ULTRA_TEST(anUnmeasuredShapeTakesTheFullChirp) {
                                .code = {.info_bits = 304, .air_bits = 1408}};
     CHECK(!shortChirpReadable(Band::Wide, next, kReadableBoundHz));
     CHECK(shortChirpExtraMiss(Band::Wide, next, 30.0) == 1.0);
-    CHECK(!shortChirpPays(Band::Wide, next, 30.0, kReadableBoundHz, 0.1, 0.82));
+    CHECK(!shortChirpPays(Band::Wide, next, 30.0, kReadableBoundHz,
+                          {.retry_s = 0.1, .saved_s = 0.82}));
 }
 
 }  // namespace ultra::rate

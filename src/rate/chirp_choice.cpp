@@ -44,12 +44,12 @@ bool shortChirpReadable(Band band, const rx::RobustShape& next, double prior_bou
 }
 
 bool shortChirpPays(Band band, const rx::RobustShape& next, double reading_db,
-                    double prior_bound_hz, double retry_s, double saved_s) {
+                    double prior_bound_hz, ChirpTrade trade) {
     // Not measured (the shape, at that prior, a reading below its table, or none): the full
     // chirp, whatever a retry costs.
     if (!shortChirpReadable(band, next, prior_bound_hz)) return false;
     if (!(reading_db >= measured(band, next)->table.front().reading_db)) return false;
-    return shortChirpExtraMiss(band, next, reading_db) * retry_s < saved_s;
+    return shortChirpExtraMiss(band, next, reading_db) * trade.retry_s < trade.saved_s;
 }
 
 }  // namespace ultra::rate

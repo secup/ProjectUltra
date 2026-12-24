@@ -7,8 +7,10 @@
 #include <optional>
 #include <span>
 
+#include "base/band.hpp"
 #include "base/sample_time.hpp"
 #include "fec/codec.hpp"
+#include "robust_fer/frame.hpp"
 #include "robust_fer/reception.hpp"
 #include "sim/path.hpp"
 #include "sync/chirp.hpp"
@@ -43,10 +45,7 @@ class ShortRunner {
 // signature it answers on a draw of its own.
 struct ChirpPoint {
     wire::ControlCode code;
-    std::optional<sim::FadingProfile> fading;
-    double snr_db;
-    double dial_hz;
-    double clock_ppm;
+    FrameSetup channel;  // its band, channel and radios; the rung and chirp are not read
 };
 
 struct ChirpResult {
@@ -66,11 +65,15 @@ class ChirpRunner {
     ChirpPoint point_;
 };
 
-// The first live acceptance must match every field and arrive within the station's
-// receive envelope. Only the scorer sees the complete sent information.
+// The stream sample by which a station of card period `period` has read a control frame whose chirp
+// starts at `chirp_start`: its end, its reader's tail, and the receiver's step and filter delay.
+SampleTime shortFrameDue(Band band, double chirp_start, const fec::CodeSpec& code,
+                         SampleTime period, sync::ChirpLength chirp = sync::ChirpLength::Full);
+
+// The first live acceptance must match every field and arrive by `due` (shortFrameDue). Only the
+// scorer sees the complete sent information.
 bool shortDecoded(const Reception& heard, const fec::CodeSpec& code,
-                  std::span<const std::uint8_t> sent, SampleTime period,
-                  sync::ChirpLength chirp = sync::ChirpLength::Full);
+                  std::span<const std::uint8_t> sent, SampleTime due);
 
 void checkShortPair();
 
