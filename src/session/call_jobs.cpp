@@ -60,14 +60,17 @@ bool CallControl::queue(ControlJob kind, std::initializer_list<wire::FrameBody> 
     return true;
 }
 
-void CallControl::identifyAtEnd(SampleTime not_before, SampleTime start_by) {
+bool CallControl::identOwed() const {
     // A frame still to go that carries the callsign identifies the station: a Disconnect (its
     // Ident), a closing Ident, or a redial's Connect or ConnectAck.
     const bool queued = std::ranges::any_of(jobs_, [](const QueuedJob& q) {
         return q.teardown || q.kind == ControlJob::Connect || q.kind == ControlJob::ConnectAck;
     });
-    if (!naming_.owed() || queued || state_ == CallState::Calling) return;
-    if (!queue(ControlJob::Ident, {ident()}, not_before)) return;
+    return naming_.owed() && !queued && state_ != CallState::Calling;
+}
+
+void CallControl::identifyAtEnd(SampleTime not_before, SampleTime start_by) {
+    if (!identOwed() || !queue(ControlJob::Ident, {ident()}, not_before)) return;
     QueuedJob& last = jobs_.back();
     last.teardown = true;
     last.peer = peer_callsign_;
@@ -187,9 +190,18 @@ void CallControl::answerWithDisconnect(SampleTime not_before, const TurnKeeper& 
     left->clear_at = turns.grantsOver(longFrameSamples(left->job.band));
 }
 
-void CallControl::dropDisconnect(SampleTime start_by) {
-    std::erase_if(jobs_, [](const QueuedJob& q) { return q.kind == ControlJob::Disconnect; });
-    identifyAtEnd(0, start_by);
+void CallControl::dropDisconnect(bool peer_ended, SampleTime start_by) {
+    const auto left = std::ranges::find(jobs_, ControlJob::Disconnect, &QueuedJob::kind);
+    if (left == jobs_.end()) return;
+    QueuedJob closing = std::move(*left);
+    jobs_.erase(left);
+    if (!identOwed()) return;
+    closing.kind = ControlJob::Ident;
+    closing.job.frames.erase(closing.job.frames.begin());
+    closing.job.not_before = 0;
+    closing.job.start_by = start_by;
+    closing.answerable = !peer_ended;
+    jobs_.push_front(std::move(closing));
 }
 
 }  // namespace ultra::session

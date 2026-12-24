@@ -67,9 +67,9 @@ SampleTime CallControl::calleeIdentOver(Band band, SampleTime answer_end, Sample
 }
 
 // From the Grant's end, as its sender counts.
-SampleTime CallControl::closingIdentBy(SampleTime heard, SampleTime waited) const {
+SampleTime CallControl::closingIdentBy(Band band, SampleTime heard, SampleTime waited) const {
     const SampleTime grant = tx::robustFrameSamples(
-        band_, tx::kControlModulation,
+        band, tx::kControlModulation,
         tx::controlCode(tx::kControlModulation, wire::kShortContentBytes).air_bits);
     return heard + grant + waited + settings_.reply_slack;
 }

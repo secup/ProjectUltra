@@ -127,7 +127,7 @@ session::CallClose StationCore::Impl::lostCallClose() {
         calls->holdJobsUntil(step_from + calls->closingIdentRoom(kLinkLostSamples));
         return {};
     }
-    const SampleTime place_ends = calls->closingIdentBy(last_evidence, kLinkLostSamples);
+    const SampleTime place_ends = calls->closingIdentBy(data_band, last_evidence, kLinkLostSamples);
     if (step_from > place_ends) return {.ending = Ending::Unnamed};
     return {.ending = Ending::Plain, .start_by = place_ends};
 }
