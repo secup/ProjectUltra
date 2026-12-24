@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "base/units.hpp"
+#include "rx/frame_lag.hpp"
 #include "rx/frame_span.hpp"
 #include "rx/member_timing.hpp"
 #include "rx/robust_receiver.hpp"
@@ -17,14 +18,6 @@
 #include "sync/clock_tracker.hpp"
 
 namespace ultra::rx {
-
-namespace {
-
-// A lock error's bound in its spreads: a two-sided 0.27 % normal tail, the convention the drift
-// model's significance and the residual CFO's take.
-constexpr double kLockSigmas = 3.0;
-
-}  // namespace
 
 // The burst the candidate's expectation names for its chirp's order, if any.
 const std::optional<BurstExpectation>& RobustReceiver::namedBurst(const Candidate& candidate) {
@@ -82,24 +75,9 @@ SampleTime RobustReceiver::closureLag(const BurstExpectation& burst,
            decisionLag();
 }
 
-// The longest tail any shape's read takes in such a burst: every span at its bound (either chirp
-// length's), the clocks the steepest pair, the timing span grown over the whole burst.
+// The longest tail any shape's read takes in such a burst.
 double RobustReceiver::widestTail(const BurstExpectation& burst) const {
-    constexpr double kRatio = 1.0 + sync::ClockTracker::kMaxPlausibleSlope;
-    const SampleTime span =
-        static_cast<SampleTime>(burst.members) * frameSamples(band_, burst.member);
-    double lock_spread = geometry_.lock_spread_samples;
-    double cfo_span = sync::phantomBoundHz(geometry_);
-    if (short_geometry_) {
-        lock_spread = std::max(lock_spread, short_geometry_->lock_spread_samples);
-        cfo_span = std::max(cfo_span, sync::phantomBoundHz(*short_geometry_));
-    }
-    const phy::RobustFrameRead widest{
-        .stride = heard(static_cast<SampleTime>(phy::kRobustSymbolSamples), kRatio),
-        .timing_span_samples = kLockSigmas * lock_spread +
-                               sync::ClockTracker::kMaxPlausibleSlope * heard(span, kRatio),
-        .cfo_span_hz = cfo_span,
-        .drift_span_ppm = ppmFromFraction(sync::ClockTracker::kMaxPlausibleSlope)};
+    const phy::RobustFrameRead widest = widestRead(band_, burst, short_geometry_.has_value());
     double tail = 0.0;
     for (const std::unique_ptr<phy::RobustReader>& reader : readers_)
         tail = std::max(tail, reader->tailSamples(widest));

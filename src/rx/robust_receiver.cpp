@@ -12,6 +12,7 @@
 #include "phy/soft_bits.hpp"
 #include "rx/analytic_design.hpp"
 #include "rx/data_shape.hpp"
+#include "rx/frame_lag.hpp"
 #include "rx/frame_span.hpp"
 #include "rx/ofdm_burst_decoder.hpp"
 #include "sync/chirp_level.hpp"
@@ -79,7 +80,7 @@ void RobustReceiver::newSession(SampleTime from, FirstBurstId first) {
 }
 
 SampleTime RobustReceiver::decisionLag() const {
-    return static_cast<SampleTime>(analytic_.delaySamples()) + kStepSamples + 1;
+    return receiverDecisionLag();
 }
 
 bool RobustReceiver::burstsAreShapes(const Expectation& expected) const {
