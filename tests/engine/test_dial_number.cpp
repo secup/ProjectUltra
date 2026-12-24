@@ -88,6 +88,19 @@ ULTRA_TEST(aHangUpMidTransferEndsEveryItemTaken) {
     CHECK(countOf(a, 42, Kind::ItemsTaken) == 0);
 }
 
+// The same before any receipt: the one item fails, once.
+ULTRA_TEST(aHangUpBeforeAnyReceiptFailsTheItem) {
+    Station a(ofdmSettingsFor("VE2ABC", 7));
+    Station b(ofdmSettingsFor("W1AW", 8));
+    Air air{0, 71, 72};
+    CHECK(a.core.sendFile(fileOf(9'000, 2)) && a.core.call(callsignOf("W1AW"), 51));
+    CHECK(runUntil(a, b, air, 150.0, [&] { return countOf(a, 51, Kind::ItemsTaken) == 1; }) > 0.0);
+    CHECK(a.core.hangUp());
+    CHECK(runUntil(a, b, air, 150.0, [&] { return b.saw(Kind::Disconnected); }) > 0.0);
+    CHECK(countOf(a, 51, Kind::FileSent) == 0 && endsOf(a, 51) == 1);
+    CHECK((a.failed_why == std::vector{TransferEnd::HungUp}));
+}
+
 // Both call at once: the one that answers instead is told its own call is over, and the call it
 // takes is not one it placed.
 ULTRA_TEST(aCallThatGivesWayEndsUnderItsNumber) {
