@@ -437,7 +437,7 @@ signature. On both bands, each at its own burst lengths and `rate`'s rows for it
   a caller it cannot name yet (rx.md, A burst from a new caller).
 - **The caller's choice.** It takes the slowest rung up to the cap that needs no more members than
   the cap does (`engine::firstBurstRung`). The cap is priced for a lone frame, two members when it
-  goes again (`engine::loneFrameSlots`; at 500 Hz every OFDM burst has two). A caller whose burst is longer runs the same rule at its own length and its own
+  goes again (`engine::loneFrameSlots`; one at 500 Hz, link.md, The tail). A caller whose burst is longer runs the same rule at its own length and its own
   reading of the answer's chirp (`engine::chosenFirstBurst`): a lower rung than the cap wins, and
   with none it declines. A lower rung can need more slots, so each is checked at its own length.
   With no content, or a rung its operator chose, it declines: frame 3 goes behind the full chirp

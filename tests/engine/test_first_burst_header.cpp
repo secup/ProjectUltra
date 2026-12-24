@@ -126,13 +126,19 @@ ULTRA_TEST(aLongFirstBurstIsWeighedByItsCaller) {
     CHECK(middle && middle->value < kCap.value);
 }
 
-// At 500 Hz every burst fills its window, two members on every OFDM rung: a long one costs no more
-// than the lone frame its callee priced, and the cap holds at any length.
-ULTRA_TEST(aFirstBurstAt500HzCostsTheSameAtAnyLength) {
+// At 500 Hz a lone frame goes alone, on every OFDM rung. A burst holds two at most, and on a strong
+// reading the longer one passes at the cap too.
+ULTRA_TEST(aFirstBurstAt500HzHoldsItsCapAtAnyLength) {
     constexpr SampleTime kDeaf = 3'840;
-    for (const RungCode rung : kOfdmRungCodes)
-        CHECK(engine::dataWindow(Band::Narrow, rung) == engine::loneFrameSlots(Band::Narrow));
-    CHECK(engine::loneFrameSlots(Band::Narrow) == 2 && engine::loneFrameSlots(Band::Wide) == 2);
+    using enum sync::ChirpLength;
+    for (const RungCode rung : kOfdmRungCodes) {
+        CHECK(engine::dataWindow(Band::Narrow, rung) == 2);
+        for (const auto chirp : {Full, Short}) {
+            CHECK(engine::tailFloor(Band::Narrow, rung, 1, chirp) == 1);
+            CHECK(engine::tailFloor(Band::Narrow, rung, 2, chirp) == 2);
+        }
+    }
+    CHECK(engine::loneFrameSlots(Band::Narrow) == 1 && engine::loneFrameSlots(Band::Wide) == 2);
     const auto cap = rate::firstBurstCap(
         Band::Narrow, 40.0,
         engine::firstBurstTimes(Band::Narrow, kDeaf, kDeaf, engine::loneFrameSlots(Band::Narrow)));

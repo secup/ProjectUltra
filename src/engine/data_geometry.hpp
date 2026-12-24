@@ -98,8 +98,8 @@ std::size_t dataWindow(Band band, RungCode rung);
 // tail). On wideband OFDM one last frame goes at least twice behind the Full chirp: alone it would
 // end before the chirp's report can reach a full-call-only station, whose reads then miss the
 // answer's deadline at the slowest supported costs. The Short chirp's report comes well inside the
-// frame, which goes alone. Other bursts fill the window: robust bursts have no descriptor to
-// announce the count and the 500 Hz floor is unmeasured.
+// frame, which goes alone. At 500 Hz a member outlasts either report, so a tail takes as few slots
+// as it has frames. A robust burst fills the window: it has no descriptor to announce the count.
 std::size_t tailFloor(Band band, RungCode rung, std::size_t due, sync::ChirpLength chirp);
 inline constexpr std::size_t kWideOfdmTailFloor = 5;
 inline constexpr std::size_t kWideOfdmLastFrameFloor = 2;

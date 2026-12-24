@@ -178,18 +178,27 @@ ULTRA_TEST(everyRungABandCarriesFitsOneMember) {
             const auto window = engine::dataWindow(band, rung.code);
             CHECK(window >= 1);
             if (band == Band::Narrow) CHECK(window == (rung.code == kRung1 ? 1U : 2U));
-            // Only wideband OFDM may send fewer slots than the window.
-            const auto floor = engine::senderRungs(band, rung.code).tail.floor;
-            const bool shortens = band == Band::Wide && isOfdm(rung);
-            for (const bool brief : {false, true}) {
-                const std::size_t one = brief ? 1 : engine::kWideOfdmLastFrameFloor;
-                CHECK(floor(rung.code, 1, brief) == (shortens ? one : window));
-                for (std::size_t due = 2; due <= window; ++due)
-                    CHECK(floor(rung.code, due, brief) ==
-                          (shortens ? engine::kWideOfdmTailFloor : window));
-            }
-            CHECK(!shortens || engine::kWideOfdmTailFloor < window);
         }
+}
+
+// Only OFDM may send fewer slots than the window: wideband its two floors, at 500 Hz as few as are
+// due.
+ULTRA_TEST(aTailMayBeShorterThanItsWindowOnOfdmOnly) {
+    const auto expected = [](Band band, const Rung& rung, std::size_t due, bool brief) {
+        if (!isOfdm(rung)) return engine::dataWindow(band, rung.code);
+        if (band == Band::Narrow) return due;
+        if (due > 1) return engine::kWideOfdmTailFloor;
+        return brief ? std::size_t{1} : engine::kWideOfdmLastFrameFloor;
+    };
+    for (const Band band : kBands)
+        for (const Rung& rung : kRungs) {
+            if (!carries(band, rung)) continue;
+            const auto floor = engine::senderRungs(band, rung.code).tail.floor;
+            for (std::size_t due = 1; due <= engine::dataWindow(band, rung.code); ++due)
+                for (const bool brief : {false, true})
+                    CHECK(floor(rung.code, due, brief) == expected(band, rung, due, brief));
+        }
+    CHECK(engine::kWideOfdmTailFloor < engine::dataWindow(Band::Wide, kOfdmRungCodes.front()));
 }
 
 ULTRA_TEST(theLengthIsTheRenderedBurstsLength) {

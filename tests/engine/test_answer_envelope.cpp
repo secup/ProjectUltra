@@ -285,7 +285,7 @@ SampleTime answerMargin(const StationSettings& station, std::size_t members, int
     const SampleTime read = station.decode_costs.ofdm.read;
     const SampleTime path = answerLateness(station, kCardPeriod) - station.decode_bound;
     const RungCode rung = kOfdmRungCodes.front();
-    const auto shape = rx::ofdmDataShape(phy::kWideOfdm, rung);
+    const auto shape = rx::ofdmDataShape(phy::ofdmOf(station.band), rung);
     CHECK(shape.has_value());
     if (!shape) return 0;
     const auto places = tx::ofdmBurstLayout(shape->shape, members, true, true, chirp).places;
@@ -293,11 +293,11 @@ SampleTime answerMargin(const StationSettings& station, std::size_t members, int
         return static_cast<SampleTime>(places.memberStart(n));
     };
     SampleTime busy = std::max(
-        sync::ChirpDetector(sync::chirpOf(Band::Wide, chirp), 1.0).reportLag(), symbols(0));
+        sync::ChirpDetector(sync::chirpOf(station.band, chirp), 1.0).reportLag(), symbols(0));
     busy += head_reads * read;
     for (std::size_t n = 1; n <= members; ++n)
         busy = std::max(busy, symbols(n)) + read;
-    const SampleTime end = heardChirpToEnd(Band::Wide, rung, members, 1.0, chirp);
+    const SampleTime end = heardChirpToEnd(station.band, rung, members, 1.0, chirp);
     return end + wire::kReplyGuard + session::kMaxAnswerLateness - (busy + path);
 }
 
@@ -325,6 +325,14 @@ ULTRA_TEST(theSlowestFullCallOnlyStationAnswersAShortTailInTime) {
             CHECK(margin == 2636);
         }
     }
+    // A 500 Hz member outlasts the chirp's report, so one goes alone behind either chirp. This
+    // radio is 340 samples late there (above): the slowest the band admits keys that much sooner.
+    station.band = Band::Narrow;
+    station.keying.command_latency -= 340;
+    CHECK(answerLateness(station, kCardPeriod) == session::kMaxAnswerLateness);
+    for (const auto chirp : {Full, Short})
+        for (std::size_t n = 1; n <= dataWindow(Band::Narrow, kOfdmRungCodes.front()); ++n)
+            CHECK(answerMargin(station, n, 2, chirp) == 2248);
 }
 
 // What the period-aware check refuses besides a late answer: a negative render bound, a period

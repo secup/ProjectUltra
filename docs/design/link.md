@@ -574,9 +574,10 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
 - **When.** Once one burst carries every frame the transfer still owes
   (`ArqSender::tailDue`: at most `W` frames, within the reach), the burst carries those m frames and their copies, n slots in all, n
   in [max(m, f), W]. The floor f is `engine::tailFloor`. On the wideband OFDM rungs it is, for
-  one last frame, 1 behind a Short chirp and 2 behind a Full one, and 5 for more; elsewhere it is
-  `W` (a robust burst has no descriptor to announce n; the 500 Hz floor is not measured, and its `W` is 2). The five were the control wait's (rx.md,
-  Short-window diagnostic), which a decoded frame now ends. One last frame behind a Full chirp
+  one last frame, 1 behind a Short chirp and 2 behind a Full one, and 5 for more; on the 500 Hz
+  OFDM rungs it is m, since a member (7.05 s) outlasts either chirp's report; on a robust rung it
+  is `W` (no descriptor announces n). The five were the control wait's (rx.md,
+  Short-window diagnostic), which a decoded frame now ends. One last wideband frame behind a Full chirp
   needs two slots for the slowest station's CPU: the chirp's report can come after a single member has ended (up to
   131,353 samples from the anchor on a station that takes full calls only), and the descriptor's
   and the member's reads queued behind it would start the answer past the envelope. Two members

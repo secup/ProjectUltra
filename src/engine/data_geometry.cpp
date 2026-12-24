@@ -113,7 +113,8 @@ std::size_t dataWindow(Band band, RungCode rung) {
 
 std::size_t tailFloor(Band band, RungCode rung, std::size_t due, sync::ChirpLength chirp) {
     const std::size_t window = dataWindow(band, rung);
-    if (band != Band::Wide || !isOfdm(*rungOfCode(rung))) return window;
+    if (!isOfdm(*rungOfCode(rung))) return window;
+    if (band == Band::Narrow) return std::min(due, window);
     if (due > 1) return std::min(kWideOfdmTailFloor, window);
     return chirp == sync::ChirpLength::Short ? 1 : std::min(kWideOfdmLastFrameFloor, window);
 }
