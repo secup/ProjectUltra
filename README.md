@@ -253,7 +253,11 @@ configuration of the same code; the narrow chirp is 2.2 s (session.md, Open).
 - Built: a call takes its caller's band (session.md, The call's band), and a station can answer on
   both (`answers_both_bands`, off: its idle cost on a Pi is not timed).
 - Built: a first burst at 500 Hz, on rate's 500 Hz rows (session.md, A first burst).
-- Left: that timing; the first burst's worth at 500 Hz, not measured in whole calls; the app's band setting; the matrix.
+- Measured: a first burst at 500 Hz against the long connect, 720 calls of 150 and 1024 bytes: 1 to
+  32 % faster from 5 dB up (150 bytes: 30 s for 44); below 0 dB mixed, 12 % slower at 1024 bytes,
+  AWGN -3 dB. It stays.
+- Left: that timing; the first burst's worth on 8 KB; one strong chirp reported as two, 10 ms apart
+  (Mac, sync; the engine answers such a burst once); the app's band setting; the matrix.
 - Gate test: a whole 500 Hz contact through the filter, both ways, with a deep fade at the lowest
   rung, the identification and the close: built (tests/engine/test_narrow_fade.cpp).
 

@@ -440,6 +440,11 @@ signature. On both bands, each at its own burst lengths and `rate`'s rows for it
   with none it declines. A lower rung can need more slots, so each is checked at its own length.
   With no content, or a rung its operator chose, it declines: frame 3 goes behind the full chirp
   in the other order (DownUp), so neither end can take one for the other.
+  The choice does not price the rest of the stream. Tried: decline where the first burst and the
+  rest at the connect pick would take longer than frames 3 and 4 and the whole stream at that pick.
+  In whole calls (10 paired seeds a point, AWGN, Good and Poor, 1 and 8 KB) it saved 15 % at 500 Hz,
+  AWGN -3 dB, 1 KB, and cost 3-11 % on Poor at -3 to 3 dB and 17-30 % wideband on AWGN at 12-20 dB,
+  8 KB: the call climbs past the pick after its first answer, sooner with a first burst.
 - **The burst.** Its descriptor's place carries a CallBurst (wire.md): both stations, the call's
   seq, the members, the rung, the caller's deaf-after and the bytes it announces, sealed to the
   callee's callsign as a Connect is. The members are ordinary DATA under the call's key, and the
