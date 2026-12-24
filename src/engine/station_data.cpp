@@ -96,7 +96,7 @@ void StationCore::Impl::installSetups(SampleTime from, rx::FirstBurstId first) {
     while (const std::optional<session::DataSetup> setup = calls->takeSetup()) {
         if (closing) endClosing();  // a new call: the closing one is over
         traceRetirement();
-        data_tx.reset();
+        dropSender();
         data_rx.reset();
         acks_due.clear();
         first_burst_ack.reset();
@@ -155,7 +155,7 @@ void StationCore::Impl::dropStaleData() {
     if (closing || !data_generation || calls->setupGeneration() == data_generation) return;
     reapply_acceptance = reapply_acceptance || data_rx != nullptr;
     traceRetirement();
-    data_tx.reset();
+    dropSender();
     data_rx.reset();
     acks_due.clear();
     data_generation.reset();
@@ -171,27 +171,11 @@ void StationCore::Impl::peerEndedTransfer(SampleTime at) {
     if (closing || !data_generation || calls->setupGeneration() == data_generation) return;
     if (calls->resumes(*data_generation)) return;  // the call's own: its batch goes anew
     if (!data_tx && !(data_rx && data_heard && !file_received)) return;
-    StationEvent event{};
-    event.kind = StationEventKind::TransferFailed;
-    event.transfer_end =
-        file_unidentified ? TransferEnd::PeerUnidentified : TransferEnd::PeerClosed;
-    event.at = at;
-    event.peer = data_peer;
-    event.dial = data_dial;
-    emit(event);
-    if (data_tx) dialled.reset();  // a first burst's batch: reported
+    reportFailure(at, file_unidentified ? TransferEnd::PeerUnidentified : TransferEnd::PeerClosed);
 }
 
-// Failure names the peer of this transfer, even if a different call has since started.
 void StationCore::Impl::failTransfer(SampleTime at, TransferEnd why) {
-    StationEvent event{};
-    event.kind = StationEventKind::TransferFailed;
-    event.transfer_end = why;
-    event.at = at;
-    event.peer = data_peer;
-    event.dial = data_dial;
-    emit(event);
-    if (data_tx) dialled.reset();  // a first burst's batch: reported
+    reportFailure(at, why);
     hangUpCall(false);
 }
 

@@ -47,6 +47,7 @@ ULTRA_TEST(aRedialInOneStepKeepsTheTwoCallsApart) {
     CHECK(countOf(a, 11, Kind::Calling) == 1 && countOf(a, 11, Kind::Disconnected) == 1);
     CHECK(endsOf(a, 12) == 1 && countOf(a, 12, Kind::Connected) == 1);
     CHECK(countOf(a, 12, Kind::ItemsTaken) == 1 && countOf(a, 12, Kind::FileSent) == 1);
+    CHECK(countOf(a, 12, Kind::TransferFailed) == 0);
     CHECK(b.dials.empty());  // the call came in
 }
 
@@ -64,6 +65,27 @@ ULTRA_TEST(aCallPlacedDuringAnotherFailsAlone) {
     CHECK(a.core.call(callsignOf("VE2ABC"), 23));  // its own callsign
     CHECK(runUntil(a, b, air, 5.0, [&] { return endsOf(a, 23) == 1; }) > 0.0);
     CHECK(eventsOf(a, 23) == 1 && countOf(a, 23, Kind::CallFailed) == 1);
+}
+
+// The operator hangs up with two of three items to go: every item taken still has its outcome, and
+// the queue keeps none of them for the next call.
+ULTRA_TEST(aHangUpMidTransferEndsEveryItemTaken) {
+    Station a(ofdmSettingsFor("VE2ABC", 7));
+    Station b(ofdmSettingsFor("W1AW", 8));
+    Air air{0, 71, 72};
+    const wire::Callsign to = callsignOf("W1AW");
+    CHECK(a.core.queueItem(to, {}, fileOf(20, 1)) && a.core.queueItem(to, {}, fileOf(9'000, 2)) &&
+          a.core.queueItem(to, {}, fileOf(9'000, 3)));
+    CHECK(a.core.call(to, 41));
+    CHECK(runUntil(a, b, air, 150.0, [&] { return countOf(a, 41, Kind::FileSent) == 1; }) > 0.0);
+    CHECK(a.taken == std::vector<std::uint32_t>{3});
+    CHECK(a.core.hangUp());
+    CHECK(runUntil(a, b, air, 150.0, [&] { return b.saw(Kind::Disconnected); }) > 0.0);
+    CHECK(countOf(a, 41, Kind::FileSent) == 1 && countOf(a, 41, Kind::TransferFailed) == 1);
+    CHECK((a.failed_why == std::vector{TransferEnd::HungUp}) && endsOf(a, 41) == 1);
+    CHECK(a.core.call(to, 42));
+    CHECK(runUntil(a, b, air, 150.0, [&] { return countOf(a, 42, Kind::Connected) == 1; }) > 0.0);
+    CHECK(countOf(a, 42, Kind::ItemsTaken) == 0);
 }
 
 // Both call at once: the one that answers instead is told its own call is over, and the call it

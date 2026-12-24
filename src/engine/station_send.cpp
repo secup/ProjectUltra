@@ -36,6 +36,7 @@ void StationCore::Impl::installSender(const session::DataSetup& setup, SampleTim
     data_tx =
         std::make_unique<DataSender>(setup, me, batch.stream, settings.chirpless_floor_db, prefix);
     data_tx->trackItems(batch.ends);
+    outcome_due = true;
     if (taken == 0) return;  // a full call sends its first burst's batch again
     StationEvent event{};
     event.kind = StationEventKind::ItemsTaken;
@@ -45,6 +46,28 @@ void StationCore::Impl::installSender(const session::DataSetup& setup, SampleTim
     event.dial = data_dial;
     event.items = static_cast<std::uint32_t>(taken);
     emit(event);
+}
+
+// The transfer's failure, naming its own peer even if a different call has since started.
+void StationCore::Impl::reportFailure(SampleTime at, TransferEnd why) {
+    StationEvent event{};
+    event.kind = StationEventKind::TransferFailed;
+    event.transfer_end = why;
+    event.at = at;
+    event.peer = data_peer;
+    event.dial = data_dial;
+    emit(event);
+    if (!data_tx) return;
+    dialled.reset();  // a first burst's batch: reported
+    outcome_due = false;
+}
+
+// The sender goes: items it took and nobody spoke for end here, this station having ended the
+// call. A first burst's batch is still the dial's, for the Connect that may follow (abandonDial).
+void StationCore::Impl::dropSender() {
+    if (data_tx && outcome_due && !(dialled && dialled->batch))
+        reportFailure(step_from, TransferEnd::HungUp);
+    data_tx.reset();
 }
 
 // The dial is over. A batch it still holds went out in a first burst nobody answered, and perhaps
@@ -58,6 +81,7 @@ void StationCore::Impl::abandonDial(SampleTime at) {
         event.peer = wire::hashCallsign(dialled->peer);
         event.dial = dialled->number;
         emit(event);
+        outcome_due = false;
     }
     dialled.reset();
 }
@@ -143,6 +167,7 @@ void StationCore::Impl::emitReceipts(SampleTime at) {
 // next burst finds a frame's sends spent).
 bool StationCore::Impl::senderEnded(SampleTime at) {
     if (data_tx->done()) {
+        outcome_due = false;
         hangUpCall(false);  // each item already has its own receipt
         return true;
     }

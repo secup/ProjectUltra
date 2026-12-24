@@ -16,6 +16,8 @@ const char* endName(engine::TransferEnd end) {
             return "peer closed";
         case engine::TransferEnd::PeerUnidentified:
             return "peer unidentified";
+        case engine::TransferEnd::HungUp:
+            return "hung_up";
         case engine::TransferEnd::None:
             break;
     }

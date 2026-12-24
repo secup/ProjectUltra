@@ -105,6 +105,7 @@ enum class TransferEnd : std::uint8_t {
     FileCorrupt,       // the receiver: the assembled file failed its check
     PeerClosed,        // the peer ended the call: a Close answer (its operator hung up), or its
                        // Disconnect or new Connect heard mid-transfer (either end)
+    HungUp,            // the sender: this station's operator ended the call mid-transfer
     PeerUnidentified,  // the receiver: the file arrived whole, but the call ended before the
                        // peer proved its callsign (session::CallControl::peerIdentified)
 };

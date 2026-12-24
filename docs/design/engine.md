@@ -883,10 +883,14 @@ transfer event of that call carries it as `dial`, so two calls placed in one con
 mixed up, even to one station. Each number gets exactly one end: `CallFailed`, `Disconnected`, or
 `Yielded` when both stations called at once and this one answers instead. A call placed while the
 station is not idle fails under its own number, and the one under way goes on. A call that came in
-has 0. `TransferFailed` may follow the call's end, and `ItemsTaken` may come before `Connected`.
+has 0. `TransferFailed` may come on either side of the call's end, and `ItemsTaken` before `Connected`.
 
-`ItemsTaken` says when a call's sender took the peer's first items from the queue, and how many. They
-are never queued again. A dial that ends without it leaves the queue as it was.
+`ItemsTaken` says when a call's sender took the peer's first items from the queue, and how many. It
+comes once per number at most and never after the number's end: a dial that ends without it sent
+nothing and leaves the queue as it was. Items taken are never queued again, and each has one
+outcome: `FileSent` in the queue's order, then one `TransferFailed` for all the rest, if any, also
+when this station hangs up (`HungUp`). An event queue the frontend lets fill keeps all of these. A
+station that is stopped gives nothing more: the frontend closes what is still open.
 
 The sender reports `FileSent` once for each end covered by bytes the ACK proves have reached
 the peer's assembler (link.md, The receipt). A single ACK can report several. The batch ends

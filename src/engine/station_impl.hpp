@@ -76,6 +76,8 @@ struct StationCore::Impl {
     void emitCallEvents(SampleTime at);
     bool deliverFirstBurst(const rx::RxEvent& event);
     void dropStaleData();
+    void dropSender();
+    void reportFailure(SampleTime at, TransferEnd why);
     void peerEndedTransfer(SampleTime at);
     void failTransfer(SampleTime at, TransferEnd why);
     void emitReceipts(SampleTime at);
@@ -228,6 +230,8 @@ struct StationCore::Impl {
     // The answer to the call's first burst, until the caller goes on: it may ask for it again.
     std::optional<AckJob> first_burst_ack;
     SampleTime last_evidence = 0;
+    // The sender took items and not all have a receipt, nor their failure been told.
+    bool outcome_due = false;
     std::uint32_t data_dial = 0;  // the transfer's dial number; 0 for one this station receives
     wire::StationHash data_peer = wire::kNoStation;  // the transfer's, whatever session says now
     bool file_received = false;  // all announced bytes through a complete record
