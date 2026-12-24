@@ -271,6 +271,7 @@ class CallControl {
     // The call ended: this station identifies, no earlier than `not_before`, if it keyed since
     // its callsign was last on the air and no Ident is already queued to do it.
     bool identOwed() const;
+    static QueuedJob identBehind(const QueuedJob& disconnect, bool answerable);
     void identifyAtEnd(SampleTime not_before, SampleTime start_by = kNoLatest);
     // The short call (call_short.cpp).
     void sendCallSignature(SampleTime not_before);
@@ -376,7 +377,9 @@ class CallControl {
     RungCode first_rung_{1};  // the first DATA rung agreed during setup
     sync::ChirpLength first_chirp_ = sync::ChirpLength::Full;  // and its first burst's anchor
     std::deque<QueuedJob> jobs_;                               // to take
-    std::deque<TakenJob> taken_;                               // taken, awaiting their report
+    // The last call\'s, encoded for its peer, until another call has something on the air.
+    std::optional<QueuedJob> closing_ident_;
+    std::deque<TakenJob> taken_;  // taken, awaiting their report
     std::deque<CallEvent> events_;
     bool keep_open_ = false;                // this call's caller, its operator's wish
     TurnKeeper turns_{DataRole::Receiver};  // the call's, from its first setup on

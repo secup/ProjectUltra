@@ -69,13 +69,30 @@ bool CallControl::identOwed() const {
     return naming_.owed() && !queued && state_ != CallState::Calling;
 }
 
+// The Ident behind a Disconnect, alone.
+QueuedJob CallControl::identBehind(const QueuedJob& disconnect, bool answerable) {
+    QueuedJob ident = disconnect;
+    ident.kind = ControlJob::Ident;
+    ident.job.frames.erase(ident.job.frames.begin());
+    ident.job.start_by = kNoLatest;
+    ident.answerable = answerable;
+    return ident;
+}
+
+// The closing Ident names the call it is owed for, whatever call was begun and cancelled since.
 void CallControl::identifyAtEnd(SampleTime not_before, SampleTime start_by) {
-    if (!identOwed() || !queue(ControlJob::Ident, {ident()}, not_before)) return;
-    QueuedJob& last = jobs_.back();
-    last.teardown = true;
-    last.peer = peer_callsign_;
-    last.answerable = peer_in_call_;
-    last.job.start_by = start_by;
+    if (!identOwed()) return;
+    if (!closing_ident_) {
+        if (!queue(ControlJob::Ident, {ident()}, 0)) return;
+        closing_ident_ = std::move(jobs_.back());
+        jobs_.pop_back();
+        closing_ident_->teardown = true;
+        closing_ident_->peer = peer_callsign_;
+        closing_ident_->answerable = peer_in_call_;
+    }
+    closing_ident_->job.start_by = std::min(closing_ident_->job.start_by, start_by);
+    jobs_.push_back(*closing_ident_);
+    jobs_.back().job.not_before = not_before;
 }
 
 bool CallControl::closingWork() const {
@@ -100,6 +117,11 @@ std::optional<tx::TxJob> CallControl::takeJob() {
     QueuedJob queued = std::move(jobs_.front());
     queued.job.not_before = *due;
     jobs_.pop_front();
+    // A Disconnect's report may ask for its Ident again; anything else keyed is another call's.
+    if (queued.kind == ControlJob::Disconnect)
+        closing_ident_ = identBehind(queued, true);
+    else if (!queued.teardown)
+        closing_ident_.reset();
     taken_.push_back(TakenJob{.kind = queued.kind,
                               .exchange = queued.exchange,
                               .peer = queued.peer,
@@ -193,15 +215,10 @@ void CallControl::answerWithDisconnect(SampleTime not_before, const TurnKeeper& 
 void CallControl::dropDisconnect(bool peer_ended, SampleTime start_by) {
     const auto left = std::ranges::find(jobs_, ControlJob::Disconnect, &QueuedJob::kind);
     if (left == jobs_.end()) return;
-    QueuedJob closing = std::move(*left);
+    closing_ident_ = identBehind(*left, !peer_ended);
+    closing_ident_->job.start_by = start_by;
     jobs_.erase(left);
-    if (!identOwed()) return;
-    closing.kind = ControlJob::Ident;
-    closing.job.frames.erase(closing.job.frames.begin());
-    closing.job.not_before = 0;
-    closing.job.start_by = start_by;
-    closing.answerable = !peer_ended;
-    jobs_.push_front(std::move(closing));
+    identifyAtEnd(0, start_by);
 }
 
 }  // namespace ultra::session
