@@ -265,10 +265,12 @@ void checkFlaggedAck(bool slow) {
     const auto ends = unanchoredEnds(keyed[1].count);
     if (ends.empty()) return;
     const auto lookahead = tx::streamLookahead(tx::ofdmBurstTaps(phy::kWideOfdm).size());
-    CHECK(decision + answerLateness(settings, period) < deadline);
-    CHECK(decision + renderAllowance(settings, period) + 2 * period +
-              settings.keying.output_latency >
-          deadline);
+    // Keyed at once, its frames would have started in time: capture and decoding are spent at the
+    // decision. Only the render it may wait for takes them past the search.
+    const auto after_render = 2 * period + settings.keying.output_latency;
+    const auto key_up = settings.keying.command_latency + settings.keying.tx_delay;
+    CHECK(decision + key_up + after_render < deadline);
+    CHECK(decision + renderAllowance(settings, period) + after_render > deadline);
     if (slow) {
         CHECK(streamedFramesReady(decision, ends, lookahead, settings.frame_render_bound,
                                   2 * period) > deadline);

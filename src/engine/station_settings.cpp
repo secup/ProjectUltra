@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <optional>
+#include <vector>
 
 #include "audio/playout.hpp"
 #include "base/rung.hpp"
@@ -18,6 +20,8 @@
 #include "engine/station_impl.hpp"
 #include "phy/ofdm_evidence.hpp"
 #include "rate/ofdm_controller.hpp"
+#include "rx/data_shape.hpp"
+#include "rx/frame_lag.hpp"
 #include "rx/read_budget.hpp"
 #include "session/call_control.hpp"
 #include "session/report_lag.hpp"
@@ -32,6 +36,34 @@ std::optional<SampleTime> shortCallReportLag(const StationSettings& settings, Ba
     if (settings.short_attempts == 0) return std::nullopt;
     return session::maxReportLag(tx::signatureSamples(band, wire::SignatureKind::Call),
                                  sync::ClockTracker::kMaxPlausibleSlope, kAnalyticDelayBound);
+}
+
+namespace {
+
+SampleTime answeredFrameLagOn(Band band) {
+    std::vector<rx::BurstExpectation> frames;
+    for (const auto& shapes : {controlShapes(), shortCallShapes()})
+        for (const rx::RobustShape& shape : shapes)
+            frames.push_back({.member = shape, .members = 1});
+    for (const RungCode rung : robustRungsOf(band))
+        frames.push_back(
+            {.member = rx::robustDataShape(*rungOfCode(rung)), .members = dataWindow(band, rung)});
+    return rx::frameDecisionLag(band, frames);
+}
+
+}  // namespace
+
+SampleTime answeredFrameLag(const StationSettings& settings) {
+    // Building the bands' readers is work for once, not for every check of a station's settings.
+    static const std::array<SampleTime, kBands.size()> lags = [] {
+        std::array<SampleTime, kBands.size()> each{};
+        std::ranges::transform(kBands, each.begin(), answeredFrameLagOn);
+        return each;
+    }();
+    SampleTime longest = 0;
+    for (std::size_t k = 0; k < kBands.size(); ++k)
+        if (listensOn(settings, kBands.at(k))) longest = std::max(longest, lags.at(k));
+    return longest;
 }
 
 namespace {
@@ -110,7 +142,7 @@ namespace {
 // answerLateness's terms, each a span of the answer's path (station_core.hpp). The key-up's own two
 // terms are given apart, so validStationSettings bounds both before it adds them.
 struct AnswerTerms {
-    std::array<SampleTime, 7> path;
+    std::array<SampleTime, 6> path;
     std::array<SampleTime, 2> key_up;
 };
 
@@ -121,8 +153,8 @@ AnswerTerms answerTerms(const StationSettings& settings, SampleTime period) {
     const std::array<SampleTime, 2> key_up =
         vox ? std::array<SampleTime, 2>{k.vox_attack, tx::voxLeadInSamples(0)}  // attack, ramps
             : std::array<SampleTime, 2>{k.command_latency, k.tx_delay};
-    return {.path = {k.input_latency, kReceiverStep, kAnalyticDelayBound, settings.decode_bound,
-                     period, period, k.output_latency},
+    return {.path = {k.input_latency, answeredFrameLag(settings), settings.decode_bound, period,
+                     period, k.output_latency},
             .key_up = key_up};
 }
 

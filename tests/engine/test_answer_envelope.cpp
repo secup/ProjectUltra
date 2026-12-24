@@ -1,5 +1,6 @@
 // The slowest supported station's reply budget (docs/design/engine.md).
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdio>
 #include <limits>
@@ -16,6 +17,7 @@
 #include "phy/ofdm.hpp"
 #include "phy/robust_family.hpp"
 #include "rx/data_shape.hpp"
+#include "rx/frame_lag.hpp"
 #include "rx/read_budget.hpp"
 #include "session/call_control.hpp"
 #include "sync/chirp.hpp"
@@ -41,7 +43,7 @@ bool admitted(const StationSettings& station) {
 
 void checkEnvelope(StationSettings station, const char* method, SampleTime key_up) {
     const SampleTime buffers = station.keying.input_latency + station.keying.output_latency;
-    const SampleTime receive = kReceiverStep + kAnalyticDelayBound + station.decode_bound;
+    const SampleTime receive = answeredFrameLag(station) + station.decode_bound;
     const SampleTime common = buffers + receive + 2 * kCardPeriod;
     const SampleTime used = common + key_up;
     const SampleTime spare = session::kMaxAnswerLateness - used;
@@ -77,6 +79,38 @@ void checkEnvelope(StationSettings station, const char* method, SampleTime key_u
 }
 
 }  // namespace
+
+// What rx needs past the last sample of a frame a station answers: its filter and step, then the
+// longest read's tail. A rung-1 DATA frame's is the longest on either band. At 500 Hz its longer
+// chips reach further, and a station that hears both bands answers either in time.
+ULTRA_TEST(theAnswerChargesTheLongestReadsTail) {
+    StationSettings station = station_pair::settingsFor("W1AW", 1);
+    const auto lag = [&station](Band band, bool both) {
+        station.band = band;
+        station.answers_both_bands = both;
+        return answeredFrameLag(station);
+    };
+    const auto frame = [](Band band, RungCode rung, std::size_t members) {
+        const rx::BurstExpectation burst{.member = rx::robustDataShape(*rungOfCode(rung)),
+                                         .members = members};
+        return rx::frameDecisionLag(band, std::array{burst});
+    };
+    const SampleTime wide = lag(Band::Wide, false);
+    const SampleTime narrow = lag(Band::Narrow, false);
+    std::printf("answered frame lag: %lld samples wideband, %lld at 500 Hz\n",
+                static_cast<long long>(wide), static_cast<long long>(narrow));
+    CHECK(wide == std::max(frame(Band::Wide, RungCode{1}, 1), frame(Band::Wide, RungCode{2}, 3)));
+    CHECK(narrow ==
+          std::max(frame(Band::Narrow, RungCode{1}, 1), frame(Band::Narrow, RungCode{2}, 2)));
+    CHECK(wide > rx::receiverDecisionLag() && narrow > wide);
+    CHECK(lag(Band::Wide, true) == narrow && lag(Band::Narrow, true) == narrow);
+    // The band alone moves the answer's bound, by exactly the difference.
+    station.band = Band::Wide;
+    station.answers_both_bands = false;
+    const SampleTime wide_late = answerLateness(station, kCardPeriod);
+    station.band = Band::Narrow;
+    CHECK(answerLateness(station, kCardPeriod) - wide_late == narrow - wide);
+}
 
 // The operator's data rung is the pick or a rung of the catalog: an unknown code would reach the
 // call's setup, where no rung's geometry holds it.
@@ -226,6 +260,15 @@ ULTRA_TEST(theSlowestSupportedStationAnswersWithinTheEnvelope) {
     vox.keying.vox_attack = 24000;
     checkEnvelope(vox, "VOX", tx::voxLeadInSamples(vox.keying.vox_attack));
 
+    // 500 Hz reads reach further past a frame: there the same radio is late with PTT, by less than
+    // a T/R switch, and in time with VOX.
+    ptt.band = Band::Narrow;
+    vox.band = Band::Narrow;
+    CHECK(answerLateness(ptt, kCardPeriod) == session::kMaxAnswerLateness + 340);
+    CHECK(!admitted(ptt));
+    CHECK(admitted(vox));
+    ptt.band = Band::Wide;
+
     // A second of capture delay alone leaves the envelope.
     StationSettings beyond = ptt;
     beyond.keying.input_latency = samplesFromMs(1000);
@@ -275,11 +318,11 @@ ULTRA_TEST(theSlowestFullCallOnlyStationAnswersAShortTailInTime) {
         std::printf("one member, %d head reads: %lld samples\n", head_reads,
                     static_cast<long long>(one));
         CHECK(one < 0);
-        CHECK(answerMargin(station, 1, head_reads, Short) == 3414);
+        CHECK(answerMargin(station, 1, head_reads, Short) == 2636);
         for (std::size_t n = kWideOfdmLastFrameFloor; n <= kWideOfdmTailFloor; ++n) {
             const SampleTime margin = answerMargin(station, n, head_reads, Full);
             std::printf("%zu members: %lld samples\n", n, static_cast<long long>(margin));
-            CHECK(margin == 3414);
+            CHECK(margin == 2636);
         }
     }
 }

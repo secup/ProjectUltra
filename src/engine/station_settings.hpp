@@ -159,8 +159,9 @@ struct StationSettings {
 
 // How late after its not_before this station's answer can start its chirp on the air, at worst,
 // for a card period of `period` samples: the chirp reaches the card input_latency late, the
-// receiver decides it a step and the analytic delay after its end, control sees it decode_bound
-// and up to a period later; Playout keys in the next period, the frames wait for the longer of the
+// receiver decides it at most its decision lag and its read's tail after its end
+// (rx::frameDecisionLag, the longest of the frames it answers), control sees it decode_bound and
+// up to a period later; Playout keys in the next period, the frames wait for the longer of the
 // radio's key-up (its PTT lead or the VOX lead-in) and their render (render_bound), and the audio
 // its output latency. A station must keep it within session::kMaxAnswerLateness, the protocol's
 // envelope: check it when settings are chosen (validStationSettings with the period). The plain

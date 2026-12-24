@@ -32,7 +32,8 @@ A calls B. All times are in the sample count of the station that acts.
    the history. The frame ends at `e_B = start + length(shape)` on B's clock, where `start` is
    `FrameEvidence::start`, the chirp's up sweep. B's decision comes at most one receiver step
    (1024 samples), plus the analytic filter's delay (`dsp::AnalyticFilter::delaySamples()`), plus
-   the decode's compute `C`, after that. The simulator holds a robust frame's event until its
+   what a spread read needs past the frame (`rx::frameDecisionLag`), plus the decode's compute `C`,
+   after that. The simulator holds a robust frame's event until its
    reads end at the station's declared costs, any other for `decode_bound` = `C_max`
    (`Threading::Inline`, engine.md, Threads), so a margin too tight for the slowest host fails in
    simulation first.
@@ -54,7 +55,9 @@ A calls B. All times are in the sample count of the station that acts.
      keeps its own lateness within it: its capture latency, the receiver's decision lag, its
      decode bound `C_max`, a control period and an output period, its key-up (the PTT command and
      T/R, or the VOX lead-in before the chirp) and its output latency (`engine::answerLateness`).
-     The slowest supported station - 500 ms CAT, 200 ms card buffers each way - needs about 1.2 s.
+     The slowest supported station - 500 ms CAT, 200 ms card buffers each way - needs 1.47 s
+     wideband. At 500 Hz, whose reads reach further, it passes the envelope by 7 ms with PTT and is
+     refused (engine.md, The budget).
    - `C_max` is the decode compute on the slowest supported host. It still has to be measured on
      a Pi 5. On an Apple M-series machine the receiver runs about 230 times faster than real time,
      so an 8 s frame decodes in about 35 ms.

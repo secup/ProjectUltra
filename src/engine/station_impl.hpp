@@ -41,8 +41,8 @@ inline constexpr std::size_t kQueuedKeyDowns = 4;
 inline constexpr SampleTime kReceiverStep = 1024;
 // The VOX lead-in a key-down starts with under `keying`; 0 under PTT.
 SampleTime leadInOf(const audio::KeyingTiming& keying);
-// A bound on the receiver's analytic filter delay, until rx publishes its decision lag as a
-// constant.
+// What a short call's chirp report may take past the call's end (session::maxReportLag): over the
+// receiver's analytic delay, and under what answerLateness charges for the call's read.
 inline constexpr SampleTime kAnalyticDelayBound = 2048;
 // Link lost (docs/design/link.md): 180 s, v1's bound, with nothing of the call from the peer.
 inline constexpr SampleTime kLinkLostSamples = samplesFromMs(180'000);
@@ -325,6 +325,7 @@ struct StationCore::Impl {
     AcceptanceRequest applied{};                  // the acceptance last handed to the receiver
     std::optional<Band> applied_band;             // and the band it was to follow
     SampleTime period_size = 0;                   // the first period's; every period has it
+    SampleTime render_allowance = 0;              // renderAllowance at that period
 
     audio::SpscQueue<Command> commands{64};  // frontend -> control
     FrontendEvents events_out{4096};         // control -> frontend
@@ -382,6 +383,10 @@ struct StationCore::Impl {
 // The most a short-call station's chirp detector may lag a signature (session::maxReportLag of
 // the call's length): rx's bound, none while short calls are off (it costs the detector work).
 std::optional<SampleTime> shortCallReportLag(const StationSettings& settings, Band band);
+// The longest the receiver takes from the last sample of a frame this station answers to its
+// decision: rx::frameDecisionLag over the control and short-call frames and a full window of each
+// robust rung, on the worse band the station listens on. An OFDM read has no tail past its frame.
+SampleTime answeredFrameLag(const StationSettings& settings);
 std::vector<rx::RobustShape> controlShapes();
 std::vector<rx::RobustShape> shortCallShapes();
 std::vector<rx::RobustShape> stationShapes(Band band);

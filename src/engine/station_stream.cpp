@@ -133,10 +133,10 @@ audio::KeyDown StationCore::Impl::dataKeyDown(const tx::TxJob& job, SampleTime t
 }
 
 // A streamed burst's frames' start: `ready`, its schedule's, unless that passes the render the
-// protocol's answer envelope allows from `decision` (renderAllowance). Then the latest legal
+// protocol's answer envelope allows from `decision` (render_allowance). Then the latest legal
 // start, the burst stopping where its render falls behind, and the fault reported.
 SampleTime StationCore::Impl::streamedStart(SampleTime decision, SampleTime ready) {
-    const SampleTime latest = decision + renderAllowance(settings, period_size);
+    const SampleTime latest = decision + render_allowance;
     if (ready <= latest) return ready;
     underruns.fetch_add(1, std::memory_order_relaxed);
     StationEvent late{};
@@ -150,7 +150,7 @@ RenderRoom StationCore::Impl::renderRoom() const {
     return {.frame_bound = std::max(settings.frame_render_bound,
                                     measured_render.load(std::memory_order_relaxed)),
             .margin = 2 * period_size,
-            .allowance = renderAllowance(settings, period_size)};
+            .allowance = render_allowance};
 }
 
 SampleTime StationCore::streamedFrameBound() const {

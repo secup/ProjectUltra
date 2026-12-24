@@ -34,8 +34,8 @@ constexpr double kLevel = 0.014;  // A's bursts about 20 dB over the noise in 3 
 
 // How late after a frame's last sample on the air `station` can have its event (codex-cli,
 // measured on 52609e15): the card's input latency, the receiver's step and analytic delay and the
-// sample a fractional start may need, one capture period, and control's decode bound
-// (answerLateness's receiving half).
+// sample a fractional start may need, one capture period, and control's decode bound. These
+// frames' reads, on clocks close to the station's, end within the bound on the analytic delay.
 SampleTime decidedWithin(const StationSettings& settings) {
     return settings.keying.input_latency + kReceiverStep + kAnalyticDelayBound + 1 +
            static_cast<SampleTime>(kPeriod) + settings.decode_bound;

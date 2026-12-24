@@ -108,6 +108,7 @@ void StationCore::Impl::startSession(SampleTime period) {
     // Checked before any timing arithmetic reads the settings.
     assert(validStationSettings(settings, period));
     period_size = period;
+    render_allowance = renderAllowance(settings, period);
     session::CallSettings call{};
     call.me = settings.callsign;
     call.seed = settings.seed;

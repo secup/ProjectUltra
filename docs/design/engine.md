@@ -235,15 +235,17 @@ then). Every period has the first one's size. One `period()`:
   (`tx::renderJob`, a VOX lead-in of `vox_attack` + 10 ms) and submitted.
 
 The receiver is built with both spread control shapes, 320/1344 and 160/672.
-The acceptance decides what counts. `CallSettings::deaf_after` is
-`audio::deafAfterBound(keying, period)`. `reply_slack` is the protocol's answer envelope,
-`session::kMaxAnswerLateness` (1.5 s): a caller cannot know its peer's timing, so every station
-keeps its own worst answer lateness within it. `engine::answerLateness(settings, period)` sums
-capture latency, a receiver step and the analytic delay bound (2048, until rx publishes its decision
-lag), the decode bound, two periods, the PTT lead or the VOX lead-in, and output latency. It is
-asserted at the session's start, and a test holds the slowest supported station (200 ms card
-buffers each way, 2048-sample periods, a 500 ms CAT command or VOX attack) within the envelope. `StationSettings` adds `take_calls`, the run's `seed` and `named_chirp`, a measurement-only
-override of frames 3 and 4's chirp (session.md, Frames 3 and 4's chirps), unset by default.
+The acceptance decides what counts. `CallSettings::deaf_after` is `audio::deafAfterBound(keying,
+period)`. `reply_slack` is the protocol's answer envelope, `session::kMaxAnswerLateness` (1.5 s): a
+caller cannot know its peer's timing, so every station keeps its own worst answer lateness within
+it. `engine::answerLateness(settings, period)` sums capture latency, the receiver's decision
+(`answeredFrameLag`: `rx::frameDecisionLag` over every frame a station answers, its widest read's
+tail included, on the worse band it listens on), the decode bound, two periods, the PTT lead or the
+VOX lead-in, and output latency. It is asserted at the session's start, and a test holds the slowest
+supported station (200 ms card buffers each way, 2048-sample periods, a 500 ms CAT command or VOX
+attack) within the envelope. `StationSettings` adds `take_calls`, the run's `seed` and
+`named_chirp`, a measurement-only override of frames 3 and 4's chirp (session.md, Frames 3 and 4's
+chirps), unset by default.
 
 The tests run two stations over a simulated air: each card plays into it output-latency late while
 its PTT is up (VOX keys on the audio) and captures it input-latency late, its own transmission
@@ -482,7 +484,7 @@ limiter may cut, rather than the reference it spills onto.
 
 What that costs:
 - **The envelope.** `answerLateness` has no render term, and it must stay within
-  `kMaxAnswerLateness` (1.5 s). The slowest station already spends about 1.46 s with PTT. A
+  `kMaxAnswerLateness` (1.5 s). The slowest station already spends about 1.47 s with PTT. A
   Pi rendering a wideband burst after the ACK starts its chirp 2-4 s late. The receiver hears it
   anyway (its burst expectation has no time window), so the cost is dead air: ~5-20 % of a turn.
 - **The simulator hides it.** Inline renders inside the period it keys, in zero modem time, so
@@ -667,22 +669,28 @@ Good's mean (1195 to 1254 bps) moved only because seed 4's fade outcome moved wi
 (77.6 to 57.4 s): fade timing, not a gain; its other seeds are 0.38 s longer.
 
 **The budget.** For a period P, the proposed `answerLateness` is the sum of input and
-output latencies, receiver step, analytic lag, decode bound, two periods and
+output latencies, the receiver's decision, decode bound, two periods and
 `max(R, key_up)`. One period covers the decision and one covers the output boundary.
 Any additional handoff delay belongs in R. Check the following at 48 kHz with
 `theSlowestSupportedStationAnswersWithinTheEnvelope`.
 
 | Term | Samples |
 | --- | ---: |
-| Two card latencies, receiver step, analytic lag | 19,200 + 1,024 + 2,048 |
+| Two card latencies, the receiver's decision | 19,200 + 3,850 |
 | Decode bound (one slowest OFDM read), two periods | 18,144 + 4,096 |
-| Common total | 44,512 |
+| Common total | 45,290 |
 | PTT key-up (command and relay) | 25,440 |
 | VOX key-up (attack and lead-in margin) | 24,480 |
-| Available for the longer of rendering and key-up | 72,000 - 44,512 = 27,488 |
+| Available for the longer of rendering and key-up | 72,000 - 45,290 = 26,710 |
 
-Serial rendering leaves just 2,048 samples with PTT and 3,008 with VOX. Overlap gives
-either method up to 572.67 ms. Keep `replyNotBefore` and `replyWindow` unchanged.
+The receiver's decision is 2,638 samples (the analytic filter, one step, one sample) and the longest
+read's tail, a rung-1 DATA frame's: 1,212 samples wideband, 2,822 at 500 Hz, whose chips are longer.
+It is 5,460 there, so this station with PTT, at both 200 ms buffers and a 500 ms CAT command, is 340
+samples (7 ms) past the envelope at 500 Hz and `validStationSettings` refuses it. With VOX it has 620
+left.
+
+Serial rendering leaves just 1,270 samples with PTT and 2,230 with VOX. Overlap gives
+either method up to 556.46 ms. Keep `replyNotBefore` and `replyWindow` unchanged.
 A reply starts after the peer's deaf time and one 480-sample guard. With up to one
 guard of end-reading error and at most 72,000 samples of lateness, its latest start
 is the peer's end plus its deaf time plus 72,960 samples. This bound also applies to
@@ -709,7 +717,7 @@ remaining allowance before adding a term so excessive settings cannot wrap.
   the next decode-cost calibration before claiming a supported hardware bound.
   **Re-timed** (Mac, #276, seeds 75601-75800, tree c2314649, never throttled, every cold/hot pair
   equal; `docs/study/pi_timing/render/`): under the loaded method (four renders at once) no case
-  fits 27,488 samples; the worst whole job is 6.7 s warm (robust rung 2, three frames) and 18.9 s
+  fits 26,710 samples; the worst whole job is 6.7 s warm (robust rung 2, three frames) and 18.9 s
   cold (500 Hz rung 7, four members), and per frame a warm wideband member is 149 ms, a cold one
   810 ms, a cold 500 Hz one 5.1 s. One render on an idle Pi is 5-10 times faster (robust rung 2:
   0.80 s, wideband rung 8 cold 2.1 s and warm 0.19 s), 4.7-6.6 times an M4's on the same tree: the

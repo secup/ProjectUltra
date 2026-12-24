@@ -292,7 +292,8 @@ void StationCore::Impl::noteEvidence(SampleTime air) {
 }
 
 // An ACK's key-down, keyed in the period ending at `take_until`; none when its frames could only
-// start past the answer envelope: the peer has stopped listening, and they would meet its next turn.
+// start past the answer envelope: the peer has stopped listening, and they would meet its next
+// turn.
 std::optional<audio::KeyDown> StationCore::Impl::ackKeyDown(const AckJob& ack,
                                                             SampleTime take_until) const {
     const audio::KeyingTiming& k = settings.keying;
@@ -337,8 +338,8 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
             // (streamedStart's cap), a period of keying rounding and one in hand, and the card's
             // output latency: what the anchor rule charges. Capture and decoding are spent.
             const SampleTime decision = take_until - period_size;
-            const SampleTime on_air = decision + renderAllowance(settings, period_size) +
-                                      2 * period_size + settings.keying.output_latency;
+            const SampleTime on_air =
+                decision + render_allowance + 2 * period_size + settings.keying.output_latency;
             const std::optional<tx::TxJob> job =
                 data_tx->nextJob(from, std::max<SampleTime>(0, on_air - from), renderRoom());
             if (!job) {
