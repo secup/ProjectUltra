@@ -284,6 +284,10 @@ in `K_max`.
 
 ### M8 Frontends
 
+PTT by a serial port's RTS or DTR line or by CAT through rigctld is written
+([audio.md](docs/design/audio.md#ptt); Windows). Next: a try against a real rigctld and a real
+serial interface.
+
 Gate: the TNC compatibility suite and a GUI smoke run. GUI, TNC API and CLI on `engine` only; the
 operator's setup note on the radio's IF filter (link.md, Open). The expected time shown before a
 send, with a warning on a large file at a low SNR. The TNC's stream (unknown size, typed text)

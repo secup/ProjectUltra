@@ -49,7 +49,37 @@ the radio. It makes no DSP or protocol decision.
   - `listCardDevices()`: the names, the default first when it is known (`capture_default`,
     `playback_default`).
 
-CAT and RTS/DTR PTT follow in M8; until then a real station keys by VOX.
+- **`audio/ptt.hpp`, `audio/ptt_line.hpp`:** the radio's transmit switch, below.
+
+## PTT
+
+A radio is keyed by its VOX, by a serial port's RTS or DTR line, or by CAT through a running
+rigctld (`PttKind`). The keying method follows from that choice (`keyingMethodOf`), and
+`keyingAgrees` refuses settings where the two differ. `openPtt` gives the command path, a
+`PttSwitch`; a `PttLine` drives it from `SoundCard::ptt()` on its own thread, since a command
+may block and the callback never may.
+
+- **Fail safe.** The line decides from outside the station (`PttGuard`). It releases the radio,
+  for good, when no card period comes for the stall bound while keyed, or when a key-down passes
+  the station's longest with its margin. A lost card lowers `SoundCard::ptt()` itself. After any
+  fault the radio is keyed again only by a new line.
+- **A failed command.** A refused or unanswered key-up may still have keyed the radio, so a
+  release follows it. A release that fails is retried every 50 ms while the line lives and for two
+  seconds as it closes. `PttFault::ReleaseFailed` stands until one gets through, and `close()`
+  returns false if none did: the radio may still be transmitting, and only its operator can stop
+  it. A frontend shows this above everything else.
+- **What no program can do.** If this process is killed, the system closes the serial port and
+  the lines drop; a radio keyed through rigctld stays keyed. The radio's own transmit time-out
+  should be set.
+- **Serial.** The port opens with RTS and DTR low, and only the chosen line moves. A POSIX open
+  raises both for a moment before the program can lower them, and a USB adapter may pulse them
+  when plugged in. The port is held for this program alone, so CAT needs another one.
+- **rigctld.** `T 1` and `T 0`, each answered `RPRT 0`; connecting and asking may each take
+  500 ms. After a failure the next command makes a new connection. Hamlib is not linked.
+- **Command latency.** `KeyingTiming::command_latency` must cover the slowest command, or the
+  start of a frame is lost. `firstCommandLatency` gives a starting value: 20 ms for a serial line,
+  200 ms for rigctld. `PttLine::slowestCommand` reports what was measured, polls included. For
+  rigctld it includes the radio's answer, so it can read higher than the true keying delay.
 
 ## Playout
 

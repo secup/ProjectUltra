@@ -12,6 +12,9 @@ include(cmake/Modules.cmake)
 enable_testing()
 add_subdirectory(thirdparty)
 ultra_add_modules()
+if(WIN32)
+  target_link_libraries(ultra_audio PRIVATE ws2_32)  # tcp_client.cpp
+endif()
 add_subdirectory(tests)
 add_subdirectory(tools)
 

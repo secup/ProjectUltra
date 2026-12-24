@@ -1,0 +1,116 @@
+#include "audio/ptt_line.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <chrono>
+#include <utility>
+
+namespace ultra::audio {
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+constexpr auto kPoll = std::chrono::milliseconds(1);
+constexpr auto kLastRelease = std::chrono::seconds(2);
+constexpr auto kReleaseRetry = std::chrono::milliseconds(50);
+
+SampleTime samplesSince(Clock::time_point start) {
+    return samplesFromSeconds(std::chrono::duration<double>(Clock::now() - start).count());
+}
+
+}  // namespace
+
+PttGuard::PttGuard(PttLimits limits) : limits_(limits) {
+    assert(limits.longest > 0 && limits.stall > 0);
+}
+
+bool PttGuard::keyed(bool asked, std::uint64_t periods, SampleTime now) {
+    if (periods != periods_) {
+        periods_ = periods;
+        progress_ = now;
+    }
+    if (!asked || fault_ != PttFault::None) {
+        up_.reset();
+        return false;
+    }
+    if (!up_) up_ = now;
+    if (now - progress_ > limits_.stall) fault_ = PttFault::CardStalled;
+    if (now - *up_ > limits_.longest) fault_ = PttFault::HeldTooLong;
+    return fault_ == PttFault::None;
+}
+
+void PttDriver::step(bool asked, std::uint64_t periods, SampleTime now) {
+    const bool want = guard_.keyed(asked, periods, now) && !refused_;
+    if (!want) {
+        (void)release();
+        return;
+    }
+    if (at_ == At::Keyed) return;
+    if (radio_.set(true)) {
+        at_ = At::Keyed;
+        return;
+    }
+    // The command may have reached the radio and only its answer been lost.
+    refused_ = true;
+    at_ = At::Unknown;
+    (void)release();
+}
+
+bool PttDriver::release() {
+    if (at_ == At::Released) return true;
+    if (radio_.set(false)) {
+        at_ = At::Released;
+        return true;
+    }
+    at_ = At::Unknown;
+    refused_ = true;
+    return false;
+}
+
+PttFault PttDriver::fault() const {
+    if (refused_ && at_ == At::Unknown) return PttFault::ReleaseFailed;
+    if (guard_.fault() != PttFault::None) return guard_.fault();
+    return refused_ ? PttFault::CommandFailed : PttFault::None;
+}
+
+PttLine::PttLine(std::unique_ptr<PttSwitch> radio, Source source, PttLimits limits)
+    : radio_(std::move(radio)), source_(std::move(source)), driver_(*radio_, limits) {
+    thread_ = std::thread([this] { run(); });
+}
+
+PttLine::~PttLine() {
+    (void)close();
+}
+
+bool PttLine::close() {
+    stop_.store(true, std::memory_order_release);
+    if (thread_.joinable()) thread_.join();
+    return fault() != PttFault::ReleaseFailed;
+}
+
+void PttLine::run() {
+    const auto start = Clock::now();
+    SampleTime last = 0;
+    while (!stop_.load(std::memory_order_acquire)) {
+        const SampleTime now = samplesSince(start);
+        const bool was = driver_.keyed();
+        driver_.step(source_.ptt(), source_.periods(), now);
+        const SampleTime done = samplesSince(start);
+        if (driver_.keyed() != was)
+            slowest_.store(std::max(slowest_.load(std::memory_order_relaxed), done - last),
+                           std::memory_order_relaxed);
+        last = now;
+        keyed_.store(driver_.keyed(), std::memory_order_relaxed);
+        const PttFault fault = driver_.fault();
+        fault_.store(fault, std::memory_order_release);
+        std::this_thread::sleep_for(fault == PttFault::ReleaseFailed ? kReleaseRetry : kPoll);
+    }
+    const auto until = Clock::now() + kLastRelease;
+    while (!driver_.release() && Clock::now() < until)
+        std::this_thread::sleep_for(kReleaseRetry);
+    keyed_.store(false, std::memory_order_relaxed);
+    fault_.store(driver_.fault(), std::memory_order_release);
+}
+
+}  // namespace ultra::audio
