@@ -80,6 +80,20 @@ ULTRA_TEST(membersGoWithTheirOwnBurstHoweverTheirRowsMix) {
         CHECK(text.find("\n" + std::string(row)) != std::string::npos);
 }
 
+// A number used again in a later call, and a trace cut before its last burst closed.
+ULTRA_TEST(aBurstIsItsCallsAndOneThatNeverClosedHasNoReadings) {
+    std::vector<CallTrace> trace{member(1, 0, true), settled(1, RungCode{8}, RungCode{8}, 1, 0),
+                                 member(1, 0, true), settled(1, RungCode{9}, RungCode{9}, 1, 0),
+                                 member(2, 0, true)};
+    for (std::size_t i = 2; i < trace.size(); ++i)
+        trace[i].call = 1;
+    std::ostringstream out;
+    CHECK(writeReadings(out, "0,1,", Band::Wide, trace));
+    const std::string text = out.str();
+    CHECK(std::ranges::count(text, '\n') == 2);
+    CHECK(text.starts_with("0,1,1,8,") && text.find("\n0,1,1,9,") != std::string::npos);
+}
+
 // A member that never decoded, and what each band's own noise model makes of one reading.
 ULTRA_TEST(aFailedMemberIsNotAloneAndABandReadsAtItsOwnRungs) {
     std::vector<CallTrace> trace{member(1, 0, true), settled(1, RungCode{8}, RungCode{8}, 0, 1)};

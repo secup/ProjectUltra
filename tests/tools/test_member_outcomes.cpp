@@ -227,6 +227,38 @@ ULTRA_TEST(adoptionCreditsTheOriginalReadOnlyAtItsAcceptance) {
     CHECK(link.outcomes().unpaired_acceptances == 1);
 }
 
+// One transmission read as two bursts, one failed or refused, the other decoded: the member is the
+// better read's, whichever burst came or closed first.
+ULTRA_TEST(aTransmissionReadTwiceIsWhatItsBetterReadMadeOfIt) {
+    for (const TraceRead worse : {TraceRead::Failed, TraceRead::Refused}) {
+        for (const bool worse_first : {true, false}) {
+            Link link;
+            link.send(10'000, 1);
+            const auto burst = [&](bool decoded) {
+                const std::uint32_t number = decoded ? 10 : 9;
+                const auto from = link.receiver.size();
+                link.read(11'300, 0, decoded ? TraceRead::Decoded : worse);
+                if (decoded) link.accept(11'300, number);
+                link.settle(decoded ? 10'471 : 9'980, 1);
+                for (auto i = from; i < link.receiver.size(); ++i)
+                    link.receiver[i].rx_burst = number;
+            };
+            burst(!worse_first);
+            burst(worse_first);
+            const auto result = link.outcomes();
+            CHECK(result.members.at(0).use(false) == MemberUse::Useful);
+            CHECK(result.unpaired_reads == 1 && result.unpaired_acceptances == 0);
+            CHECK(result.refusals == (worse == TraceRead::Refused ? 1 : 0));
+        }
+    }
+    Link refused;
+    refused.send(10'000, 1);
+    refused.read(11'300, 0, TraceRead::Failed);
+    refused.read(11'400, 0, TraceRead::Refused);
+    refused.settle(10'000, 1);
+    CHECK(refused.outcomes().members.at(0).use(false) == MemberUse::Refused);
+}
+
 ULTRA_TEST(ambiguousOrAbandonedChirpsCannotStealAnAcceptance) {
     Link link;
     link.send(0, 1);
