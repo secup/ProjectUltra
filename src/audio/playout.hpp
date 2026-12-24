@@ -42,6 +42,7 @@ struct KeyingTiming {
     SampleTime output_latency = 0;   // card position -> the radio's audio input
     SampleTime input_latency = 0;    // the air -> the card position the sample is captured at
     SampleTime command_latency = 0;  // PTT: the PTT line or CAT command -> the radio
+    SampleTime command_spread = 0;   // PTT: how much sooner than command_latency it may arrive
     SampleTime tx_delay = 0;         // PTT: keyed -> audio reaches the air (T/R relay, PA)
     SampleTime ptt_tail = 0;         // PTT: held after the last audio sample
     SampleTime vox_attack = 0;       // VOX: audio the radio swallows before it keys
@@ -86,6 +87,9 @@ struct KeyDown {
     // rounded up to a callback start (engine.md, Turn timing). 0, a card's first position, holds
     // nothing back.
     SampleTime frames_ready = 0;
+    // The latest its frames may start on the air: keyed only later than that it never reaches the
+    // radio, and its report says so (first_missing 0, an empty frame span).
+    SampleTime start_by = std::numeric_limits<SampleTime>::max();
     // The start of the period whose control step made it: where its producer scheduled it, with
     // `now` there in audioStart. The report's scheduled_start reads its frames' start from it.
     SampleTime decided = 0;
@@ -118,9 +122,12 @@ struct KeyDownReport {
     SampleTime released;     // the transmitter is off the air
     SampleTime hears_again;  // the receiver hears again: released + rx_recovery
     // A transmit fault: the sample of `spent` that was due on the card before it was published,
-    // where Playout ended the key-down (frame_end follows the audio actually sent). None on a
-    // whole key-down.
+    // where Playout ended the key-down (frame_end follows the audio actually sent); 0 on a skipped
+    // one. None on a whole key-down.
     std::optional<std::size_t> first_missing;
+    // It missed its latest start (KeyDown::start_by): nothing was keyed. frame_start and
+    // planned_end are where its frames would have been.
+    bool skipped = false;
     std::unique_ptr<KeyDownAudio> spent;  // the key-down's buffer, to free off the callback
 };
 
@@ -137,9 +144,9 @@ std::size_t voxLeadFor(const KeyingTiming& timing, SampleTime not_before, std::s
 
 // The longest a key-down's report can put between its frames' end on the air and the receiver
 // hearing again (hears_again - frame_end), for callbacks of `period` samples: what a station
-// announces as its deaf-after before it knows the report. PTT: the tail, or the release command's
-// lead over the output latency, plus up to a period of waiting for a period start; VOX: the hang.
-// The receiver's recovery in both.
+// announces as its deaf-after before it knows the report. PTT: the tail and the command's
+// spread, or the release command's lead over the output latency, plus up to a period of waiting for
+// a period start; VOX: the hang. The receiver's recovery in both.
 SampleTime deafAfterBound(const KeyingTiming& timing, SampleTime period);
 
 class Playout {
@@ -204,6 +211,7 @@ class Playout {
     void startNext(SampleTime now, SampleTime end);
     void playInto(SampleTime now, std::span<float> played);
     void endAudio(SampleTime next_card);  // the key-down's last sample played was before this
+    void skip(SampleTime frames);         // the active key-down cannot start in time
     void finish(SampleTime released);
     bool line(SampleTime now, std::span<float> played);  // period()'s work
     void goDeaf(SampleTime from);

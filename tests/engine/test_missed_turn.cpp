@@ -32,7 +32,7 @@ constexpr SampleTime kSlowDeaf = 48'000;  // a 1 s recovery, within the radio's 
 constexpr SampleTime kFastDeaf = 4'800;   // 100 ms
 
 session::DataSetup shortCallSetup(SampleTime caller_deaf, SampleTime answerer_deaf) {
-    return session::DataSetup{.role = session::CallRole::Caller,
+    return session::DataSetup{.role = session::DataRole::Sender,
                               .peer = wire::StationHash{0x5678},
                               .seq = 77,
                               .generation = 1,

@@ -12,11 +12,26 @@
 #include "base/sample_time.hpp"
 #include "session/control_check.hpp"
 #include "sync/chirp.hpp"
+#include "wire/ack_word.hpp"
 #include "wire/control_frame.hpp"
+#include "wire/data_frame.hpp"
 #include "wire/signature.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::session {
+
+// The reply rule's constants are the protocol's (wire/reply_timing.hpp); session's names for them.
+inline constexpr SampleTime kReplyGuard = wire::kReplyGuard;
+inline constexpr SampleTime kMaxAnswerLateness = wire::kMaxAnswerLateness;
+// The longest deaf-after a frame can announce (wire::ControlFrame's deaf_after_ms).
+inline constexpr SampleTime kMaxDeafAfter = samplesFromMs(wire::kMaxDeafMs);
+
+// A deaf-after as this station's frames announce it: rounded up to whole wire::kDeafTickMs ticks.
+// The peer times its replies from this, so an observer of the air checks them against it.
+constexpr SampleTime announcedDeafAfter(SampleTime deaf_after) {
+    constexpr SampleTime kTick = samplesFromMs(wire::kDeafTickMs);
+    return (deaf_after + kTick - 1) / kTick * kTick;
+}
 
 // A control frame the station decoded, parsed: its chirp's start on this station's clock, and its
 // length on the air, from the code it decoded at (tx::robustFrameSamples): a frame's end is never
@@ -90,11 +105,37 @@ struct Sent {
     // callsign identifies the station.
     bool whole = true;
     SampleTime planned_end = 0;  // a peer may time its reply from the whole key-down even if cut
+    // Playout never keyed it: past its latest start. The times are where it would have been.
+    bool skipped = false;
 };
 
 enum class CallState : std::uint8_t { Idle, Calling, Answered, Connected };
 
-enum class CallEventKind : std::uint8_t { Calling, Connected, CallFailed, Disconnected };
+// What the station does with a call to it: nothing, tell the operator and answer only once they
+// accept (session.md, The operator accepts), or answer at once.
+enum class Answering : std::uint8_t { Off, Ask, Automatic };
+
+enum class CallEventKind : std::uint8_t {
+    Calling,
+    Connected,
+    CallFailed,
+    Disconnected,
+    IncomingCall,  // Answering::Ask: a station calls, once for each Connect heard from it
+    // That station no longer waits for an answer here: it stopped calling, accepted or not, the
+    // operator refused it, or this station went into another call.
+    IncomingGone,
+    // This station's own call gave way: it answers the one the peer placed at the same time.
+    Yielded,
+};
+
+struct IncomingCall {
+    wire::Callsign caller;
+    Band band;
+    double channel_snr_db;  // its Connect's chirp's
+    // Its next Connect starts no earlier (this station's clock): an accept given before that
+    // Connect has ended answers it.
+    SampleTime next_call_at;
+};
 
 struct CallEvent {
     CallEventKind kind;
@@ -105,6 +146,8 @@ struct CallEvent {
     RungCode first_rung{1};
     std::optional<wire::ControlCode> short_code;
     bool by_burst = false;  // the caller's first burst opened it (session.md, A first burst)
+    std::optional<IncomingCall> incoming = std::nullopt;  // IncomingCall's and IncomingGone's
+    std::uint32_t dial = 0;  // the number call() was given; 0 for a call that came in
 };
 
 // The control frames session keys, one job each.
@@ -117,6 +160,25 @@ enum class ControlJob : std::uint8_t {
     ShortConnect,
     ShortConnectAck,
     Ident,
+    TurnOver,
+};
+
+// No latest start.
+inline constexpr SampleTime kNoLatest = std::numeric_limits<SampleTime>::max();
+
+// How a station ends its call (CallControl::hangUp).
+struct CallClose {
+    enum class Ending : std::uint8_t {
+        Plain,
+        // The engine still answers the peer's bursts and holds the Disconnect (retimeDisconnect),
+        // whoever has the turn.
+        Receiving,
+        // The place this station's closing Ident had is over: it stays owed to its next
+        // transmission.
+        Unnamed,
+    };
+    Ending ending = Ending::Plain;
+    SampleTime start_by = kNoLatest;  // what it leaves queued starts no later
 };
 
 // The next job to take (monitoring, sweeps): its kind, the station it goes to (the call's when it
@@ -128,7 +190,9 @@ struct ControlJobInfo {
     std::optional<wire::ControlCode> code;
 };
 
-enum class CallRole : std::uint8_t { Caller, Answerer };
+// Which end of a transfer this station is. The caller sends the call's first; the roles swap with
+// every turn (link.md, Turn hand-over).
+enum class DataRole : std::uint8_t { Sender, Receiver };
 
 // The first data rung where neither the operator nor the pick names one: the catalog's most
 // robust.
@@ -141,7 +205,7 @@ inline constexpr RungCode kFirstDataRung{1};
 // it accepts the ConnectAck. A take is the irrevocable hand-off to the transmitter: exactly one
 // report follows it, in order (nothing revokes a taken job).
 struct DataSetup {
-    CallRole role;
+    DataRole role;
     wire::StationHash peer;
     std::uint16_t seq;
     // Changes with every exchange: a later setup, or an event of a later call, supersedes this.
@@ -161,6 +225,8 @@ struct DataSetup {
     double peer_snr_db = -std::numeric_limits<double>::infinity();
     // The call's keys (CallControl::keys): its DATA and ACKs are sealed to the callee's callsign.
     CallKeys keys;
+    // This transfer's turn of the call (link.md, Turn hand-over): in its DATA's and ACKs' keys.
+    std::uint16_t turn = 0;
     // A short call with content starts the caller's stream with its callsign item on every rung.
     bool callsign_item = false;
     // The request's complete stream count, including any callsign item. Zero means unknown,
@@ -176,6 +242,19 @@ struct DataSetup {
     // The caller's: a full Connect made the call after unanswered first bursts, so its stream and
     // its seqs start over at a callee that may hold what those bursts carried.
     bool restarts = false;
+
+    // The keys of this transfer's DATA and ACKs from `from` to `to`, its two stations.
+    std::uint32_t dataKey(wire::StationHash from, wire::StationHash to) const {
+        return wire::dataKey(turnPair(from, to), seq);
+    }
+    std::uint32_t ackKey(wire::StationHash from, wire::StationHash to) const {
+        return wire::ackKey(turnPair(from, to), seq);
+    }
+
+   private:
+    std::uint32_t turnPair(wire::StationHash from, wire::StationHash to) const {
+        return wire::turnPairKey(wire::callPairKey(from, to, keys.callee), turn);
+    }
 };
 
 }  // namespace ultra::session

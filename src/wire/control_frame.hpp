@@ -87,7 +87,21 @@ struct ModeChange {
 };
 
 struct Disconnect {};
-struct TurnOver {};
+
+// Grant: the station it goes to has turn `turn`, for one bounded span. Empty: the answer of a
+// granted station with nothing to send, which echoes turn and attempt and gives nothing.
+enum class TurnWord : std::uint8_t { Grant, Empty };
+
+// The turn hand-over (link.md, Turn hand-over). The call's first transfer is turn 0, which no
+// frame names.
+struct TurnOver {
+    TurnWord word;
+    std::uint16_t turn;    // from 1
+    std::uint8_t attempt;  // of this turn's grant, from 1
+    RungCode rung;         // the peer's next first burst goes at it: a DATA rung of the catalog
+    std::uint16_t deaf_after_ms;
+};
+
 struct TurnRequest {};
 struct FileCancel {};
 
@@ -171,6 +185,10 @@ struct ControlFrame {
 bool validShortCall(const ControlFrame& frame);
 // The same of a CallBurst: distinct unicast stations, 1..16 members, an OFDM rung.
 bool validCallBurst(const ControlFrame& frame);
+// The same of a TurnOver: distinct unicast stations, a turn, an attempt, a catalog rung.
+bool validTurnOver(const ControlFrame& frame);
+// The check of these that the frame's kind has; true for every other kind.
+bool validCallFrame(const ControlFrame& frame);
 
 // kShortContentBytes or kLongContentBytes: the content size of a frame with this body.
 std::size_t controlContentBytes(const FrameBody& body);

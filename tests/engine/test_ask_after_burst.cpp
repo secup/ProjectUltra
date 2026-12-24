@@ -184,7 +184,7 @@ ULTRA_TEST(aHangUpWhileFrame3AsksDisconnectsThePeer) {
     CHECK(pair.a.core.hangUp());
     pair.until(90, [&] { return pair.b.saw(StationEventKind::Disconnected); });
     CHECK(controlsOf(pair.a).back() == Job::Disconnect);
-    CHECK((pair.a.failed_why == std::vector{TransferEnd::LinkLost}));
+    CHECK((pair.a.failed_why == std::vector{TransferEnd::HungUp}));
     CHECK(pair.b.count(StationEventKind::FileReceived) == 1);
 }
 

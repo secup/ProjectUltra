@@ -22,7 +22,7 @@ namespace {
 
 // A calls B and every frame is heard.
 ShortExchange runShortCall(Station& a, Station& b) {
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     ShortExchange x = sendShortRequest(a, b);
     b.control.heard(heardOf(x.request));
@@ -105,7 +105,7 @@ ULTRA_TEST(aShortCallerIdentifiesBeforeItsData) {
 ULTRA_TEST(aCalleeWaitsForFrame3AtItsCode) {
     Station a = shortStation("VE2ABC", 1);
     Station b = shortStation("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     CHECK(b.control.takesSignatureCalls());
     a.control.call(callsignOf("W1AW"));
     const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
@@ -119,7 +119,7 @@ ULTRA_TEST(aCalleeWaitsForFrame3AtItsCode) {
 ULTRA_TEST(aCallToAnotherStationIsNotAnswered) {
     Station a = shortStation("VE2ABC", 1);
     Station b = shortStation("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("K1JT"));
     const OnAir call = a.transmit(0, wire::kNoStation).value_or(OnAir{});
     CHECK(!hearSignature(b.control, call, wire::SignatureKind::Call, b.hash, kFrame3));
@@ -157,7 +157,7 @@ ULTRA_TEST(aRepeatedSignatureKeepsTheDialledSizeForFrameThree) {
     settings.short_attempts = 2;
     Station a{CallControl(settings), wire::hashCallsign(settings.me)};
     Station b = shortStation("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     CHECK(a.control.call(callsignOf("W1AW"), 257));
     const OnAir lost = a.transmit(0, b.hash).value_or(OnAir{});
     const auto window = a.control.answerWindow();
@@ -182,7 +182,7 @@ ULTRA_TEST(aRepeatedSignatureKeepsTheDialledSizeForFrameThree) {
 ULTRA_TEST(aLostFrame4FallsBackToTheFullConnect) {
     Station a = shortStation("VE2ABC", 1);
     Station b = shortStation("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     // Only the prefixed count saturates. The full count must come from the original dial.
     CHECK(a.control.call(callsignOf("W1AW"), 65534));
     const OnAir request = sendShortRequest(a, b).request;
@@ -229,7 +229,7 @@ ULTRA_TEST(aLostFrame4FallsBackToTheFullConnect) {
 ULTRA_TEST(aCalleeWithoutFrame3GoesBackToIdle) {
     Station a = shortStation("VE2ABC", 1);
     Station b = shortStation("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
     CHECK(hearSignature(b.control, call, wire::SignatureKind::Call, b.hash, kFrame3));
@@ -296,7 +296,7 @@ ULTRA_TEST(aLostIdentIsKeyedAgainUntilADataAckConfirmsIt) {
 ULTRA_TEST(bothEndsOfAShortCallReportOneSetup) {
     Station a = shortStation("VE2ABC", 1);
     Station b = shortStation("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     const std::optional<ControlJobInfo> first = a.control.nextJob();
     CHECK(first && first->kind == ControlJob::CallSignature && !first->code);
@@ -332,7 +332,7 @@ ULTRA_TEST(bothEndsOfAShortCallReportOneSetup) {
 ULTRA_TEST(aFullConnectReportsNoShortCode) {
     Station a{CallControl(settingsFor("VE2ABC", 1)), wire::hashCallsign(callsignOf("VE2ABC"))};
     Station b = shortStation("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(connect));
@@ -350,7 +350,7 @@ ULTRA_TEST(aFullConnectCallerKeysNoIdent) {
     Station b = shortStation("W1AW", 2);
     const CallSettings settings = settingsFor("VE2ABC", 1);
     Station full{CallControl(settings), wire::hashCallsign(settings.me)};
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     full.control.call(callsignOf("W1AW"));
     const OnAir connect = full.transmit(0, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(connect));

@@ -44,8 +44,8 @@ section in the same PR. The gates are SPEC's (Build order); each result is in th
 | M4 OFDM PHY | done | every rung decodes at or below v1's measured anchors (`docs/design/phy.md`, the M4 gate) |
 | M5 OFDM link | **gate passed**, left: S4's timing on the Pi 5 and S5a's acceptance | the wideband matrix against v1, every cell passing its registered rule: [138 of 138](https://github.com/secup/ProjectUltra/issues/368#issuecomment-7979452624) at 9d3b7de1, two of them level with v1 within the error, in simulated audio |
 | M6 Narrowband (500 Hz) | in progress | a whole contact runs behind a 500 Hz filter in the simulator; its speed table, first burst and short chirp are measured; the match against v1 is left |
-| M7 Session features | to do | |
-| M8 Frontends (GUI, TNC, CLI) | to do | |
+| M7 Session features | under way | |
+| M8 Frontends (GUI, TNC, CLI) | under way | |
 | M9 Parity and cut-over | to do | |
 
 M5 is built in slices, each a working link that the next one extends:
@@ -237,8 +237,8 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
 - The reply window carries the path's round trip: `wire::kMaxPropagation` (139 ms, the long path
   through its hops) twice on every waiting station's latest, and `link::replyWindowStarts()` for a
   search of it (Windows). Next: sync_cost's reply window and the null harness read it (Mac).
-- link.md, Open: the step-down count (2 against 3) measured on whole calls; turn hand-over after
-  a file; the PA duty bound measured on a radio (Windows). (The link-lost timer across real bursts
+- link.md, Open: the step-down count (2 against 3) measured on whole calls;
+  the PA duty bound measured on a radio (Windows). (The link-lost timer across real bursts
   is pinned: tests/engine/test_burst_link_lost.cpp.)
 - The adaptive OFDM carrier mask for IF filters narrower than 2.8 kHz: designed and measured before
   it is built (link.md, Open).
@@ -272,10 +272,14 @@ configuration of the same code; the narrow chirp is 2.2 s (session.md, Open).
 Gate: a three-station monitor test; file transfers with 500 ms VOX. Station ID, monitor mode (a
 call's DATA and ACKs are sealed to the callee's full callsign, wire.md: a monitor reads a full call
 from its Connect and ConnectAck, but a short call carries only hashes, so the monitor needs the
-callee's callsign from elsewhere), VOX handling, carrier sense, manual accept (the operator keeps it). The periodic Ident inside a long
-contact: a long transfer passes the ten-minute rule (session.md: not built; Windows). Turn
-hand-over, so both stations send within one call: today data goes caller to callee only, and a
-reply costs a new call (link.md, Open; Windows). Resume: an interrupted transfer continues in a
+callee's callsign from elsewhere), VOX handling, carrier sense. Manual accept is written
+(session.md, The operator accepts; Windows). The periodic Ident inside a long
+contact is written: both stations name themselves at least every ten minutes, with no setting
+(session.md, Inside a long contact; Windows). Turn
+hand-over, so both stations send within one call the caller keeps open, is written
+([link.md](docs/design/link.md#turn-hand-over-m7-both-stations-send-within-one-call),
+[engine.md](docs/design/engine.md#a-call-kept-open); Windows). Left of it: the option in the GUI,
+CLI and TNC, the poll's intervals measured, and runs on fading channels. Resume: an interrupted transfer continues in a
 later call from the pieces the receiver holds (Windows). The give-up time scales with the payload's
 expected time (Windows). From session.md, Open: a hang-up
 while the answer is on the air; the connect time against SPEC's 11.0 s (user decides whether the
@@ -284,9 +288,19 @@ in `K_max`.
 
 ### M8 Frontends
 
+The status a frontend shows (call, rung, signal heard, transfer progress, receive level, whether a
+frame is being received) is written ([engine.md](docs/design/engine.md#status); Windows). Every call
+an operator places has a number, which its events carry, and every item it took ends in one report,
+a hang-up's included (engine.md, A call's number; Windows).
+PTT by a serial port's RTS or DTR line or by CAT through rigctld is written
+([audio.md](docs/design/audio.md#ptt); Windows); a command that hangs is told while it does. Next: a try against a real rigctld and a real
+serial interface. A recording of all a station hears and plays, off by default, is written
+([audio.md](docs/design/audio.md#recording); Windows).
+
 Gate: the TNC compatibility suite and a GUI smoke run. GUI, TNC API and CLI on `engine` only; the
-operator's setup note on the radio's IF filter (link.md, Open). The expected time shown before a
-send, with a warning on a large file at a low SNR. The TNC's stream (unknown size, typed text)
+operator's setup note on the radio's IF filter (link.md, Open). The expected time of a send is
+written ([engine.md](docs/design/engine.md#the-expected-time); Windows); a frontend shows it, with a
+warning on a large file at a low SNR. The TNC's stream (unknown size, typed text)
 goes in compressed chunks, after a short wait to batch keystrokes (Windows).
 
 - Built: the library every frontend shares (docs/design/app.md): the operator's settings and their

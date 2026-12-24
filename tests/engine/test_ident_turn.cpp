@@ -26,14 +26,6 @@ StationSettings defaultCall(const char* name, std::uint64_t seed) {
     return settings;
 }
 
-// Count actual radiated samples. A short gap between jobs can make two jobs look like one.
-std::size_t simultaneous(const Station& a, const Station& b) {
-    std::size_t count = 0;
-    for (std::size_t i = 0; i < std::min(a.air.size(), b.air.size()); ++i)
-        count += a.air[i] != 0.0F && b.air[i] != 0.0F;
-    return count;
-}
-
 // A's FileSent queues the Disconnect. B's Disconnected arrives while the Ident behind that
 // Disconnect is still playing. A redial from either end must respect the other end's turn.
 void redial(bool sender, const char* target) {

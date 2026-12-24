@@ -146,8 +146,10 @@ struct SoundCard::Impl {
 
     // miniaudio's audio thread: never allocates, locks or waits.
     void run(float* out, const float* in, ma_uint32 frames) {
-        ptt.store(periods.run(std::span<const float>(in, frames), std::span<float>(out, frames)),
-                  std::memory_order_relaxed);
+        const bool up =
+            periods.run(std::span<const float>(in, frames), std::span<float>(out, frames));
+        const std::uint64_t edges = ptt_edges.load(std::memory_order_relaxed);
+        if (up != ((edges & 1U) != 0)) ptt_edges.store(edges + 1, std::memory_order_relaxed);
     }
 
     // miniaudio's notification, on any of its threads: a stop or reroute we did not ask for.
@@ -173,7 +175,7 @@ struct SoundCard::Impl {
     std::unique_ptr<ma_device> device = std::make_unique_for_overwrite<ma_device>();
     bool context_open = false;
     bool device_open = false;
-    std::atomic<bool> ptt{false};
+    std::atomic<std::uint64_t> ptt_edges{0};
 };
 
 namespace {
@@ -359,10 +361,11 @@ CardLoss SoundCard::loss() const {
     return impl_->loss.load(std::memory_order_acquire);
 }
 
-bool SoundCard::ptt() const {
-    // A lost card keys nothing, even if no period comes after the loss to lower the stored bit.
-    return impl_->loss.load(std::memory_order_acquire) == CardLoss::None &&
-           impl_->ptt.load(std::memory_order_relaxed);
+std::uint64_t SoundCard::pttEdges() const {
+    const std::uint64_t edges = impl_->ptt_edges.load(std::memory_order_relaxed);
+    // A lost card keys nothing, even if no period comes after the loss to lower the line.
+    const bool lost = impl_->loss.load(std::memory_order_acquire) != CardLoss::None;
+    return lost ? edges + (edges & 1U) : edges;
 }
 
 }  // namespace ultra::audio

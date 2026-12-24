@@ -320,7 +320,7 @@ void checkTwinContact(const char* listener, const char* caller, bool awaiting_re
     auto settings = harness::settingsFor(listener, 1);
     settings.short_attempts = 1;
     harness::Station b{CallControl(settings), wire::hashCallsign(settings.me)};
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     if (awaiting_request) {
         const wire::Signature signature{wire::SignatureKind::Call, b.hash, 1, std::nullopt};
         const auto duration = tx::signatureSamples(Band::Wide, signature.kind);

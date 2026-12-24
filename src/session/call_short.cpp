@@ -42,7 +42,7 @@ sync::ChirpLength CallControl::nameChirp(wire::ControlCode code, PeerReading rea
     if (!spec) return sync::ChirpLength::Full;
     const SampleTime latest = link::replyWindow(0, peer_deaf_after_, settings_.reply_slack).latest;
     const SampleTime retry = link::replyNotBefore(latest + shortFrameSamples(band_), announced_) +
-                             exchangeSamples(std::max(announced_, peer_deaf_after_));
+                             exchangeSamples(band_, std::max(announced_, peer_deaf_after_));
     // Frames 3 and 4 are control frames at their named code: the shape the chirp heads.
     return chirpFor(band_, {tx::kControlModulation, *spec}, reading, retry);
 }
@@ -56,7 +56,8 @@ sync::ChirpLength CallControl::nameDataChirp(RungCode rung, PeerReading reading)
 }
 
 bool CallControl::takesSignatureCalls() const {
-    return settings_.short_attempts > 0 && taking_calls_ && state_ == CallState::Idle;
+    return settings_.short_attempts > 0 && answering_ == Answering::Automatic &&
+           state_ == CallState::Idle;
 }
 
 void CallControl::queueSignature(ControlJob kind, const wire::Signature& signature,
@@ -71,7 +72,7 @@ void CallControl::queueSignature(ControlJob kind, const wire::Signature& signatu
         return;
     }
     job.frames.push_back(std::move(*frame));
-    jobs_.push_back(Queued{kind, exchange_, std::move(job), std::nullopt, peer_});
+    jobs_.push_back(QueuedJob{kind, exchange_, std::move(job), std::nullopt, peer_});
 }
 
 void CallControl::sendCallSignature(SampleTime not_before) {
@@ -167,7 +168,7 @@ void CallControl::onShortConnect(const Heard& heard) {
         askedAfterBurst(heard);
         return;
     }
-    if (!taking_calls_) return;  // switched off since the answer: no new call
+    if (answering_ != Answering::Automatic) return;  // changed since the answer: no new call
     const wire::ControlFrame& frame = heard.frame;
     const auto& request = std::get<wire::ShortConnect>(frame.body);
     const std::uint8_t offered = servable(band_, request.waveform_mask);
@@ -204,7 +205,7 @@ void CallControl::onShortConnectAck(const Heard& heard) {
     // The answer signature chose a code, but a queued frame 3 cannot have a reply.
     // Its report opens the deadline. Until then only a taken request can be answered.
     if (!deadline_) {
-        const auto request = std::ranges::find_if(taken_, [this](const Taken& job) {
+        const auto request = std::ranges::find_if(taken_, [this](const TakenJob& job) {
             return job.kind == ControlJob::ShortConnect && job.exchange == exchange_;
         });
         if (request == taken_.end()) return;
@@ -214,7 +215,7 @@ void CallControl::onShortConnectAck(const Heard& heard) {
     const auto bytes = shortPayloadBytes();
     // Behind a first burst the callee read no header, so this call's stream is that burst's anew.
     const std::optional<std::uint32_t> resumed =
-        by_burst_ ? std::optional(exchange_) : std::nullopt;
+        by_burst_ ? std::optional(generation_) : std::nullopt;
     endExchange();
     resumes_ = resumed;
     notePeer(heard, ack.deaf_after_ms);
@@ -224,7 +225,7 @@ void CallControl::onShortConnectAck(const Heard& heard) {
     callsign_item_ = bytes != 0;
     if (!callsign_item_ && !queue(ControlJob::Ident, {ident()}, peer_free_at_)) return;
     state_ = CallState::Connected;
-    publishSetup(CallRole::Caller, bytes);
+    publishSetup(DataRole::Sender, bytes);
     emit(CallEventKind::Connected);
     ident_unconfirmed_ = !callsign_item_;
 }
@@ -247,7 +248,7 @@ void CallControl::endShort() {
 
 // A short frame's report opens the wait for the peer's reply: it starts by the class (a
 // signature's) or the announced deaf-after (frame 3's) past our frame's end, 2 G + slack at most.
-void CallControl::shortSent(const Taken& taken, const Sent& sent) {
+void CallControl::shortSent(const TakenJob& taken, const Sent& sent) {
     // sent() still accounts for identification. The actual answer already set peer_free_at_.
     if (taken.answered) return;
     const ControlJob kind = taken.kind;

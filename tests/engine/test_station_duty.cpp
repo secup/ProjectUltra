@@ -120,32 +120,40 @@ ULTRA_TEST(aKeyDownPastTheLimitsLongestIsReported) {
     CHECK(limited.exceeded == 0);
 }
 
-// A VOX radio stays keyed through its hang: a call hung up and redialled at once keys its second
-// Connect inside the first one's hang, and the radio radiates it from its first sample (the meter
-// took a second attack off it and missed its KeyDownTooLong). The span reported is the air's:
-// silent just before it (the hang), its lead audible from its first samples, and its end the
-// key-down's.
+// A VOX radio stays keyed through its hang: a redial during a closing Ident, which nothing answers,
+// keys inside the Ident's hang, and the radio radiates it from its first sample (the meter took a
+// second attack off it). The span reported is the air's: silent just before it (the hang), its lead
+// audible from its first samples, and its end the key-down's.
 ULTRA_TEST(aRedialInsideTheVoxHangIsMeteredWhole) {
     StationSettings settings = settingsFor("VE2ABC", 41);
+    settings.short_attempts = 1;
     settings.keying.method = audio::KeyingMethod::Vox;
     settings.keying.vox_attack = 4800;
     settings.keying.vox_hang = 24000;
     settings.duty_window = SampleTime{120} * 48'000;
-    settings.duty_limit = DutyLimit{.fraction = 1.0, .longest = 356'000};
+    settings.duty_limit = DutyLimit{.fraction = 1.0, .longest = 1};  // every key-down reported
     Station a(settings);
     Station b(settingsFor("K9XYZ", 43));  // not the station called: nothing answers
     CHECK(a.core.call(callsignOf("W1AW")));
     Air air{0, 11, 22, kQuiet};
-    for (int p = 0; p < 199; ++p)
+    const auto key_downs_reach = [&](int count) {
+        while (a.sent < count && air.at < SampleTime{60} * 48'000)
+            step(a, b, air, air.level);
+        return a.sent == count;
+    };
+    for (int p = 0; p < 99; ++p)
         step(a, b, air, air.level);
-    CHECK(a.core.hangUp());
-    CHECK(a.core.call(callsignOf("K1ABC")));
-    while (a.sent < 2 && air.at < SampleTime{60} * 48'000)
+    CHECK(a.core.hangUp() && key_downs_reach(1));
+    const std::size_t signature = a.air.size();
+    while ((a.air.size() < signature + 48'000 || a.air.back() == 0.0F) &&
+           air.at < SampleTime{60} * 48'000)
         step(a, b, air, air.level);
-    CHECK(a.sent == 2 && a.too_long.size() == 1);
-    if (a.too_long.size() != 1) return;
-    const StationEvent& second = a.too_long.front();
+    CHECK(a.core.call(callsignOf("K1ABC")) && key_downs_reach(3));
+    CHECK(a.too_long.size() == 3);
+    if (a.too_long.size() != 3) return;
+    const StationEvent& second = a.too_long.back();
     const SampleTime start = second.at - second.key_down;
+    CHECK(start > a.too_long[1].at && start < a.too_long[1].at + settings.keying.vox_hang);
     CHECK(a.airAt(start - 1) == 0.0F);  // the hang: keyed, nothing to radiate
     CHECK(a.airAt(start) != 0.0F || a.airAt(start + 1) != 0.0F);
     // The key-down's last sample closes its ramp at zero; the one before it is the last audible.

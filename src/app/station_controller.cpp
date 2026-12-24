@@ -309,7 +309,8 @@ bool StationController::takeCalls(bool on, std::string& error) {
         error = "the station is stopping";
         return false;
     }
-    if (station_ && !station_->core.takeCalls(on)) {
+    if (station_ &&
+        !station_->core.takeCalls(on ? session::Answering::Automatic : session::Answering::Off)) {
         error = kBusy;
         return false;
     }
@@ -332,7 +333,8 @@ void StationController::update() {
         snapshot_.power = Power::Stopping;
     }
     if (snapshot_.power == Power::Stopping) {
-        hung_up_ = hung_up_ || (station_->core.takeCalls(false) && station_->core.hangUp());
+        hung_up_ = hung_up_ ||
+                   (station_->core.takeCalls(session::Answering::Off) && station_->core.hangUp());
         if (hung_up_ && station_->core.settled()) {
             turnOff();
             return;

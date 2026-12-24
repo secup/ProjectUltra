@@ -44,7 +44,7 @@ constexpr session::CallKeys kKeys{0x5EA1ED01U, 0x5EA1ED01U};
 constexpr SampleTime kLatency = 300;
 
 session::DataSetup answererSetup() {
-    return session::DataSetup{.role = session::CallRole::Answerer,
+    return session::DataSetup{.role = session::DataRole::Receiver,
                               .peer = kA,
                               .seq = kSeq,
                               .generation = 1,

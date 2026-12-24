@@ -66,16 +66,30 @@ SampleTime CallControl::calleeIdentOver(Band band, SampleTime answer_end, Sample
     return link::afterLatestAnswer(closing, longFrameSamples(band), deaf_after);
 }
 
+// From the Grant's end, as its sender counts.
+SampleTime CallControl::closingIdentBy(SampleTime heard, SampleTime waited) const {
+    const SampleTime grant = tx::robustFrameSamples(
+        band_, tx::kControlModulation,
+        tx::controlCode(tx::kControlModulation, wire::kShortContentBytes).air_bits);
+    return heard + grant + waited + settings_.reply_slack;
+}
+
+SampleTime CallControl::closingIdentRoom(SampleTime waited) const {
+    return link::replyNotBefore(settings_.reply_slack + longFrameSamples(band_) + link::kRoundTrip +
+                                    link::clockStretch(waited),
+                                peer_deaf_after_);
+}
+
 void CallControl::leaveReplyTurn() {
     if (deadline_) holdJobsUntil(missedAnswerOver(band_, *deadline_));
     holdJobsUntil(callee_ident_until_);
 }
 
 bool CallControl::airFreeBy(SampleTime due, bool names_me) const {
-    const bool committed = std::ranges::any_of(jobs_, [names_me](const Queued& q) {
+    const bool committed = std::ranges::any_of(jobs_, [names_me](const QueuedJob& q) {
         return q.teardown && (!names_me || q.kind != ControlJob::Ident);
     });
-    const bool on_air = std::ranges::any_of(taken_, [this](const Taken& job) {
+    const bool on_air = std::ranges::any_of(taken_, [this](const TakenJob& job) {
         return job.exchange != exchange_ || state_ == CallState::Idle;
     });
     return !committed && !on_air && airFreeAt() <= due;
@@ -98,7 +112,7 @@ bool CallControl::canAnswerCrossed(const Heard& heard) const {
     if (short_ != ShortStep::None && deadline_ && missedAnswerOver(band_, *deadline_) > due)
         return false;
     // An outstanding short report can put that limit later still, even after a redial.
-    return std::ranges::none_of(taken_, [](const Taken& job) {
+    return std::ranges::none_of(taken_, [](const TakenJob& job) {
         return !job.answered &&
                (job.kind == ControlJob::CallSignature || job.kind == ControlJob::AnswerSignature ||
                 job.kind == ControlJob::ShortConnect);
@@ -106,8 +120,9 @@ bool CallControl::canAnswerCrossed(const Heard& heard) const {
 }
 
 bool CallControl::callUnsent() const {
-    return attempt_ + short_attempt_ == 1 &&
-           std::ranges::any_of(jobs_, [this](const Queued& q) { return q.exchange == exchange_; });
+    return attempt_ + short_attempt_ == 1 && std::ranges::any_of(jobs_, [this](const QueuedJob& q) {
+               return q.exchange == exchange_;
+           });
 }
 
 void CallControl::waitForCrossedAnswer(const Heard& heard) {
@@ -123,7 +138,7 @@ void CallControl::waitForCrossedAnswer(const Heard& heard) {
     notePeer(heard, std::get<wire::Connect>(heard.frame.body).deaf_after_ms);
     retry_at_.reset();
     // An untaken Connect never reached the air: it gives its attempt back.
-    const std::size_t untaken = std::erase_if(jobs_, [this](const Queued& q) {
+    const std::size_t untaken = std::erase_if(jobs_, [this](const QueuedJob& q) {
         return q.kind == ControlJob::Connect && q.exchange == exchange_;
     });
     attempt_ -= static_cast<int>(untaken);
@@ -170,13 +185,22 @@ void CallControl::withholdCrossedAnswer(SampleTime heard_end, SampleTime envelop
         return;
     }
     const auto last_slot = static_cast<SampleTime>(kBackoffSlots - 1);
-    deadline_ = peer_retry + last_slot * exchangeSamples(peer_deaf_after_) + frame + kReplyGuard +
-                settings_.reply_slack;
+    deadline_ = peer_retry + last_slot * exchangeSamples(band_, peer_deaf_after_) + frame +
+                kReplyGuard + settings_.reply_slack;
 }
 
-SampleTime CallControl::exchangeSamples(SampleTime deaf_after) const {
-    return 2 * longFrameSamples(band_) + 2 * deaf_after + 2 * kReplyGuard + settings_.reply_slack +
+SampleTime CallControl::exchangeSamples(Band band, SampleTime deaf_after) const {
+    return 2 * longFrameSamples(band) + 2 * deaf_after + 2 * kReplyGuard + settings_.reply_slack +
            link::kRoundTrip;
+}
+
+NextConnect CallControl::nextConnect(Band b, SampleTime heard_end, SampleTime deaf,
+                                     SampleTime held) const {
+    const SampleTime deadline = link::replyWindow(heard_end, deaf, settings_.reply_slack).latest;
+    const SampleTime first = missedAnswerOver(b, deadline);
+    const auto last_slot = static_cast<SampleTime>(kBackoffSlots - 1);
+    return {first,
+            std::max(first, held) + last_slot * exchangeSamples(b, deaf) + settings_.reply_slack};
 }
 
 }  // namespace ultra::session

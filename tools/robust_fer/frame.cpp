@@ -153,7 +153,7 @@ DataCall dataCall(RungCode rung) {
     const std::uint32_t pair = wire::callPairKey(sender, receiver, callee);
     // Only the station's code check is needed. This single frame has no prior turns or timing.
     session::DataSetup setup{};
-    setup.role = session::CallRole::Answerer;
+    setup.role = session::DataRole::Receiver;
     setup.peer = sender;
     setup.seq = kCallSeq;
     setup.first_rung = rung;

@@ -130,7 +130,15 @@ void packFields(const CallBurst& f, Writer& w) {
     w.u16(f.payload_bytes);
 }
 
-// Disconnect, TurnOver, TurnRequest, FileCancel: no fields.
+void packFields(const TurnOver& f, Writer& w) {
+    w.byte(static_cast<std::uint8_t>(f.word));
+    w.u16(f.turn);
+    w.byte(f.attempt);
+    w.byte(rungByte(f.rung));
+    w.byte(deafByte(f.deaf_after_ms));
+}
+
+// Disconnect, TurnRequest, FileCancel: no fields.
 template <typename Empty>
 void packFields(const Empty& /*fields*/, Writer& /*w*/) {
     static_assert(std::is_empty_v<Empty>);
@@ -271,6 +279,15 @@ std::optional<FrameBody> parseCallBurst(Reader& r) {
     return f;
 }
 
+std::optional<FrameBody> parseTurnOver(Reader& r) {
+    const auto word = readEnum(r, TurnWord::Empty);
+    const std::uint16_t turn = r.u16();
+    const std::uint8_t attempt = r.byte();
+    const auto rung = readRung(r);
+    if (!word || !rung) return std::nullopt;
+    return TurnOver{*word, turn, attempt, *rung, deafMs(r.byte())};
+}
+
 std::optional<FrameBody> parseFields(std::size_t kind, Reader& r) {
     switch (kind) {
         case 0:
@@ -286,7 +303,7 @@ std::optional<FrameBody> parseFields(std::size_t kind, Reader& r) {
         case 5:
             return FrameBody{Disconnect{}};
         case 6:
-            return FrameBody{TurnOver{}};
+            return parseTurnOver(r);
         case 7:
             return FrameBody{TurnRequest{}};
         case 8:
@@ -326,8 +343,7 @@ std::size_t controlContentBytes(const FrameBody& body) {
 
 void packControl(const ControlFrame& frame, std::span<std::uint8_t> out) {
     assert(out.size() == controlContentBytes(frame.body));
-    assert(!isShortCall(frame.body) || validShortCall(frame));
-    assert(!std::holds_alternative<CallBurst>(frame.body) || validCallBurst(frame));
+    assert(validCallFrame(frame));
     // A descriptor's header is known to its receiver, seq 0 included (docs/design/wire.md).
     assert(!std::holds_alternative<Descriptor>(frame.body) || frame.seq == 0);
     std::fill(out.begin(), out.end(), std::uint8_t{0});
@@ -363,9 +379,7 @@ std::optional<ControlFrame> parseControl(std::span<const std::uint8_t> in) {
         (hashCallsign(*ident->peer) != frame.to || frame.to == frame.from))
         return std::nullopt;
     frame.body = *body;
-    if (isShortCall(frame.body) && !validShortCall(frame)) return std::nullopt;
-    if (std::holds_alternative<CallBurst>(frame.body) && !validCallBurst(frame))
-        return std::nullopt;
+    if (!validCallFrame(frame)) return std::nullopt;
     return frame;
 }
 

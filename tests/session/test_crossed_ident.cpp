@@ -20,8 +20,8 @@ ULTRA_TEST(aCrossedAnswerLeavesTheShortCalleeItsIdent) {
     Station twin = shortStation("N15TJZU", 5);
     CHECK(lower.hash.value < higher.hash.value && twin.hash == higher.hash);
     CHECK(twin.control.keys().own != higher.control.keys().own);
-    lower.control.takeCalls(true);
-    twin.control.takeCalls(true);
+    lower.control.takeCalls(Answering::Automatic);
+    twin.control.takeCalls(Answering::Automatic);
     CHECK(lower.control.call(callsignOf("W1AW")));
     const auto brief = sendShortRequest(lower, twin);
     giveUp(twin, brief.request.end);
@@ -65,7 +65,7 @@ ULTRA_TEST(aCrossedAnswerLeavesTheShortCalleeItsIdent) {
 ULTRA_TEST(anUnreportedSignatureCannotLeaveAnExpiredCrossedAnswer) {
     Station lower = shortStation("VE2ABC", 3);
     Station higher = stationOf("W1AW", 4);
-    lower.control.takeCalls(true);
+    lower.control.takeCalls(Answering::Automatic);
     CHECK(higher.control.call(callsignOf("VE2ABC")));
     const auto crossing = higher.transmit(0, lower.hash).value_or(OnAir{});
     CHECK(crossing.decoded && std::holds_alternative<wire::Connect>(crossing.frame.body));

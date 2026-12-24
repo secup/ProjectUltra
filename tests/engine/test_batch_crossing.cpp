@@ -169,7 +169,7 @@ ULTRA_TEST(aCompletedBatchIsAnsweredInTheEpochItsResendNames) {
     engine::DataReceiver receiver(setup, call_fixture::kB, nullptr,
                                   {.commands = false, .policy = std::nullopt, .scripted = {}});
     auto caller = setup;
-    caller.role = session::CallRole::Caller;
+    caller.role = session::DataRole::Sender;
     caller.peer = call_fixture::kB;
     std::swap(caller.deaf_after, caller.peer_deaf_after);
     engine::DataSender sender(caller, setup.peer, batch.stream, link::kChirplessFloorDb, prefix);

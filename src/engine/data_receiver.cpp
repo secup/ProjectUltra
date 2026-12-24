@@ -76,8 +76,8 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
       // A first burst's caller may ask after its ACK with frame 3, at the declining code.
       asked_code_(setup.by_burst ? std::optional(wire::kDecliningCode) : std::nullopt),
       control_(session::Acceptance::FromPeer, me, setup.peer, asked_code_, setup.keys),
-      data_key_(wire::dataKey(wire::callPairKey(setup.peer, me, setup.keys.callee), setup.seq)),
-      ack_key_(wire::ackKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq)),
+      data_key_(setup.dataKey(setup.peer, me)),
+      ack_key_(setup.ackKey(me, setup.peer)),
       timing_{.my_deaf_after = setup.deaf_after, .peer_deaf_after = setup.peer_deaf_after},
       file_(setup.callsign_item ? setup.peer : wire::kNoStation, setup.payload_bytes),
       // The sender's burst in this station's samples (heardChirpToEnd, engine.md).
@@ -98,7 +98,7 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
               std::move(command.scripted)),
       reducer_(reducer),
       read_budget_(read_budget) {
-    assert(setup.role == session::CallRole::Answerer);
+    assert(setup.role == session::DataRole::Receiver);
 }
 
 bool DataReceiver::isData(const rx::RxEvent& event) {

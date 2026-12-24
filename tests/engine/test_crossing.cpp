@@ -89,8 +89,8 @@ tx::TxJob sendUnanswered(engine::DataSender& sender, SampleTime at) {
 }  // namespace
 
 ULTRA_TEST(anOfdmSendersStepDownAcrossIsHeard) {
-    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung4), kA, streamOf(4000));
-    engine::DataReceiver receiver(setupAt(session::CallRole::Answerer, kRung4), kB);
+    engine::DataSender sender(setupAt(session::DataRole::Sender, kRung4), kA, streamOf(4000));
+    engine::DataReceiver receiver(setupAt(session::DataRole::Receiver, kRung4), kB);
     // Two bursts at rung 4 whose answers are lost.
     for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n) {
         const std::optional<tx::TxJob> job = sender.nextJob(0);
@@ -132,8 +132,8 @@ ULTRA_TEST(anOfdmSendersStepDownAcrossIsHeard) {
 namespace {
 
 void stepDownPastUnheardRung3(std::optional<std::size_t> lost) {
-    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung4), kA, streamOf(4000));
-    engine::DataReceiver receiver(setupAt(session::CallRole::Answerer, kRung4), kB);
+    engine::DataSender sender(setupAt(session::DataRole::Sender, kRung4), kA, streamOf(4000));
+    engine::DataReceiver receiver(setupAt(session::DataRole::Receiver, kRung4), kB);
     SampleTime at = 0;
     for (const RungCode rung : {kRung4, kRung4, kRung3, kRung3}) {
         at += 1000000;
@@ -204,8 +204,8 @@ std::optional<engine::AckJob> strongRung3(engine::DataReceiver& receiver, const 
 // The rungs the receiver's ACKs command over strong rung-3 bursts after two lost answers: two held
 // (the sender hears the first answer), the first only with commands.
 std::vector<RungCode> commandedAfterStepDown(bool commands) {
-    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung4), kA, streamOf(4000));
-    engine::DataReceiver receiver(setupAt(session::CallRole::Answerer, kRung4), kB, nullptr,
+    engine::DataSender sender(setupAt(session::DataRole::Sender, kRung4), kA, streamOf(4000));
+    engine::DataReceiver receiver(setupAt(session::DataRole::Receiver, kRung4), kB, nullptr,
                                   {.commands = commands, .policy = std::nullopt, .scripted = {}});
     SampleTime at = 0;
     for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n) {
@@ -294,8 +294,8 @@ Closed closeBurst(engine::DataReceiver& receiver, const std::vector<rx::RxEvent>
 // Only the flipped chirp survives at rung 4. The commander's request changes, but no rung
 // settled. Probation brings the sender back. The return must spend the first retry wait.
 ULTRA_TEST(aCrossingHeardOnlyByItsChirpWaitsBeforeRetrying) {
-    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung3), kA, streamOf(4000));
-    engine::DataReceiver receiver(setupAt(session::CallRole::Answerer, kRung3), kB, nullptr,
+    engine::DataSender sender(setupAt(session::DataRole::Sender, kRung3), kA, streamOf(4000));
+    engine::DataReceiver receiver(setupAt(session::DataRole::Receiver, kRung3), kB, nullptr,
                                   {.commands = true, .policy = std::nullopt, .scripted = {}});
     SampleTime at = 0;
     const auto answer = [&]() -> std::optional<RungCode> {
@@ -328,9 +328,9 @@ ULTRA_TEST(aCrossingHeardOnlyByItsChirpWaitsBeforeRetrying) {
 }
 
 ULTRA_TEST(aScriptLinkDroppedOnTheSendersOwnStepDownIsRetired) {
-    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung4), kA, streamOf(4000));
+    engine::DataSender sender(setupAt(session::DataRole::Sender, kRung4), kA, streamOf(4000));
     engine::DataReceiver receiver(
-        setupAt(session::CallRole::Answerer, kRung4), kB, nullptr,
+        setupAt(session::DataRole::Receiver, kRung4), kB, nullptr,
         {.commands = false, .policy = std::nullopt, .scripted = {{2, kRung5}}});
     SampleTime at = 0;
     std::vector<engine::ScriptedEvent> scripted;

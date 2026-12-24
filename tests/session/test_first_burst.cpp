@@ -40,7 +40,7 @@ Station burstStation(const char* callsign, std::uint64_t seed) {
 
 // Both signatures heard: B's answer names the cap.
 OnAir offer(Station& a, Station& b) {
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     CHECK(a.control.call(callsignOf("W1AW"), kBytes));
     const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
     CHECK(hearSignatureAt(
@@ -86,7 +86,7 @@ ULTRA_TEST(aFirstBurstOutsideTheOfferMakesNoCall) {
         Station b = burstStation("W1AW", 2);
         const OnAir answer = offer(a, b);
         CHECK(b.control.offeredBurst() == kCap);
-        if (refusing) b.control.takeCalls(false);
+        if (refusing) b.control.takeCalls(Answering::Off);
         CHECK(b.control.offeredBurst().has_value() != refusing);
         b.control.heardFirstBurst(burstAt(a, answer.end + 10'000, refusing ? kCap : RungCode{5}));
         CHECK(b.control.state() != CallState::Connected && !b.control.takeSetup());
@@ -106,7 +106,7 @@ SampleTime offerHeld(const std::function<SampleTime(Band, RungCode, SampleTime)>
     settings.first_burst_retry = retry;
     Station a = burstStation("VE2ABC", 1);
     Station b{CallControl(settings), wire::hashCallsign(settings.me)};
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     CHECK(a.control.call(callsignOf("W1AW"), kBytes));
     const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
     CHECK(hearSignatureAt(
@@ -294,7 +294,7 @@ ULTRA_TEST(frame3MakesNoCallOnceCallsAreOff) {
         Station b = burstStation("W1AW", 2);
         SampleTime free_at = 0;
         const OnAir ask = askedAt(a, b, read, free_at);
-        b.control.takeCalls(false);
+        b.control.takeCalls(Answering::Off);
         b.control.heard(heardOf(ask));
         CHECK(b.control.takeAckRequest() == read);
         CHECK(!b.control.nextJob() && !b.control.takeSetup());

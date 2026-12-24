@@ -20,7 +20,7 @@ using namespace harness;
 ULTRA_TEST(aCallIsAnswered) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     CHECK(b.control.acceptance() == Acceptance::FirstContact);
     a.control.call(callsignOf("W1AW"));
     CHECK(a.control.acceptance() == Acceptance::FromPeer);
@@ -80,7 +80,7 @@ ULTRA_TEST(aCallTakenBetweenBringsNoSeqBack) {
     for (const int ahead : {1, 2, 500}) {
         Station a = stationOf("VE2ABC", 1);
         Station c = stationOf("K1JT", 3);
-        a.control.takeCalls(true);
+        a.control.takeCalls(Answering::Automatic);
         CHECK(a.control.call(callsignOf("W1AW")));
         const std::uint16_t first = a.control.callSeq();
         a.control.hangUp();
@@ -99,7 +99,7 @@ ULTRA_TEST(aCallTakenBetweenBringsNoSeqBack) {
 ULTRA_TEST(aMissedAnswerIsRepeatedIdentically) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     CHECK(a.control.call(callsignOf("W1AW"), 0x1234));
     const OnAir first = a.transmit(0, b.hash).value_or(OnAir{});
     const auto* request = std::get_if<wire::Connect>(&first.frame.body);
@@ -176,7 +176,7 @@ ULTRA_TEST(aCallFailsAfterItsAttempts) {
 ULTRA_TEST(onlyTheAnswerToThisCallConnects) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(connect));
@@ -199,7 +199,7 @@ ULTRA_TEST(aStationAnswersOnlyWhenTakingCallsAndCalled) {
     CHECK(!b.control.takeJob() && b.control.state() == CallState::Idle);
     CHECK(b.control.acceptance() == Acceptance::None);
     Station c = stationOf("K1ABC", 3);
-    c.control.takeCalls(true);
+    c.control.takeCalls(Answering::Automatic);
     c.control.heard(heardOf(connect));  // a call to W1AW
     CHECK(!c.control.takeJob() && c.control.state() == CallState::Idle);
 }
@@ -227,7 +227,7 @@ ULTRA_TEST(crossedCallsAreSettledByTheLowerHash) {
 ULTRA_TEST(hangingUpEndsBothEndsOnceThePeerHears) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(connect));

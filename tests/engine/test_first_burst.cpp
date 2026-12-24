@@ -61,6 +61,8 @@ ULTRA_TEST(aFirstBurstOpensTheCallAndDeliversInIt) {
     CHECK(dataSent(a) == 1);
     CHECK(a.connected.size() == 1 && a.connected.front().short_call);
     CHECK(b.connected.size() == 1 && b.connected.front().short_call);
+    CHECK(a.connected.size() == 1 && a.connected.front().dial == 1);
+    CHECK(b.connected.size() == 1 && b.connected.front().dial == 0);
     CHECK(b.identified.size() == 1);
     const auto before = [](const Station& s, StationEventKind first, StationEventKind then) {
         const auto at = std::ranges::find(s.events, first);
@@ -93,13 +95,16 @@ ULTRA_TEST(aFirstBurstsItemsNeverGoOutOnTheNextDial) {
         CHECK(runUntil(a, b, air, 60, [&] { return dataSent(a) == 1; }) >= 0);
         a.deaf_to_peer = true;
         CHECK(runUntil(a, b, air, 30, [&] { return b.saw(StationEventKind::FileReceived); }) >= 0);
+        CHECK(a.taken == std::vector<std::uint32_t>{1});  // told with no Connected seen
+        CHECK(a.connected.empty());
         if (hangs_up) CHECK(a.core.hangUp());
         CHECK(runUntil(a, b, air, 400, [&] {
                   return a.saw(StationEventKind::TransferFailed) &&
                          b.saw(StationEventKind::Disconnected);
               }) >= 0);
         CHECK(!a.saw(StationEventKind::FileSent));
-        CHECK((a.failed_why == std::vector{TransferEnd::LinkLost}));
+        CHECK(
+            (a.failed_why == std::vector{hangs_up ? TransferEnd::HungUp : TransferEnd::LinkLost}));
         a.deaf_to_peer = false;
         CHECK(a.core.sendFile(y));
         CHECK(a.core.call(callsignOf("W1AW")));
@@ -131,7 +136,7 @@ ULTRA_TEST(aRedialInTheSameStepStillReportsTheFirstBurst) {
         a.deaf_to_peer = false;
         for (int i = 0; i < 10; ++i)
             step(a, b, air, air.level);
-        CHECK((a.failed_why == std::vector{TransferEnd::LinkLost}));
+        CHECK((a.failed_why == std::vector{TransferEnd::HungUp}));
         if (callsignOf(next) != callsignOf("W1AW")) continue;
         CHECK(runUntil(a, b, air, 120, [&] { return a.saw(StationEventKind::FileSent); }) >= 0);
         std::vector<std::uint8_t> got;

@@ -46,7 +46,7 @@ constexpr session::CallKeys kKeys{0x5EA1ED01U, 0x5EA1ED01U};
 constexpr SampleTime kFreeAt = 600000;
 
 session::DataSetup callerSetup() {
-    return session::DataSetup{.role = session::CallRole::Caller,
+    return session::DataSetup{.role = session::DataRole::Sender,
                               .peer = kB,
                               .seq = kSeq,
                               .generation = 1,

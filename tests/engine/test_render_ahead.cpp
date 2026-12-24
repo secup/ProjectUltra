@@ -37,7 +37,7 @@ constexpr RungCode kRung6{6};
 constexpr double kPeak = 0.5;
 
 session::DataSetup callerAt(RungCode rung) {
-    return session::DataSetup{.role = session::CallRole::Caller,
+    return session::DataSetup{.role = session::DataRole::Sender,
                               .peer = kB,
                               .seq = kSeq,
                               .generation = 1,

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -14,15 +15,21 @@
 
 namespace ultra::engine {
 
-void StationCore::Impl::installSender(const session::DataSetup& setup) {
-    if (!dialled) return;
-    if (!dialled->batch) {
-        const auto queue = std::ranges::find(queues, dialled->peer, &PeerQueue::peer);
+void StationCore::Impl::installSender(const session::DataSetup& setup, SampleTime at) {
+    const bool later = setup.turn != 0;
+    const std::optional<wire::Callsign>& named = calls->peerCallsign();
+    if (later ? !named : !dialled) return;
+    std::optional<link::PreparedBatch>& kept = later ? turn_batch : dialled->batch;
+    std::size_t taken = 0;
+    if (!kept) {
+        const auto queue =
+            std::ranges::find(queues, later ? *named : dialled->peer, &PeerQueue::peer);
         if (queue == queues.end()) return;
-        dialled->batch = queue->items.take(dialled->items);
+        taken = later ? queue->items.plannedItems() : dialled->items;
+        kept = queue->items.take(taken);
         if (queue->items.empty()) queues.erase(queue);
     }
-    const link::PreparedBatch batch = *dialled->batch;
+    const link::PreparedBatch batch = *kept;
     // A first burst may still give way to a Connect, whose sender sends it all again.
     if (!setup.by_burst) dialled.reset();
     link::CallsignItem item{};
@@ -34,18 +41,56 @@ void StationCore::Impl::installSender(const session::DataSetup& setup) {
     data_tx =
         std::make_unique<DataSender>(setup, me, batch.stream, settings.chirpless_floor_db, prefix);
     data_tx->trackItems(batch.ends);
+    outcome_due = true;
+    if (taken == 0) return;  // a full call sends its first burst's batch again
+    StationEvent event{};
+    event.kind = StationEventKind::ItemsTaken;
+    event.at = at;
+    event.peer = setup.peer;
+    event.seq = setup.seq;
+    event.dial = data_dial;
+    event.turn = setup.turn;
+    event.items = static_cast<std::uint32_t>(taken);
+    emit(event);
+}
+
+// The transfer's failure, naming its own peer even if a different call has since started.
+void StationCore::Impl::reportFailure(SampleTime at, TransferEnd why) {
+    StationEvent event{};
+    event.kind = StationEventKind::TransferFailed;
+    event.transfer_end = why;
+    event.at = at;
+    event.peer = data_peer;
+    event.seq = data_seq;
+    event.dial = data_dial;
+    event.turn = data_turn;
+    emit(event);
+    if (!data_tx) return;
+    turn_batch.reset();
+    dialled.reset();  // a first burst's batch: reported
+    outcome_due = false;
+}
+
+// The sender goes: items it took and nobody spoke for end here, this station having ended the
+// call. A first burst's batch is still the dial's, for the Connect that may follow (abandonDial).
+void StationCore::Impl::dropSender() {
+    if (data_tx && outcome_due && !(dialled && dialled->batch))
+        reportFailure(step_from, TransferEnd::HungUp);
+    data_tx.reset();
 }
 
 // The dial is over. A batch it still holds went out in a first burst nobody answered, and perhaps
 // arrived: it is never sent again, and its end is reported.
-void StationCore::Impl::abandonDial(SampleTime at) {
+void StationCore::Impl::abandonDial(SampleTime at, TransferEnd why) {
     if (dialled && dialled->batch) {
         StationEvent event{};
         event.kind = StationEventKind::TransferFailed;
-        event.transfer_end = TransferEnd::LinkLost;
+        event.transfer_end = why;
         event.at = at;
         event.peer = wire::hashCallsign(dialled->peer);
+        event.dial = dialled->number;
         emit(event);
+        outcome_due = false;
     }
     dialled.reset();
 }
@@ -83,6 +128,10 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
         return;
     }
     open_turn.reset();
+    if (closing) {
+        closingAnswered(event, turn, at);
+        return;
+    }
     if (event.decoded && pastLinkLost(airOf(event.start))) {
         traceAnswer(turn, at, TraceDisposition::Expired, event);
         emit(heard);
@@ -93,6 +142,7 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
         traceAnswer(turn, at, TraceDisposition::Closed, event);
         emit(heard);
         noteEvidence(airOf(event.start));
+        calls->turns().acknowledged();
         failTransfer(at, TransferEnd::PeerClosed);
         return;
     }
@@ -102,6 +152,8 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
     if (heard.ack_answered) {
         dialled.reset();
         calls->dataAnswered();
+        calls->turns().acknowledged();
+        content_at = std::max(content_at, airOf(event.start));
         emitCallEvents(at);
     } else {
         calls->dataUnanswered(data_tx->peerFreeAt());
@@ -114,13 +166,31 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
     (void)senderEnded(at);
 }
 
+// The answer to the last burst of a sender that hung up in the peer's grant. The peer read the
+// burst: it waits for this station, whose Disconnect may go. The batch's end is already reported.
+void StationCore::Impl::closingAnswered(const rx::AckEvent& event, std::uint32_t turn,
+                                        SampleTime at) {
+    StationEvent heard = ackHeard(event, data_peer, at);
+    const bool closed = DataSender::closedBy(event);
+    const SampleTime latest = data_tx->peerFreeBound();
+    const bool answered = !closed && data_tx->answered(event, settings.keying.input_latency);
+    heard.ack_answered = answered;
+    traceAnswer(turn, at, closed ? TraceDisposition::Closed : data_tx->lastDisposition(), event);
+    emit(heard);
+    if ((!closed && !answered) || airOf(event.start) > closing_until) return;
+    calls->retimeDisconnect(closed ? latest : data_tx->peerFreeAt());
+    endClosing();
+}
+
 void StationCore::Impl::emitReceipts(SampleTime at) {
     for (const auto end : data_tx->newlyReceived()) {
         StationEvent receipt{};
         receipt.kind = StationEventKind::FileSent;
         receipt.at = at;
         receipt.peer = data_peer;
-        receipt.seq = calls->callSeq();
+        receipt.seq = data_seq;
+        receipt.dial = data_dial;
+        receipt.turn = data_turn;
         receipt.item_end = end;
         emit(receipt);
     }
@@ -130,6 +200,8 @@ void StationCore::Impl::emitReceipts(SampleTime at) {
 // next burst finds a frame's sends spent).
 bool StationCore::Impl::senderEnded(SampleTime at) {
     if (data_tx->done()) {
+        outcome_due = false;
+        if (batchOver()) return true;
         hangUpCall(false);  // each item already has its own receipt
         return true;
     }
@@ -140,9 +212,7 @@ bool StationCore::Impl::senderEnded(SampleTime at) {
 }
 
 // Every reported DATA burst owns a turn. Only a live sender opens an ACK window.
-void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownReport& report,
-                                   SampleTime /*from*/) {
-    if (job.kind != KeyedJob::Kind::Data) return;
+void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownReport& report) {
     const auto turn = ++ack_turn;
     if (!data_tx || job.generation != data_generation) {
         if (job.retired) {
@@ -162,6 +232,12 @@ void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownRepo
     next.turn = turn;
     // Inline may answer a late window inside request().
     traceBurst(data_tx->lastBurst(), report, job.generation, turn);
+    if (report.skipped) {  // nothing to answer: the window closes empty at once
+        rx::AckEvent none{};
+        none.carrier_snr_db = -std::numeric_limits<double>::infinity();
+        deliverAck(none, turn, step_from);
+        return;
+    }
     request(std::move(next));
 }
 

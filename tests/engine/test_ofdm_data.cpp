@@ -68,7 +68,7 @@ ULTRA_TEST(anOfdmRungsBurstIsTxsLayout) {
 ULTRA_TEST(anOfdmCallSendsOneOfdmBurst) {
     const fec::CodeSpec code = rx::ofdmDataCode(*rungOfCode(kRung5));  // {2592, 5184}
     const std::size_t payload = wire::dataCapacityBytes(wire::contentBytes(code.info_bits / 8));
-    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung5), kA,
+    engine::DataSender sender(setupAt(session::DataRole::Sender, kRung5), kA,
                               streamOf(payload * 20));
     const std::optional<tx::TxJob> job = sender.nextJob(0);
     CHECK(job.has_value());
@@ -109,7 +109,7 @@ ULTRA_TEST(anOfdmCallSendsOneOfdmBurst) {
 // seq.
 ULTRA_TEST(anOfdmCallRecutsAtAnotherOfdmRung) {
     constexpr RungCode kRung6{6};
-    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung5), kA, streamOf(100000));
+    engine::DataSender sender(setupAt(session::DataRole::Sender, kRung5), kA, streamOf(100000));
     link::ArqReceiver receiver;
     (void)sender.nextJob(0);
     (void)sender.sent(1200000, 0, 0.0);
@@ -152,7 +152,7 @@ ULTRA_TEST(anOfdmCallsReceiverKnowsItsBlock) {
     event.modulation = Modulation::Qpsk;
     event.code = rx::ofdmDataCode(*rungOfCode(kRung5));
     CHECK(engine::DataReceiver::isData(event));
-    const engine::DataReceiver receiver(setupAt(session::CallRole::Answerer, kRung5), kB);
+    const engine::DataReceiver receiver(setupAt(session::DataRole::Receiver, kRung5), kB);
     const rx::Expectation expected = receiver.expectation();
     CHECK(expected.ofdm_burst && expected.ofdm_burst->settled_rung == kRung5 &&
           expected.ofdm_burst->order == sync::ChirpOrder::UpDown);
@@ -267,7 +267,7 @@ ULTRA_TEST(anOfdmDescriptorSurvivesPartialAcksAndResends) {
     const std::size_t capacity =
         wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(Band::Wide, kRung5)));
     // The file header pushes the stream into a 30th frame.
-    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung5), kA,
+    engine::DataSender sender(setupAt(session::DataRole::Sender, kRung5), kA,
                               streamOf(29 * capacity));
     const auto first = sendBurst(sender, {kRung5, 0, 0, windowFrom(0)}, ackAt(13));
     // Seq 13 and 15 arrive in the second burst. The third carries the holes, then a new frame.
@@ -286,7 +286,7 @@ ULTRA_TEST(anOfdmDescriptorSurvivesPartialAcksAndResends) {
 // Coming back to the original rung after two re-cuts still needs a fresh descriptor.
 ULTRA_TEST(anOfdmDescriptorChangesWhenTheSenderReturnsToItsRung) {
     constexpr RungCode kRung6{6};
-    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung5), kA, streamOf(100000));
+    engine::DataSender sender(setupAt(session::DataRole::Sender, kRung5), kA, streamOf(100000));
     const auto first = sendBurst(sender, {kRung5, 0, 0, windowFrom(0)}, ackAt(13, 0, kRung6));
     const auto up = sendBurst(sender, {kRung6, 13, 1, windowFrom(13)}, ackAt(26, 0, kRung5, 1));
     const auto back = sendBurst(sender, {kRung5, 26, 2, windowFrom(26)}, ackAt(39, 0, kNoRung, 2));
@@ -308,8 +308,8 @@ ULTRA_TEST(aCommandUpRecutsIntoFewerLargerFrames) {
     const std::vector<std::uint8_t> file = fileOf(capacity(kRung5) * 30);
     const auto stream = link_fixture::encodedFile(file);
     CHECK(stream.bytes.size() == file.size() + link::kFileHeaderBytes);
-    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung5), kA, stream);
-    engine::DataReceiver receiver(setupAt(session::CallRole::Answerer, kRung5), kB);
+    engine::DataSender sender(setupAt(session::DataRole::Sender, kRung5), kA, stream);
+    engine::DataReceiver receiver(setupAt(session::DataRole::Receiver, kRung5), kB);
     std::vector<RungCode> rungs;
     std::vector<std::size_t> frames;
     SampleTime at = 1000000;

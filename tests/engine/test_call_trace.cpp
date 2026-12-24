@@ -31,8 +31,8 @@ namespace {
 
 constexpr RungCode kRung{5};
 constexpr double kLevel = 0.014;
-// Full setup advances CallControl's exchange when dialling and again on ConnectAck.
-constexpr std::uint32_t kFirstCall = 2;
+// A call's number in the trace is its setup's generation.
+constexpr std::uint32_t kFirstCall = 1;
 
 StationSettings traced(const char* callsign, std::uint64_t seed, std::size_t capacity) {
     StationSettings settings = ofdmSettingsFor(callsign, seed, kRung);
@@ -287,7 +287,8 @@ ULTRA_TEST(aHangUpDuringDataKeepsTheBurstInItsOriginalCallsTrace) {
         CHECK(a.count(StationEventKind::Calling) == 2 &&
               a.count(StationEventKind::Disconnected) == 1);
         CHECK(a.connected.size() == 1 && !a.saw(StationEventKind::CallFailed));
-        CHECK(!a.saw(StationEventKind::TransferFailed) && !a.saw(StationEventKind::FileSent));
+        CHECK((a.failed_why == std::vector{TransferEnd::HungUp}));
+        CHECK(!a.saw(StationEventKind::FileSent));
         CHECK(!a.saw(StationEventKind::AckHeard) && !b.saw(StationEventKind::FileReceived));
     };
     Station a(traced("VE2ABC", 1, 4096));

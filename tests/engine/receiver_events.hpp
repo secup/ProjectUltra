@@ -21,7 +21,7 @@ namespace ultra::receiver_events {
 inline constexpr session::CallKeys kKeys{0x5EA1ED01U, 0x5EA1ED01U};
 
 inline session::DataSetup answererAt(RungCode rung) {
-    return {.role = session::CallRole::Answerer,
+    return {.role = session::DataRole::Receiver,
             .peer = wire::StationHash{0x1234},
             .seq = 77,
             .generation = 1,

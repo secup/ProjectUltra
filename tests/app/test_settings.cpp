@@ -38,7 +38,7 @@ ULTRA_TEST(aCallsignAloneMakesAStationThatAnswersNobody) {
     const auto plan = planStation(plain(), error);
     CHECK(plan.has_value());
     if (!plan) return;
-    CHECK(!plan->station.take_calls && !plan->station.duty_limit);
+    CHECK(plan->station.answering == session::Answering::Off && !plan->station.duty_limit);
     CHECK(plan->station.band == Band::Wide);
     CHECK(plan->station.keying.vox_hang == samplesFromMs(500));
     // Unset latencies are the card's own buffering.

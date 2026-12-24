@@ -206,4 +206,19 @@ ULTRA_TEST(aReservedOrMisplacedChoiceCannotProduceAFrame) {
     checkControlRoundTrip(close, kControlModulation, std::nullopt, {160, 672});
 }
 
+ULTRA_TEST(aTurnOverIsSentOnlyIfAReceiverWouldTakeIt) {
+    const auto sent = [](const wire::TurnOver& turn) {
+        const wire::ControlFrame frame{7, wire::StationHash{1}, wire::StationHash{2}, turn};
+        return controlTxFrame(frame, kControlModulation, std::nullopt, calleeKey()).has_value();
+    };
+    constexpr wire::TurnOver kGrant{wire::TurnWord::Grant, 1, 1, RungCode{1}, 0};
+    CHECK(sent(kGrant));
+    wire::TurnOver bad = kGrant;
+    bad.word = static_cast<wire::TurnWord>(2);
+    CHECK(!sent(bad));
+    bad = kGrant;
+    bad.attempt = 0;
+    CHECK(!sent(bad));
+}
+
 }  // namespace ultra::tx

@@ -17,6 +17,7 @@ namespace {
 constexpr std::uint16_t kFormatPcm = 1;
 constexpr std::uint16_t kFormatFloat = 3;
 constexpr std::uint16_t kFormatExtensible = 0xFFFE;
+constexpr std::uint32_t kSampleBytes = 2;  // written
 
 // Little-endian fields, whatever the host's byte order.
 std::uint32_t le(std::span<const std::uint8_t> bytes) {
@@ -107,30 +108,54 @@ std::optional<WavAudio> readWav(const std::filesystem::path& path, std::size_t c
     return std::nullopt;
 }
 
-bool writeWav(const std::filesystem::path& path, const WavAudio& audio) {
-    std::ofstream out(path, std::ios::binary);
-    const auto data_bytes = static_cast<std::uint32_t>(audio.samples.size() * 2);
-    const auto rate = static_cast<std::uint32_t>(std::lround(audio.sample_rate_hz));
-    out.write("RIFF", 4);
-    put(out, 36 + data_bytes, 4);
-    out.write("WAVEfmt ", 8);
-    put(out, 16, 4);
-    put(out, kFormatPcm, 2);
-    put(out, 1, 2);  // channels
-    put(out, rate, 4);
-    put(out, rate * 2, 4);  // bytes per second
-    put(out, 2, 2);         // bytes per frame
-    put(out, 16, 2);        // bits per sample
-    out.write("data", 4);
-    put(out, data_bytes, 4);
-    for (const float sample : audio.samples) {
+WavWriter::WavWriter(const std::filesystem::path& path, std::size_t channels, double sample_rate_hz)
+    : out_(path, std::ios::binary),
+      channels_(static_cast<std::uint32_t>(channels)),
+      rate_(static_cast<std::uint32_t>(std::lround(sample_rate_hz))) {
+    header();
+}
+
+void WavWriter::header() {
+    const std::uint32_t frame_bytes = channels_ * kSampleBytes;
+    out_.write("RIFF", 4);
+    put(out_, 36 + data_bytes_, 4);
+    out_.write("WAVEfmt ", 8);
+    put(out_, 16, 4);
+    put(out_, kFormatPcm, 2);
+    put(out_, channels_, 2);
+    put(out_, rate_, 4);
+    put(out_, rate_ * frame_bytes, 4);  // bytes per second
+    put(out_, frame_bytes, 2);
+    put(out_, 8 * kSampleBytes, 2);  // bits per sample
+    out_.write("data", 4);
+    put(out_, data_bytes_, 4);
+}
+
+bool WavWriter::append(std::span<const float> frames) {
+    bytes_.clear();
+    bytes_.reserve(frames.size() * kSampleBytes);
+    for (const float sample : frames) {
         const double clipped = std::clamp(static_cast<double>(sample), -1.0, 32767.0 / 32768.0);
-        put(out,
-            static_cast<std::uint32_t>(static_cast<std::int32_t>(std::lround(clipped * 32768.0))),
-            2);
+        const auto value = static_cast<std::uint32_t>(std::lround(clipped * 32768.0));
+        bytes_.push_back(static_cast<char>(value & 0xFFU));
+        bytes_.push_back(static_cast<char>((value >> 8U) & 0xFFU));
     }
-    out.close();  // the last buffered bytes reach the file here, and may fail
-    return !out.fail();
+    out_.write(bytes_.data(), static_cast<std::streamsize>(bytes_.size()));
+    data_bytes_ += static_cast<std::uint32_t>(bytes_.size());
+    return out_.good();
+}
+
+bool WavWriter::sync() {
+    out_.seekp(0);
+    header();
+    out_.seekp(0, std::ios::end);
+    out_.flush();
+    return out_.good();
+}
+
+bool writeWav(const std::filesystem::path& path, const WavAudio& audio) {
+    WavWriter out(path, 1, audio.sample_rate_hz);
+    return out.append(audio.samples) && out.sync();
 }
 
 }  // namespace ultra::audio

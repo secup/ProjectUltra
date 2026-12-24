@@ -11,7 +11,8 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   - `StationCore(StationSettings)`;
   - `period(heard, played) -> ptt`: the sound card's callback;
   - `start()` / `stop()`: Threads only;
-  - commands `call(to)` and `hangUp()`. A false return means the command queue was full.
+  - commands `call(to, dial)`, `hangUp()`, `takeCalls(answering)`, `acceptCall(caller, seq, band)` and
+    `refuseCall(caller, seq, band)` (session.md, The operator accepts). A false return means the command queue was full.
     A queued call to this station's own hash produces `CallFailed` without a transmission.
   - `poll(events)` for `StationEvent`s;
   - `takeConstellation(points)`: the newest OFDM member's received points (The constellation);
@@ -19,7 +20,7 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
 - **`engine/station_settings.hpp`** holds `StationSettings` and `validStationSettings`.
   Settings include the callsign, transmit peak, keying (`audio::KeyingTiming`), threading
   and decode bound `C_max`.
-- **`StationEvent`:** `Calling`, `Connected`, `CallFailed`, `Disconnected`, `FrameHeard`,
+- **`StationEvent`:** `Calling`, `Connected`, `CallFailed`, `Disconnected`, `Yielded`, `FrameHeard`,
   `FrameSent`, and for a transfer `FileSent`, `FileReceived`, `TransferFailed` and `AckHeard`, each
   with its sample time, peer, and the frame's kind (decoded or failed), modulation and
   `rx::FrameEvidence`.
@@ -54,7 +55,7 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   `PeerClosed` is either end's: the receiver answered with
   Close (link.md), or a Disconnect or new Connect from the peer ended the call mid-transfer (as
   link loss judges one: a sender's, or a receiver's from its first DATA heard until it holds the
-  whole file). Every transfer that ends says so: one
+  whole file). `HungUp` is the sender's: its own operator ended the call. Every transfer that ends says so: one
   the peer's frame ends used to drop with only `Disconnected`. A sweep classifies on it, not on
   event timings.
 
@@ -269,7 +270,7 @@ it. `engine::answerLateness(settings, period)` sums capture latency, the receive
 tail included, on the worse band it listens on), the decode bound, two periods, the PTT lead or the
 VOX lead-in, and output latency. It is asserted at the session's start, and a test holds the slowest
 supported station (200 ms card buffers each way, 2048-sample periods, a 500 ms CAT command or VOX
-attack) within the envelope. `StationSettings` adds `take_calls`, the run's `seed` and
+attack) within the envelope. `StationSettings` adds `answering`, the run's `seed` and
 `named_chirp`, a measurement-only override of frames 3 and 4's chirp (session.md, Frames 3 and 4's
 chirps), unset by default.
 
@@ -911,6 +912,21 @@ them: a dial that answered a crossed call or was hung up earlier in the same ste
 so all go. A batch a sender holds has left the queue and is not touched. Dropping by callsign rather
 than by item needs no names for items: the frontend queues what it still wants anew.
 
+**A call's number.** `call(to, dial)` takes a number of the frontend's own, never 0. Every call and
+transfer event of that call carries it as `dial`, so two calls placed in one control step cannot be
+mixed up, even to one station. Each number gets exactly one end: `CallFailed`, `Disconnected`, or
+`Yielded` when both stations called at once and this one answers instead. A call placed while the
+station is not idle fails under its own number, and the one under way goes on. A call that came in
+has 0. `TransferFailed` may come on either side of the call's end, and `ItemsTaken` before `Connected`.
+
+`ItemsTaken` says when a call's sender took the peer's first items from the queue, and how many. It
+comes once per number at most (a call kept open: once for each batch, below) and never after the
+number's end: a dial that ends without it sent
+nothing and leaves the queue as it was. Items taken are never queued again, and each has one
+outcome: `FileSent` in the queue's order, then one `TransferFailed` for all the rest, if any, also
+when this station hangs up (`HungUp`). An event queue the frontend lets fill keeps all of these. A
+station that is stopped gives nothing more: the frontend closes what is still open.
+
 The sender reports `FileSent` once for each end covered by bytes the ACK proves have reached
 the peer's assembler (link.md, The receipt). A single ACK can report several. The batch ends
 when that prefix reaches the entire encoded stream, including any callsign item. The sender
@@ -920,7 +936,8 @@ At the receiver the entire burst must pass before any new item
 is released. `FileReceived` accompanies each insertion into the frontend queue. If that queue
 fills, control keeps the remaining accepted items in order. An ACK confirms acceptance even
 when the frontend has yet to read the content. Match the two events by call seq and `item_end`,
-the exclusive stream offset. `takeItem` returns the content, metadata, offset, peer and seq.
+the exclusive stream offset. `takeItem` returns the content, metadata, offset, seq,
+the peer and the callsign it proved, which holds after the call has ended.
 `takeFile` consumes the same oldest item and returns only its bytes.
 
 The frontend event queue has 4,096 slots. When it fills, control keeps call transitions,
@@ -990,6 +1007,72 @@ anything.
 A half-duplex station hears nothing from its key until it hears again: the receiver gets zeros for
 every heard sample `Playout::deaf` covers (air time: the card position minus its input latency).
 A rig's USB audio may carry its own transmit monitor; the receiver must never decode it.
+
+## Status
+
+What a frontend shows between events. It decides nothing.
+
+- **`StationCore::status()`** (`engine/station_status.hpp`): the call's state, peer, callsign, seq
+  and band, the latest DATA burst's rung, the peer's signal as heard here, and the transfer's
+  bytes, done of total. Control fills it at the end of every step and readers get one consistent
+  copy. The copy sits behind a lock that control only tries: if a reader holds it, control leaves
+  the old copy until its next step, a period later.
+- **The transfer** is counted in bytes of the encoded stream, headers included: at the sender
+  those acknowledged without a gap, at the receiver those held. The total is absent at a receiver
+  whose caller named no size or one past its field's reach.
+- **The reading** is how this station hears its peer, from the latest decoded frame that a chirp
+  headed. How the peer hears this station is not on the wire.
+- **Receiving** says that a frame's chirp was heard and the frame is not decided yet, in a call or
+  out of one. It rises once the whole chirp has been heard, and a false chirp raises it for up to
+  the longest frame. A tone ACK does not raise it.
+- **`takeHeardPeak()`:** the highest level heard since the last take, for one consumer. The
+  station's own key-downs are left out, so a frontend can show the receive level.
+
+### The expected time
+
+`expectedSend` (`engine/send_time.hpp`) says before a send how long it should take: a short call's
+setup, then the bytes of the encoded stream at the rung that finishes them soonest. It uses the
+rate controller's own price for the end of a file (rate.md, `finishSeconds`) with the sends a frame
+takes on the connect pick's odds.
+
+- **What it needs** is a channel reading, the latest of that peer. A reading is how this station
+  hears the peer, so the estimate takes the path to be as good the other way. With no reading it
+  promises nothing, and a frontend should say so.
+- **How near it comes.** The odds are those of a fading channel. Against 120 simulated wideband
+  transfers of 1,000 and 20,000 bytes at 0 to 20 dB (medians of five), the transfer took 0.88 to
+  1.16 of the estimate on ITU Moderate, 0.52 to 1.16 on ITU Good and 0.44 to 1.16 on a steady
+  channel. A frontend shows it as "about". 500 Hz was not compared.
+- **The setup** counts all four frames of a short call. A first burst straight behind the answer
+  saves two of them. A stream too long for a short call is priced with the full one.
+- **What it leaves out:** a failed short call and the full call behind it, another station's
+  traffic, and a channel that changes.
+
+### A call kept open
+
+`call(to, dial, keep_open)` keeps the call up past its batch (link.md, Turn hand-over). The rules of
+the turn are `session::TurnKeeper`'s, its frames and setups `CallControl`'s (`call_turns.cpp`); what
+this station does with it is `station_turns.cpp`, once each control step:
+
+- **Granted the turn**, it sends what is queued for the peer's proven callsign, or says Empty.
+  Nothing else tells it what to send: the frontend queues items as for a call (`queueItem`), at any
+  time, on either side.
+- **Holding it**, it sends at once behind the peer's Empty, else gives the turn: at once behind its
+  own batch, then at a poll that waits as long again as the call has been idle, 5 to 60 s. Ten
+  minutes with no content either way close the call.
+- **A grant nobody took** goes again after its span, a rung slower, three times in all; then the
+  Disconnect.
+
+**Batches.** Each turn's items are taken together as it starts: one `ItemsTaken` for each, on either
+side, and every transfer event carries `seq` and `turn`, which name the batch. `dial` is the call's
+number, 0 at the station that was called, and receipts for two batches can have the same `item_end`:
+a frontend matches by turn. A batch both of whose answers are lost ends in one `TransferFailed` and
+is not queued again: it may have arrived.
+
+**The latest start.** A key-down carries `start_by` (audio.md): a grantee's burst whose answer would
+pass the span, a reply past its place, an ACK past the answer envelope. Playout checks it as it
+keys, so a control thread that stalled between its decision and the card puts nothing on the air.
+Such a key-down is no frame sent and owes no callsign. Nothing else is handed to Playout before the
+last key-down's report is read: a redial may have to wait for what that one was.
 
 ## Duty
 

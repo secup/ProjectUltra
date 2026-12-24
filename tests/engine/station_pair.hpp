@@ -86,6 +86,8 @@ struct Station {
     double noise_floor = 0.0;                     // it hears no less noise than this RMS
     std::optional<sim::Receiver> radio;           // its receiving radio; none: the air as it is
     std::vector<TransferEnd> failed_why;          // each TransferFailed's reason
+    std::vector<std::uint32_t> taken;             // ItemsTaken's counts
+    std::vector<StationEvent> dials;              // every event with a dial number
     int decoded = 0;                              // frames heard and decoded (FrameHeard)
     std::vector<StationEvent> frames_heard;       // every FrameHeard, decoded or failed
     std::vector<StationEvent> work;               // DecodeWork, kept apart from `events`
@@ -147,6 +149,8 @@ struct Station {
             answered += buffer[i].kind == StationEventKind::AckHeard && buffer[i].ack_answered;
             if (buffer[i].kind == StationEventKind::TransferFailed)
                 failed_why.push_back(buffer[i].transfer_end);
+            if (buffer[i].dial != 0) dials.push_back(buffer[i]);
+            if (buffer[i].kind == StationEventKind::ItemsTaken) taken.push_back(buffer[i].items);
             decoded += buffer[i].kind == StationEventKind::FrameHeard &&
                        buffer[i].frame_kind == rx::RxEventKind::FrameDecoded;
             if (buffer[i].kind == StationEventKind::FrameHeard) frames_heard.push_back(buffer[i]);
@@ -220,6 +224,14 @@ inline std::vector<std::pair<SampleTime, SampleTime>> transmissions(const Statio
             spans.back().second = t;
     }
     return spans;
+}
+
+// Count actual radiated samples. A short gap between jobs can make two jobs look like one.
+inline std::size_t simultaneous(const Station& a, const Station& b) {
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < std::min(a.air.size(), b.air.size()); ++i)
+        count += a.air[i] != 0.0F && b.air[i] != 0.0F;
+    return count;
 }
 
 inline std::vector<std::uint8_t> fileOf(std::size_t bytes, std::uint64_t seed) {

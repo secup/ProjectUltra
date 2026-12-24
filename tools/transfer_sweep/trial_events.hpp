@@ -21,7 +21,8 @@ class TrialEvents {
     // The separate air audit counts only the members inside its scored interval.
     bool record(const engine::StationEvent& event, SampleTime limit, double clock_ppm) {
         using Kind = engine::StationEventKind;
-        if (event.kind == Kind::DecodeWork) return false;
+        // The trace reads what goes on the air: receiver work and the station's queue are not.
+        if (event.kind == Kind::DecodeWork || event.kind == Kind::ItemsTaken) return false;
         const bool timely = airEdge(event.at, clock_ppm) <= limit;
         if (event.kind == Kind::FileReceived) receipts_.push_back(timely);
         if (!timely && event.kind != Kind::FrameSent) return false;

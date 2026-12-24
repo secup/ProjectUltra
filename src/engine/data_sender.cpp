@@ -54,15 +54,15 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
     : arq_(1),
       prefix_bytes_(static_cast<std::uint32_t>(prefix.size())),
       stream_bytes_(file.bytes.size() + prefix.size()),
-      data_key_(wire::dataKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq)),
-      ack_key_(wire::ackKey(wire::callPairKey(setup.peer, me, setup.keys.callee), setup.seq)),
+      data_key_(setup.dataKey(me, setup.peer)),
+      ack_key_(setup.ackKey(setup.peer, me)),
       me_(me),
       peer_(setup.peer),
       band_(setup.band),
       payload_bytes_(setup.payload_bytes),
       chirpless_floor_db_(chirpless_floor_db),
       callee_key_(setup.keys.callee) {
-    assert(setup.role == session::CallRole::Caller);
+    assert(setup.role == session::DataRole::Sender);
     assert(prefix.size() == (setup.callsign_item ? link::kCallsignItemBytes : 0));
     assert(file.bytes.size() <= wire::kStreamLimit - prefix.size());
     auto rungs = senderRungs(band_, setup.first_rung);

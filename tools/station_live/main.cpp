@@ -72,10 +72,18 @@ const char* kindName(engine::StationEventKind kind) {
             return "CallFailed";
         case engine::StationEventKind::Disconnected:
             return "Disconnected";
+        case engine::StationEventKind::Yielded:
+            return "Yielded";
+        case engine::StationEventKind::IncomingCall:
+            return "IncomingCall";
+        case engine::StationEventKind::IncomingGone:
+            return "IncomingGone";
         case engine::StationEventKind::FrameHeard:
             return "FrameHeard";
         case engine::StationEventKind::FrameSent:
             return "FrameSent";
+        case engine::StationEventKind::ItemsTaken:
+            return "ItemsTaken";
         case engine::StationEventKind::FileSent:
             return "FileSent";
         case engine::StationEventKind::FileReceived:
@@ -187,7 +195,7 @@ bool runFor(app::Card& card, engine::StationCore& core, Watch& watch, double sec
 // station settled - the hang-up carried out, its Disconnect played out, the radio released -
 // within 20 s; false at once when the card stops running the station's periods.
 bool drain(engine::StationCore& core, Watch& watch, app::Card& card) {
-    (void)core.takeCalls(false);
+    (void)core.takeCalls(session::Answering::Off);
     (void)core.hangUp();
     const auto until = Clock::now() + std::chrono::seconds(20);
     while (Clock::now() < until) {
@@ -214,7 +222,8 @@ int live(const Plan& plan) {
               << "\nlatency in/out (estimates): "
               << static_cast<double>(plan.settings.keying.input_latency) / 48.0 << " / "
               << static_cast<double>(plan.settings.keying.output_latency) / 48.0
-              << " ms\nanswering calls: " << (plan.settings.take_calls ? "yes" : "no") << "\n";
+              << " ms\nanswering calls: "
+              << (plan.settings.answering == session::Answering::Automatic ? "yes" : "no") << "\n";
     station.core.start();
     if (!card->start(error)) {
         std::cerr << "station_live: " << error << "\n";

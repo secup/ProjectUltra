@@ -98,7 +98,8 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
     station.peak = settings.tx_level;
     station.band = settings.band;
     station.ofdm_rate = engine::ofdmRatePolicy(settings.band);
-    station.take_calls = settings.take_calls;
+    station.answering =
+        settings.take_calls ? session::Answering::Automatic : session::Answering::Off;
     station.decode_bound = kDecodeBound;
     station.keying = keyingOf(settings, plan.card);
     setDuty(settings, station);

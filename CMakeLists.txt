@@ -13,6 +13,9 @@ enable_testing()
 add_subdirectory(thirdparty)
 ultra_add_modules()
 add_subdirectory(src/app/gui)
+if(WIN32)
+  target_link_libraries(ultra_audio PRIVATE ws2_32)  # tcp_client.cpp
+endif()
 add_subdirectory(tests)
 add_subdirectory(tools)
 

@@ -17,6 +17,7 @@
 
 #include "audio/newest_slot.hpp"
 #include "audio/playout.hpp"
+#include "audio/recorder.hpp"
 #include "audio/spsc_queue.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
@@ -29,8 +30,9 @@
 #include "engine/member_points.hpp"
 #include "engine/receiver_request.hpp"
 #include "engine/render_ahead.hpp"
-#include "engine/station_command.hpp"
 #include "engine/station_core.hpp"
+#include "engine/station_items.hpp"
+#include "engine/station_status.hpp"
 #include "link/file_stream.hpp"
 #include "link/queued_content.hpp"
 #include "rx/ack_receiver.hpp"
@@ -50,51 +52,6 @@ inline constexpr SampleTime kAnalyticDelayBound = 2048;
 // Link lost (docs/design/link.md): 180 s, v1's bound, with nothing of the call from the peer.
 inline constexpr SampleTime kLinkLostSamples = samplesFromMs(180'000);
 
-// A receiver result for control: a frame's event, or the receiver's progress after a push (air
-// time) and the stream it has consumed. `at` is when control may see it, in period-END
-// coordinates: Inline stamps it its decode after its period's end (Impl::hold), and the callback
-// that starts at t (its input period [t, t + P) already buffered, the card's contract) delivers
-// what is stamped at or before t + P. Control then decides at that callback's start, t.
-struct RxItem {
-    std::optional<rx::RxEvent> event;
-    std::optional<rx::AckEvent> ack;  // an ACK window's outcome
-    SampleTime decided_through = 0;
-    SampleTime at = 0;
-    // The progress item's alone: queued after its push's events, it proves they all reached
-    // control.
-    SampleTime consumed = 0;
-    // The ACK event's: the turn of the window it answers (the window the receiver side held when
-    // it came, or a window installed too late, as a miss).
-    std::uint32_t ack_turn = 0;
-    // The progress item's: its push's decode work (rx::RobustReceiver::work).
-    rx::DecodeWork work{};
-};
-
-// A key-down handed to Playout, in order: whose report it is. A data or ACK key-down of another
-// generation than the call's drains without effect.
-struct KeyedJob {
-    enum class Kind : std::uint8_t { Control, Data, Ack };
-    Kind kind = Kind::Control;
-    std::uint32_t generation = 0;
-    // An ACK's, for the call trace: the word keyed and the burst it answers.
-    wire::AckWord word{};
-    std::uint32_t rx_burst = 0;
-    std::optional<session::ControlJobInfo> control = std::nullopt;  // a control job's kind, code
-    std::uint32_t data_frames = 0;  // a data job's DATA frames (its descriptor apart)
-    RungCode rung = kNoRung;        // a data job's rung
-    // Only a traced DATA job that outlives its sender needs a copy of the plan.
-    std::optional<DataSender::SentBurst> retired = std::nullopt;
-    std::optional<HeardChirp> named_from = std::nullopt;  // an ACK's (AckJob::named_from)
-};
-
-// Whether two acceptances are the same session's: the kind and peer, and while FromPeer the
-// call's seq too (a renewed call keeps both of the others).
-bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b);
-
-// A held Disconnect's time until the engine sets it: never, in any call's span. Jobs queued
-// behind it wait too.
-inline constexpr SampleTime kHeldJob = std::numeric_limits<SampleTime>::max() / 4;
-
 struct StationCore::Impl {
     explicit Impl(const StationSettings& s);
 
@@ -104,6 +61,7 @@ struct StationCore::Impl {
     // The duty meter (station_duty.cpp): a key-down's audio on the air, then the reading at `now`.
     void meterKeyDown(const audio::KeyDownReport& report);
     void readDuty(SampleTime now);
+    void publishStatus();  // the frontend's snapshot, at the end of each control step
     void deliver(const rx::RxEvent& event, SampleTime at);
     void followAcceptance(SampleTime from);
     std::optional<sync::CfoPrior> shortChirpPrior(SampleTime from) const;
@@ -115,11 +73,23 @@ struct StationCore::Impl {
 
     // The data path (station_data.cpp).
     void installSetups(SampleTime from, rx::FirstBurstId first = rx::kNoFirstBurst);
-    void installSender(const session::DataSetup& setup);
-    void abandonDial(SampleTime at);
+    void retireSides(const session::DataSetup& next);
+    void installSender(const session::DataSetup& setup, SampleTime at);
+    // The turn hand-over (station_turns.cpp).
+    bool itemsForPeer() const;
+    bool batchOver();
+    void driveTurn(SampleTime from);
+    void answerGrant(SampleTime from);
+    void holdTurn(SampleTime from);
+    void grantAgain();
+    bool mayKeyBurst(SampleTime on_air) const;
+    SampleTime grantedBurst() const;
+    void abandonDial(SampleTime at, TransferEnd why = TransferEnd::LinkLost);
     void emitCallEvents(SampleTime at);
     bool deliverFirstBurst(const rx::RxEvent& event);
     void dropStaleData();
+    void dropSender();
+    void reportFailure(SampleTime at, TransferEnd why);
     void peerEndedTransfer(SampleTime at);
     void failTransfer(SampleTime at, TransferEnd why);
     void emitReceipts(SampleTime at);
@@ -127,29 +97,36 @@ struct StationCore::Impl {
     void emitIdentification(std::uint32_t before, SampleTime at);
     void identifyPrefix(DataOutcome& outcome, SampleTime at);
     void deliverData(const rx::RxEvent& event, SampleTime at);
+    void noteBurst(const DataOutcome& outcome, SampleTime air);
     void deliverAck(const rx::AckEvent& event, std::uint32_t turn, SampleTime at);
     bool senderEnded(SampleTime at);
     void flushFiles(SampleTime at);
     void flushRequests();
     std::optional<RxItem> receiverApply(const ReceiverRequest& request);
-    void reportData(const KeyedJob& job, const audio::KeyDownReport& report, SampleTime from);
+    void reportControl(const session::ControlJobInfo& info, const audio::KeyDownReport& report);
+    void reportData(const KeyedJob& job, const audio::KeyDownReport& report);
     void reportAck(const KeyedJob& job, const audio::KeyDownReport& report);
     void reportAsk(const audio::KeyDownReport& report);
     void repeatAck(SampleTime asked_at, SampleTime not_before);
     std::optional<audio::KeyDown> ackKeyDown(const AckJob& ack, SampleTime take_until) const;
     void submitData(SampleTime from, SampleTime take_until);
+    std::optional<tx::TxJob> nextBurst(SampleTime from, SampleTime take_until);
+    bool namesFirst(SampleTime next);
     void renderStep(SampleTime now);
     void checkLinkLost(SampleTime decided_through);
     void linkLost(SampleTime at);
     bool pastLinkLost(SampleTime air) const;
     void noteEvidence(SampleTime air);
     void hangUpCall(bool operator_command);
+    session::CallClose lostCallClose();
     void releaseTeardown(const KeyedJob& job, const audio::KeyDownReport& report);
     void takeReports(SampleTime from);
     // A receiver's hang-up (station_close.cpp, docs/design/link.md Close).
     void enterClosing();
+    void closingAnswered(const rx::AckEvent& event, std::uint32_t turn, SampleTime at);
     void endClosing();
     bool closingHeard(const session::Heard& heard);
+    bool closingGranted(const wire::ControlFrame& frame, SampleTime end);
     bool deliverSignature(const rx::RxEvent& event,
                           const std::optional<wire::Signature>& signature);
     bool closingHolds(SampleTime decided_through);
@@ -160,6 +137,7 @@ struct StationCore::Impl {
     // chirp named from it is read at (station_receive.cpp).
     HeardChirp heardChirpOf(const rx::RxEvent& event) const;
     double namedPriorBound(const HeardChirp& frame, SampleTime samples) const;
+    bool mayKey(SampleTime take_until) const;
     void submitJobs(SampleTime take_until);
     bool keysNow(SampleTime not_before, SampleTime end) const;
     audio::KeyDown keyDownAt(SampleTime not_before, SampleTime take_until,
@@ -197,7 +175,7 @@ struct StationCore::Impl {
     bool command(Command given);  // frontend: queues it and wakes control
     void appendItem(const wire::Callsign& to, link::FileStream file);
     void dropQueued(const wire::Callsign& to);
-    void dial(const wire::Callsign& to);
+    void dial(const wire::Callsign& to, std::uint32_t number, bool keep_open);
     SampleTime airOf(SampleTime stream) const { return stream - settings.keying.input_latency; }
 
     // Inline: the whole period.
@@ -265,12 +243,26 @@ struct StationCore::Impl {
         wire::Callsign peer;
         std::size_t items = 0;
         std::optional<link::PreparedBatch> batch = std::nullopt;
+        std::uint32_t number = 0;  // the frontend's
     };
     std::optional<Dialled> dialled;
+    // The batch of a later turn than the call's first, frozen when that turn began: each attempt
+    // of its grant sends it from its start.
+    std::optional<link::PreparedBatch> turn_batch;
+    std::uint16_t data_turn = 0;        // the transfer's turn
+    std::uint16_t data_seq = 0;         // and its call's seq
+    bool link_lost = false;             // the hang-up under way is the link-lost timer's
+    std::uint8_t taken_attempt = 0;     // Granted: the attempt this station's batch was set up for
+    SampleTime turn_decided = 0;        // everything on the air until then is decided
+    SampleTime content_at = 0;          // the call's last content either way, or its start
+    std::optional<SampleTime> poll_at;  // Holding behind an Empty: the next Grant with no items
     std::deque<AckJob> acks_due;
     // The answer to the call's first burst, until the caller goes on: it may ask for it again.
     std::optional<AckJob> first_burst_ack;
     SampleTime last_evidence = 0;
+    // The sender took items and not all have a receipt, nor their failure been told.
+    bool outcome_due = false;
+    std::uint32_t data_dial = 0;  // the transfer's dial number; 0 for one this station receives
     wire::StationHash data_peer = wire::kNoStation;  // the transfer's, whatever session says now
     bool file_received = false;  // all announced bytes through a complete record
     std::optional<std::vector<link::DeliveredItem>> file_unidentified;
@@ -285,13 +277,15 @@ struct StationCore::Impl {
         SampleTime late_by;      // its answer's latest key past its end (DataSender::lateBy)
     };
     std::optional<HeldTeardown> held_teardown;
-    // The receiver hung up: session's call is over and its Disconnect held, but the data receiver
-    // stays, answering the call's bursts with Close until the sender's Disconnect or the sender
-    // surely gave up; the held one never keys (station_close.cpp).
+    // This station hung up where only the peer may start: session's call is over and its Disconnect
+    // held (station_close.cpp). A receiver stays, answering the call's bursts with Close; a sender
+    // in the peer's grant stays for its last burst's answer.
     bool closing = false;
-    std::uint16_t closing_seq = 0;               // the closing call's seq: its Disconnect's
+    std::uint16_t closing_seq = 0;  // the closing call's seq: its Disconnect's
+    session::TurnKeeper closing_turns{session::DataRole::Receiver};  // whose turn it was
     std::optional<wire::Callsign> closing_peer;  // its peer's callsign, if known
-    SampleTime closing_until = 0;  // the sender surely gave up (air time; fixed at the hang-up)
+    link::PeerTiming closing_timing{};
+    SampleTime closing_until = 0;  // the peer surely gave up (air time; fixed at the hang-up)
     std::optional<session::AwaitedAsk> closing_ask;  // the closing call still answers this frame 3
     // Recent control frames heard from a peer, what a data setup's CFO and a Short chirp this
     // station named are read at.
@@ -354,6 +348,9 @@ struct StationCore::Impl {
     // Key-downs whose audio ran out before its end (KeyDownReport::first_missing): a render that
     // missed its deadline without stopping. A streamed burst stops instead; any is a fault.
     std::atomic<std::uint64_t> underruns{0};
+    std::unique_ptr<audio::Recorder> recorder;  // StationSettings::record_to
+    StatusKeeper shown;                         // what the frontend shows (station_status.cpp)
+    bool receiving = false;                     // the last progress item's
     // The transmitter's duty (station_duty.cpp): every key-down's audio, the reading the frontend
     // shows, and whether the limit's warning stands.
     DutyMeter duty_meter;

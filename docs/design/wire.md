@@ -94,7 +94,9 @@ Kind fields, in order, one byte each unless noted:
 - **ModeChange:** rung, codewords, SNR, reason.
 - **Descriptor:** frames, codewords, rung, flags (bit 0: full anchor), window base and move epoch
   (2: bits 0-12, 13-14).
-- **Disconnect, TurnOver, TurnRequest and FileCancel:** none.
+- **TurnOver:** the word (0 Grant, 1 Empty), turn (2, from 1), attempt (from 1), rung, deaf-after.
+  Only between two distinct stations, at a rung of the catalog.
+- **Disconnect, TurnRequest and FileCancel:** none.
 
 Both requests carry `payload_bytes` as a big-endian unsigned 16-bit count of the caller's
 compressed stream bytes, including item headers. Zero means unknown. `announcedPayloadBytes`

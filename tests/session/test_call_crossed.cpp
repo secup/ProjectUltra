@@ -92,7 +92,7 @@ ULTRA_TEST(aRenewedCallEndsTheSessionFirst) {
     // The peer lost the session and calls anew: the operator sees the old one end, then the new.
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(connect));
@@ -150,7 +150,7 @@ OnAir beforeCrossing(Station& higher, const Station& lower, bool frame_three) {
     }
     Station twin = shortStation("N15TJZU", 5);
     CHECK(twin.hash == lower.hash && twin.control.keys().own != lower.control.keys().own);
-    twin.control.takeCalls(true);
+    twin.control.takeCalls(Answering::Automatic);
     const auto exchange = sendShortRequest(higher, twin);
     const auto* brief = std::get_if<wire::ShortConnect>(&exchange.request.frame.body);
     CHECK(brief && brief->payload_bytes == 0x1234 + link::kCallsignItemBytes);
@@ -330,7 +330,7 @@ ULTRA_TEST(aRetryNeverKeysInsideTheHangOfAnAnswerItFailedToDecode) {
         for (std::uint64_t seed = 1; seed <= 8; ++seed) {
             Station caller = stationOf("VE2ABC", seed);
             Station answerer = stationOf("W1AW", seed + 100);
-            answerer.control.takeCalls(true);
+            answerer.control.takeCalls(Answering::Automatic);
             caller.control.call(callsignOf("W1AW"));
             const OnAir connect = caller.transmit(0, answerer.hash).value_or(OnAir{});
             answerer.control.heard(heardOf(connect));

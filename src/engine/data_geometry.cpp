@@ -193,6 +193,20 @@ SampleTime missedTurnSamples(Band band, RungCode rung, SampleTime sender_deaf_af
            fullBurstSamples(band, rung);
 }
 
+link::GrantTiming grantTiming(Band band, RungCode rung, SampleTime granter_deaf_after,
+                              SampleTime grantee_deaf_after) {
+    link::GrantTiming timing{.granter_deaf_after = granter_deaf_after,
+                             .grantee_deaf_after = grantee_deaf_after,
+                             .burst = 0,
+                             .answer = 0};
+    for (const Rung& each : kRungs) {
+        if (each.code.value > rung.value || !carries(band, each)) continue;
+        timing.burst = std::max(timing.burst, fullBurstSamples(band, each.code));
+        timing.answer = std::max(timing.answer, tx::ackShapeFor(band, each.code).rendered_samples);
+    }
+    return timing;
+}
+
 const tx::AckShape* unprovenAckShape(Band band, RungCode highest) {
     if (highest == kNoRung) return nullptr;
     const tx::AckShape& shape = tx::ackShapeFor(band, highest);

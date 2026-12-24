@@ -18,6 +18,11 @@ bool KeyDownAudio::append(std::span<const float> samples) {
 
 namespace {
 
+// The least a PTT command takes to reach the radio.
+SampleTime soonest(const KeyingTiming& timing) {
+    return timing.command_latency - timing.command_spread;
+}
+
 // Under PTT the command and the relay must reach the radio before the audio (both start at a
 // period's start; the audio is late by the card's output latency already).
 SampleTime keyLead(const KeyingTiming& timing) {
@@ -110,9 +115,15 @@ void Playout::startNext(SampleTime now, SampleTime end) {
     if (end + keyLead(timing_) <= wanted) return;
     audio_start_ =
         audioStart(timing_, current_.not_before, current_.lead_in, current_.frames_ready, now);
+    const SampleTime frames =
+        audio_start_ + static_cast<SampleTime>(current_.lead_in) + timing_.output_latency;
+    if (frames > current_.start_by) {
+        skip(frames);
+        return;
+    }
     radiated_start_ = radiatedStart(audio_start_ + timing_.output_latency);
     publishOnAir(radiated_start_, kOpen);
-    goDeaf(ptt() ? now + timing_.command_latency : audio_start_ + timing_.output_latency);
+    goDeaf(ptt() ? now + soonest(timing_) : audio_start_ + timing_.output_latency);
     keyed_ = true;
 }
 
@@ -155,8 +166,8 @@ void Playout::endAudio(SampleTime next_card) {
     publishOnAir(report_.on_air_start, report_.on_air_end);
     audio_end_ = next_card;
     // The radio must stay keyed until the tail has passed its input: the audio gets there
-    // output_latency late, and the release command takes command_latency.
-    ptt_until_ = next_card + timing_.output_latency + timing_.ptt_tail - timing_.command_latency;
+    // output_latency late, and only the least a command takes can be counted on.
+    ptt_until_ = next_card + timing_.output_latency + timing_.ptt_tail - soonest(timing_);
     audio_ended_ = true;
 }
 
@@ -191,6 +202,26 @@ Playout::OnAir Playout::onAir() const {
     }
 }
 
+// Nothing was keyed: the times are where its frames would have been, for the peer that waits there.
+void Playout::skip(SampleTime frames) {
+    const std::size_t length = current_.audio->capacity() - current_.lead_in;
+    report_.on_air_start = frames;
+    report_.on_air_end = frames;
+    report_.frame_start = frames;
+    report_.scheduled_start = audioStart(timing_, current_.not_before, current_.lead_in,
+                                         current_.frames_ready, current_.decided) +
+                              static_cast<SampleTime>(current_.lead_in) + timing_.output_latency;
+    report_.frame_end = frames;
+    report_.planned_end = frames + static_cast<SampleTime>(length);
+    report_.released = frames;
+    report_.hears_again = frames;
+    report_.first_missing = 0;
+    report_.skipped = true;
+    report_.spent = std::move(current_.audio);
+    reporting_ = true;
+    active_.store(false, std::memory_order_release);
+}
+
 void Playout::finish(SampleTime released) {
     report_.released = released;
     last_released_.store(released, std::memory_order_release);
@@ -205,9 +236,9 @@ void Playout::finish(SampleTime released) {
 SampleTime deafAfterBound(const KeyingTiming& timing, SampleTime period) {
     if (timing.method == KeyingMethod::Vox) return timing.vox_hang + timing.rx_recovery;
     // PTT falls at the first period end at or after both the frame's last period and the tail's
-    // end less the command latency; the radio releases command_latency later.
-    const SampleTime wait =
-        std::max(timing.ptt_tail, timing.command_latency - timing.output_latency);
+    // end less the least a command takes; the radio releases command_latency later at the latest.
+    const SampleTime wait = std::max(timing.ptt_tail + timing.command_spread,
+                                     timing.command_latency - timing.output_latency);
     return std::max<SampleTime>(wait, 0) + period - 1 + timing.rx_recovery;
 }
 

@@ -144,8 +144,10 @@ class SoundCard {
     // Any thread: the backend's own word that the card is gone (the first one said), the moment it
     // says it; None while it has said nothing. A stop() of ours is no loss.
     CardLoss loss() const;
-    // The PTT line the station last returned (for a keying backend to follow).
-    bool ptt() const;
+    // The PTT line the station returns, for a keying backend to follow: how often it has risen or
+    // fallen, so odd while it is up. A release as short as one period, over before the backend
+    // looks again, still shows as two edges.
+    std::uint64_t pttEdges() const;
 
     struct Impl;
 

@@ -133,14 +133,14 @@ class RobustReceiver {
     // copies (a resend after an ACK naming Short joins its first). A short chirp found from `from`
     // and not yet read is read at the new prior, or dropped without one, as under setExpectation.
     void nameShortChirp(std::optional<sync::CfoPrior> prior, SampleTime from);
-    // chirplessEligible (below) at this receiver's tracker for `expected`'s path; false when it
-    // has none. Only for the thread that owns the receiver: another thread judges the snapshot
-    // on the burst's last event (RxEvent::path_cfo).
+    // chirplessEligible at this receiver's tracker for `expected`'s path; false without one. For
+    // the receiver's own thread: another judges the snapshot on the last event (RxEvent::path_cfo).
     bool chirplessEligible(const Expectation& expected) const;
     // Every frame whose chirp starts before this stream sample has had its event: a frame expected
     // to start by then with no event is missing, not late. Never decreases. A reply window being
     // searched holds it before the window, its burst (once found) at the burst's start.
     SampleTime decidedThrough() const;
+    bool frameUnderWay(SampleTime from) const;  // a chirp found from `from` on, its frame untold
     // A robust frame accepted as a shape whose last symbol ends at stream sample e has its event by
     // the push that takes the stream to e + its read's tail (phy::RobustReader::tailSamples, 0
     // unless the read searches) + decisionLag(): the analytic filter's delay, one decision step,

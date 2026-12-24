@@ -21,6 +21,8 @@ const char* reasonOf(engine::TransferEnd end) {
             return "it arrived damaged";
         case engine::TransferEnd::PeerClosed:
             return "the other station ended the call";
+        case engine::TransferEnd::HungUp:
+            return "you hung up before the other station confirmed it";
         case engine::TransferEnd::PeerUnidentified:
             return "the other station never gave its callsign";
         case engine::TransferEnd::None:

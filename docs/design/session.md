@@ -188,7 +188,8 @@ frames it can accept and which key it uses.
 `session::CallControl` is a pure step machine: no audio, no threads, no clock of its own. The
 engine's control step feeds it and carries out what it asks.
 
-- **Inputs** include the operator's `call(peer, stream_bytes)`, `hangUp()` and `takeCalls(bool)`.
+- **Inputs** include the operator's `call(peer, stream_bytes)`, `hangUp()`,
+  `takeCalls(Answering)`, `acceptCall(caller, seq, band)` and `refuseCall(caller, seq, band)`.
   The engine passes each decoded control frame and its chirp start to `heard(Heard)`, and the
   frame end and hears-again from each `audio::KeyDownReport` to `sent(Sent)`. Session has no
   audio dependency. Its only clock is `rx`'s `decidedThrough()`, via `advance(decided_through)`.
@@ -226,7 +227,8 @@ higher hash's request even if the lower hash also had data queued.
 | Idle | `call(B)` with this station's own 24-bit hash | CallFailed, stay Idle without keying. Stations with equal hashes cannot open a call in either direction. |
 | Idle or awaiting short frame 3 | Full Connect from this station's own hash | Ignore it, preserving the current state and any pending reply window. |
 | Idle | `call(B)` with a distinct hash | start the configured call series with a new seq, Calling |
-| Idle, taking calls | Connect to me from A with a distinct hash | send ConnectAck (A's seq) at `e + d_A + G`, Answered |
+| Idle, answering at once | Connect to me from A with a distinct hash | send ConnectAck (A's seq) at `e + d_A + G`, Answered |
+| Idle, asking | Connect to me from A with a distinct hash | IncomingCall; answered as above only if the operator accepted A before it was heard |
 | Calling B | ConnectAck from B, my seq | Connected; a retry waiting for its slot is cancelled |
 | Calling B | `decidedThrough() > D`, no ACK | a retry timer in a back-off slot, or CallFailed after the last |
 | Calling B | the retry timer is due | the identical Connect, at the slot's start |
@@ -236,6 +238,27 @@ higher hash's request even if the lower hash also had data queued.
 | Answered A | its ConnectAck has left the air | Connected |
 | any but Idle | Disconnect from the peer, the call's seq | Disconnected, Idle |
 | any | `hangUp()` | Disconnect (when Connected) once the peer hears again, Idle (M3: acknowledged) |
+
+**The operator accepts** (`Answering::Ask`). No operator can answer inside the reply window, so an
+accept answers the caller's next Connect. Each Connect heard from an idle station gives an
+`IncomingCall` with the caller's callsign, its signal and `next_call_at`, the earliest its next
+Connect can start: the end of this one plus its reply window, a missed answer's length and the
+wire's longest deaf-after, as its back-off counts it. The operator has until that next Connect has
+ended. The station keys nothing before that.
+
+- An accept stands until the caller is gone: until its last possible start after one more Connect
+  lost on the way. `IncomingGone` tells of it, so an accept never answers a later call.
+- A refusal keys nothing and is told once. It lasts as long as the caller goes on calling. The
+  wire's ConnectNak is not sent.
+- Each caller waits by its callsign, for one call: a Connect with another seq, or on the other
+  band, is a new dial. The old wait ends, and the operator is asked anew. Their word names the
+  call's seq and band, so a late click cannot decide the next call: a caller that starts again may
+  repeat its seq. Answering one, a call of the station's own or a change of `takeCalls` ends every
+  other wait.
+- A short call's signature names no caller, so an asking station leaves it unanswered and the
+  caller's full Connect follows: asking costs one lost short attempt.
+- A renewed call from the peer of a live call, and a crossed call, are answered without asking: the
+  operator is already in a call with that station, or calling it.
 
 An internal encoding failure ends the exchange with CallFailed. A job that never entered
 the queue cannot report back to start the next deadline.
@@ -651,7 +674,29 @@ DisconnectAck heard or its retries spent; nothing waits on it), and the responde
 first DisconnectAck's key-down, once a call (a repeated DisconnectAck carries none). Each
 station still identifies once, at its last transmission of the call.
 
-Not built yet: the periodic Ident inside a long contact; the M3 rule above.
+**Inside a long contact** a station's callsign goes out at least every ten minutes of its
+transmissions (`kNamingEvery`). The interval is the same for every station and has no setting, so
+neither end needs to know the other's. A station bound to name itself more often than that is not
+served.
+
+- The interval counts from the end of the station's first key-down since its callsign was last on
+  the air. The DATA's sender keys a public Ident ahead of a burst when its next chance could come
+  too late: three turns ahead of the due time, for this burst's turn and one more unanswered.
+- The callee keys its own Ident in answer, in the reply window (link.md, Periodic
+  identification). Its interval began no earlier than the caller's: it keys only in reply, and
+  both ends of a full call are named as it opens. So the caller's due time holds for both.
+- **An answer not heard.** The callee may have missed the Ident, and would go on keying ACKs
+  unnamed. The caller asks again ahead of every burst until it hears the answer. It asks only
+  while its bursts are answered: in a fade the time to link loss belongs to the data, and a callee
+  that hears nothing keys nothing. So a callee is past its interval only for as long as it reads
+  bursts and misses every Ident between them. Its Disconnect or closing Ident names it at the end.
+- **The call's clocks.** An Ident is shorter than the longest burst. An unheard exchange and two
+  lost bursts, at the longest recoveries, fit inside the 180 s to link loss on every rung of both
+  bands. The duty meter counts an Ident as any key-down.
+- The callee answers only an Ident heard `kNamingAfter` (180 s) into the call. Before that one may
+  be the Ident of a caller whose first burst went unanswered, which expects an ACK. A caller still
+  unanswered by then has lost the link.
+- Cost: two long frames and their turnarounds per interval, some 15 s in ten minutes.
 
 ## Duty: the operator's, with a meter and an optional warning
 

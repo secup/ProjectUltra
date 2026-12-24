@@ -18,6 +18,7 @@
 #include "engine/member_points.hpp"
 #include "engine/ofdm_wishes.hpp"
 #include "engine/station_settings.hpp"
+#include "engine/station_status.hpp"
 #include "fec/codec.hpp"
 #include "link/file_stream.hpp"
 #include "link/item_metadata.hpp"
@@ -33,15 +34,27 @@
 
 namespace ultra::engine {
 
-// The first four are session's call events, the same values (stationEventOf).
+// The first seven are session's call events, the same values (stationEventOf).
 enum class StationEventKind : std::uint8_t {
     Calling = static_cast<std::uint8_t>(session::CallEventKind::Calling),      // a CONNECT went out
     Connected = static_cast<std::uint8_t>(session::CallEventKind::Connected),  // the call is up
-    // The calls went unanswered, or `peer` refused.
+    // The calls went unanswered, `peer` refused, or the station was not idle when it read the
+    // command (then a call of another dial number may be up, and goes on).
     CallFailed = static_cast<std::uint8_t>(session::CallEventKind::CallFailed),
     Disconnected = static_cast<std::uint8_t>(session::CallEventKind::Disconnected),  // it ended
+    // Answering::Ask: a station calls and waits for acceptCall (`incoming`), once for each Connect
+    // heard from it; and it no longer waits.
+    IncomingCall = static_cast<std::uint8_t>(session::CallEventKind::IncomingCall),
+    IncomingGone = static_cast<std::uint8_t>(session::CallEventKind::IncomingGone),
+    // This station's own call gave way: it answers the one the peer placed at the same time, whose
+    // Connected follows with no dial number. Items not taken stay queued.
+    Yielded = static_cast<std::uint8_t>(session::CallEventKind::Yielded),
     FrameHeard,  // any frame the receiver demodulated, decoded or not (monitoring, tests)
     FrameSent,   // a key-down left the air: `at` is its frames' end on the air
+    // A call's sender took the first `items` queued items of `peer`: from here on they may be on
+    // the air, and each ends in its FileSent or all of the rest in one TransferFailed. Never sent
+    // again.
+    ItemsTaken,
     // One FileSent per acknowledged logical item. One FileReceived per item available
     // to takeItem or takeFile. A subsequent failure does not revoke earlier receipts.
     FileSent,
@@ -93,6 +106,7 @@ enum class TransferEnd : std::uint8_t {
     FileCorrupt,       // the receiver: the assembled file failed its check
     PeerClosed,        // the peer ended the call: a Close answer (its operator hung up), or its
                        // Disconnect or new Connect heard mid-transfer (either end)
+    HungUp,            // the sender: this station's operator ended the call mid-transfer
     PeerUnidentified,  // the receiver: the file arrived whole, but the call ended before the
                        // peer proved its callsign (session::CallControl::peerIdentified)
 };
@@ -139,12 +153,25 @@ struct StationEvent {
     SampleTime key_down;  // KeyDownTooLong's
     // FileSent and FileReceived: exclusive stream end of this item in the call named by seq.
     std::uint32_t item_end = 0;
+    std::uint32_t items = 0;  // ItemsTaken's
+    // IncomingCall's and IncomingGone's.
+    std::optional<session::IncomingCall> incoming = std::nullopt;
+    // The number call() was given, on every call and transfer event of that call: Calling,
+    // ItemsTaken, FileSent, TransferFailed, and Connected, then one end: CallFailed, Disconnected
+    // or Yielded. 0 on a call that came in, and on every other event.
+    std::uint32_t dial = 0;
+    // The transfer's turn in its call, on ItemsTaken, FileSent, FileReceived and TransferFailed: 0
+    // the caller's first. A call kept open has one ItemsTaken for each batch this station sends,
+    // on either side of it, and seq and turn name that batch.
+    std::uint16_t turn = 0;
 };
 
 struct ReceivedItem {
     wire::StationHash peer{};
     std::uint16_t seq = 0;
     link::DeliveredItem content{};
+    std::uint16_t turn = 0;
+    wire::Callsign from{};  // the peer's, proven in that call: an item may be taken long after it
 };
 
 // Control's completed work and the targets it sees. The pairs are sampled independently.
@@ -179,10 +206,20 @@ class StationCore {
 
     // Frontend commands, from one frontend thread; queued to the control thread. False when the
     // command queue is full.
-    bool call(const wire::Callsign& to);
+    // `dial`: the frontend's own number for this call, never 0 (StationEvent::dial).
+    // `keep_open`: once its items are received the call stays up and the turn passes between the
+    // stations, each sending what it has queued for the other, until either hangs up or both have
+    // been idle for ten minutes (link.md, Turn hand-over).
+    bool call(const wire::Callsign& to, std::uint32_t dial = 1, bool keep_open = false);
     bool hangUp();
-    // Whether an incoming call is answered (StationSettings::take_calls, until changed).
-    bool takeCalls(bool on);
+    // What an incoming call gets (StationSettings::answering, until changed).
+    bool takeCalls(session::Answering answering);
+    // The operator's word on an IncomingCall, by its caller, seq and band: accepted, the station's
+    // next Connect is answered, and Connected or IncomingGone follows; refused, it stays unanswered
+    // while it goes on calling. Nothing for a call that no longer waits, even when its caller has
+    // called anew.
+    bool acceptCall(const wire::Callsign& caller, std::uint16_t seq, Band band);
+    bool refuseCall(const wire::Callsign& caller, std::uint16_t seq, Band band);
     // Prepare the stream here on the caller's thread, ahead of any radio deadline.
     // Replaces the pending file. The next accepted dial takes it even if setup later fails.
     // Queuing a file during setup leaves the active dial's stream and advertised size intact.
@@ -230,6 +267,13 @@ class StationCore {
     // stop()); the station records nothing after it.
     void finishTrace();
 
+    // Any thread: the call as control's last step left it, one consistent copy. Control never
+    // waits for a reader.
+    StationStatus status() const;
+    // The highest level heard since the last take, 1 at full scale, the station's own key-downs
+    // left out. One consumer: each take starts over.
+    float takeHeardPeak();
+
     // Samples the card has delivered: the station's clock.
     SampleTime now() const;
 
@@ -248,6 +292,10 @@ class StationCore {
     // envelope could not schedule (RenderLate). Any is a fault the frontend should show: a
     // streamed burst that falls behind otherwise stops whole.
     std::uint64_t underruns() const;
+    // Any thread, with StationSettings::record_to: samples missing from the recording, and that it
+    // stopped (the folder cannot be written, the disk is full). The station runs on either way.
+    std::uint64_t recordingLost() const;
+    bool recordingFailed() const;
     // The render bound of one frame the next streamed burst is scheduled at: the declared
     // frame_render_bound, or the longest frame render the last burst measured if longer.
     SampleTime streamedFrameBound() const;

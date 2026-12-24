@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -55,6 +56,8 @@ struct TxJob {
     // a reply waits for the peer to hear again, a retry for its back-off. 0: as soon as the
     // channel allows.
     SampleTime not_before = 0;
+    // Nor start later: a reply past its place, or a burst past its grant, is not keyed at all.
+    SampleTime start_by = std::numeric_limits<SampleTime>::max();
     std::vector<TxFrame> frames;
     TxShape shape = TxShape::RobustFrames;
     // A RobustBurst's chirp order: link's mark, the parity of the sender's rung changes (DownUp

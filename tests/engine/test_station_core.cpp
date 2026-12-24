@@ -236,7 +236,7 @@ ULTRA_TEST(stationsOfUnequalDelaysConnectFirstTime) {
 ULTRA_TEST(aStationNotTakingCallsStaysSilent) {
     OnAir a(settingsFor("VE2ABC", 1));
     StationSettings quiet = settingsFor("W1AW", 2);
-    quiet.take_calls = false;
+    quiet.answering = session::Answering::Off;
     OnAir b(quiet);
     CHECK(a.core.call(callsignOf("W1AW")));
     const Outcome outcome = run(a, b, 25.0, Then::RunOn);
@@ -341,7 +341,7 @@ Redial redialThroughTheRelease(bool cancel) {
     caller.short_attempts = 1;
     OnAir a(caller);
     StationSettings quiet = settingsFor("W1AW", 2);
-    quiet.take_calls = false;
+    quiet.answering = session::Answering::Off;
     OnAir b(quiet);
     CHECK(a.core.call(callsignOf("W1AW")));
     std::uint64_t noise = 7;

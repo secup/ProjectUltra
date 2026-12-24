@@ -1,5 +1,6 @@
 #include <array>
 #include <cstdint>
+#include <utility>
 
 #include "base/rung.hpp"
 #include "check.hpp"
@@ -25,6 +26,7 @@ StationEvent result(Kind kind, std::uint32_t end = 0) {
         event.data_rung = RungCode{5};
         event.short_code = wire::ControlCode::Bits224;
         event.short_call = true;
+        event.dial = 7;
     }
     return event;
 }
@@ -50,7 +52,8 @@ ULTRA_TEST(aFullEventQueueRetainsEveryReceiptBeforeTheCallEnds) {
     events.emit(result(Kind::Disconnected));
     events.flush();
     CHECK(events.poll(got) == 2);
-    CHECK(got[0].kind == Kind::Connected && got[0].short_call && got[0].data_rung == RungCode{5});
+    CHECK(got[0].kind == Kind::Connected && got[0].short_call && got[0].dial == 7 &&
+          got[0].data_rung == RungCode{5});
     CHECK(got[0].short_code == wire::ControlCode::Bits224);
     CHECK(got[1].kind == Kind::FileSent && got[1].item_end == 18);
     events.flush();
@@ -81,6 +84,29 @@ ULTRA_TEST(aReceiveNotificationSurvivesMonitoringOverflow) {
     CHECK(got.front().item_end == 65'536 && got.front().at == 127);
     events.flush();
     CHECK(events.poll(got) == 0);
+}
+
+// However late the frontend polls, a call's number reaches it with every outcome and the one end.
+ULTRA_TEST(aFullEventQueueKeepsTheCallsNumberToItsEnd) {
+    const std::array kinds{Kind::Calling,    Kind::ItemsTaken,     Kind::Connected,
+                           Kind::FileSent,   Kind::TransferFailed, Kind::Yielded,
+                           Kind::CallFailed, Kind::Disconnected};
+    FrontendEvents events(1);
+    for (const Kind kind : kinds) {
+        StationEvent event = result(kind);
+        event.dial = 9;
+        event.items = 3;
+        events.emit(result(Kind::FrameHeard));
+        events.emit(std::move(event));
+    }
+    std::array<StationEvent, 1> got{};
+    std::size_t next = 0;
+    for (std::size_t i = 0; i < 2 * kinds.size() && next < kinds.size(); ++i) {
+        events.flush();
+        if (events.poll(got) != 1 || got[0].kind == Kind::FrameHeard) continue;
+        CHECK(got[0].kind == kinds.at(next++) && got[0].dial == 9 && got[0].items == 3);
+    }
+    CHECK(next == kinds.size());
 }
 
 }  // namespace ultra::engine
