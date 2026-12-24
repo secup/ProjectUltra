@@ -174,13 +174,13 @@ On the frontend's thread, an Apple M4, Release, 25 frames a second, without the 
 
 | ms of processor a second | usual window | two pixels a point |
 |---|---|---|
-| spectrum, of it the speckle filter 1.1 | 1.9 | 1.9 |
-| constellation's pixels, while it shows | 2.1 | 6.4 |
-| the whole window, a 64QAM file coming in | 5.1 | 10.3 |
-| the whole window, nobody calling | 2.5 | |
+| spectrum, of it the speckle filter 1.2 | 1.9 | 1.9 |
+| constellation's pixels, while it shows, its rings not counted | 2.1 | 6.5 |
+| the whole window, a 64QAM file coming in | 6.0 | 12.7 |
+| the whole window, nobody calling | 2.6 | |
 
-A constellation's member costs 0.25 to 1.2 ms besides, once, when it comes. The most is 1 % of a core; with
-the computer slowed on an empty battery everything took three to four times as long, 5 % at the most.
+A constellation's member costs 0.25 to 1.2 ms besides, once, when it comes. The most is 1.3 % of a
+core; with the computer slowed on an empty battery everything took three to four times as long.
 
 ## Open
 
