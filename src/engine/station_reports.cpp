@@ -74,18 +74,16 @@ void StationCore::Impl::takeReports(SampleTime from) {
 }
 
 // The peer answers the descriptor's full span even if the renderer stops partway, and a peer that
-// lost a tail burst's descriptor from where W would have ended (late_by). Everything this station
-// has queued, a redial too, waits for that answer and the peer's recovery, just as a continuing
-// sender does; then the callsign it owes, if no Disconnect carries it.
+// lost a tail burst's descriptor from where W would have ended (late_by). A held Disconnect waits
+// for that answer and the peer's recovery, just as a continuing sender does.
 void StationCore::Impl::releaseTeardown(const KeyedJob& job, const audio::KeyDownReport& report) {
     if (!held_teardown || job.kind != KeyedJob::Kind::Data ||
         job.generation != held_teardown->generation)
         return;
     const link::ReplyWindow window = link::replyWindow(report.planned_end + held_teardown->late_by,
                                                        held_teardown->timing.my_deaf_after);
-    calls->holdAir(link::afterLatestAnswer(window, held_teardown->ack_samples,
-                                           held_teardown->timing.peer_deaf_after));
-    calls->identifyIfOwed();
+    calls->retimeDisconnect(link::afterLatestAnswer(window, held_teardown->ack_samples,
+                                                    held_teardown->timing.peer_deaf_after));
     held_teardown.reset();
 }
 

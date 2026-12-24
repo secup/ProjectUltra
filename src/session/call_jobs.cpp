@@ -101,6 +101,7 @@ std::optional<tx::TxJob> CallControl::takeJob() {
                               .exchange = queued.exchange,
                               .peer = queued.peer,
                               .band = queued.job.band,
+                              .clear_at = queued.clear_at,
                               .answerable = queued.answerable});
     // Taken is on the air: the caller may key DATA as soon as it ends.
     const bool answer =
@@ -173,17 +174,22 @@ std::optional<CallEvent> CallControl::takeEvent() {
     return event;
 }
 
-void CallControl::retimeDisconnect(SampleTime not_before, SampleTime start_by) {
-    auto left = std::ranges::find(jobs_, ControlJob::Disconnect, &QueuedJob::kind);
-    if (left == jobs_.end()) left = std::ranges::find(jobs_, true, &QueuedJob::teardown);
-    if (left == jobs_.end()) return;
-    left->job.not_before = not_before;
-    left->job.start_by = start_by;
+void CallControl::retimeDisconnect(SampleTime not_before) {
+    const auto left = std::ranges::find(jobs_, true, &QueuedJob::teardown);
+    if (left != jobs_.end()) left->job.not_before = not_before;
 }
 
-void CallControl::dropDisconnect() {
+void CallControl::answerWithDisconnect(SampleTime not_before, const TurnKeeper& turns) {
+    const auto left = std::ranges::find(jobs_, ControlJob::Disconnect, &QueuedJob::kind);
+    if (left == jobs_.end()) return;
+    left->job.not_before = not_before;
+    left->job.start_by = turns.replyBy();
+    left->clear_at = turns.grantsOver(longFrameSamples(left->job.band));
+}
+
+void CallControl::dropDisconnect(SampleTime start_by) {
     std::erase_if(jobs_, [](const QueuedJob& q) { return q.kind == ControlJob::Disconnect; });
-    identifyAtEnd(0);
+    identifyAtEnd(0, start_by);
 }
 
 }  // namespace ultra::session

@@ -41,6 +41,10 @@ std::ptrdiff_t receipts(const Station& s, Kind kind) {
     return std::ranges::count(s.items, kind, &StationEvent::kind);
 }
 
+std::ptrdiff_t controls(const Station& s, session::ControlJob kind) {
+    return std::ranges::count(s.controls_sent, kind, &StationEvent::control);
+}
+
 std::vector<std::uint8_t> takeOne(Station& s) {
     std::vector<std::uint8_t> bytes;
     CHECK(s.core.takeFile(bytes));
@@ -149,35 +153,53 @@ ULTRA_TEST(aRedialAfterALostCallWaitsForThePeersIdent) {
     CHECK(p.a.core.call(p.of_b, 21, true));
     CHECK(p.until(120.0, [&] { return !p.b.taken.empty(); }));
     p.b.deaf_to_peer = true;
-    const auto count = [](const Station& s, session::ControlJob kind) {
-        return std::ranges::count(s.controls_sent, kind, &StationEvent::control);
-    };
-    CHECK(p.until(260.0, [&] { return count(p.b, session::ControlJob::Ident) == 1; }));
+    CHECK(p.until(260.0, [&] { return controls(p.b, session::ControlJob::Ident) == 1; }));
     CHECK(p.b.core.call(callsignOf("K1ABC"), 22));
-    CHECK(p.until(60.0, [&] { return count(p.b, session::ControlJob::Connect) == 1; }));
-    CHECK(count(p.a, session::ControlJob::Ident) == 1);
+    CHECK(p.until(60.0, [&] { return controls(p.b, session::ControlJob::Connect) == 1; }));
+    CHECK(controls(p.a, session::ControlJob::Ident) == 1);
     CHECK(simultaneous(p.a, p.b) == 0);
 }
 
-// The operator hangs up while B's first burst is on the air: neither a redial nor, without one, the
-// Ident that burst makes B owe starts before A's answer to it is over.
+// The operator hangs up while B's first burst is on the air, or once it has left with A's answer
+// still to come. B's Disconnect waits for that answer, and a redial for the Disconnect.
 ULTRA_TEST(aHangUpDuringAGrantedBurstWaitsForItsAnswer) {
-    for (const bool redials : {false, true}) {
+    for (const bool on_air : {true, false}) {
         Pair p;
         CHECK(p.b.core.queueItem(p.of_a, {}, fileOf(60, 2)) && p.a.core.call(p.of_b, 18, true));
         CHECK(p.until(120.0, [&] { return !p.b.taken.empty(); }));
         const std::size_t at = p.b.air.size();
-        CHECK(
-            p.until(30.0, [&] { return p.b.air.size() > at + 48'000 && p.b.air.back() != 0.0F; }));
-        const int answers = p.a.sent;
-        CHECK(p.b.core.hangUp() && (!redials || p.b.core.call(callsignOf("K1ABC"), 20)));
-        const auto named = redials ? session::ControlJob::Connect : session::ControlJob::Ident;
-        CHECK(p.until(120.0, [&] {
-            return std::ranges::count(p.b.controls_sent, named, &StationEvent::control) == 1;
+        const int sent = p.b.sent;
+        CHECK(p.until(30.0, [&] {
+            return on_air ? p.b.air.size() > at + 48'000 && p.b.air.back() != 0.0F
+                          : p.b.sent > sent;
         }));
-        CHECK(p.a.sent > answers);  // A answered the burst, whole
+        const int answers = p.a.sent;
+        CHECK(p.b.core.hangUp() && p.b.core.call(callsignOf("K1ABC"), 20));
+        CHECK(p.until(60.0, [&] { return controls(p.b, session::ControlJob::Connect) == 1; }));
+        CHECK(p.a.sent > answers && receipts(p.a, Kind::FileReceived) == 1);
+        CHECK(controls(p.b, session::ControlJob::Disconnect) == 1 && p.a.saw(Kind::Disconnected));
         CHECK(simultaneous(p.a, p.b) == 0 && p.b.failed_why.size() == 1);
     }
+}
+
+// A reads neither of B's bursts, and B hangs up once its span is over: silent until A grants the
+// turn again, it answers that Grant with its Disconnect, and a redial goes after it.
+ULTRA_TEST(aHangUpBehindUnreadBurstsWaitsForTheNextGrant) {
+    Pair p;
+    CHECK(p.b.core.queueItem(p.of_a, {}, fileOf(60, 2)) && p.a.core.call(p.of_b, 23, true));
+    CHECK(p.until(120.0, [&] { return !p.b.taken.empty(); }));
+    p.a.deaf_to_peer = true;
+    const int before = p.b.sent;
+    const auto granted = controls(p.a, session::ControlJob::TurnOver);
+    CHECK(p.until(120.0, [&] { return p.b.sent == before + 2; }));
+    CHECK(p.b.core.hangUp() && p.b.core.call(callsignOf("K1ABC"), 24));
+    CHECK(p.until(120.0,
+                  [&] { return controls(p.a, session::ControlJob::TurnOver) == granted + 1; }));
+    CHECK(p.b.sent == before + 2);
+    p.a.deaf_to_peer = false;
+    CHECK(p.until(60.0, [&] { return controls(p.b, session::ControlJob::Connect) == 1; }));
+    CHECK(controls(p.b, session::ControlJob::Disconnect) == 1 && p.a.saw(Kind::Disconnected));
+    CHECK(simultaneous(p.a, p.b) == 0 && p.b.failed_why.size() == 1);
 }
 
 // Short messages both ways, each batch one burst: no second burst for an Ident to go ahead of, yet

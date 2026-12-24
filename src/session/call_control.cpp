@@ -123,7 +123,7 @@ void CallControl::hangUp(CallClose close) {
         connected && (close.ending == CallClose::Ending::Receiving || turns_.turn() == 0 ||
                       turns_.holds() || turns_.mayDecline(peer_free_at_));
     peerBusyUntil(turns_.fence().value_or(0));
-    if (closes && turns_.state() == TurnState::Granted) close.start_by = turns_.replyBy();
+    const TurnKeeper turns = turns_;
     leaveReplyTurn();
     endExchange();
     state_ = CallState::Idle;
@@ -131,7 +131,7 @@ void CallControl::hangUp(CallClose close) {
     // The Disconnect names this station behind it: it leaves the frequency identified.
     if (closes) {
         if (!queue(ControlJob::Disconnect, {wire::Disconnect{}, ident()}, peer_free_at_)) return;
-        jobs_.back().job.start_by = close.start_by;
+        if (turns.mayDecline(peer_free_at_)) answerWithDisconnect(peer_free_at_, turns);
     } else if (close.ending != CallClose::Ending::Unnamed) {
         identifyAtEnd(peer_free_at_, close.start_by);
     }
@@ -311,7 +311,7 @@ void CallControl::sent(const Sent& sent) {
     const TakenJob taken = taken_.front();
     taken_.pop_front();
     if (sent.skipped) {
-        skipped(taken, sent);
+        skipped(taken);
         return;
     }
     // On the air, in order: a frame carrying this station's callsign (a Connect, ConnectAck, Ident,

@@ -1302,7 +1302,8 @@ asks for the peer's as in a transfer: who asks follows the turn, not who called.
 
 **Hanging up.** The holder keys its Disconnect. A receiver ends the transfer as it does today. A
 station Granted answers with the Disconnect. One Waiting or Silent keys nothing until its next
-Grant, or link loss.
+Grant, or link loss; nor does one that has sent in its grant, except that its last burst's usable
+ACK makes it the holder. A redial waits behind that Disconnect.
 
 **Not carried.** A callee cannot ask for a turn on a call its caller did not keep open: it calls
 back.

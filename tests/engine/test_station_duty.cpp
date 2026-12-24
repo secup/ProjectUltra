@@ -145,7 +145,8 @@ ULTRA_TEST(aRedialInsideTheVoxHangIsMeteredWhole) {
         step(a, b, air, air.level);
     CHECK(a.core.hangUp() && key_downs_reach(1));
     const std::size_t signature = a.air.size();
-    while (a.air.size() < signature + 48'000 || a.air.back() == 0.0F)
+    while ((a.air.size() < signature + 48'000 || a.air.back() == 0.0F) &&
+           air.at < SampleTime{60} * 48'000)
         step(a, b, air, air.level);
     CHECK(a.core.call(callsignOf("K1ABC")) && key_downs_reach(3));
     CHECK(a.too_long.size() == 3);

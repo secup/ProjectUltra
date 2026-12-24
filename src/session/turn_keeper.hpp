@@ -80,6 +80,11 @@ class TurnKeeper {
     // The latest starts on the air: of a burst of `samples`, and of a reply to the grant.
     SampleTime burstBy(SampleTime samples) const { return until_ - reserve_ - samples; }
     SampleTime replyBy() const { return reply_by_; }
+    // When a peer that heard no reply has surely granted for the last time, its frames `frame`
+    // long.
+    SampleTime grantsOver(SampleTime frame) const {
+        return reply_by_ + kMaxAttempts * (frame + attempt_span_);
+    }
     // The end of the air a grant holds, while mayStart waits for it: known once it is reported.
     std::optional<SampleTime> fence() const {
         return state_ == TurnState::Granting && reported_ ? std::optional(fence_) : std::nullopt;
@@ -105,13 +110,14 @@ class TurnKeeper {
     std::uint16_t turn_ = 0;
     bool peer_waits_ = false;  // Holding: the peer said Empty
     std::uint8_t attempt_ = 0;
-    bool begun_ = false;       // this turn, in any attempt: a burst was handed over
-    SampleTime reply_by_ = 0;  // Granted: the latest start of a reply to the grant
-    int bursts_ = 0;           // Granted: handed over, unanswered
-    bool reported_ = false;    // Granting: the grant's end is known
-    SampleTime fence_ = 0;     // Granting: nothing starts before it
-    SampleTime until_ = 0;     // Granted: the span's end
-    SampleTime reserve_ = 0;   // and what a burst reserves past its own end
+    bool begun_ = false;           // this turn, in any attempt: a burst was handed over
+    SampleTime reply_by_ = 0;      // Granted: the latest start of a reply to the grant
+    int bursts_ = 0;               // Granted: handed over, unanswered
+    bool reported_ = false;        // Granting: the grant's end is known
+    SampleTime fence_ = 0;         // Granting: nothing starts before it
+    SampleTime until_ = 0;         // Granted: the span's end
+    SampleTime attempt_span_ = 0;  // and the granter's wait behind each attempt
+    SampleTime reserve_ = 0;       // and what a burst reserves past its own end
 };
 
 }  // namespace ultra::session

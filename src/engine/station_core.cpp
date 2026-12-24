@@ -252,7 +252,7 @@ void StationCore::Impl::emitCallEvents(SampleTime at) {
 // hands it to the receiver thread, which applies it from its next push. Every chirp starting from
 // there is judged by the new acceptance, every earlier one by the acceptance it was found under.
 void StationCore::Impl::followAcceptance(SampleTime from) {
-    if (data_rx) return;  // the call's data expectation holds its control frames' acceptance too
+    if (data_rx || closing) return;  // a data expectation, or a closing call, keeps its own
     const AcceptanceRequest acceptance{.kind = calls->acceptance(),
                                        .peer = calls->peer(),
                                        .from = from,

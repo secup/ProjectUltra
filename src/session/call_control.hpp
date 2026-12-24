@@ -56,10 +56,12 @@ class CallControl {
     // What a hang-up left queued (the Disconnect, or the closing Ident where it keys none) keys no
     // earlier than `not_before`. The engine holds it while a DATA burst it committed is on the air
     // and its end unknown, then sets the peer's latest possible answer's end. Jobs behind it wait.
-    void retimeDisconnect(SampleTime not_before, SampleTime start_by = kNoLatest);
+    void retimeDisconnect(SampleTime not_before);
+    // The held Disconnect answers the Grant that `turns` just heard.
+    void answerWithDisconnect(SampleTime not_before, const TurnKeeper& turns);
     // The queued Disconnect is not needed (the peer's own Disconnect ended its call, or the peer
     // gave it up): it goes, and with it its Ident, so this station identifies alone if it owes it.
-    void dropDisconnect();
+    void dropDisconnect(SampleTime start_by = kNoLatest);
     // A key-down of the engine's (DATA, an ACK) reached the air: it carried no callsign.
     void keyedWithoutCallsign(SampleTime frame_end) { naming_.keyed(false, frame_end); }
     // The DATA's sender in a long call (CallNaming): whether its Ident goes before the burst due at
@@ -77,13 +79,6 @@ class CallControl {
     SampleTime namingOver() const { return naming_.over(); }
     // Air still owed to a previous turn, even across a redial to another station.
     void holdJobsUntil(SampleTime free_at) { air_free_at_ = std::max(air_free_at_, free_at); }
-    // Nothing of this station's keys before `until`: a burst of an ended call is on the air and its
-    // end unknown (the engine's far time), then that burst's answer. Set anew, earlier or later.
-    void holdAir(SampleTime until) { held_until_ = until; }
-    // The call ended before the report that made this station owe its callsign.
-    void identifyIfOwed() {
-        if (state_ == CallState::Idle) identifyAtEnd(0);
-    }
     // A held Disconnect never keys, but dropping it may release an Ident or a redial.
     bool closingWork() const;
 
@@ -215,7 +210,7 @@ class CallControl {
    private:
     void endExchange();
     void onTurnOver(const Heard& heard);
-    void skipped(const TakenJob& taken, const Sent& sent);
+    void skipped(const TakenJob& taken);
     void turnTaken(const wire::TurnOver& word);
     void turnSent(const TakenJob& taken, const Sent& sent);
     void publishTurn(DataRole role, std::uint16_t turn, RungCode rung);
@@ -236,9 +231,7 @@ class CallControl {
     // over, and nothing committed goes first or, on the air, may still extend one. An answer that
     // `names_me` takes a closing Ident's place (queue).
     bool airFreeBy(SampleTime due, bool names_me) const;
-    SampleTime airFreeAt() const {
-        return std::max({air_free_at_, return_ident_.until, held_until_});
-    }
+    SampleTime airFreeAt() const { return std::max(air_free_at_, return_ident_.until); }
     void endReturnIdentWait(const wire::Callsign& caller, SampleTime due);
     void waitForCrossedAnswer(const Heard& heard);
     void answerAgain(const Heard& heard);
@@ -353,7 +346,6 @@ class CallControl {
     double last_peer_snr_db_ =
         -std::numeric_limits<double>::infinity();  // and its chirp's channel SNR
     SampleTime peer_free_at_ = 0;   // the peer hears again (its last frame + deaf-after)
-    SampleTime held_until_ = 0;     // holdAir
     std::uint16_t asked_turn_ = 0;  // the last turn it named itself behind, ahead of its Grant
     SampleTime air_free_at_ = 0;    // independent of the current peer, exchange and queue
     ReturnIdent return_ident_;

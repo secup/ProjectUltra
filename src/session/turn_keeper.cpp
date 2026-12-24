@@ -83,6 +83,7 @@ bool TurnKeeper::heard(const wire::TurnOver& word, SampleTime end,
     reply_by_ = link::replyNotBefore(end, timing.granter_deaf_after) + wire::kMaxAnswerLateness;
     until_ = end + link::grantSpan(timing);
     reserve_ = link::grantAnswerSpan(timing);
+    attempt_span_ = link::grantFence(0, timing);
     return true;
 }
 

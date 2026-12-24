@@ -79,12 +79,10 @@ void CallControl::turnTaken(const wire::TurnOver& word) {
 // Nothing radiated, so nothing is owed for it. The Disconnect that answers a Grant: its peer grants
 // the turn again until its attempts run out, and this station stays off all that air. An Empty: the
 // grant's next attempt asks again.
-void CallControl::skipped(const TakenJob& taken, const Sent& sent) {
+void CallControl::skipped(const TakenJob& taken) {
     if (taken.kind != ControlJob::Disconnect) return;
-    const link::GrantTiming timing = grantTiming(kMaxDeafAfter, announced_);
-    const SampleTime attempt = longFrameSamples(taken.band) + link::grantFence(0, timing);
-    holdJobsUntil(sent.planned_end + TurnKeeper::kMaxAttempts * attempt);
-    identifyIfOwed();
+    holdJobsUntil(taken.clear_at);
+    if (state_ == CallState::Idle) identifyAtEnd(0);
 }
 
 // Its report. A call that ended since still owes the grantee the air it was promised.

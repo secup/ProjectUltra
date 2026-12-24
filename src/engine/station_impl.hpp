@@ -121,6 +121,7 @@ struct StationCore::Impl {
     void takeReports(SampleTime from);
     // A receiver's hang-up (station_close.cpp, docs/design/link.md Close).
     void enterClosing();
+    void closingAnswered(const rx::AckEvent& event, std::uint32_t turn, SampleTime at);
     void endClosing();
     bool closingHeard(const session::Heard& heard);
     bool closingGranted(const wire::ControlFrame& frame, SampleTime end);
@@ -273,14 +274,15 @@ struct StationCore::Impl {
         SampleTime late_by;      // its answer's latest key past its end (DataSender::lateBy)
     };
     std::optional<HeldTeardown> held_teardown;
-    // The receiver hung up: session's call is over and its Disconnect held, but the data receiver
-    // stays, answering the call's bursts with Close until the sender's Disconnect or the sender
-    // surely gave up; the held one never keys (station_close.cpp).
+    // This station hung up where only the peer may start: session's call is over and its Disconnect
+    // held (station_close.cpp). A receiver stays, answering the call's bursts with Close; a sender
+    // in the peer's grant stays for its last burst's answer.
     bool closing = false;
     std::uint16_t closing_seq = 0;  // the closing call's seq: its Disconnect's
     session::TurnKeeper closing_turns{session::DataRole::Receiver};  // whose turn it was
     std::optional<wire::Callsign> closing_peer;  // its peer's callsign, if known
-    SampleTime closing_until = 0;  // the sender surely gave up (air time; fixed at the hang-up)
+    link::PeerTiming closing_timing{};
+    SampleTime closing_until = 0;  // the peer surely gave up (air time; fixed at the hang-up)
     std::optional<session::AwaitedAsk> closing_ask;  // the closing call still answers this frame 3
     // Recent control frames heard from a peer, what a data setup's CFO and a Short chirp this
     // station named are read at.

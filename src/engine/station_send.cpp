@@ -128,6 +128,10 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
         return;
     }
     open_turn.reset();
+    if (closing) {
+        closingAnswered(event, turn, at);
+        return;
+    }
     if (event.decoded && pastLinkLost(airOf(event.start))) {
         traceAnswer(turn, at, TraceDisposition::Expired, event);
         emit(heard);
@@ -138,6 +142,7 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
         traceAnswer(turn, at, TraceDisposition::Closed, event);
         emit(heard);
         noteEvidence(airOf(event.start));
+        calls->turns().acknowledged();
         failTransfer(at, TransferEnd::PeerClosed);
         return;
     }
@@ -159,6 +164,22 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
     if (heard.ack_answered) noteEvidence(airOf(event.start));
     peer_ready = std::max(peer_ready, data_tx->peerFreeAt());
     (void)senderEnded(at);
+}
+
+// The answer to the last burst of a sender that hung up in the peer's grant. The peer read the
+// burst: it waits for this station, whose Disconnect may go. The batch's end is already reported.
+void StationCore::Impl::closingAnswered(const rx::AckEvent& event, std::uint32_t turn,
+                                        SampleTime at) {
+    StationEvent heard = ackHeard(event, data_peer, at);
+    const bool closed = DataSender::closedBy(event);
+    const SampleTime latest = data_tx->peerFreeBound();
+    const bool answered = !closed && data_tx->answered(event, settings.keying.input_latency);
+    heard.ack_answered = answered;
+    traceAnswer(turn, at, closed ? TraceDisposition::Closed : data_tx->lastDisposition(), event);
+    emit(heard);
+    if ((!closed && !answered) || airOf(event.start) > closing_until) return;
+    calls->retimeDisconnect(closed ? latest : data_tx->peerFreeAt());
+    endClosing();
 }
 
 void StationCore::Impl::emitReceipts(SampleTime at) {

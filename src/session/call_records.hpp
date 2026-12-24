@@ -24,8 +24,10 @@ struct QueuedJob {
     wire::StationHash to;
     bool teardown = false;  // a Disconnect or a closing Ident: survives its exchange's end
     std::optional<wire::Callsign> peer{};  // of a job that ends a call, if its callsign is known
-    bool answerable =
-        false;  // a closing Ident its peer, still in the call, may answer with its own
+    // A Disconnect that answers a Grant: should it miss its place, nothing keys before.
+    SampleTime clear_at = 0;
+    // A closing Ident that the peer, still in the call, may answer with its own.
+    bool answerable = false;
     std::optional<wire::TurnOver> word{};  // a TurnOver's
 };
 
@@ -36,7 +38,8 @@ struct TakenJob {
     std::optional<wire::Callsign> peer;  // as QueuedJob's
     Band band;                // it went out on: its reply comes there, whatever call follows
     bool answered = false;    // no reply to wait for: it came first, or a crossed call has none
-    bool answerable = false;  // as QueuedJob's
+    SampleTime clear_at = 0;  // as QueuedJob's, and the next
+    bool answerable = false;
     std::optional<link::GrantTiming> grant{};  // a Grant's: the air it promises
 };
 

@@ -209,10 +209,15 @@ void StationCore::Impl::hangUpCall(bool operator_command) {
     // The sender listens for an ACK. Keep the receiver and its key for a retry if the
     // file's rejection or the operator's hang-up is lost on the air (link.md, Close).
     // Once the peer gave the turn back there is nothing left to answer.
-    // A Grant it can still reply to gets the Disconnect.
-    const bool answers = data_rx && !calls->turns().holds() &&
-                         !calls->turns().mayDecline(std::max(step_from, calls->peerFreeAt()));
-    if (own_call && answers && (operator_command || data_rx->mustClose())) {
+    // A Grant it can still reply to gets the Disconnect. A grantee past that place has sent, or
+    // lost its chance to: until an ACK or another Grant comes the air is not its own
+    // (enterClosing).
+    const session::TurnKeeper& turns = calls->turns();
+    const bool mid_turn =
+        !turns.holds() && !turns.mayDecline(std::max(step_from, calls->peerFreeAt()));
+    const bool receives = data_rx && (operator_command || data_rx->mustClose());
+    const bool granted = data_tx && turns.turn() != 0 && !link_lost;
+    if (own_call && mid_turn && (receives || granted)) {
         enterClosing();
         return;
     }
@@ -228,8 +233,8 @@ void StationCore::Impl::hangUpCall(bool operator_command) {
         held_teardown = HeldTeardown{*data_generation, data_tx->timing(),
                                      data_tx->ackShape().rendered_samples, data_tx->lateBy()};
     if (own_call || operator_command) calls->hangUp(lostCallClose());
-    // The burst on the air ends we know not when: its report frees the air.
-    if (hold) calls->holdAir(kHeldJob);
+    // The burst on the air ends we know not when: its report sets the Disconnect's time.
+    if (hold) calls->retimeDisconnect(kHeldJob);
     dropStaleData();
 }
 
@@ -321,7 +326,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
             keyed_job.word = ack.word;
             keyed_job.rx_burst = ack.rx_burst;
             keyed_job.named_from = ack.named_from;
-        } else if (data_tx) {
+        } else if (data_tx && !closing) {
             const std::optional<tx::TxJob> job = nextBurst(from, take_until);
             if (!job) return;
             key_down = dataKeyDown(*job, take_until);
