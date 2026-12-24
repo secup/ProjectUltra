@@ -103,7 +103,8 @@ ULTRA_TEST(aFirstBurstsItemsNeverGoOutOnTheNextDial) {
                          b.saw(StationEventKind::Disconnected);
               }) >= 0);
         CHECK(!a.saw(StationEventKind::FileSent));
-        CHECK((a.failed_why == std::vector{TransferEnd::LinkLost}));
+        CHECK(
+            (a.failed_why == std::vector{hangs_up ? TransferEnd::HungUp : TransferEnd::LinkLost}));
         a.deaf_to_peer = false;
         CHECK(a.core.sendFile(y));
         CHECK(a.core.call(callsignOf("W1AW")));
@@ -135,7 +136,7 @@ ULTRA_TEST(aRedialInTheSameStepStillReportsTheFirstBurst) {
         a.deaf_to_peer = false;
         for (int i = 0; i < 10; ++i)
             step(a, b, air, air.level);
-        CHECK((a.failed_why == std::vector{TransferEnd::LinkLost}));
+        CHECK((a.failed_why == std::vector{TransferEnd::HungUp}));
         if (callsignOf(next) != callsignOf("W1AW")) continue;
         CHECK(runUntil(a, b, air, 120, [&] { return a.saw(StationEventKind::FileSent); }) >= 0);
         std::vector<std::uint8_t> got;

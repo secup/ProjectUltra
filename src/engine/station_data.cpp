@@ -183,6 +183,7 @@ void StationCore::Impl::failTransfer(SampleTime at, TransferEnd why) {
 // the peer surely hears again, an answer still on its way included. A transfer's end hangs up only
 // its own call; the operator's ends whatever call session holds.
 void StationCore::Impl::hangUpCall(bool operator_command) {
+    if (operator_command) abandonDial(step_from, TransferEnd::HungUp);
     if (closing) {
         if (operator_command) calls->hangUp();  // a call begun since; the closing one is over
         return;

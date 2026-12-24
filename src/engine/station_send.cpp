@@ -72,11 +72,11 @@ void StationCore::Impl::dropSender() {
 
 // The dial is over. A batch it still holds went out in a first burst nobody answered, and perhaps
 // arrived: it is never sent again, and its end is reported.
-void StationCore::Impl::abandonDial(SampleTime at) {
+void StationCore::Impl::abandonDial(SampleTime at, TransferEnd why) {
     if (dialled && dialled->batch) {
         StationEvent event{};
         event.kind = StationEventKind::TransferFailed;
-        event.transfer_end = TransferEnd::LinkLost;
+        event.transfer_end = why;
         event.at = at;
         event.peer = wire::hashCallsign(dialled->peer);
         event.dial = dialled->number;

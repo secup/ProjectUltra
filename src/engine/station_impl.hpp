@@ -72,7 +72,7 @@ struct StationCore::Impl {
     // The data path (station_data.cpp).
     void installSetups(SampleTime from, rx::FirstBurstId first = rx::kNoFirstBurst);
     void installSender(const session::DataSetup& setup, SampleTime at);
-    void abandonDial(SampleTime at);
+    void abandonDial(SampleTime at, TransferEnd why = TransferEnd::LinkLost);
     void emitCallEvents(SampleTime at);
     bool deliverFirstBurst(const rx::RxEvent& event);
     void dropStaleData();
