@@ -308,13 +308,14 @@ void checkShortChirpPlans() {
               !setupOf(*centred, RungCode{3}).prior_bound_hz,
           "a prior's bound is an arm of its own, its error inside it");
     // Unless given, a band's: 5.3 Hz wideband, 1 Hz at 500 Hz, inside each short chirp's own.
-    check(
-        !plan({"--chirp", "short", "--rung", "2", "--band", "narrow", "--prior-error-hz", "1.1"}) &&
-            shortPriorBoundHz(Band::Narrow) <
-                sync::phantomBoundHz(sync::chirpOf(Band::Narrow, sync::ChirpLength::Short)) &&
-            shortPriorBoundHz(Band::Wide) <
-                sync::phantomBoundHz(sync::chirpOf(Band::Wide, sync::ChirpLength::Short)),
-        "a prior's bound is its band's");
+    const auto narrow = [](const char* error_hz) {
+        return planOf(std::vector<std::string>{"--rung", "2", "--snr-db", "0", "--band", "narrow",
+                                               "--chirp", "short", "--prior-error-hz", error_hz});
+    };
+    check(narrow("0.9") && !narrow("1.1") &&
+              plan({"--chirp", "short", "--prior-error-hz", "5.2"}) &&
+              !plan({"--chirp", "short", "--prior-error-hz", "5.4"}),
+          "a prior's bound is its band's");
     check(!plan({"--prior-bound-hz", "10"}) &&
               !plan({"--chirp", "short", "--prior-bound-hz", "19.2"}) &&
               !plan({"--chirp", "short", "--prior-bound-hz", "0"}) &&
