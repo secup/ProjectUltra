@@ -241,6 +241,20 @@ void theConstellations(Pictures& pictures) {
         theConstellation(pictures, picture);
 }
 
+// A call on a channel too poor for OFDM, while its data comes in.
+void theRobustCall(Pictures& pictures) {
+    SimulatedStations on(Band::Wide, {.snr_db = -6.0});
+    Desk desk(on.b, {});
+    View view(desk, twoCards);
+    std::string error;
+    CHECK(on.a.sendText("W1AW", "Weak here, but every word comes through.", error));
+    CHECK(on.a.call("W1AW", error));
+    CHECK(watch(on, desk, 120.0, [&on] { return stateOf(on.b) == StationState::InContact; }));
+    CHECK(!watch(on, desk, 10.0, [] { return false; }));
+    CHECK(on.b.constellation().latest() == nullptr);
+    pictures.take(view, "37-not-ofdm");
+}
+
 // Where the mouse finds the edge under the received audio; none, 0.
 float edgeUnder(Pictures& pictures, View& view) {
     ImGuiIO& io = ImGui::GetIO();
@@ -336,6 +350,7 @@ int run(const Canvas& canvas, const std::filesystem::path& folder) {
     theReceiver(Band::Wide, pictures, "10-receiving");
     theReceiver(Band::Narrow, pictures, "11-receiving-500-hz");
     theConstellations(pictures);
+    theRobustCall(pictures);
     theAir(pictures);
     theDrag(pictures);
     theCalled(on, pictures);  // last: it leaves the settings open

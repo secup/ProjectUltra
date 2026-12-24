@@ -11,10 +11,15 @@ namespace ultra::app::gui {
 
 namespace {
 
+// 1.7 pixels across at the usual size: the smallest that is round and well seen.
+constexpr float kDotRadius = 0.053F;
+
 void drawNone(ImDrawList& list, const ImVec2& corner, float side) {
-    constexpr const char* kNone = "No OFDM signal";
-    const ImVec2 size = ImGui::CalcTextSize(kNone);
-    list.AddText({std::round(corner.x + (side - size.x) / 2.0F),
+    constexpr const char* kNone = "Not OFDM";
+    const float height = em(0.85F);
+    const ImVec2 size = ImGui::GetFont()->CalcTextSizeA(height, side, 0.0F, kNone);
+    list.AddText(ImGui::GetFont(), height,
+                 {std::round(corner.x + (side - size.x) / 2.0F),
                   std::round(corner.y + (side - size.y) / 2.0F)},
                  ImGui::GetColorU32(colour::kQuiet), kNone);
 }
@@ -59,7 +64,7 @@ void ConstellationPanel::draw(const ReceivedConstellation& received, float side,
         pixels_ = pixels;
     }
     if (texture_) {
-        image_.paint(received.density(), static_cast<std::size_t>(pixels));
+        image_.paint(received, static_cast<std::size_t>(pixels), em(kDotRadius) * per_point.x);
         markIdeal(image_, received, static_cast<float>(pixels), per_point.x);
         paintRows(*texture_, 0, pixels, image_.pixels());
         list.AddImage(reinterpret_cast<ImTextureID>(texture_.get()), corner, end);

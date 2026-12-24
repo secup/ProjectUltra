@@ -65,32 +65,32 @@ never waits for a look (engine.md, Threads). A lost card is seen at the next `up
 ## The constellation
 
 `ReceivedConstellation` turns the engine's `MemberPoints` (engine.md, The constellation) into what a
-frontend draws. It names no modulation: the ideal points, the view and the smoothing all come from
-phy's table and the points.
+frontend draws. It names no modulation: the ideal points and the view come from phy's table.
 
 - **`latest()`** is the newest member's points and measurements, or null when there is nothing to
   show: no member yet, a robust frame decoded since, the station off, or the last member faded. A
-  frontend then says there is none.
-- **`density()`** is a 256 x 256 texture of values in [0, 1], for a square of `reach()` around the
-  origin. That reaches past the outermost ideal point by as far as its nearest neighbour stands.
-  Each point is shared among the four cells around it and the whole blurred by a Gaussian. Its width
-  is the usual rule for a density from samples (the scatter, from the median error, times
-  n^(-1/6), n the points an ideal point has), at least 1.25 cells so that no dot shows the grid. The
-  blur widens a drawn cloud by 6 % (QPSK) to 14 % (64QAM): the raw points and the EVM are the
-  measure.
+  robust frame ends it at once, with no fading. A frontend then says there is none.
+- **`members()`** are the recent members' points, the newest last, with `ageSeconds()` and
+  `strength()` of each: how brightly it shows for its age. Any frontend may draw them its own way.
+  `reach()` is the square to draw around the origin: past the outermost ideal point by as far as its
+  nearest neighbour stands.
 - **Time** is the station's clock. A member comes up over 0.25 s and fades by e in two of its own
-  lengths, so 500 Hz members, over five times as long, stay as many members as wideband ones. Members
-  in sequence average; only when none comes does the picture darken, and at 1/256 it is gone. Another
-  modulation starts afresh.
+  lengths, so 500 Hz members, over five times as long, stay as many members as wideband ones. At
+  1/256 it is let go. Another modulation starts afresh.
 - **In the window** it is a square right of the waterfall, as high as that and dragged with it
   (`HeardPanel`); Hide hides both. It takes at most two fifths of the width. Where fewer than eight
   text heights are left for it, 128 pixels at the usual size, the points of a dense constellation
   run together: the waterfall then has the whole width, as in the smallest window until its edge is
-  dragged down. Without a member the same square says "No OFDM signal".
-- **Its pixels** (`ConstellationImage`) are the display's own, one density value each, from a cubic
-  B-spline between the cells, and only then a colour: the waterfall's map over the density's square
-  root, which lifts the outliers out of the dark. The ideal points are thin rings, painted into the
-  same pixels so that they are round on any renderer.
+  dragged down. Without a member the same square is dark, with no rings and no axes, and says "Not OFDM"
+  in small letters.
+- **Its pixels** (`ConstellationImage`) are the display's own. Every received point is a round dot of
+  its own, 1.7 pixels across at the usual text size and larger with it, placed to a fraction of a
+  pixel; nothing is blurred, and nothing depends on the noise. The dots' light adds up, and L of it
+  shows as L / (L + 0.55) of the way from the ground to their light blue: a dot alone shows well, and
+  a cluster's core grows denser without going flat. A point outside the square is left out, a dot
+  across its edge is cut. The ideal points are thin yellow rings, a hue no dot has.
+- **The dots are added up once** for the members that have come up fully, since those all fade alike;
+  only a member still coming up is drawn anew each time.
 - **The caption** over it (`memberText`) gives the modulation, the EVM as "error -18 dB", and whether
   the member decoded. A warning about the input's level goes first where there is no room for both.
 
@@ -175,12 +175,11 @@ On the frontend's thread, an Apple M4, Release, 25 frames a second, without the 
 | ms of processor a second | usual window | two pixels a point |
 |---|---|---|
 | spectrum, of it the speckle filter 1.2 | 1.9 | 1.9 |
-| constellation's pixels, while it shows, its rings not counted | 2.1 | 6.5 |
-| the whole window, a 64QAM file coming in | 6.0 | 12.7 |
+| constellation's pixels, while it shows, its rings not counted | 1.9 | 6.4 |
+| the whole window, a 64QAM file coming in | 5.2 | 11.7 |
 | the whole window, nobody calling | 2.6 | |
 
-A constellation's member costs 0.25 to 1.2 ms besides, once, when it comes. The most is 1.3 % of a
-core; with the computer slowed on an empty battery everything took three to four times as long.
+The most is 1.2 % of a core; with the computer slowed on an empty battery everything took three to four times as long.
 
 ## Open
 
@@ -201,8 +200,8 @@ a test.
 `test_spectrum`: a carrier's bin and leakage, a chirp followed, one picture from -40 to +10 dB of
 gain, noise calmed while a weak carrier and a weak chirp stay. `test_heard_audio`: a full queue,
 clipping, silence.
-`test_constellation_image`: a dot where it belongs at any size, no trace of the
-cells, a ring as light wherever it falls.
+`test_constellation_image`: a dot on its value at any size and crisp, none from outside the square,
+64QAM's clusters apart, one picture whatever was painted before, a ring as light wherever it falls.
 `gui_pictures` draws the window's main states in memory over two simulated stations, among them each
 constellation, one on a fading path, one at 500 Hz and a member that did not decode, at its usual
 and its least size and at two pixels a point, drags the waterfall's edge and double-clicks it back,
