@@ -20,6 +20,19 @@
 
 namespace ultra::session {
 
+// The reply rule's constants are the protocol's (wire/reply_timing.hpp); session's names for them.
+inline constexpr SampleTime kReplyGuard = wire::kReplyGuard;
+inline constexpr SampleTime kMaxAnswerLateness = wire::kMaxAnswerLateness;
+// The longest deaf-after a frame can announce (wire::ControlFrame's deaf_after_ms).
+inline constexpr SampleTime kMaxDeafAfter = samplesFromMs(wire::kMaxDeafMs);
+
+// A deaf-after as this station's frames announce it: rounded up to whole wire::kDeafTickMs ticks.
+// The peer times its replies from this, so an observer of the air checks them against it.
+constexpr SampleTime announcedDeafAfter(SampleTime deaf_after) {
+    constexpr SampleTime kTick = samplesFromMs(wire::kDeafTickMs);
+    return (deaf_after + kTick - 1) / kTick * kTick;
+}
+
 // A control frame the station decoded, parsed: its chirp's start on this station's clock, and its
 // length on the air, from the code it decoded at (tx::robustFrameSamples): a frame's end is never
 // assumed from its kind.
@@ -147,6 +160,9 @@ enum class ControlJob : std::uint8_t {
     Ident,
     TurnOver,
 };
+
+// No latest start.
+inline constexpr SampleTime kNoLatest = std::numeric_limits<SampleTime>::max();
 
 // The next job to take (monitoring, sweeps): its kind, the station it goes to (the call's when it
 // was queued; an answer signature's is none), and the short code a ShortConnect or

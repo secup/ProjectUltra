@@ -164,4 +164,17 @@ std::optional<CallEvent> CallControl::takeEvent() {
     return event;
 }
 
+void CallControl::retimeDisconnect(SampleTime not_before, SampleTime start_by) {
+    auto left = std::ranges::find(jobs_, ControlJob::Disconnect, &QueuedJob::kind);
+    if (left == jobs_.end()) left = std::ranges::find(jobs_, true, &QueuedJob::teardown);
+    if (left == jobs_.end()) return;
+    left->job.not_before = not_before;
+    left->job.start_by = start_by;
+}
+
+void CallControl::dropDisconnect() {
+    std::erase_if(jobs_, [](const QueuedJob& q) { return q.kind == ControlJob::Disconnect; });
+    identifyAtEnd(0);
+}
+
 }  // namespace ultra::session

@@ -96,6 +96,8 @@ void StationCore::Impl::holdTurn(SampleTime from) {
     if (turns.maySendNext() && !poll_at)
         poll_at = from + std::clamp(from - content_at, kShortestPoll, kLongestPoll);
     if ((poll_at && from < *poll_at) || !turns.mayGrant(turn_decided)) return;
+    const SampleTime next = std::max(from, calls->peerFreeAt());
+    if (from < calls->namingOver() || calls->namesBeforeGrant(next, kLongestPoll)) return;
     poll_at.reset();
     calls->queueWord(wire::TurnWord::Grant, calls->peerRung());
 }
@@ -113,12 +115,32 @@ void StationCore::Impl::grantAgain() {
     calls->queueWord(wire::TurnWord::Grant, rungBelow(data_band, last).value_or(last));
 }
 
+// Both ends of a call may lose it and owe an Ident. The grantee's place comes first, its link-lost
+// time after the Grant; missed, it is gone. The other station's follows the latest end of that one,
+// and a redial waits as long.
+session::CallControl::Ending StationCore::Impl::lostCallEnding() {
+    using Ending = session::CallControl::Ending;
+    const session::TurnKeeper& turns = calls->turns();
+    if (!link_lost || turns.turn() == 0 || turns.holds()) return Ending::Plain;
+    if (turns.state() != session::TurnState::Granted &&
+        turns.state() != session::TurnState::Silent) {
+        calls->holdJobsUntil(step_from + calls->closingIdentRoom(kLinkLostSamples));
+        return Ending::Plain;
+    }
+    const bool in_place = step_from <= calls->closingIdentBy(last_evidence, kLinkLostSamples);
+    return in_place ? Ending::Plain : Ending::Unnamed;
+}
+
 // Whether a DATA burst reaching the air by `on_air` keeps to the turn: the holder's any time, a
 // grantee's only with its answer inside the span.
 bool StationCore::Impl::mayKeyBurst(SampleTime on_air) const {
     const session::TurnKeeper& turns = calls->turns();
-    return turns.holds() ||
-           turns.mayBurst(on_air + grantTiming(data_band, data_tx->rung(), 0, 0).burst);
+    return turns.holds() || turns.mayBurst(on_air + grantedBurst());
+}
+
+// The longest burst it may be: a retry can go at a slower rung.
+SampleTime StationCore::Impl::grantedBurst() const {
+    return grantTiming(data_band, data_tx->rung(), 0, 0).burst;
 }
 
 }  // namespace ultra::engine

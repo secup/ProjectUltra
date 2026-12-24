@@ -33,19 +33,6 @@
 
 namespace ultra::session {
 
-// The reply rule's constants are the protocol's (wire/reply_timing.hpp); session's names for them.
-inline constexpr SampleTime kReplyGuard = wire::kReplyGuard;
-inline constexpr SampleTime kMaxAnswerLateness = wire::kMaxAnswerLateness;
-// The longest deaf-after a frame can announce (wire::ControlFrame's deaf_after_ms).
-inline constexpr SampleTime kMaxDeafAfter = samplesFromMs(wire::kMaxDeafMs);
-
-// A deaf-after as this station's frames announce it: rounded up to whole wire::kDeafTickMs ticks.
-// The peer times its replies from this, so an observer of the air checks them against it.
-constexpr SampleTime announcedDeafAfter(SampleTime deaf_after) {
-    constexpr SampleTime kTick = samplesFromMs(wire::kDeafTickMs);
-    return (deaf_after + kTick - 1) / kTick * kTick;
-}
-
 // Reports arrive in the order jobs were taken, exactly once each (audio::Playout's order). A report
 // of an ended exchange still determines identification and the peer's possible reply turn.
 class CallControl {
@@ -65,13 +52,15 @@ class CallControl {
               bool keep_open = false);
     // Ends the call: if connected, a Disconnect once the peer hears again, this station's Ident
     // behind it; else an Ident if owed (session.md, Identification). Work not yet taken is dropped.
-    // `receiving`: the engine still answers the peer's bursts and holds the Disconnect
-    // (retimeDisconnect), whoever has the turn.
-    void hangUp(bool receiving = false);
-    // The queued Disconnect (one a hang-up left, not yet taken) keys no earlier than `not_before`.
-    // The engine holds it while a DATA burst it committed is on the air and its end unknown, then
-    // sets the peer's latest possible answer's end. Jobs behind it wait.
-    void retimeDisconnect(SampleTime not_before);
+    // Receiving: the engine still answers the peer's bursts and holds the Disconnect
+    // (retimeDisconnect), whoever has the turn. Unnamed: the place this station's closing Ident had
+    // is over, so it stays owed to its next transmission.
+    enum class Ending : std::uint8_t { Plain, Receiving, Unnamed };
+    void hangUp(Ending ending = Ending::Plain);
+    // What a hang-up left queued (the Disconnect, or the closing Ident where it keys none) keys no
+    // earlier than `not_before`. The engine holds it while a DATA burst it committed is on the air
+    // and its end unknown, then sets the peer's latest possible answer's end. Jobs behind it wait.
+    void retimeDisconnect(SampleTime not_before, SampleTime start_by = kNoLatest);
     // The queued Disconnect is not needed (the peer's own Disconnect ended its call, or the peer
     // gave it up): it goes, and with it its Ident, so this station identifies alone if it owes it.
     void dropDisconnect();
@@ -81,6 +70,14 @@ class CallControl {
     // `next`, that Ident, and when the callee's in answer is over.
     bool nameDue(SampleTime next, SampleTime room, bool answered) const;
     void nameInCall(SampleTime next);
+    // The holder, about to grant the turn at `next`: true, its Ident queued, if its callsign could
+    // come too late behind that grant's attempts and a poll `poll` later.
+    bool namesBeforeGrant(SampleTime next, SampleTime poll);
+    // Two ends that both lost the call (link.md): the grantee's place for its closing Ident,
+    // counted from the Grant heard at `heard`, and what the other station adds to its own wait for
+    // it.
+    SampleTime closingIdentBy(SampleTime heard, SampleTime waited) const;
+    SampleTime closingIdentRoom(SampleTime waited) const;
     SampleTime namingOver() const { return naming_.over(); }
     // Air still owed to a previous turn, even across a redial to another station.
     void holdJobsUntil(SampleTime free_at) { air_free_at_ = std::max(air_free_at_, free_at); }

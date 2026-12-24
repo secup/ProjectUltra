@@ -66,6 +66,20 @@ SampleTime CallControl::calleeIdentOver(Band band, SampleTime answer_end, Sample
     return link::afterLatestAnswer(closing, longFrameSamples(band), deaf_after);
 }
 
+// From the Grant's end, as its sender counts.
+SampleTime CallControl::closingIdentBy(SampleTime heard, SampleTime waited) const {
+    const SampleTime grant = tx::robustFrameSamples(
+        band_, tx::kControlModulation,
+        tx::controlCode(tx::kControlModulation, wire::kShortContentBytes).air_bits);
+    return heard + grant + waited + settings_.reply_slack;
+}
+
+SampleTime CallControl::closingIdentRoom(SampleTime waited) const {
+    return link::replyNotBefore(settings_.reply_slack + longFrameSamples(band_) + link::kRoundTrip +
+                                    link::clockStretch(waited),
+                                peer_deaf_after_);
+}
+
 void CallControl::leaveReplyTurn() {
     if (deadline_) holdJobsUntil(missedAnswerOver(band_, *deadline_));
     holdJobsUntil(callee_ident_until_);

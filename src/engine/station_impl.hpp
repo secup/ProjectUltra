@@ -81,6 +81,7 @@ struct StationCore::Impl {
     void holdTurn(SampleTime from);
     void grantAgain();
     bool mayKeyBurst(SampleTime on_air) const;
+    SampleTime grantedBurst() const;
     void abandonDial(SampleTime at, TransferEnd why = TransferEnd::LinkLost);
     void emitCallEvents(SampleTime at);
     bool deliverFirstBurst(const rx::RxEvent& event);
@@ -114,12 +115,14 @@ struct StationCore::Impl {
     bool pastLinkLost(SampleTime air) const;
     void noteEvidence(SampleTime air);
     void hangUpCall(bool operator_command);
+    session::CallControl::Ending lostCallEnding();
     void releaseTeardown(const KeyedJob& job, const audio::KeyDownReport& report);
     void takeReports(SampleTime from);
     // A receiver's hang-up (station_close.cpp, docs/design/link.md Close).
     void enterClosing();
     void endClosing();
     bool closingHeard(const session::Heard& heard);
+    bool closingGranted(const wire::ControlFrame& frame, SampleTime end);
     bool deliverSignature(const rx::RxEvent& event,
                           const std::optional<wire::Signature>& signature);
     bool closingHolds(SampleTime decided_through);
@@ -241,6 +244,7 @@ struct StationCore::Impl {
     // of its grant sends it from its start.
     std::optional<link::PreparedBatch> turn_batch;
     std::uint16_t data_turn = 0;        // the transfer's turn
+    bool link_lost = false;             // the hang-up under way is the link-lost timer's
     std::uint8_t taken_attempt = 0;     // Granted: the attempt this station's batch was set up for
     SampleTime turn_decided = 0;        // everything on the air until then is decided
     SampleTime content_at = 0;          // the call's last content either way, or its start
@@ -270,7 +274,8 @@ struct StationCore::Impl {
     // stays, answering the call's bursts with Close until the sender's Disconnect or the sender
     // surely gave up; the held one never keys (station_close.cpp).
     bool closing = false;
-    std::uint16_t closing_seq = 0;               // the closing call's seq: its Disconnect's
+    std::uint16_t closing_seq = 0;  // the closing call's seq: its Disconnect's
+    session::TurnKeeper closing_turns{session::DataRole::Receiver};  // whose turn it was
     std::optional<wire::Callsign> closing_peer;  // its peer's callsign, if known
     SampleTime closing_until = 0;  // the sender surely gave up (air time; fixed at the hang-up)
     std::optional<session::AwaitedAsk> closing_ask;  // the closing call still answers this frame 3

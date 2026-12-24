@@ -208,8 +208,10 @@ void StationCore::Impl::hangUpCall(bool operator_command) {
     // The sender listens for an ACK. Keep the receiver and its key for a retry if the
     // file's rejection or the operator's hang-up is lost on the air (link.md, Close).
     // Once the peer gave the turn back there is nothing left to answer.
-    if (own_call && data_rx && !calls->turns().holds() &&
-        (operator_command || data_rx->mustClose())) {
+    // A Grant it can still reply to gets the Disconnect.
+    const bool answers = data_rx && !calls->turns().holds() &&
+                         !calls->turns().mayDecline(std::max(step_from, calls->peerFreeAt()));
+    if (own_call && answers && (operator_command || data_rx->mustClose())) {
         enterClosing();
         return;
     }
@@ -224,7 +226,7 @@ void StationCore::Impl::hangUpCall(bool operator_command) {
     if (hold)
         held_teardown = HeldTeardown{*data_generation, data_tx->timing(),
                                      data_tx->ackShape().rendered_samples, data_tx->lateBy()};
-    if (own_call || operator_command) calls->hangUp();
+    if (own_call || operator_command) calls->hangUp(lostCallEnding());
     // The burst on the air ends we know not when: its report sets the Disconnect's time.
     if (hold) calls->retimeDisconnect(kHeldJob);
     dropStaleData();
@@ -250,7 +252,8 @@ std::optional<audio::KeyDown> StationCore::Impl::ackKeyDown(const AckJob& ack,
     const SampleTime start = audio::audioStart(k, ack.not_before, key_down.lead_in,
                                                key_down.frames_ready, take_until - period_size) +
                              static_cast<SampleTime>(key_down.lead_in) + k.output_latency;
-    if (start > ack.not_before + wire::kMaxAnswerLateness) return std::nullopt;
+    key_down.start_by = ack.not_before + wire::kMaxAnswerLateness;
+    if (start > key_down.start_by) return std::nullopt;
     std::vector<float> audio = tx::voxLeadIn(key_down.lead_in, settings.peak);
     const std::vector<float> frames =
         tx::renderAck(data_band, ack.word, ack.key, *ack.shape, settings.peak);
@@ -292,6 +295,7 @@ std::optional<tx::TxJob> StationCore::Impl::nextBurst(SampleTime from, SampleTim
         (void)senderEnded(from);  // planning found a frame's sends spent
         return std::nullopt;
     }
+    if (!calls->turns().holds()) job->start_by = calls->turns().burstBy(grantedBurst());
     calls->turns().burstTaken();
     return job;
 }
@@ -320,6 +324,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
             const std::optional<tx::TxJob> job = nextBurst(from, take_until);
             if (!job) return;
             key_down = dataKeyDown(*job, take_until);
+            key_down.start_by = job->start_by;
             keyed_job.kind = KeyedJob::Kind::Data;
             keyed_job.data_frames = static_cast<std::uint32_t>(job->frames.size());
             keyed_job.rung = job->rung;
@@ -345,11 +350,13 @@ void StationCore::Impl::checkLinkLost(SampleTime decided_through) {
 // its file is not whole. Any other call just ends (a received file, a caller with nothing to send:
 // the answerer cannot tell from the handshake whether a file was meant).
 void StationCore::Impl::linkLost(SampleTime at) {
+    link_lost = true;
     if (data_tx || (data_rx && data_heard && !file_received)) {
         failTransfer(at, file_unidentified ? TransferEnd::PeerUnidentified : TransferEnd::LinkLost);
-        return;
+    } else {
+        hangUpCall(false);
     }
-    hangUpCall(false);
+    link_lost = false;
 }
 
 }  // namespace ultra::engine

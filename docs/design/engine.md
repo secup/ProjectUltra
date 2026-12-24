@@ -886,7 +886,8 @@ station is not idle fails under its own number, and the one under way goes on. A
 has 0. `TransferFailed` may come on either side of the call's end, and `ItemsTaken` before `Connected`.
 
 `ItemsTaken` says when a call's sender took the peer's first items from the queue, and how many. It
-comes once per number at most and never after the number's end: a dial that ends without it sent
+comes once per number at most (a call kept open: once for each batch, below) and never after the
+number's end: a dial that ends without it sent
 nothing and leaves the queue as it was. Items taken are never queued again, and each has one
 outcome: `FileSent` in the queue's order, then one `TransferFailed` for all the rest, if any, also
 when this station hangs up (`HungUp`). An event queue the frontend lets fill keeps all of these. A
@@ -1011,6 +1012,31 @@ takes on the connect pick's odds.
   saves two of them. A stream too long for a short call is priced with the full one.
 - **What it leaves out:** a failed short call and the full call behind it, another station's
   traffic, and a channel that changes.
+
+### A call kept open
+
+`call(to, dial, keep_open)` keeps the call up past its batch (link.md, Turn hand-over). The rules of
+the turn are `session::TurnKeeper`'s, its frames and setups `CallControl`'s (`call_turns.cpp`); what
+this station does with it is `station_turns.cpp`, once each control step:
+
+- **Granted the turn**, it sends what is queued for the peer's proven callsign, or says Empty.
+  Nothing else tells it what to send: the frontend queues items as for a call (`queueItem`), at any
+  time, on either side.
+- **Holding it**, it sends at once behind the peer's Empty, else gives the turn: at once behind its
+  own batch, then at a poll that waits as long again as the call has been idle, 5 to 60 s. Ten
+  minutes with no content either way close the call.
+- **A grant nobody took** goes again after its span, a rung slower, three times in all; then the
+  Disconnect.
+
+**Batches.** Each turn's items are taken together as it starts: one `ItemsTaken` for each, on either
+side, and every transfer event carries `seq` and `turn`, which name the batch. `dial` is the call's
+number, 0 at the station that was called, and receipts for two batches can have the same `item_end`:
+a frontend matches by turn. A batch both of whose answers are lost ends in one `TransferFailed` and
+is not queued again: it may have arrived.
+
+**The latest start.** A key-down carries `start_by` (audio.md): a grantee's burst whose answer would
+pass the span, a reply past its place, an ACK past the answer envelope. Playout checks it as it
+keys, so a control thread that stalled between its decision and the card puts nothing on the air.
 
 ## Duty
 

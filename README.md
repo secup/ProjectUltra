@@ -237,8 +237,8 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
 - The reply window carries the path's round trip: `wire::kMaxPropagation` (139 ms, the long path
   through its hops) twice on every waiting station's latest, and `link::replyWindowStarts()` for a
   search of it (Windows). Next: sync_cost's reply window and the null harness read it (Mac).
-- link.md, Open: the step-down count (2 against 3) measured on whole calls; turn hand-over after
-  a file; the PA duty bound measured on a radio (Windows). (The link-lost timer across real bursts
+- link.md, Open: the step-down count (2 against 3) measured on whole calls;
+  the PA duty bound measured on a radio (Windows). (The link-lost timer across real bursts
   is pinned: tests/engine/test_burst_link_lost.cpp.)
 - The adaptive OFDM carrier mask for IF filters narrower than 2.8 kHz: designed and measured before
   it is built (link.md, Open).
@@ -276,8 +276,10 @@ callee's callsign from elsewhere), VOX handling, carrier sense. Manual accept is
 (session.md, The operator accepts; Windows). The periodic Ident inside a long
 contact is written: both stations name themselves at least every ten minutes, with no setting
 (session.md, Inside a long contact; Windows). Turn
-hand-over, so both stations send within one call: today data goes caller to callee only, and a
-reply costs a new call (link.md, Open; Windows). Resume: an interrupted transfer continues in a
+hand-over, so both stations send within one call the caller keeps open, is written
+([link.md](docs/design/link.md#turn-hand-over-m7-both-stations-send-within-one-call),
+[engine.md](docs/design/engine.md#a-call-kept-open); Windows). Left of it: the option in the GUI,
+CLI and TNC, the poll's intervals measured, and runs on fading channels. Resume: an interrupted transfer continues in a
 later call from the pieces the receiver holds (Windows). The give-up time scales with the payload's
 expected time (Windows). From session.md, Open: a hang-up
 while the answer is on the air; the connect time against SPEC's 11.0 s (user decides whether the

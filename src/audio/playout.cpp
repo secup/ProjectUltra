@@ -115,6 +115,12 @@ void Playout::startNext(SampleTime now, SampleTime end) {
     if (end + keyLead(timing_) <= wanted) return;
     audio_start_ =
         audioStart(timing_, current_.not_before, current_.lead_in, current_.frames_ready, now);
+    const SampleTime frames =
+        audio_start_ + static_cast<SampleTime>(current_.lead_in) + timing_.output_latency;
+    if (frames > current_.start_by) {
+        skip(frames);
+        return;
+    }
     radiated_start_ = radiatedStart(audio_start_ + timing_.output_latency);
     publishOnAir(radiated_start_, kOpen);
     goDeaf(ptt() ? now + soonest(timing_) : audio_start_ + timing_.output_latency);
@@ -194,6 +200,23 @@ Playout::OnAir Playout::onAir() const {
         if ((before & 1U) == 0 && on_air_version_.load(std::memory_order_relaxed) == before)
             return {start, end};
     }
+}
+
+// Nothing was keyed: the times are where its frames would have been, for the peer that waits there.
+void Playout::skip(SampleTime frames) {
+    const std::size_t length = current_.audio->capacity() - current_.lead_in;
+    report_.on_air_start = frames;
+    report_.on_air_end = frames;
+    report_.frame_start = frames;
+    report_.scheduled_start = frames;
+    report_.frame_end = frames;
+    report_.planned_end = frames + static_cast<SampleTime>(length);
+    report_.released = frames;
+    report_.hears_again = frames;
+    report_.first_missing = 0;
+    report_.spent = std::move(current_.audio);
+    reporting_ = true;
+    active_.store(false, std::memory_order_release);
 }
 
 void Playout::finish(SampleTime released) {

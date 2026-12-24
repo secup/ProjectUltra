@@ -295,6 +295,7 @@ void StationCore::Impl::submitJobs(SampleTime take_until) {
         std::optional<tx::TxJob> job = calls->takeJob();
         if (!job) break;
         audio::KeyDown key_down = keyDownAt(std::max(job->not_before, turn_held_until), take_until);
+        key_down.start_by = job->start_by;
         key_down.audio = std::make_unique<audio::KeyDownAudio>(
             tx::renderJob(*job, settings.peak, key_down.lead_in));
         const bool queued = playout.submit(std::move(key_down));

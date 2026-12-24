@@ -56,6 +56,29 @@ ULTRA_TEST(pttKeysEarlyEnoughForTheFramesToStartOnTime) {
 // The radiated audio as it plays (the duty meter's): its start from the key on, open until its
 // last sample, then the report's span, kept until the next key-down keys. PTT with no lead-in:
 // the frames' span.
+// Handed over in the period at 480, its frames start at 1200 at the soonest: a limit there keys it,
+// one sample less never touches the radio, and what follows keys as ever.
+ULTRA_TEST(aKeyDownPastItsLatestStartIsNeverKeyed) {
+    for (const SampleTime start_by : {SampleTime{1200}, SampleTime{1199}}) {
+        Playout playout(kCat, 2);
+        std::vector<float> period(480);
+        CHECK(!playout.period(0, period));
+        KeyDown late = ones(0, 2000);
+        late.start_by = start_by;
+        CHECK(playout.submit(std::move(late)));
+        const bool keyed = playout.period(480, period);
+        CHECK(keyed == (start_by == 1200));
+        if (keyed) continue;
+        CHECK(!playout.busy() && !playout.deaf(1200) && playout.onAir().start == -1);
+        CHECK(!playout.period(960, period));
+        KeyDownReport report;
+        CHECK(playout.takeReport(report));
+        CHECK(report.first_missing == std::optional<std::size_t>{0} && report.spent);
+        CHECK(report.frame_start == 1200 && report.frame_end == 1200 && report.planned_end == 3200);
+        CHECK(playout.submit(ones(0, 100)) && playout.period(1440, period));
+    }
+}
+
 ULTRA_TEST(theAudioOnAirFollowsTheKeyDown) {
     Playout playout(kCat, 2);
     CHECK(playout.onAir().start == -1);

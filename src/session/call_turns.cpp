@@ -18,6 +18,17 @@ link::GrantTiming CallControl::grantTiming(SampleTime granter, SampleTime grante
     return settings_.grant_timing(band_, turn_rung_, granter, grantee);
 }
 
+// While the peer sends it asks for this station's Ident as it names itself; a turn it does not take
+// asks for nothing.
+bool CallControl::namesBeforeGrant(SampleTime next, SampleTime poll) {
+    const link::GrantTiming timing =
+        settings_.grant_timing(band_, peerRung(), announced_, peer_deaf_after_);
+    const SampleTime attempt = longFrameSamples(band_) + link::grantFence(0, timing);
+    if (!nameDue(next, TurnKeeper::kMaxAttempts * attempt + poll, false)) return false;
+    nameInCall(next);
+    return true;
+}
+
 void CallControl::queueWord(wire::TurnWord word, RungCode rung) {
     assert(setup_published_ && settings_.grant_timing);
     const TurnKeeper::Grant grant = word == wire::TurnWord::Grant
@@ -25,7 +36,10 @@ void CallControl::queueWord(wire::TurnWord word, RungCode rung) {
                                         : TurnKeeper::Grant{turns_.turn(), turns_.attempt()};
     const wire::TurnOver body{word, grant.turn, grant.attempt, rung,
                               static_cast<std::uint16_t>(announced_ / kSamplesPerMs)};
-    if (queue(ControlJob::TurnOver, {body}, peer_free_at_)) jobs_.back().word = body;
+    if (queue(ControlJob::TurnOver, {body}, peer_free_at_)) {
+        jobs_.back().word = body;
+        if (word == wire::TurnWord::Empty) jobs_.back().job.start_by = turns_.replyBy();
+    }
 }
 
 bool CallControl::wordQueued() const {

@@ -385,7 +385,6 @@ Pure, on seqs, words and sample times: no audio, no waveform.
   churn (Timeouts and failure), and rate keeps it rare by commanding up only on decoded frames
   (progress) and down only toward the slowest rung (finite); not re-probing an up step at once
   after one was commanded back is rate's to pin.
-- Turn hand-over (TurnOver) after a file: M3 sends in one direction.
 - The step-down's count, 2, measured (Codex on #137): on the reported ITU Good ACK FER (phy.md),
   independent losses give a spurious drop within 20 turns 77 % of the time at -10 dB (30 % FER),
   8 % at -6 dB and 1.4 % at -4 dB; at 3, 31 %, 0.6 % and 0.04 %. A spurious drop costs a rung
@@ -1296,8 +1295,9 @@ after ten minutes with no content sent either way. How soon it polls sets the ot
 against the air spent; to be measured, with the longest gap, a lost exchange included, inside the
 link-lost time. The other station has no way to ask for the turn: two stations that may both start
 can meet, and neither hears the other. Its Ident, when due, goes while it holds the turn and never
-inside a grant's span, and asks for the peer's as in a transfer: who asks follows the turn, not who
-called.
+inside a grant's span: ahead of a burst, or of a Grant whose attempts and the poll behind it could
+outlast the ten minutes, since a turn of short messages has no second burst to go ahead of. It
+asks for the peer's as in a transfer: who asks follows the turn, not who called.
 
 **Hanging up.** The holder keys its Disconnect. A receiver ends the transfer as it does today. A
 station Granted answers with the Disconnect. One Waiting or Silent keys nothing until its next

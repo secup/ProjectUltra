@@ -115,6 +115,70 @@ ULTRA_TEST(aHangUpBehindAnEmptyWaitsForTheNextGrant) {
     CHECK(words(p.a) == granted + 1 && simultaneous(p.a, p.b) == 0);
 }
 
+// B's answers are all lost: it sends its batch in the granted span only, twice at most, and reports
+// it unconfirmed once. Both stations then lose the call and name themselves, B first.
+ULTRA_TEST(aBatchWhoseAnswersAreLostIsReportedOnce) {
+    Pair p;
+    CHECK(p.a.core.queueItem(p.of_b, {}, fileOf(100, 1)) &&
+          p.b.core.queueItem(p.of_a, {}, fileOf(60, 2)));
+    CHECK(p.a.core.call(p.of_b, 17, true));
+    CHECK(p.until(120.0, [&] { return !p.b.taken.empty(); }));
+    p.b.deaf_to_peer = true;
+    const auto idents = [](const Station& s) {
+        return std::ranges::count(s.controls_sent, session::ControlJob::Ident,
+                                  &StationEvent::control);
+    };
+    const int before = p.b.sent;
+    CHECK(p.until(260.0, [&] { return idents(p.a) == 1 && idents(p.b) == 1; }));
+    CHECK(p.b.sent - before == 3);  // the burst, its retry, the Ident
+    CHECK((p.b.failed_why == std::vector{TransferEnd::LinkLost}) && p.b.taken.size() == 1);
+    CHECK(receipts(p.a, Kind::FileReceived) == 1 && p.a.failed_why.empty());
+    CHECK(p.b.saw(Kind::Disconnected));
+    CHECK(p.b.controls_sent.back().at < p.a.controls_sent.back().at);
+    // A heard that Ident: evidence, so its own timer runs once more.
+    CHECK(p.until(260.0, [&] { return p.a.saw(Kind::Disconnected); }));
+    CHECK(simultaneous(p.a, p.b) == 0);
+}
+
+// The operator hangs up while B's first burst is on the air: the Ident waits for its answer.
+ULTRA_TEST(aHangUpDuringAGrantedBurstWaitsForItsAnswer) {
+    Pair p;
+    CHECK(p.b.core.queueItem(p.of_a, {}, fileOf(60, 2)) && p.a.core.call(p.of_b, 18, true));
+    CHECK(p.until(120.0, [&] { return !p.b.taken.empty(); }));
+    const std::size_t at = p.b.air.size();
+    CHECK(p.until(30.0, [&] { return p.b.air.size() > at + 48'000 && p.b.air.back() != 0.0F; }));
+    CHECK(p.b.core.hangUp());
+    CHECK(p.until(400.0, [&] { return p.a.saw(Kind::Disconnected); }));
+    CHECK(simultaneous(p.a, p.b) == 0 && p.b.failed_why.size() == 1);
+}
+
+// Short messages both ways, each batch one burst: no second burst for an Ident to go ahead of, yet
+// neither station keys ten minutes without its callsign.
+ULTRA_TEST(shortMessagesNeverOutlastTheTenMinutes) {
+    Pair p;
+    CHECK(p.a.core.queueItem(p.of_b, {}, fileOf(20, 1)) && p.a.core.call(p.of_b, 19, true));
+    std::size_t queued_a = 1;
+    std::size_t queued_b = 0;
+    CHECK(!p.until(900.0, [&] {
+        if (p.a.taken.size() == queued_a)
+            CHECK(p.a.core.queueItem(p.of_b, {}, fileOf(20, 2 * ++queued_a)));
+        if (p.b.taken.size() == queued_b)
+            CHECK(p.b.core.queueItem(p.of_a, {}, fileOf(20, 2 * ++queued_b + 1)));
+        return p.a.saw(Kind::Disconnected) || p.b.saw(Kind::Disconnected);
+    }));
+    for (const Station* s : {&p.a, &p.b}) {
+        CHECK(receipts(*s, Kind::FileSent) >= 10 && s->failed_why.empty());
+        SampleTime named = 0;
+        for (const StationEvent& c : s->controls_sent) {
+            if (c.control == session::ControlJob::TurnOver) continue;
+            CHECK(c.at - named <= samplesFromMs(600'000));
+            named = c.at;
+        }
+        CHECK(p.air.at - named <= samplesFromMs(600'000));
+    }
+    CHECK(simultaneous(p.a, p.b) == 0);
+}
+
 // The first Grant lost: the same turn again after its span, and the batch arrives once.
 ULTRA_TEST(aLostGrantDelaysTheBatchAndNothingElse) {
     Pair p;

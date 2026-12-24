@@ -186,6 +186,11 @@ release (a prefix missing at a period start drops PTT in that period, as a whole
 there would; a fault inside a VOX lead-in reports an empty frame span and hangs from the last
 tone sample), and the full report queue.
 
+**The latest start** (`KeyDown::start_by`, `aKeyDownPastItsLatestStartIsNeverKeyed`): a key-down
+whose frames could only start later is never keyed, PTT or VOX. Its report has `first_missing` 0, an
+empty frame span where they would have started, and `planned_end` as announced, so its owner waits
+out the turn as after any fault.
+
 **Built in S4a-2** (`KeyDownAudio::close`, `capacity`, `KeyDownReport::planned_end`): a streamed
 burst's key-down is made for the announced burst and may be closed early (a stopped stream). It
 then ends cleanly at what was published, even nothing (no sample missing: a closed end is not a

@@ -107,7 +107,7 @@ bool CallControl::call(const wire::Callsign& peer, std::size_t stream_bytes, std
     return state_ == CallState::Calling;  // encoding failure returns to Idle
 }
 
-void CallControl::hangUp(bool receiving) {
+void CallControl::hangUp(Ending ending) {
     if (state_ == CallState::Idle) return;
     // An answer already on the air will connect the caller: it gets a Disconnect, as a call that
     // is up does. An answer not yet taken dies with the exchange, unsent.
@@ -118,16 +118,18 @@ void CallControl::hangUp(bool receiving) {
     const bool connected = state_ == CallState::Connected || answer_on_air || by_burst_;
     // Past the first hand-over only the turn's holder may close, and not into a grant's span; or
     // the station just granted it, in place of an answer.
-    const bool closes = connected && (receiving || turns_.turn() == 0 || turns_.holds() ||
-                                      turns_.mayDecline(peer_free_at_));
+    const bool closes = connected && (ending == Ending::Receiving || turns_.turn() == 0 ||
+                                      turns_.holds() || turns_.mayDecline(peer_free_at_));
     peerBusyUntil(turns_.fence().value_or(0));
+    const SampleTime start_by = turns_.state() == TurnState::Granted ? turns_.replyBy() : kNoLatest;
     leaveReplyTurn();
     endExchange();
     state_ = CallState::Idle;
     // The Disconnect names this station behind it: it leaves the frequency identified.
     if (closes) {
         if (!queue(ControlJob::Disconnect, {wire::Disconnect{}, ident()}, peer_free_at_)) return;
-    } else {
+        retimeDisconnect(peer_free_at_, start_by);
+    } else if (ending != Ending::Unnamed) {
         identifyAtEnd(peer_free_at_);
     }
     emit(CallEventKind::Disconnected);
@@ -381,19 +383,6 @@ void CallControl::timeOut(SampleTime deadline, SampleTime decided_through) {
     // a short attempt included: a hold past them would close up two callers' slots.
     const auto slot = static_cast<SampleTime>(splitmix64Next(rng_) % kBackoffSlots);
     retry_at_ = std::max(decided_through, airFreeAt()) + slot * exchangeSamples(band_, announced_);
-}
-
-void CallControl::retimeDisconnect(SampleTime not_before) {
-    for (QueuedJob& queued : jobs_)
-        if (queued.kind == ControlJob::Disconnect) {
-            queued.job.not_before = not_before;
-            return;
-        }
-}
-
-void CallControl::dropDisconnect() {
-    std::erase_if(jobs_, [](const QueuedJob& q) { return q.kind == ControlJob::Disconnect; });
-    identifyAtEnd(0);
 }
 
 }  // namespace ultra::session

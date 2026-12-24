@@ -36,13 +36,14 @@ void StationCore::Impl::enterClosing() {
     closing = true;
     closing_seq = calls->callSeq();
     closing_peer = calls->peerCallsign();
+    closing_turns = calls->turns();
     closing_ask = calls->awaitedAsk();
     // The hang-up's step on this station's clock is that instant on the air: no capture latency.
     closing_until = step_from + kClosingLifetime;
     data_rx->closeCall();
     for (AckJob& ack : acks_due)
         closeAck(ack);
-    calls->hangUp(true);
+    calls->hangUp(session::CallControl::Ending::Receiving);
     calls->retimeDisconnect(kHeldJob);
 }
 
@@ -56,6 +57,21 @@ void StationCore::Impl::endClosing() {
     file_unidentified.reset();  // reported when the call ended (linkLost, peerEndedTransfer)
     open_turn.reset();
     reapply_acceptance = true;
+}
+
+// The peer gives the closing call's station the turn, by the rules of any Grant: the held
+// Disconnect is its answer, in an answer's place. One that misses it is never keyed, and the peer's
+// grants run out.
+bool StationCore::Impl::closingGranted(const wire::ControlFrame& frame, SampleTime end) {
+    const auto* word = std::get_if<wire::TurnOver>(&frame.body);
+    if (!word || word->word != wire::TurnWord::Grant || lacks(data_band, word->rung)) return false;
+    const SampleTime deaf_after = samplesFromMs(word->deaf_after_ms);
+    const link::GrantTiming timing =
+        grantTiming(data_band, word->rung, deaf_after, data_rx->timing().my_deaf_after);
+    if (!closing_turns.heard(*word, end, timing)) return false;
+    calls->retimeDisconnect(link::replyNotBefore(end, deaf_after), closing_turns.replyBy());
+    endClosing();
+    return true;
 }
 
 // A control frame from the closing call's peer. Its Disconnect of this very call (its seq, to this
@@ -85,14 +101,7 @@ bool StationCore::Impl::closingHeard(const session::Heard& heard) {
             samplesFromMs(std::get<wire::ShortConnect>(frame.body).deaf_after_ms);
         repeatAck(heard.start, link::replyNotBefore(heard_until, deaf_after));
     }
-    // The peer gives this station the turn: the held Disconnect is its answer.
-    const auto* word = std::get_if<wire::TurnOver>(&frame.body);
-    if (word && word->word == wire::TurnWord::Grant && frame.seq == closing_seq) {
-        calls->retimeDisconnect(
-            link::replyNotBefore(heard_until, samplesFromMs(word->deaf_after_ms)));
-        endClosing();
-        return true;
-    }
+    if (frame.seq == closing_seq && closingGranted(frame, heard_until)) return true;
     if (!std::holds_alternative<wire::Disconnect>(frame.body) || frame.seq != closing_seq)
         return true;
     // The peer's Ident follows its Disconnect on the same key-down.
