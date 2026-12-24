@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
+#include <limits>
 #include <variant>
 
 #include "link/turn_timing.hpp"
@@ -52,6 +53,8 @@ void CallControl::turnTaken(const wire::TurnOver& word) {
         publishTurn(DataRole::Receiver, turns_.turn(), word.rung);
     } else {
         turns_.emptyTaken();
+        // Behind the last number no turn follows: only another attempt of this one, or the end.
+        if (turns_.turn() == std::numeric_limits<std::uint16_t>::max()) return;
         publishTurn(DataRole::Receiver, static_cast<std::uint16_t>(turns_.turn() + 1), word.rung);
     }
 }

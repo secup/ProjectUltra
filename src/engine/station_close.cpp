@@ -85,6 +85,14 @@ bool StationCore::Impl::closingHeard(const session::Heard& heard) {
             samplesFromMs(std::get<wire::ShortConnect>(frame.body).deaf_after_ms);
         repeatAck(heard.start, link::replyNotBefore(heard_until, deaf_after));
     }
+    // The peer gives this station the turn: the held Disconnect is its answer.
+    const auto* word = std::get_if<wire::TurnOver>(&frame.body);
+    if (word && word->word == wire::TurnWord::Grant && frame.seq == closing_seq) {
+        calls->retimeDisconnect(
+            link::replyNotBefore(heard_until, samplesFromMs(word->deaf_after_ms)));
+        endClosing();
+        return true;
+    }
     if (!std::holds_alternative<wire::Disconnect>(frame.body) || frame.seq != closing_seq)
         return true;
     // The peer's Ident follows its Disconnect on the same key-down.

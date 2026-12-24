@@ -114,7 +114,7 @@ void TurnKeeper::acknowledged() {
 
 void TurnKeeper::burstHeard() {
     if (state_ == TurnState::Granting) state_ = TurnState::Receiving;
-    if (state_ == TurnState::Waiting) pass(TurnState::Receiving);
+    if (state_ == TurnState::Waiting && turnsLeft()) pass(TurnState::Receiving);
 }
 
 void TurnKeeper::advance(SampleTime decided_through) {

@@ -50,6 +50,8 @@ void StationCore::Impl::driveTurn(SampleTime from) {
     if (closing || !data_generation || calls->setupGeneration() != data_generation) return;
     session::TurnKeeper& turns = calls->turns();
     turns.advance(turn_decided);
+    // A word not yet taken stands only while the turn is still this station's to give or refuse.
+    if (!turns.holds() && turns.state() != session::TurnState::Granted) calls->dropWord();
     // Called with nothing to send yet.
     if (!data_tx && calls->keepsOpen() && turns.state() == session::TurnState::Sending)
         turns.batchDone();

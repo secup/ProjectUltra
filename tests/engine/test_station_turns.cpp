@@ -91,6 +91,30 @@ ULTRA_TEST(anIdleCallCarriesWhatTheCalledStationQueues) {
     CHECK(p.a.failed_why.empty() && p.b.failed_why.empty() && simultaneous(p.a, p.b) == 0);
 }
 
+// B said Empty and hangs up: it keys nothing into A's turn, not even for a redial, and answers A's
+// next Grant with its Disconnect.
+ULTRA_TEST(aHangUpBehindAnEmptyWaitsForTheNextGrant) {
+    Pair p;
+    CHECK(p.a.core.call(p.of_b, 15, true));
+    const auto words = [](const Station& s) {
+        return std::ranges::count(s.controls_sent, session::ControlJob::TurnOver,
+                                  &StationEvent::control);
+    };
+    CHECK(p.until(60.0, [&] { return words(p.b) == 1; }));
+    const int sent = p.b.sent;
+    const auto granted = words(p.a);
+    CHECK(p.b.core.hangUp() && p.b.core.call(callsignOf("K1ABC"), 16));
+    CHECK(p.until(60.0, [&] { return words(p.a) > granted; }));
+    CHECK(p.b.sent == sent);
+    CHECK(p.until(30.0, [&] { return p.a.saw(Kind::Disconnected); }));
+    // Its key-down's report comes after the Ident behind it.
+    CHECK(p.until(10.0, [&] {
+        return std::ranges::count(p.b.controls_sent, session::ControlJob::Disconnect,
+                                  &StationEvent::control) == 1;
+    }));
+    CHECK(words(p.a) == granted + 1 && simultaneous(p.a, p.b) == 0);
+}
+
 // The first Grant lost: the same turn again after its span, and the batch arrives once.
 ULTRA_TEST(aLostGrantDelaysTheBatchAndNothingElse) {
     Pair p;
