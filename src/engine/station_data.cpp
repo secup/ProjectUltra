@@ -24,6 +24,7 @@
 #include "tx/ofdm_burst.hpp"
 #include "tx/release_bound.hpp"
 #include "tx/tx_job.hpp"
+#include "wire/reply_timing.hpp"
 
 namespace ultra::engine {
 
@@ -290,6 +291,14 @@ void StationCore::Impl::noteEvidence(SampleTime air) {
     if (!pastLinkLost(air)) last_evidence = std::max(last_evidence, air);
 }
 
+// An ACK that had to key a period ago to start within its envelope: the peer has stopped listening
+// for it, and it would meet the peer's next turn.
+void StationCore::Impl::dropLateAcks(SampleTime take_until) {
+    std::erase_if(acks_due, [&](const AckJob& ack) {
+        return keysNow(ack.not_before + wire::kMaxAnswerLateness, take_until - period_size);
+    });
+}
+
 // After session's jobs: the answerer's ACKs, then the sender's next burst, each when Playout would
 // key it (nextJob charges sends, so it is planned only then).
 void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
@@ -297,6 +306,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
     // The call's generation as the loop began: an iteration that ended the call (its sender's
     // limits spent) keys nothing more.
     const std::uint32_t generation = *data_generation;
+    dropLateAcks(take_until);
     while (data_generation == generation && playout.readyToKey(take_until - period_size)) {
         audio::KeyDown key_down{};
         KeyedJob keyed_job{KeyedJob::Kind::Ack, generation};

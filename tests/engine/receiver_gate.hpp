@@ -52,6 +52,16 @@ struct ReceiverGate {
         return out;
     }
 
+    // Queues the call's first ACK once more, due `later`: a second answer to one burst.
+    static bool answerAgain(StationCore& core, SampleTime later) {
+        auto& s = *core.impl_;
+        if (!s.first_burst_ack) return false;
+        AckJob again = *s.first_burst_ack;
+        again.not_before += later;
+        s.acks_due.push_back(again);
+        return true;
+    }
+
     // Control runs normally. The receiver either stays off or waits for the first queued
     // period before its simulated preemption.
     static void startControl(StationCore& core) {
