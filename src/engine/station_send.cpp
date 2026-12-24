@@ -16,19 +16,13 @@ namespace ultra::engine {
 
 void StationCore::Impl::installSender(const session::DataSetup& setup, SampleTime at) {
     if (!dialled) return;
+    std::size_t taken = 0;
     if (!dialled->batch) {
         const auto queue = std::ranges::find(queues, dialled->peer, &PeerQueue::peer);
         if (queue == queues.end()) return;
-        const std::size_t items = dialled->items;
-        dialled->batch = queue->items.take(items);
+        taken = dialled->items;
+        dialled->batch = queue->items.take(taken);
         if (queue->items.empty()) queues.erase(queue);
-        StationEvent event{};
-        event.kind = StationEventKind::ItemsTaken;
-        event.at = at;
-        event.peer = setup.peer;
-        event.seq = setup.seq;
-        event.items = static_cast<std::uint32_t>(items);
-        emit(event);
     }
     const link::PreparedBatch batch = *dialled->batch;
     // A first burst may still give way to a Connect, whose sender sends it all again.
@@ -42,6 +36,14 @@ void StationCore::Impl::installSender(const session::DataSetup& setup, SampleTim
     data_tx =
         std::make_unique<DataSender>(setup, me, batch.stream, settings.chirpless_floor_db, prefix);
     data_tx->trackItems(batch.ends);
+    if (taken == 0) return;  // a full call sends its first burst's batch again
+    StationEvent event{};
+    event.kind = StationEventKind::ItemsTaken;
+    event.at = at;
+    event.peer = setup.peer;
+    event.seq = setup.seq;
+    event.items = static_cast<std::uint32_t>(taken);
+    emit(event);
 }
 
 // The dial is over. A batch it still holds went out in a first burst nobody answered, and perhaps
