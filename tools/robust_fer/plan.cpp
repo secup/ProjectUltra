@@ -138,7 +138,7 @@ bool readChirp(const sweep::Options& options, Plan& plan) {
     if (const auto found = options.find("prior-error-hz"); found != options.end()) {
         const std::optional<double> error = sweep::parseNumber(found->second);
         if (plan.chirp != sync::ChirpLength::Short || !error ||
-            std::abs(*error) > plan.prior_bound_hz.value_or(kShortPriorBoundHz))
+            std::abs(*error) > plan.prior_bound_hz.value_or(shortPriorBoundHz(plan.band)))
             return false;
         plan.prior_error_hz = *error;
         if (*error != 0.0)
@@ -197,7 +197,7 @@ FrameSetup setupOf(const Plan& plan, RungCode rung) {
             .if_filter = plan.if_filter,
             .chirp = plan.chirp,
             .prior_error_hz = plan.prior_error_hz,
-            .prior_bound_hz = plan.prior_bound_hz.value_or(kShortPriorBoundHz),
+            .prior_bound_hz = plan.prior_bound_hz,
             .prior_previous = plan.prior_previous};
 }
 

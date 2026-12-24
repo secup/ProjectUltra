@@ -312,10 +312,12 @@ FrameResult FrameRunner::run(std::uint64_t seed) const {
         setup_.prior_previous && !previous ? sync::ChirpLength::Full : setup_.chirp;
     const std::vector<std::uint8_t> block = drawBlock(seed, call_.data);
     const Reception heard = hear(seed, block, chirp, [&](const sim::LinkTruth& link) {
-        return previous ? *previous
-                        : sync::CfoPrior{.hz = link.dial_offset_hz + setup_.prior_error_hz,
-                                         .bound_hz = setup_.prior_bound_hz,
-                                         .certified = false};
+        return previous
+                   ? *previous
+                   : sync::CfoPrior{
+                         .hz = link.dial_offset_hz + setup_.prior_error_hz,
+                         .bound_hz = setup_.prior_bound_hz.value_or(shortPriorBoundHz(setup_.band)),
+                         .certified = false};
     });
     FrameResult result = judge(heard.events, block, heard.chirp_start, call_, shape_);
     result.heard_previous = previous.has_value();

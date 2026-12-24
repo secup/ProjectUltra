@@ -2,7 +2,6 @@
 // they leave to key and hand a received file to the frontend.
 
 #include <algorithm>
-#include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>

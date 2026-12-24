@@ -54,8 +54,9 @@ bool wireAccepts(std::span<const std::uint8_t> info, const rx::RobustShape& shap
 // turn and more (its frames are 2-4 s apart).
 inline constexpr double kShortPriorAgeS = 10.0;
 // The short chirp's prior bound: a frame read at its own full chirp, grown by the dial's drift.
-inline constexpr double kShortPriorBoundHz =
-    sync::phantomBoundHz(sync::kWideChirp) + sync::kDialDriftHzPerS * kShortPriorAgeS;
+constexpr double shortPriorBoundHz(Band band) {
+    return sync::phantomBoundHz(sync::chirpOf(band)) + sync::kDialDriftHzPerS * kShortPriorAgeS;
+}
 
 struct FrameSetup {
     RungCode rung;  // a robust data rung: its own frame (rx::robustDataShape)
@@ -74,11 +75,11 @@ struct FrameSetup {
     // grown by the dial's drift over kShortPriorAgeS (sync.md, Short chirps).
     sync::ChirpLength chirp = sync::ChirpLength::Full;
     // Short only (--prior-error-hz): the prior's centre this far above the offset the receiver
-    // hears, at most its bound either way (kShortPriorBoundHz): where a station's prior may stand.
+    // hears, at most its bound either way (shortPriorBoundHz): where a station's prior may stand.
     double prior_error_hz = 0.0;
     // Short only (--prior-bound-hz): the centred prior's bound, the CFO span the frame is read over
-    // (spread searches it); kShortPriorBoundHz unless given.
-    double prior_bound_hz = kShortPriorBoundHz;
+    // (spread searches it); the band's shortPriorBoundHz unless given.
+    std::optional<double> prior_bound_hz{};
     // --prior previous: before each frame the receiver hears the sender's frame before it, this
     // rung's frame behind the full chirp on its own draw. A station names the short chirp only
     // after a frame it decoded, at the prior it keeps from that frame (engine::namedChirpPrior),

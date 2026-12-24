@@ -305,8 +305,16 @@ void checkShortChirpPlans() {
     const auto wide = plan({"--chirp", "short", "--prior-bound-hz", "19", "--prior-error-hz", "8"});
     check(wide && wide->tx_label == "station.short.priorp8.bound19" &&
               setupOf(*wide, RungCode{3}).prior_bound_hz == 19.0 && centred &&
-              setupOf(*centred, RungCode{3}).prior_bound_hz == kShortPriorBoundHz,
+              !setupOf(*centred, RungCode{3}).prior_bound_hz,
           "a prior's bound is an arm of its own, its error inside it");
+    // Unless given, a band's: 5.3 Hz wideband, 1 Hz at 500 Hz, inside each short chirp's own.
+    check(
+        !plan({"--chirp", "short", "--rung", "2", "--band", "narrow", "--prior-error-hz", "1.1"}) &&
+            shortPriorBoundHz(Band::Narrow) <
+                sync::phantomBoundHz(sync::chirpOf(Band::Narrow, sync::ChirpLength::Short)) &&
+            shortPriorBoundHz(Band::Wide) <
+                sync::phantomBoundHz(sync::chirpOf(Band::Wide, sync::ChirpLength::Short)),
+        "a prior's bound is its band's");
     check(!plan({"--prior-bound-hz", "10"}) &&
               !plan({"--chirp", "short", "--prior-bound-hz", "19.2"}) &&
               !plan({"--chirp", "short", "--prior-bound-hz", "0"}) &&

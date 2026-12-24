@@ -1407,7 +1407,7 @@ transfer_sweep --arm hold --rung 4|auto --out DIR --snr-db 10 [--snr-ba-db 4[,..
 chirps). The receiver is the station's, holding both chirp lengths, and its expectation names
 the short chirp at the prior an engine supplies: centred on the offset the receiver hears, within
 the span of a frame read at its own full chirp (`phantomBoundHz`) grown by the dial's drift over
-10 s (`kShortPriorAgeS`): 5.3 Hz. Its outcomes are tx `station.short` by default, and
+10 s (`kShortPriorAgeS`): 5.3 Hz, 1.0 Hz at 500 Hz (`shortPriorBoundHz`). Its outcomes are tx `station.short` by default, and
 `--chirp full` (the default) on the same seeds pairs with them frame by frame
 (`paired_outcomes.py --by tx`): the difference is every frame the short chirp loses, to
 detection, lock or CFO, the input of rate's loss tables.

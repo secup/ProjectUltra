@@ -62,7 +62,7 @@ struct Plan {
     bool prior_previous = false;
     // --prior-bound-hz B (with --chirp short, not --prior previous): the centred prior's bound,
     // 0 < B < the short chirp's own phantom bound (from it rx reads at the chirp's own estimate);
-    // none: kShortPriorBoundHz (FrameSetup::prior_bound_hz). A given B names its arm
+    // none: shortPriorBoundHz (FrameSetup::prior_bound_hz). A given B names its arm
     // station.short.boundB (after the prior's error, if one) unless --tx-label names it.
     std::optional<double> prior_bound_hz;
 };

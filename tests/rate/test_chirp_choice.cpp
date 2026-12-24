@@ -84,22 +84,39 @@ ULTRA_TEST(anOfdmBurstIsShortFromThreeDb) {
     }
 }
 
-// At 500 Hz every OFDM rung goes Short from -3 dB at a lost burst's 26 s, for the 1.572 s its chirp
-// saves, at any prior; a robust frame, unmeasured there, never.
-ULTRA_TEST(anOfdmBurstAt500HzIsShortFromMinusThreeDb) {
-    constexpr double kSaved = 1.572;
+// At 500 Hz, at a lost frame's 26 s for the 1.572 s the short chirp saves (6.0 %) and at any finite
+// prior: every OFDM rung goes Short from -3 dB and spread from -6, each its table's lowest point.
+// DQPSK, which the band does not carry, never.
+ULTRA_TEST(aBurstAt500HzIsShortFromItsLowestMeasuredReading) {
     for (const Rung& rung : kRungs) {
         const rx::RobustShape shape = rx::dataShapeOf(rung);
         const auto pays = [&shape](double reading_db, double bound_hz) {
             return shortChirpPays(Band::Narrow, shape, reading_db, bound_hz,
-                                  {.retry_s = 26.0, .saved_s = kSaved});
+                                  {.retry_s = 26.0, .saved_s = 1.572});
         };
-        CHECK(pays(-3.0, kReadableBoundHz) == isOfdm(rung));
-        CHECK(pays(20.0, 5.0) == isOfdm(rung));
-        CHECK(!pays(-3.1, kReadableBoundHz));
+        const bool carried = carries(Band::Narrow, rung);
+        const double lowest = isOfdm(rung) ? -3.0 : -6.0;
+        CHECK(pays(lowest, kReadableBoundHz) == carried);
+        CHECK(pays(20.0, 5.0) == carried);
+        CHECK(!pays(lowest - 0.1, kReadableBoundHz));
         CHECK(!pays(20.0, std::numeric_limits<double>::infinity()));
         CHECK(!pays(20.0, std::numeric_limits<double>::quiet_NaN()));
     }
+}
+
+// The short call's 336-bit frame at 500 Hz, against a 40 s fallback (3.9 %): Full at -3 dB, where
+// it loses 8 %, Short from 0. The 224-bit code, never named there, has no row.
+ULTRA_TEST(aShortCallsFrameAt500HzIsShortFromZeroDb) {
+    const auto pays = [](std::size_t air_bits, double reading_db) {
+        const rx::RobustShape shape{.modulation = Modulation::Spread,
+                                    .code = {.info_bits = 160, .air_bits = air_bits}};
+        return shortChirpPays(Band::Narrow, shape, reading_db, kReadableBoundHz,
+                              {.retry_s = 40.0, .saved_s = 1.572});
+    };
+    CHECK(!pays(336, -3.0));
+    CHECK(pays(336, 0.0));
+    CHECK(pays(336, 20.0));
+    CHECK(!pays(224, 20.0));
 }
 
 // Each table is its measurement: its points as measured, linear between them, nothing assumed
