@@ -112,7 +112,7 @@ SampleTime BandReceiver::decidedThrough() const {
 
 bool BandReceiver::frameUnderWay() const {
     return std::ranges::any_of(listeners_, [this](const Listener& listener) {
-        return listens(listener) && listener.receiver.frameUnderWay();
+        return listens(listener) && listener.receiver.frameUnderWay(listener.heard_from);
     });
 }
 

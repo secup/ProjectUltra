@@ -61,6 +61,11 @@ SampleTime RobustReceiver::decidedThrough() const {
     return through;
 }
 
+bool RobustReceiver::frameUnderWay(SampleTime from) const {
+    return std::ranges::any_of(
+        candidates_, [from](const Candidate& candidate) { return candidate.chirp.start >= from; });
+}
+
 void RobustReceiver::takeChirps() {
     for (const sync::ChirpDetection& chirp : found_)
         takeChirp(chirp, sync::ChirpLength::Full);

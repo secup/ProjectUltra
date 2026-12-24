@@ -42,7 +42,7 @@ class BandReceiver {
     void push(std::span<const float> audio, std::vector<RxEvent>& events);
     void finish(std::vector<RxEvent>& events);
     SampleTime decidedThrough() const;
-    // Whether a chirp was found, of a band listened on, whose frame has not had its event yet.
+    // Whether a chirp was found whose frame is still to have its event: never one that is gone.
     bool frameUnderWay() const;
     SampleTime longestReportLag() const;
     SampleTime decisionLag() const;

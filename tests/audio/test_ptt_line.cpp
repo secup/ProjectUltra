@@ -201,36 +201,84 @@ ULTRA_TEST(aLineThatCannotReleaseItsRadioSaysSoAtTheEnd) {
     CHECK(!line.close() && line.fault() == PttFault::ReleaseFailed);
 }
 
-// A command that does not come back is told while it hangs; once back, late, it is a refusal.
-ULTRA_TEST(aCommandThatHangsIsToldFromAnotherThread) {
-    class StuckRadio : public PttSwitch {
+// A command that does not come back is told while it hangs, and the warning stands, whatever is
+// under way, until a release has got through.
+ULTRA_TEST(aCommandThatHangsIsToldUntilTheRadioIsReleased) {
+    struct Gates {
+        std::atomic<bool> key{false};
+        std::atomic<bool> release{true};  // the line's first command passes
+        std::atomic<int> releases{0};
+        std::atomic<int> keys{0};
+    };
+    class GatedRadio : public PttSwitch {
        public:
-        explicit StuckRadio(std::atomic<bool>& stuck) : stuck_(stuck) {}
+        explicit GatedRadio(Gates& gates) : gates_(gates) {}
         bool set(bool keyed) override {
-            while (keyed && stuck_.load())
+            ++(keyed ? gates_.keys : gates_.releases);
+            while (!(keyed ? gates_.key : gates_.release).load())
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             return true;
         }
 
        private:
-        std::atomic<bool>& stuck_;
+        Gates& gates_;
     };
-    std::atomic<bool> stuck{true};
+    Gates gates;
     std::atomic<std::uint64_t> edges{0};
     std::atomic<std::uint64_t> periods{0};
-    PttLine line(std::make_unique<StuckRadio>(stuck),
+    const auto until = [](const auto& holds) {
+        for (int ms = 0; ms < 10'000 && !holds(); ++ms)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return holds();
+    };
+    PttLine line(std::make_unique<GatedRadio>(gates),
                  {.edges = [&] { return edges.load(); }, .periods = [&] { return ++periods; }},
                  kLimits, samplesFromMs(300));
-    const auto becomes = [&](PttFault fault) {
-        for (int ms = 0; ms < 10'000 && line.fault() != fault; ++ms)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        return line.fault() == fault;
+    CHECK(until([&] { return gates.releases == 1; }));
+    gates.release = false;
+    edges = 1;
+    CHECK(until([&] { return line.fault() == PttFault::CommandHangs; }) && !line.keyed());
+    gates.key = true;  // it answers, late: the release that follows is out, inside its own bound
+    CHECK(until([&] { return gates.releases == 2; }));
+    const PttFault between = line.fault();
+    CHECK(between == PttFault::ReleaseFailed || between == PttFault::CommandHangs);
+    gates.release = true;
+    CHECK(until([&] { return line.fault() == PttFault::CommandFailed; }));
+    edges = 3;
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK(gates.keys == 1 && !line.keyed() && line.close());
+}
+
+// A reader held up between its two looks accuses no command that has answered since, and one it
+// does accuse has failed.
+ULTRA_TEST(onlyACommandStillOutIsCalledHung) {
+    class LookedAt : public PttSwitch {
+       public:
+        bool set(bool /*keyed*/) override {
+            seen = timed->sentAt();
+            if (late > 0) accused = timed->hangs(seen, seen + late);
+            return true;
+        }
+        TimedSwitch* timed = nullptr;
+        SampleTime late = 0;
+        bool accused = false;
+        SampleTime seen = 0;
     };
-    edges.store(1);
-    CHECK(becomes(PttFault::CommandHangs) && !line.keyed());
-    stuck.store(false);
-    CHECK(becomes(PttFault::CommandFailed) && !line.keyed());
-    CHECK(line.close());
+    LookedAt radio;
+    // The bound is a minute, so that no slow computer passes it; the looks name their own time.
+    constexpr SampleTime kMinute = samplesFromMs(60'000);
+    TimedSwitch timed(radio, kMinute);
+    radio.timed = &timed;
+    CHECK(timed.set(true) && radio.seen > 0 && timed.sentAt() == 0);
+    CHECK(!timed.hangs(radio.seen, radio.seen + kMinute + 1) && !timed.unsettled());
+    radio.late = kMinute;
+    CHECK(timed.set(true) && !radio.accused);  // at the bound, not past it
+    radio.late = kMinute + 1;
+    CHECK(!timed.set(true) && radio.accused && timed.unsettled() && !timed.overdue());
+    radio.late = 0;
+    CHECK(timed.set(false) && timed.unsettled());
+    timed.settled();
+    CHECK(!timed.unsettled());
 }
 
 }  // namespace ultra::audio

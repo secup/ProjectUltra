@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -87,12 +88,23 @@ class TimedSwitch : public PttSwitch {
    public:
     explicit TimedSwitch(PttSwitch& radio, SampleTime bound) : radio_(radio), bound_(bound) {}
     bool set(bool keyed) override;
-    bool overdue() const;  // any thread: a command is out past the bound
+    // Any thread: a command is out past the bound. Once told so, that command has failed, however
+    // soon after it answers.
+    bool overdue();
+    // overdue's two halves: when the command out now was sent (0: none is), and whether that one is
+    // still out at `now` past the bound.
+    SampleTime sentAt() const { return std::abs(since_.load(std::memory_order_acquire)); }
+    bool hangs(SampleTime sent, SampleTime now);
+    // Any thread: a command failed and settled() has not been called since.
+    bool unsettled() const { return unsettled_.load(std::memory_order_acquire); }
+    // The commands' own thread: the radio's state is known again, and told.
+    void settled() { unsettled_.store(false, std::memory_order_release); }
 
    private:
     PttSwitch& radio_;
     SampleTime bound_;
-    std::atomic<SampleTime> since_{0};  // when the command out now was sent; 0: none is
+    std::atomic<SampleTime> since_{0};  // sentAt's; negative once told as overdue
+    std::atomic<bool> unsettled_{false};
 };
 
 class PttLine {
@@ -116,10 +128,10 @@ class PttLine {
     // It waits for a command that hangs.
     bool close();
 
-    // Any thread. From the first fault the radio is never keyed again: open a new line.
-    PttFault fault() const {
-        return timed_.overdue() ? PttFault::CommandHangs : fault_.load(std::memory_order_acquire);
-    }
+    // Any thread. From the first fault the radio is never keyed again: open a new line. From a
+    // failed command until a release has got through it is CommandHangs or ReleaseFailed, with no
+    // moment between.
+    PttFault fault();
     // Any thread: the radio is keyed, as far as its switch answered.
     bool keyed() const { return keyed_.load(std::memory_order_relaxed); }
     // Any thread: the longest a command has taken from the poll before it to its answer. What
@@ -128,6 +140,7 @@ class PttLine {
 
    private:
     void run();
+    void publish();
     std::unique_ptr<PttSwitch> radio_;
     TimedSwitch timed_;
     Source source_;

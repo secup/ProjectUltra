@@ -90,14 +90,24 @@ bool TimedSwitch::set(bool keyed) {
     const SampleTime sent = clockNow();
     since_.store(sent, std::memory_order_release);
     const bool answered = radio_.set(keyed);
-    const bool in_time = clockNow() - sent <= bound_;
+    SampleTime out = sent;  // no longer so once told as overdue
+    if (answered && clockNow() - sent <= bound_ && since_.compare_exchange_strong(out, 0))
+        return true;
+    // Marked before its time ends: a reader finds one or the other.
+    unsettled_.store(true, std::memory_order_release);
     since_.store(0, std::memory_order_release);
-    return answered && in_time;
+    return false;
 }
 
-bool TimedSwitch::overdue() const {
-    const SampleTime since = since_.load(std::memory_order_acquire);
-    return since != 0 && clockNow() - since > bound_;
+bool TimedSwitch::overdue() {
+    const SampleTime sent = sentAt();
+    return hangs(sent, clockNow());
+}
+
+bool TimedSwitch::hangs(SampleTime sent, SampleTime now) {
+    if (sent == 0 || now - sent <= bound_) return false;
+    SampleTime out = sent;
+    return since_.compare_exchange_strong(out, -sent) || out == -sent;
 }
 
 PttLine::PttLine(std::unique_ptr<PttSwitch> radio, Source source, PttLimits limits,
@@ -113,6 +123,18 @@ PttLine::~PttLine() {
     (void)close();
 }
 
+PttFault PttLine::fault() {
+    if (timed_.overdue()) return PttFault::CommandHangs;
+    if (timed_.unsettled()) return PttFault::ReleaseFailed;
+    return fault_.load(std::memory_order_acquire);
+}
+
+void PttLine::publish() {
+    keyed_.store(driver_.keyed(), std::memory_order_relaxed);
+    fault_.store(driver_.fault(), std::memory_order_release);
+    if (driver_.fault() != PttFault::ReleaseFailed) timed_.settled();
+}
+
 bool PttLine::close() {
     stop_.store(true, std::memory_order_release);
     if (thread_.joinable()) thread_.join();
@@ -122,6 +144,7 @@ bool PttLine::close() {
 void PttLine::run() {
     const auto start = Clock::now();
     (void)driver_.release();  // before anything is asked: whatever state the radio was left in
+    publish();
     SampleTime last = samplesSince(start);
     while (!stop_.load(std::memory_order_acquire)) {
         const SampleTime now = samplesSince(start);
@@ -132,16 +155,14 @@ void PttLine::run() {
             slowest_.store(std::max(slowest_.load(std::memory_order_relaxed), done - last),
                            std::memory_order_relaxed);
         last = now;
-        keyed_.store(driver_.keyed(), std::memory_order_relaxed);
-        const PttFault fault = driver_.fault();
-        fault_.store(fault, std::memory_order_release);
-        std::this_thread::sleep_for(fault == PttFault::ReleaseFailed ? kReleaseRetry : kPoll);
+        publish();
+        std::this_thread::sleep_for(driver_.fault() == PttFault::ReleaseFailed ? kReleaseRetry
+                                                                               : kPoll);
     }
     const auto until = Clock::now() + kLastRelease;
     while (!driver_.release() && Clock::now() < until)
         std::this_thread::sleep_for(kReleaseRetry);
-    keyed_.store(false, std::memory_order_relaxed);
-    fault_.store(driver_.fault(), std::memory_order_release);
+    publish();
 }
 
 }  // namespace ultra::audio

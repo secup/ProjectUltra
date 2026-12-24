@@ -125,9 +125,12 @@ ULTRA_TEST(aFrameUnderWayWhenItsBandIsLeftIsGone) {
         CHECK(!receiver.frameUnderWay());
         hear(receiver, audio.subspan(left, away), events);
         receiver.follow(std::nullopt);
-        CHECK(events.empty());
+        CHECK(events.empty() && !receiver.frameUnderWay());
+        const std::size_t back = left + away + 480;
+        hear(receiver, audio.subspan(left + away, 480), events);
+        CHECK(events.empty() && !receiver.frameUnderWay());
         const SampleTime decided = receiver.decidedThrough();
-        hear(receiver, audio.subspan(left + away), events);
+        hear(receiver, audio.subspan(back), events);
         receiver.finish(events);
         CHECK(events.size() == 1 && frames.holds(events[0], 1, Band::Narrow));
         CHECK(!receiver.frameUnderWay());
