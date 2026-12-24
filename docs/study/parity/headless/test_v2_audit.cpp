@@ -310,7 +310,7 @@ ULTRA_TEST(aTimeoutAfterSetupStillRequiresMatchingConnectedEvents) {
 
 ULTRA_TEST(thePolicyLabelRequiresBothConfiguredStations) {
     engine::StationSettings caller{};
-    caller.ofdm_rate = sweep::provisionalOfdmPolicy();
+    caller.ofdm_rate = sweep::provisionalOfdmPolicy(Band::Wide);
     auto peer = caller;
     CHECK(checkedPolicy(caller, peer) == "provisional");
     peer.ofdm_rate->cost.retry_up_s += 1.0;

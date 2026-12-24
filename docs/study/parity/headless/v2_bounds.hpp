@@ -35,7 +35,7 @@ inline double rawRate(const Rung& rung) {
         const auto samples = rx::frameSamples(Band::Wide, rx::robustDataShape(rung));
         return kSampleRateHz * rx::kDataInfoBits / static_cast<double>(samples);
     }
-    const auto bound = sweep::ceilings(phy::kWideOfdm, rung.code, 0.0);
+    const auto bound = sweep::ceilings(Band::Wide, rung.code, 0.0);
     if (!bound || !bound->raw_bps) throw std::runtime_error("missing OFDM ceiling");
     return *bound->raw_bps;
 }
