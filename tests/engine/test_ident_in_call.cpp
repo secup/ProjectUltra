@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <vector>
 
 #include "base/band.hpp"
@@ -42,6 +43,7 @@ void longTransfer(RungCode rung, std::size_t bytes) {
     CHECK(a.core.sendFile(fileOf(bytes, 6)));
     CHECK(a.core.call(callsignOf("W1AW")));
     const double seconds = run(a, b, 1'150);
+    std::printf("rung %u: %.0f s\n", static_cast<unsigned>(rung.value), seconds);
     CHECK(seconds > 600);  // longer than the interval
     CHECK(a.count(StationEventKind::FileSent) == 1);
     CHECK(b.count(StationEventKind::FileReceived) == 1);
@@ -57,11 +59,11 @@ void longTransfer(RungCode rung, std::size_t bytes) {
 }  // namespace
 
 ULTRA_TEST(bothStationsNameThemselvesInsideALongRobustTransfer) {
-    longTransfer(RungCode{3}, 8'000);
+    longTransfer(RungCode{3}, 12'000);
 }
 
 ULTRA_TEST(bothStationsNameThemselvesInsideALongOfdmTransfer) {
-    longTransfer(RungCode{5}, 52'000);
+    longTransfer(RungCode{5}, 130'000);
 }
 
 // On every rung of both bands, at the longest announced recovery: an Ident is no longer on the air

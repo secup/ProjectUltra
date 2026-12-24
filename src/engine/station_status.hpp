@@ -37,6 +37,8 @@ struct StationStatus {
     RungCode rung = kNoRung;             // the latest DATA burst's, sent or heard
     std::optional<double> heard_snr_db;  // the peer's latest decoded chirp as heard here (the
                                          // channel scale), not how the peer hears this station
+    // While the call is up. The receipt of a sender's last byte ends its call in the same step:
+    // FileSent tells that one.
     std::optional<TransferProgress> transfer;
 };
 

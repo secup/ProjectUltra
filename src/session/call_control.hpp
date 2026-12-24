@@ -236,7 +236,7 @@ class CallControl {
     void endWaiting();
     void expireWaiting(SampleTime decided_through);
     // When a caller whose Connect ended at `heard_end` unanswered calls again: the first and the
-    // last start its back-off allows (timeOut).
+    // last start its back-off allows (timeOut), a frame keyed late included.
     struct NextConnect {
         SampleTime first;
         SampleTime last;
