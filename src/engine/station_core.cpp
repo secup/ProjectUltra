@@ -162,7 +162,7 @@ void StationCore::Impl::takeCommands() {
     while (commands.tryPop(command)) {
         switch (command.kind) {
             case Command::Kind::Call:
-                dial(command.to);
+                dial(command.to, command.dial);
                 break;
             case Command::Kind::QueueItem:
                 appendItem(command.to, std::move(command.file));
@@ -239,7 +239,7 @@ void StationCore::Impl::emitCallEvents(SampleTime at) {
         event.short_code = call_event->short_code;
         event.short_call = call_event->short_code.has_value() || call_event->by_burst;
         event.incoming = call_event->incoming;
-        event.dialled = call_event->dialled;
+        event.dial = call_event->dial;
         emit(event);
     }
 }

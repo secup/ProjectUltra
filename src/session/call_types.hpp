@@ -107,6 +107,8 @@ enum class CallEventKind : std::uint8_t {
     // That station no longer waits for an answer here: it stopped calling, accepted or not, the
     // operator refused it, or this station went into another call.
     IncomingGone,
+    // This station's own call gave way: it answers the one the peer placed at the same time.
+    Yielded,
 };
 
 struct IncomingCall {
@@ -128,7 +130,7 @@ struct CallEvent {
     std::optional<wire::ControlCode> short_code;
     bool by_burst = false;  // the caller's first burst opened it (session.md, A first burst)
     std::optional<IncomingCall> incoming = std::nullopt;  // IncomingCall's and IncomingGone's
-    bool dialled = false;  // Connected's: this station called, and its peer answered
+    std::uint32_t dial = 0;  // the number call() was given; 0 for a call that came in
 };
 
 // The control frames session keys, one job each.

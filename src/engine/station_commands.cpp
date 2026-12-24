@@ -1,6 +1,7 @@
 // The frontend's commands, queued for the control thread (StationCore's interface).
 
 #include <atomic>
+#include <cassert>
 #include <utility>
 
 #include "engine/station_impl.hpp"
@@ -14,8 +15,9 @@ bool StationCore::Impl::command(Command given) {
     return queued;
 }
 
-bool StationCore::call(const wire::Callsign& to) {
-    return impl_->command({.kind = Command::Kind::Call, .to = to});
+bool StationCore::call(const wire::Callsign& to, std::uint32_t dial) {
+    assert(dial != 0);
+    return impl_->command({.kind = Command::Kind::Call, .to = to, .dial = dial});
 }
 
 bool StationCore::hangUp() {

@@ -70,14 +70,15 @@ void CallControl::endExchange() {
     setup_.reset();  // a setup not yet taken belongs to the exchange that ended
 }
 
-bool CallControl::call(const wire::Callsign& peer, std::size_t stream_bytes) {
+bool CallControl::call(const wire::Callsign& peer, std::size_t stream_bytes, std::uint32_t dial) {
+    assert(dial != 0);
     if (state_ != CallState::Idle) return false;
     const auto address = wire::hashCallsign(peer);
     if (address == me_ || stream_bytes > wire::kStreamLimit) {
         // Even two distinct callsigns can have the same address. Refuse before taking a
         // sequence number or disturbing the previous call's closing identification.
-        events_.push_back(
-            CallEvent{CallEventKind::CallFailed, address, 0, configuredRung(), std::nullopt});
+        events_.push_back(CallEvent{CallEventKind::CallFailed, address, 0, configuredRung(),
+                                    std::nullopt, false, std::nullopt, dial});
         return false;
     }
     endWaiting();
@@ -86,6 +87,7 @@ bool CallControl::call(const wire::Callsign& peer, std::size_t stream_bytes) {
     state_ = CallState::Calling;
     peer_ = address;
     called_ = peer;
+    dial_ = dial;
     stream_bytes_ = stream_bytes;
     peer_callsign_ = peer;
     callee_key_ = wire::callsignKey(peer);
@@ -216,10 +218,12 @@ void CallControl::onConnect(const Heard& heard) {
 // This station answers a call to it, on the band it came on: the call's frames are sealed to its
 // own callsign.
 void CallControl::becomeAnswerer(Band band) {
+    if (state_ == CallState::Calling) emit(CallEventKind::Yielded);
     endWaiting();
     band_ = band;
     state_ = CallState::Answered;
     called_.reset();
+    dial_ = 0;
     peer_callsign_.reset();  // a short call's caller names itself after frame 4
     callee_key_ = own_key_;
 }

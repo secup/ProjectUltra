@@ -51,13 +51,22 @@ void StationCore::Impl::appendItem(const wire::Callsign& to, link::FileStream fi
     (void)added;
 }
 
-void StationCore::Impl::dial(const wire::Callsign& to) {
-    if (calls->state() != session::CallState::Idle) return;
+void StationCore::Impl::dial(const wire::Callsign& to, std::uint32_t number) {
+    if (calls->state() != session::CallState::Idle) {
+        StationEvent event{};
+        event.kind = StationEventKind::CallFailed;
+        event.at = step_from;
+        event.peer = wire::hashCallsign(to);
+        event.dial = number;
+        emit(event);
+        return;
+    }
     // Idle: an earlier dial, if any, was abandoned (a hang-up in this same step). What it never
     // sent stays queued for its callsign alone, never this one's.
     abandonDial(step_from);
     if (wire::hashCallsign(to) == me) {
-        calls->call(to);  // session reports the rejected dial, without touching the queue
+        calls->call(to, 0,
+                    number);  // session reports the rejected dial, without touching the queue
         return;
     }
     if (pending_file) {
@@ -66,11 +75,11 @@ void StationCore::Impl::dial(const wire::Callsign& to) {
     }
     const auto queue = std::ranges::find(queues, to, &PeerQueue::peer);
     if (queue == queues.end()) {
-        calls->call(to);
+        calls->call(to, 0, number);
         return;
     }
-    if (!calls->call(to, queue->items.plannedBytes())) return;
-    dialled = Dialled{.peer = to, .items = queue->items.plannedItems()};
+    if (!calls->call(to, queue->items.plannedBytes(), number)) return;
+    dialled = Dialled{.peer = to, .items = queue->items.plannedItems(), .number = number};
 }
 
 }  // namespace ultra::engine

@@ -104,6 +104,7 @@ void StationCore::Impl::installSetups(SampleTime from, rx::FirstBurstId first) {
         data_generation = setup->generation;
         data_band = setup->band;
         data_peer = setup->peer;
+        data_dial = setup->role == session::CallRole::Caller && dialled ? dialled->number : 0;
         file_received = false;
         file_unidentified.reset();
         data_heard = false;
@@ -176,6 +177,7 @@ void StationCore::Impl::peerEndedTransfer(SampleTime at) {
         file_unidentified ? TransferEnd::PeerUnidentified : TransferEnd::PeerClosed;
     event.at = at;
     event.peer = data_peer;
+    event.dial = data_dial;
     emit(event);
     if (data_tx) dialled.reset();  // a first burst's batch: reported
 }
@@ -187,6 +189,7 @@ void StationCore::Impl::failTransfer(SampleTime at, TransferEnd why) {
     event.transfer_end = why;
     event.at = at;
     event.peer = data_peer;
+    event.dial = data_dial;
     emit(event);
     if (data_tx) dialled.reset();  // a first burst's batch: reported
     hangUpCall(false);

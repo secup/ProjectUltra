@@ -42,6 +42,7 @@ void StationCore::Impl::installSender(const session::DataSetup& setup, SampleTim
     event.at = at;
     event.peer = setup.peer;
     event.seq = setup.seq;
+    event.dial = data_dial;
     event.items = static_cast<std::uint32_t>(taken);
     emit(event);
 }
@@ -55,6 +56,7 @@ void StationCore::Impl::abandonDial(SampleTime at) {
         event.transfer_end = TransferEnd::LinkLost;
         event.at = at;
         event.peer = wire::hashCallsign(dialled->peer);
+        event.dial = dialled->number;
         emit(event);
     }
     dialled.reset();
@@ -131,6 +133,7 @@ void StationCore::Impl::emitReceipts(SampleTime at) {
         receipt.at = at;
         receipt.peer = data_peer;
         receipt.seq = calls->callSeq();
+        receipt.dial = data_dial;
         receipt.item_end = end;
         emit(receipt);
     }

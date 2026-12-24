@@ -153,7 +153,7 @@ struct StationCore::Impl {
     void traceLateAck(const rx::AckEvent& event, SampleTime at);
     bool command(Command given);  // frontend: queues it and wakes control
     void appendItem(const wire::Callsign& to, link::FileStream file);
-    void dial(const wire::Callsign& to);
+    void dial(const wire::Callsign& to, std::uint32_t number);
     SampleTime airOf(SampleTime stream) const { return stream - settings.keying.input_latency; }
 
     // Inline: the whole period.
@@ -221,12 +221,14 @@ struct StationCore::Impl {
         wire::Callsign peer;
         std::size_t items = 0;
         std::optional<link::PreparedBatch> batch = std::nullopt;
+        std::uint32_t number = 0;  // the frontend's
     };
     std::optional<Dialled> dialled;
     std::deque<AckJob> acks_due;
     // The answer to the call's first burst, until the caller goes on: it may ask for it again.
     std::optional<AckJob> first_burst_ack;
     SampleTime last_evidence = 0;
+    std::uint32_t data_dial = 0;  // the transfer's dial number; 0 for one this station receives
     wire::StationHash data_peer = wire::kNoStation;  // the transfer's, whatever session says now
     bool file_received = false;  // all announced bytes through a complete record
     std::optional<std::vector<link::DeliveredItem>> file_unidentified;

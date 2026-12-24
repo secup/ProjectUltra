@@ -72,6 +72,12 @@ const char* kindName(engine::StationEventKind kind) {
             return "CallFailed";
         case engine::StationEventKind::Disconnected:
             return "Disconnected";
+        case engine::StationEventKind::Yielded:
+            return "Yielded";
+        case engine::StationEventKind::IncomingCall:
+            return "IncomingCall";
+        case engine::StationEventKind::IncomingGone:
+            return "IncomingGone";
         case engine::StationEventKind::FrameHeard:
             return "FrameHeard";
         case engine::StationEventKind::FrameSent:

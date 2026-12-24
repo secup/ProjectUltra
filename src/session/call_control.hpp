@@ -37,9 +37,8 @@ inline constexpr SampleTime kMaxAnswerLateness = wire::kMaxAnswerLateness;
 // The longest deaf-after a frame can announce (wire::ControlFrame's deaf_after_ms).
 inline constexpr SampleTime kMaxDeafAfter = samplesFromMs(wire::kMaxDeafMs);
 
-// A deaf-after as this station's frames announce it (Connect, ConnectAck): rounded up to whole
-// wire::kDeafTickMs ticks. The peer times its replies from this, so it, not the bound it rounds,
-// is what an observer of the air checks a reply against.
+// A deaf-after as this station's frames announce it: rounded up to whole wire::kDeafTickMs ticks.
+// The peer times its replies from this, so an observer of the air checks them against it.
 constexpr SampleTime announcedDeafAfter(SampleTime deaf_after) {
     constexpr SampleTime kTick = samplesFromMs(wire::kDeafTickMs);
     return (deaf_after + kTick - 1) / kTick * kTick;
@@ -58,10 +57,10 @@ class CallControl {
     void refuseCall(const wire::Callsign& caller, std::uint16_t seq, Band band);
     // True when an idle station starts a call to a distinct address and queues its first job.
     // Supply the exact encoded byte count before any short-call callsign item, zero if unknown.
-    bool call(const wire::Callsign& peer, std::size_t stream_bytes = 0);
-    // Ends the call: a Disconnect once the peer hears again if it was connected, with this
-    // station's Ident behind it on the same key-down; work not yet taken is dropped. A station not
-    // yet connected identifies if it owes it (session.md, Identification).
+    // `dial`, never 0, comes back on every event of this call.
+    bool call(const wire::Callsign& peer, std::size_t stream_bytes = 0, std::uint32_t dial = 1);
+    // Ends the call: if connected, a Disconnect once the peer hears again, this station's Ident
+    // behind it; else an Ident if owed (session.md, Identification). Work not yet taken is dropped.
     void hangUp();
     // The queued Disconnect (one a hang-up left, not yet taken) keys no earlier than `not_before`.
     // The engine holds it while a DATA burst it committed is on the air and its end unknown, then
@@ -336,6 +335,7 @@ class CallControl {
     std::uint32_t own_key_;                 // callsignKey(settings.me)
     std::uint32_t callee_key_;              // the call's callee: set by call() and by every answer
     std::optional<wire::Callsign> called_;  // the callsign this station called, while it calls
+    std::uint32_t dial_ = 0;                // call()'s number, until this station answers a call
     std::size_t stream_bytes_ = 0;          // frozen at dial, before any callsign item
     std::uint16_t accepted_bytes_ = 0;      // the first request this answerer accepted
     CallNaming naming_;                     // the callsign this station owes the air

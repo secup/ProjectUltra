@@ -11,7 +11,7 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   - `StationCore(StationSettings)`;
   - `period(heard, played) -> ptt`: the sound card's callback;
   - `start()` / `stop()`: Threads only;
-  - commands `call(to)`, `hangUp()`, `takeCalls(answering)`, `acceptCall(caller, seq, band)` and
+  - commands `call(to, dial)`, `hangUp()`, `takeCalls(answering)`, `acceptCall(caller, seq, band)` and
     `refuseCall(caller, seq, band)` (session.md, The operator accepts). A false return means the command queue was full.
     A queued call to this station's own hash produces `CallFailed` without a transmission.
   - `poll(events)` for `StationEvent`s;
@@ -19,7 +19,7 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
 - **`engine/station_settings.hpp`** holds `StationSettings` and `validStationSettings`.
   Settings include the callsign, transmit peak, keying (`audio::KeyingTiming`), threading
   and decode bound `C_max`.
-- **`StationEvent`:** `Calling`, `Connected`, `CallFailed`, `Disconnected`, `FrameHeard`,
+- **`StationEvent`:** `Calling`, `Connected`, `CallFailed`, `Disconnected`, `Yielded`, `FrameHeard`,
   `FrameSent`, and for a transfer `FileSent`, `FileReceived`, `TransferFailed` and `AckHeard`, each
   with its sample time, peer, and the frame's kind (decoded or failed), modulation and
   `rx::FrameEvidence`.
@@ -877,6 +877,13 @@ one call: a first burst nobody answered gives way to frame 4 or a Connect whose 
 same batch again, kept with the dial until an answer. If that fails too, the batch is reported failed, never
 queued again: it may have arrived. Items that did not
 fit remain queued for their original peer.
+
+**A call's number.** `call(to, dial)` takes a number of the frontend's own, never 0. Every call and
+transfer event of that call carries it as `dial`, so two calls placed in one control step cannot be
+mixed up, even to one station. Each number gets exactly one end: `CallFailed`, `Disconnected`, or
+`Yielded` when both stations called at once and this one answers instead. A call placed while the
+station is not idle fails under its own number, and the one under way goes on. A call that came in
+has 0. `TransferFailed` may follow the call's end, and `ItemsTaken` may come before `Connected`.
 
 `ItemsTaken` says when a call's sender took the peer's first items from the queue, and how many. They
 are never queued again. A dial that ends without it leaves the queue as it was.

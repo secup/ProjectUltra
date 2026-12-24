@@ -38,7 +38,7 @@ void verifyGroup(Station& a, Station& b, const std::vector<Message>& group, bool
     if (a.connected.empty() || a.items.size() != group.size() || b.items.size() != group.size())
         return;
     CHECK(a.connected.front().short_call == short_call);
-    CHECK(a.connected.front().dialled && !b.connected.front().dialled);
+    CHECK(a.connected.front().dial == 1 && b.connected.front().dial == 0);
     const auto seq = a.connected.front().seq;
     std::uint32_t end = short_call ? link::kCallsignItemBytes : 0;
     ReceivedItem got;
@@ -169,7 +169,7 @@ ULTRA_TEST(aCrossedCallKeepsTheAnswerersBatchQueuedInOrder) {
     const Bytes answerer_first = &answerer == &a ? Bytes{'a'} : Bytes{'b'};
     const Bytes answerer_later = &answerer == &a ? Bytes{'A'} : Bytes{'B'};
     CHECK(caller.taken == std::vector<std::uint32_t>{1} && answerer.taken.empty());
-    CHECK(caller.connected.back().dialled && !answerer.connected.back().dialled);
+    CHECK(caller.connected.back().dial == 1 && answerer.connected.back().dial == 0);
     ReceivedItem got;
     CHECK(answerer.core.takeItem(got) &&
           got.content.bytes == (&answerer == &a ? Bytes{'b'} : Bytes{'a'}));

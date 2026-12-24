@@ -163,6 +163,7 @@ ULTRA_TEST(theLastCallbackHasNoGracePeriod) {
     CHECK(!records.record(event(Kind::TransferFailed, 20'002), 20'000, 50.0));
     CHECK(!records.record(event(Kind::Disconnected, 20'002), 20'000, 50.0));
     CHECK(records.record(event(Kind::FrameSent, 20'002), 20'000, 50.0));
+    CHECK(!records.record(event(Kind::ItemsTaken, 19'000), 20'000, 50.0));  // nothing on the air
 }
 
 ULTRA_TEST(aCoincidentCardEdgeReportsTheExactAirDeadline) {

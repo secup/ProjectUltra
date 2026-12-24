@@ -45,8 +45,12 @@ Observation kindOf(const engine::StationEvent& event) {
             return event.frame_kind == Frame::FrameDecoded ? Observation::Decoded
                                                            : Observation::Failed;
         case Kind::DecodeWork:
-            // The sweep filters receiver work before recording call observations.
-            throw std::logic_error("receiver work in call trace");
+        case Kind::ItemsTaken:
+        case Kind::Yielded:
+        case Kind::IncomingCall:
+        case Kind::IncomingGone:
+            // The sweep filters the first two, and its calls never cross nor wait for an operator.
+            throw std::logic_error("no observation in call trace");
         case Kind::ControlSent:
             return Observation::ControlSent;
         case Kind::PeerIdentified:

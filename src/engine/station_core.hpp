@@ -33,17 +33,21 @@
 
 namespace ultra::engine {
 
-// The first six are session's call events, the same values (stationEventOf).
+// The first seven are session's call events, the same values (stationEventOf).
 enum class StationEventKind : std::uint8_t {
     Calling = static_cast<std::uint8_t>(session::CallEventKind::Calling),      // a CONNECT went out
     Connected = static_cast<std::uint8_t>(session::CallEventKind::Connected),  // the call is up
-    // The calls went unanswered, or `peer` refused.
+    // The calls went unanswered, `peer` refused, or the station was not idle when it read the
+    // command (then a call of another dial number may be up, and goes on).
     CallFailed = static_cast<std::uint8_t>(session::CallEventKind::CallFailed),
     Disconnected = static_cast<std::uint8_t>(session::CallEventKind::Disconnected),  // it ended
     // Answering::Ask: a station calls and waits for acceptCall (`incoming`), once for each Connect
     // heard from it; and it no longer waits.
     IncomingCall = static_cast<std::uint8_t>(session::CallEventKind::IncomingCall),
     IncomingGone = static_cast<std::uint8_t>(session::CallEventKind::IncomingGone),
+    // This station's own call gave way: it answers the one the peer placed at the same time, whose
+    // Connected follows with no dial number. Items not taken stay queued.
+    Yielded = static_cast<std::uint8_t>(session::CallEventKind::Yielded),
     FrameHeard,  // any frame the receiver demodulated, decoded or not (monitoring, tests)
     FrameSent,   // a key-down left the air: `at` is its frames' end on the air
     // A call's sender took the first `items` queued items of `peer`: from here on they may be on
@@ -150,9 +154,10 @@ struct StationEvent {
     std::uint32_t items = 0;  // ItemsTaken's
     // IncomingCall's and IncomingGone's.
     std::optional<session::IncomingCall> incoming = std::nullopt;
-    // Connected's: this station called, so its queued items go out first. A crossed call can turn a
-    // station that called into the one that answers.
-    bool dialled = false;
+    // The number call() was given, on every call and transfer event of that call: Calling,
+    // ItemsTaken, FileSent, TransferFailed, and Connected, then one end: CallFailed, Disconnected
+    // or Yielded. 0 on a call that came in, and on every other event.
+    std::uint32_t dial = 0;
 };
 
 struct ReceivedItem {
@@ -194,7 +199,8 @@ class StationCore {
 
     // Frontend commands, from one frontend thread; queued to the control thread. False when the
     // command queue is full.
-    bool call(const wire::Callsign& to);
+    // `dial`: the frontend's own number for this call, never 0 (StationEvent::dial).
+    bool call(const wire::Callsign& to, std::uint32_t dial = 1);
     bool hangUp();
     // What an incoming call gets (StationSettings::answering, until changed).
     bool takeCalls(session::Answering answering);
