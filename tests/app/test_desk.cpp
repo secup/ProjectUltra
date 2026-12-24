@@ -61,13 +61,14 @@ ULTRA_TEST(whatOneCallCannotHoldIsSaidToWait) {
     CHECK(desk.queuedForCall() == "2 items go with the next call");
 }
 
-// A loud input that clips, then the station turned off and on with another, 60 dB quieter.
+// A loud input that clips, then the station turned off and on with another, 60 dB quieter:
+// within a second nothing is left of the first.
 ULTRA_TEST(anotherInputIsMeasuredAfresh) {
     SimulatedComputer computer(1);
     StationController station(operatorOf("VE2ABC"), computer.machine());
     Desk desk(station, {});
-    const auto hear_noise = [&](double sigma) {
-        std::vector<float> audio = noiseOf(3.0, sigma);
+    const auto hear_noise = [&](double seconds, double sigma) {
+        std::vector<float> audio = noiseOf(seconds, sigma);
         std::vector<float> played(480);
         for (std::size_t at = 0; at + played.size() <= audio.size(); at += played.size()) {
             const std::span<float> period = std::span(audio).subspan(at, played.size());
@@ -82,13 +83,13 @@ ULTRA_TEST(anotherInputIsMeasuredAfresh) {
             static_cast<std::size_t>(kChannelCentreHz / kSpectrumBinHz));
     };
     desk.turnOn();
-    hear_noise(0.5);
+    hear_noise(3.0, 0.5);
     CHECK(desk.level().clipping());
     CHECK_NEAR(middle_level(), 0.0, 3.0);
     desk.stopAtOnce();
     desk.turnOn();
     const std::uint64_t before = desk.spectrum().count();
-    hear_noise(0.0005);
+    hear_noise(1.0, 0.0005);
     CHECK(desk.spectrum().count() > before);
     CHECK(!desk.level().clipping() && desk.level().peakDb().value_or(0.0) < -45.0);
     CHECK_NEAR(middle_level(), 0.0, 3.0);
