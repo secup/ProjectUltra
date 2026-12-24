@@ -1410,7 +1410,7 @@ the span of a frame read at its own full chirp (`phantomBoundHz`) grown by the d
 10 s (`kShortPriorAgeS`): 5.3 Hz. Its outcomes are tx `station.short` by default, and
 `--chirp full` (the default) on the same seeds pairs with them frame by frame
 (`paired_outcomes.py --by tx`): the difference is every frame the short chirp loses, to
-detection, lock or CFO, the input of rate's `kShortChirpLosses`.
+detection, lock or CFO, the input of rate's loss tables.
 
 `--prior-error-hz E` centres that prior E Hz above the offset heard, |E| up to the bound: a
 station's prior may stand anywhere there. rx reads the short chirp at the prior only after its
@@ -1488,12 +1488,15 @@ the separate CPU hold and transmitter turn. A decision at recording end earns no
 `robust_fer --control self-test` checks the two roles at each code and the deadline.
 
 `robust_fer --control short-chirp --code 224|336 --fading CHANNEL --snr-db S[,S...] --seed N
---frames N [--jobs N] [--dial-hz D] [--clock-ppm P]` measures what the short chirp costs the short
+--frames N [--jobs N] [--dial-hz D] [--clock-ppm P] [--band wide|narrow] [--if-filter LOW,HIGH]`
+measures what the short chirp costs the short
 call's frames 3 and 4, whose shapes their codes give. Each seed's receiver hears the call signature
 on a draw of its own, then frame 3 behind each chirp on one draw, the short one at the prior the
 station keeps from that signature. A row: `channel,snr_db,code,seed,named,reading_db,full,short`;
 `named` 0 when the signature failed or its prior is too wide to read at, where a station names the
-full chirp and the short arm does not run.
+full chirp and the short arm does not run. A frame counts by the time a station has read it: its end, its
+reader's tail (longer at 500 Hz, whose chips are), the receiver's step and filter delay and one card
+period (`shortFrameDue`).
 
 ### Foreign traffic listener
 
@@ -1953,8 +1956,8 @@ sync_cost --rung 13 --geometry wide --order down-up --fading good --snr-db 22,27
   hold, the true dial off by E (|E| <= 10 Hz, inside the LTS pair's unambiguous range at 500 Hz),
   reading the candidates in airtime order until one is accepted, as rx does. No candidate is a
   miss; only candidates away from the frame, a wrong lock. Companions are a structure candidate's
-  ghosts, a symbol off. `--acquire short-chirp [--prior-error-hz E]` (wideband) anchors the frame
-  on the short chirp and reads it at that prior (|E| to `rx::kWideShortPriorLimitHz`), as rx reads one inside a call: on the seeds of a
+  ghosts, a symbol off. `--acquire short-chirp [--prior-error-hz E]` anchors the frame
+  on the short chirp and reads it at that prior (|E| to the short chirp's phantom bound), as rx reads one inside a call: on the seeds of a
   `chirp` run it prices the short lock's timing error. `--place lts` then moves a chirp's
   frame as rx does (`sync::LtsPlacement`; default `chirp`). The outcomes
   columns `acquire`, `place` (`none` for structure) and `prior_error_hz` name the arm; the 33-43 Hz

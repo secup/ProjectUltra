@@ -43,7 +43,7 @@ section in the same PR. The gates are SPEC's (Build order); each result is in th
 | M3 Robust data | done | 1 KB at -10 dB AWGN on 20 of 20 seeds: 53.0 bps median with 16-FSK at rungs 1 and 2 (#165, about 2.6x v1). With both on the spread modem (R1 and R2 verdicts, `docs/design/phy.md`, #258) and the sweep at the slowest station's decode costs: 55.2 bps on every seed (148.5 s), against 55.2 / 42.1 / 55.2 with 16-FSK at rung 2 (batch 22, #264) |
 | M4 OFDM PHY | done | every rung decodes at or below v1's measured anchors (`docs/design/phy.md`, the M4 gate) |
 | M5 OFDM link | **gate passed**, left: S4's timing on the Pi 5 and S5a's acceptance | the wideband matrix against v1, every cell passing its registered rule: [138 of 138](https://github.com/secup/ProjectUltra/issues/368#issuecomment-7979452624) at 9d3b7de1, two of them level with v1 within the error, in simulated audio |
-| M6 Narrowband (500 Hz) | in progress | a whole contact runs behind a 500 Hz filter in the simulator; nothing measured yet |
+| M6 Narrowband (500 Hz) | in progress | a whole contact runs behind a 500 Hz filter in the simulator; its speed table, first burst and short chirp are measured; the match against v1 is left |
 | M7 Session features | to do | |
 | M8 Frontends (GUI, TNC, CLI) | to do | |
 | M9 Parity and cut-over | to do | |
@@ -256,6 +256,8 @@ configuration of the same code; the narrow chirp is 2.2 s (session.md, Open).
 - Measured: a first burst at 500 Hz against the long connect, 720 calls of 150 and 1024 bytes: 1 to
   32 % faster from 5 dB up (150 bytes: 30 s for 44); below 0 dB mixed, 12 % slower at 1024 bytes,
   AWGN -3 dB. It stays.
+- Built: the short chirp at 500 Hz, 0.63 s for 2.2 s (sync.md and rate.md, Short chirps): 4,000-byte
+  calls 3.7 % faster. The short call's setup frames always take the 336-bit code there.
 - Left: that timing; the first burst's worth on 8 KB; one strong chirp reported as two, 10 ms apart
   (Mac, sync; the engine answers such a burst once); the app's band setting; the matrix.
 - Gate test: a whole 500 Hz contact through the filter, both ways, with a deep fade at the lowest

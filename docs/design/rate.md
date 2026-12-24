@@ -433,7 +433,7 @@ seed (mean and its 95 % t interval over the 10 seeds): it pairs the seeds the me
 
 ## The short call's codes
 
-In `rate/short_answer.hpp`, `shortControlCode(bit_information, options)` selects the peer's
+In `rate/short_answer.hpp`, `shortControlCode(band, bit_information, options)` selects the peer's
 next control code from the signature just heard. The answer signature names frame 3's code
 and the caller names frame 4's code in frame 3. The engine supplies the information and air
 bit counts from the control code table (160/224 and 160/336). Every spread air bit carries
@@ -447,6 +447,19 @@ choose the lowest rate. The gap of 0.24 has two parts.
 - 0.06, the 196-bit reading's spread: 1.645 / (2 sqrt(196)).
 
 The 224-bit code qualifies at 160/224 + 0.24, about 0.954 bits per coded bit or +4.4 dB.
+
+At 500 Hz the choice is always the lowest rate, 336 bits. The band fades as one, so a signature
+read through a crest does not speak for a frame seconds later, and the 224-bit code, with a third
+less air and redundancy, is lost in the troughs. Frame 3 behind the full chirp (robust_fer
+`--control short-chirp --band narrow --if-filter 1250,1750`, 200 seeds a point from 27950001, those
+whose signature decoded), lost at 224 bits and at 336 by the signature's chirp reading:
+
+| Reading, dB | Good | Moderate | Poor |
+| --- | --- | --- | --- |
+| 0 to 3 | 5.6 / 1.4 % | 15.6 / 3.7 % | 27.0 / 3.1 % |
+| 3 to 6 | 3.7 / 0.9 % | 14.6 / 1.2 % | 19.1 / 1.5 % |
+
+The shorter code saves 0.68 s of air, and a lost frame costs the fallback to the full Connect.
 The short-call study checks this choice separately from the first DATA rung.
 
 ## The first burst's cap
@@ -478,14 +491,15 @@ a cap, and the caller takes no more than its payload needs.
 
 ## Short chirps
 
-In `rate/chirp_choice.hpp`, `shortChirpPays(next, reading_db, retry_s, saved_s)` decides whether
+In `rate/chirp_choice.hpp`, `shortChirpPays(band, next, reading_db, prior_bound_hz, trade)` decides whether
 a station names the short chirp for its peer's next frame, of shape `next` (its modulation and
 code, rx's `RobustShape`; sync.md, Short chirps). The reading is the station's own of that peer (rx's `FrameEvidence::channel_snr_db` of
 its last frame): the SNR the next frame's chirp is detected at, on the path it takes, so no
 reciprocity margin enters. The short chirp pays when the frames it is missed on beyond the full
 chirp's cost less in expected retries than the airtime it saves:
 `extra_miss(next, reading) * retry_s < saved_s`.
-- `kShortChirpLosses` is the measurement, one row per frame shape measured: the frames the
+The rows below are wideband's (`kWideShortChirpLosses`); 500 Hz's follow them.
+- `kWideShortChirpLosses` is the measurement, one row per frame shape measured: the frames the
   short chirp loses that the full one delivers, robust_fer's paired `--chirp` arms through the
   station's receiver (tools.md), 200 seeds a point from 92001, dial 7.3 Hz, the short chirp read
   at a prior on the simulator's true offset (its bound the full chirp's phantom bound plus 10 s
@@ -579,10 +593,32 @@ chirp's cost less in expected retries than the airtime it saves:
   reading errs toward the full chirp.
 - The caller supplies the costs: `retry_s` what a missed frame costs the call (the sender's wait
   and the full resend, session's timing), `saved_s` the full chirp's airtime less the short
-  one's (0.82 s wideband, sync's geometries). At 10 s a retry the short chirp pays from
-  about -3.7 dB.
+  one's (0.82 s wideband, 1.57 s at 500 Hz, sync's geometries). At 10 s a retry the wideband short
+  chirp pays from about -3.7 dB.
 - A reading's age does not enter: the table's readings are mean SNRs over fading, and every
   naming site reads a frame of the same call. A reading from an earlier call is no reading.
+
+**At 500 Hz** (`kNarrowShortChirpLosses`), all behind a 1250-1750 Hz IF filter, dial 7.3 Hz, 200
+seeds a point, the worst of Good, Moderate and Poor:
+- An OFDM burst (`kNarrowOfdmAnchorExtraMiss`) loses what the short chirp misses beyond the full
+  one (chirp_probe, sync.md, Short chirps): 2.5 % at -3 dB, 2 % at 0, 0.5 % at +3 and above. The
+  frames read behind it are the full chirp's: 1,590 of 1,600 against 1,585 on rungs 6, 8, 10 and 12
+  (sync_cost, the prior exact), 1,578 with the prior 1.9 Hz off.
+- Spread's DATA frames (`kNarrowSpreadDataExtraMiss`, robust_fer's paired `--chirp` arms at
+  `--prior previous`, seeds from 27940001): 10 of 200 at -6 dB, 2 at -3, none at 0 and +3, taken as
+  one. Wideband's short sweep, half as long, loses 17.5 and 5.5 % at -6 and -3.
+- The short call's frames (`kNarrowShortCall336ExtraMiss`, frame 3 as above): 8.0 % at -3 dB, 2.6 %
+  at 0, 1 % from +3. The fades draw most of it: over all twelve points the short chirp lost 39
+  frames the full one delivered and delivered 56 it lost.
+- A prior of any bound holds (`shortChirpReadable`): past the short chirp's own 2 Hz phantom bound
+  rx reads the frame at the chirp's estimate, off by at most 1.3 Hz rms on Poor.
+- Whole calls (transfer_sweep, `--arm commands --rung auto`, exploratory), every one delivered:
+  - 4,000 bytes at 0, 5, 10 and 20 dB, eight seeds from 27930001, OFDM's rows alone: -3.7 % of the
+    time (se 1.2); AWGN -6 to -7 % at every level.
+  - With the robust rows and the 336-bit rule against that, 16 seeds from 27960001: no gain shown.
+    40 bytes at 0, 3 and 10 dB -0.2 % (se 0.4), as most calls open with a first burst and send no
+    frame 3; 600 bytes at -6, -3 and 0 dB -0.2 % (se 0.9), as they pick OFDM even at -6 dB and
+    rarely send a robust burst. AWGN at -6 dB pays 1.3 % for the longer code.
 
 ## Tests
 

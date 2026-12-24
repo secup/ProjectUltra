@@ -1,5 +1,6 @@
 #include "engine/first_burst.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -11,6 +12,7 @@
 #include "fec/codec.hpp"
 #include "link/turn_timing.hpp"
 #include "link/turns.hpp"
+#include "rate/short_answer.hpp"
 #include "rx/data_shape.hpp"
 #include "session/call_control.hpp"
 #include "sync/chirp.hpp"
@@ -34,13 +36,23 @@ RungCode firstBurstRung(Band band, RungCode cap, std::size_t bytes) {
     return best;
 }
 
+const tx::ShortCallCode& shortCodeAt(Band band, double bit_information) {
+    std::array<rate::CodeOption, tx::kShortCallCodes.size()> options{};
+    for (std::size_t i = 0; i < options.size(); ++i)
+        options[i] = {.info_bits = tx::kShortCallCodes[i].spec.info_bits,
+                      .air_bits = tx::kShortCallCodes[i].spec.air_bits};
+    return tx::kShortCallCodes.at(rate::shortControlCode(band, bit_information, options));
+}
+
 rate::FirstBurstTimes firstBurstTimes(Band band, SampleTime caller_deaf_after,
                                       SampleTime callee_deaf_after, std::size_t members) {
     const RungCode rung = kOfdmRungCodes.front();
     const SampleTime turns = caller_deaf_after + callee_deaf_after + 2 * wire::kReplyGuard;
     SampleTime setup = turns;
-    for (const tx::ShortCallCode& code : tx::kShortCallCodes)
-        setup += tx::robustFrameSamples(band, tx::kControlModulation, code.spec.air_bits,
+    // Frames 3 and 4: one at the code the best reading names, one at the worst's.
+    for (const double information : {1.0, 0.0})
+        setup += tx::robustFrameSamples(band, tx::kControlModulation,
+                                        shortCodeAt(band, information).spec.air_bits,
                                         sync::ChirpLength::Short);
     const SampleTime wait = missedTurnSamples(band, rung, caller_deaf_after, callee_deaf_after) -
                             fullBurstSamples(band, rung);

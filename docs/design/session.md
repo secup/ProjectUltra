@@ -363,16 +363,15 @@ link, not a gate on the default.
 
 **Frames 3 and 4's chirps** (wire.md, Chirp length requests): the station that will receive
 each names it, in the same frame that names its code: the callee frame 3's in the answer
-signature, the caller frame 4's in the ShortConnect (`CallControl::nameChirp`). Short where the
-band has one and rate's verdict pays (`rate::shortChirpPays`) for the frame's shape (spread at its
+signature, the caller frame 4's in the ShortConnect (`CallControl::nameChirp`). Short where
+rate's verdict pays (`rate::shortChirpPays`) for the frame's shape (spread at its
 named code) at the station's reading of the signature it answers (`HeardSignature::channel_snr_db`, rx's chirp SNR), what a missed frame
 costs (the sender's wait for the reply that never comes, `missedAnswerOver` past the latest
 start, then the full Connect's first exchange) and what the short chirp saves (the two chirps'
 difference). Without a reading, or for a shape rate has not measured, Full. Frames 3 and 4
 are measured at both codes: at the full Connect's cost they go Short from a reading of about +2 dB
-at 224 bits and -1 dB at 336 (rate.md, Short chirps). A peer's request
-is kept wherever the band has a Short chirp (`CallControl::requested`; on the 500 Hz band every
-request is Full). The sender keys the named length
+at 224 bits and -1 dB at 336 wideband; at 500 Hz both take 336 bits (rate.md, The short call's
+codes and Short chirps). A peer's request is kept. The sender keys the named length
 (`tx::TxJob::chirp`); the receiver searches for the Short chirp only while it awaits that frame
 (`acceptanceChirp`, read at the CFO of the frame it named it from: the engine's
 `shortChirpPrior`), its Full detector always. A lost frame 3 or 4 is never resent: the full

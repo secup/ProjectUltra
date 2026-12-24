@@ -957,8 +957,8 @@ At full band the CFO error grows with the sweep rate, as `phantomBoundHz` says (
   retries than the 0.82 s it saves (rate.md, Short chirps; a reading's age does not enter, every
   naming site reads a frame of the same call). Every retry, timeout and RTO sends Full whatever was
   named (one session rule), and rx accepts a Full chirp anywhere.
-- **Interface.** sync: `ChirpLength {Full, Short}` and `chirpOf(band, length)`; a 500 Hz short
-  chirp waits for its own measurement (1.0 s sweeps). tx: every robust frame, burst and OFDM anchor
+- **Interface.** sync: `ChirpLength {Full, Short}` and `chirpOf(band, length)`, a short
+  chirp on each band (500 Hz's below). tx: every robust frame, burst and OFDM anchor
   takes a `ChirpLength` (Full by default) and `robustFrameSamples` counts it. rate:
   `shortChirpPays` from the station's reading of the peer (rate.md, Short chirps). session:
   chooses it per frame, Full on
@@ -981,8 +981,8 @@ At full band the CFO error grows with the sweep rate, as `phantomBoundHz` says (
   station's false pairs are the Full detector's alone. Running the Short detector on every sample
   costs 0.25 % of real time on an M4 laptop (the Full one 0.27 %: 0.15 and 0.17 s per 60 s of
   audio at their default report lags) and needs no warm-up when a window opens.
-- **Built in sync** (`chirp.hpp`): `ChirpLength`, `kWideShortChirp`, `hasShortChirp` (wideband
-  only), `chirpOf(band, length)`. Each length's detector pairs nothing from the other's chirp
+- **Built in sync** (`chirp.hpp`): `ChirpLength`, `kWideShortChirp`, `kNarrowShortChirp`,
+  `chirpOf(band, length)`. Each length's detector pairs nothing from the other's chirp
   (`eachChirpLengthIgnoresTheOther`), and every cut-chirp cross-response test runs on the short
   sweep too, with the cut share counted in coherent lengths: under one it gives no chirp, from 1.6
   (the 500 Hz grid's 5 %) the chirp once. The 10 ms ramp is 8 % of a short sweep (2 % wideband),
@@ -1035,6 +1035,21 @@ At full band the CFO error grows with the sweep rate, as `phantomBoundHz` says (
   (25 ms: 174 / 194 / 196 / 199 and 158 / 188 / 194 / 197); Poor at +3: lock mean 18.2, spread
   30.4 samples, CFO 8.9 Hz rms. The frames behind it, through the station's receiver: rate.md,
   Short chirps.
+- **At 500 Hz** (`kNarrowShortChirp`): the band's sweep cut the same way, 0.25 s over
+  1250-1750 Hz with 64 ms gaps, 0.628 s instead of 2.2 s. chirp_probe over the band's filter,
+  `--band 1250:1750`, 200 paired seeds 27910001-27910200 a point, found of 200, then the lock's mean
+  and spread in samples and the CFO error rms on Poor at +3 dB:
+
+  | Sweep (whole chirp) | Good -6 / -3 / 0 / +3 | Poor -6 / -3 / 0 / +3 | Poor at +3 |
+  | --- | --- | --- | --- |
+  | 1.0 s (2.2 s, the full one) | 198 / 199 / 200 / 200 | 200 / 200 / 200 / 200 | -11.9, 44.2, 0.47 Hz |
+  | 0.5 s (1.128 s) | 194 / 199 / 200 / 200 | 200 / 200 / 200 / 200 | 17.2, 35.3, 0.68 Hz |
+  | 0.25 s (0.628 s) | 183 / 194 / 196 / 199 | 195 / 200 / 200 / 200 | 29.3, 35.6, 1.22 Hz |
+  | 0.125 s (0.378 s) | 156 / 183 / 195 / 199 | 171 / 190 / 195 / 198 | 37.9, 38.9, 1.98 Hz |
+
+  No false pair at any length. A quarter was built: an eighth saves 0.25 s more and misses 5.5 %
+  more of Good's frames at -3 dB. Its phantom bound is 2 Hz, so past a prior of that bound rx reads
+  the frame at the chirp's own estimate. What it costs the frames behind it: rate.md, Short chirps.
 - **The SNR reading's projection follows the sweep rate** (`chirpProjectionSamples`). In
   1024-sample blocks the short chirp read 1.7-2 dB under the full one on Poor (robust_fer, both
   arms on the same seeds), 2.8 dB on two equal paths 2 ms apart: its sweep is four times as fast,

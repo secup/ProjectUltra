@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <span>
 
+#include "base/band.hpp"
+
 namespace ultra::rate {
 
 // A code the short call's next frame may take (wire's ControlCode table, as numbers: rate sees
@@ -26,7 +28,10 @@ inline constexpr double kShortCodeGap = 0.24;
 // caller, in frame 3, names frame 4's), read from the frame it just heard (the signature): the
 // index of the shortest option whose rate plus kShortCodeGap the reading's bit information
 // reaches; the most robust option (the lowest rate) when none does. Every spread air bit carries
-// the same energy, so the signature's reading is the next frame's.
-std::size_t shortControlCode(double bit_information, std::span<const CodeOption> options);
+// the same energy, so the signature's reading is the next frame's. At 500 Hz always the most
+// robust: the band fades as one, so no reading speaks for a frame seconds later, and the 0.7 s a
+// shorter one saves does not pay for its losses (docs/design/rate.md, The short call's codes).
+std::size_t shortControlCode(Band band, double bit_information,
+                             std::span<const CodeOption> options);
 
 }  // namespace ultra::rate

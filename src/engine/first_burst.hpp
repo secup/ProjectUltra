@@ -14,6 +14,7 @@
 #include "rate/first_burst.hpp"
 #include "rx/ofdm_burst_reader.hpp"
 #include "session/call_settings.hpp"
+#include "tx/control_tx.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::engine {
@@ -21,6 +22,9 @@ namespace ultra::engine {
 // The rung a first burst of `bytes` of stream takes, at most `cap` (session.md, A first burst):
 // the slowest of those that need the fewest members, so `cap` where one burst cannot hold them.
 RungCode firstBurstRung(Band band, RungCode cap, std::size_t bytes);
+// The code a short call's signature names for the peer's next frame at its bit information
+// (rate::shortControlCode).
+const tx::ShortCallCode& shortCodeAt(Band band, double bit_information);
 // What a first burst is worth (rate::firstBurstCap), from the caller's and the callee's
 // deaf-afters: frames 3 and 4 with their turns saved, a member, and what one unanswered costs: the
 // wait for its answer and its resend of `members` behind the Full chirp (at the slowest OFDM rung:
