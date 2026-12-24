@@ -905,13 +905,21 @@ At 500 Hz the same, behind a 1,250-1,750 Hz filter:
   27300001-005): nine AWGN levels a rung, four each on Good, Moderate and Poor where the sweep's
   25 dB allows; 17,194 members, each its burst's first (a burst has two, and its last member is
   left out). As many calls of seeds 27400001-005 gave the same 50 % points within 0.07 dB.
-* On those other seeds, the share of the next four members from the last four, squared error with
-  the AWGN table and with this one: AWGN 0.175 to 0.044, Good 0.074 to 0.073, Moderate 0.113 to
-  0.038, Poor 0.157 to 0.058. The AWGN table called 27 points too few on AWGN, 21 and 26 on Moderate
-  and Poor; this one 5 too many on AWGN and Good, 5 and 8 too few on Moderate and Poor. Worst: rung
-  10 on AWGN, 14 too many.
-* From eight members on Good it is a little worse (0.069 to 0.078). The controller holds two
-  bursts, four members.
+* Scored on those other seeds with what the controller holds, both members of the last four bursts
+  (eight readings): the share of the next four bursts' first members that decoded alone, in windows
+  of the held calls. Squared error and bias with the AWGN table and with this one; the change's
+  95 % interval from 1,000 resamples of whole calls:
+
+  | Channel | Windows | Error, AWGN table | This table | Change | Bias, AWGN table | This table |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | AWGN | 1,322 | 0.163 | 0.031 | −0.154 to −0.112 | −0.263 | +0.036 |
+  | Good | 558 | 0.059 | 0.060 | −0.003 to +0.006 | −0.054 | +0.028 |
+  | Moderate | 563 | 0.114 | 0.038 | −0.088 to −0.061 | −0.230 | −0.066 |
+  | Poor | 574 | 0.159 | 0.053 | −0.126 to −0.088 | −0.271 | −0.098 |
+
+  After one burst it is better on all four (Good 0.126 to 0.113). Worst on AWGN: rung 10, 11 points
+  too many. The cells share their five seeds, so the intervals may be a little narrow. This is the
+  error of a prediction; what it does to a call's time is a test of whole calls.
 
 ### The share of a window that decodes
 

@@ -2,6 +2,8 @@
 // steady window, each member's own on a fading one.
 
 #include <cstddef>
+#include <cstdlib>
+#include <optional>
 #include <vector>
 
 #include "check.hpp"
@@ -63,6 +65,33 @@ ULTRA_TEST(aLawWithoutNoiseIsTheMembersCurve) {
     narrow.steady = narrow.member;
     narrow.noise_db2 = 0.0;
     CHECK_NEAR(share(narrow, std::vector(40, 3.3)), decodeProbability(narrow.member, 3.3), 1e-12);
+}
+
+// The controller's window at 500 Hz: four bursts of two members, all eight readings. Four readings
+// at rung 6's steady 50 % point still leave some room for fading, eight leave none.
+ULTRA_TEST(theNarrowWindowIsEveryMemberOfFourBursts) {
+    const std::optional<OfdmReducer> reducer = makeReducer(phy::kNarrowOfdm);
+    CHECK(reducer.has_value());
+    if (!reducer) return;
+    OfdmControllerConfig narrow = config(kSix);
+    narrow.geometry = phy::kNarrowOfdm;
+    // The rate at rung 6 after two-member bursts read at these levels, oldest first.
+    const auto rate_after = [&](const std::vector<double>& levels_db) {
+        std::optional<OfdmController> controller = OfdmController::make(*reducer, narrow);
+        if (!controller) std::abort();
+        for (const double level_db : levels_db)
+            (void)controller->burst(Burst(kSix, level_db, true, 2).view);
+        return controller->expected(kSix);
+    };
+    const ReadingLaw six = lawsOf(phy::kNarrowOfdm)[2];
+    const double at = 2.82;
+    CHECK_NEAR(share(six, std::vector(4, at)), 0.52222, 1e-4);
+    CHECK_NEAR(share(six, std::vector(8, at)), 0.5, 1e-9);
+    CHECK_NEAR(rate_after({at, at, at, at}) / rateOf(kSix, 0.5, 1.0), 1.0, 2e-3);
+    CHECK(rate_after({at, at}) / rateOf(kSix, 0.5, 1.0) > 1.01);
+
+    CHECK_NEAR(rate_after({9.0, 1.5, 3.0, 3.5, 2.5}), rate_after({1.5, 3.0, 3.5, 2.5}), 1e-12);
+    CHECK(rate_after({1.5, 3.0, 3.5, 2.5}) < 0.99 * rate_after({3.0, 3.5, 2.5}));
 }
 
 }  // namespace ultra::rate

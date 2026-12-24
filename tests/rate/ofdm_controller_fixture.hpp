@@ -46,8 +46,8 @@ inline constexpr double kInf = std::numeric_limits<double>::infinity();
 
 // Flat power tables: equivalent() inverts each target's own curve, which the powers do not touch.
 inline std::optional<OfdmReducer> makeReducer(const phy::OfdmGeometry& g) {
-    static const std::vector<double> ones(g.carriers, 1.0);
-    static const std::vector<double> small(g.carriers, 1e-3);
+    const std::vector<double> ones(g.carriers, 1.0);
+    const std::vector<double> small(g.carriers, 1e-3);
     std::array<phy::OfdmPowers, kOfdmRungs> powers{};
     powers.fill({ones, small, ones, small});
     return OfdmReducer::make(g, powers);
