@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <optional>
 #include <variant>
 
 #include "session/call_control.hpp"
@@ -70,10 +71,13 @@ bool CallControl::answersCall(const Heard& heard, SampleTime due) {
         return true;
     }
     const SampleTime deaf_after = samplesFromMs(request.deaf_after_ms);
-    const NextConnect next = nextConnect(heard.band, heard.start + heard.samples, deaf_after);
+    // Behind a short attempt its first retry also waits out the Ident of a callee that answered
+    // the signature. That answer was over before this Connect began.
+    const SampleTime held = calleeIdentOver(heard.band, heard.start, kMaxDeafAfter, std::nullopt);
+    const NextConnect next = nextConnect(heard.band, heard.start + heard.samples, deaf_after, held);
     // One more Connect may be lost on the way before this station takes the caller for gone.
     const NextConnect after =
-        nextConnect(heard.band, next.last + longFrameSamples(heard.band), deaf_after);
+        nextConnect(heard.band, next.last + longFrameSamples(heard.band), deaf_after, held);
     if (!waiting) waiting = &waiting_.emplace_back();
     waiting->call = {request.caller, heard.band, heard.channel_snr_db, next.first};
     waiting->seq = heard.frame.seq;
@@ -88,9 +92,9 @@ void CallControl::endWaiting() {
     expireWaiting(std::numeric_limits<SampleTime>::max());
 }
 
-void CallControl::expireWaiting(SampleTime decided_through) {
+void CallControl::expireWaiting(SampleTime through) {
     std::erase_if(waiting_, [&](const Waiting& waiting) {
-        if (decided_through <= waiting.until) return false;
+        if (through <= waiting.until) return false;
         tellGone(waiting);
         return true;
     });

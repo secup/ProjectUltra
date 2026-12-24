@@ -178,6 +178,29 @@ ULTRA_TEST(theOperatorsWordNamesTheBandToo) {
     }
 }
 
+// A caller whose short attempt went unanswered holds its first retry for the Ident of a callee that
+// might have answered. Its accepted call outlasts that hold and one lost Connect, in every slot.
+ULTRA_TEST(anAcceptOutlastsTheHoldBehindAShortAttempt) {
+    for (std::uint64_t seed = 1; seed <= 16; ++seed) {
+        Station a = shortStation("VE2ABC", seed);
+        Station b = stationOf("W1AW", 2);
+        b.control.takeCalls(Answering::Ask);
+        CHECK(a.control.call(callsignOf("W1AW")));
+        const OnAir signature = a.transmit(0, b.hash).value_or(OnAir{});
+        const OnAir first = nextFrame(a, signature.end, b.hash).value_or(OnAir{});
+        CHECK(std::holds_alternative<wire::Connect>(first.frame.body));
+        b.control.heard(heardOf(first));
+        b.control.acceptCall(callsignOf("VE2ABC"), first.frame.seq, Band::Wide);
+        const OnAir lost = nextFrame(a, first.end, b.hash).value_or(OnAir{});
+        const OnAir third = nextFrame(a, lost.end, b.hash).value_or(OnAir{});
+        CHECK(third.decoded);
+        b.control.advance(third.start - 1);
+        b.control.heard(heardOf(third));
+        CHECK(b.control.state() == CallState::Answered);
+        CHECK((eventsOf(b.control) == std::vector{Kind::IncomingCall}));
+    }
+}
+
 // What the operator is told holds for the caller's real back-off, and one Connect lost on the way
 // does not end the wait.
 ULTRA_TEST(theNextConnectComesNoEarlierThanTold) {
