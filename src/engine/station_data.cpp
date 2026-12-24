@@ -118,6 +118,7 @@ void StationCore::Impl::installSetups(SampleTime from, rx::FirstBurstId first) {
         data_peer = setup->peer;
         data_dial = calls->dialNumber();
         data_turn = setup->turn;
+        data_seq = setup->seq;
         if (data_turn == 0) content_at = from;
         file_received = false;
         file_unidentified.reset();
@@ -226,9 +227,9 @@ void StationCore::Impl::hangUpCall(bool operator_command) {
     if (hold)
         held_teardown = HeldTeardown{*data_generation, data_tx->timing(),
                                      data_tx->ackShape().rendered_samples, data_tx->lateBy()};
-    if (own_call || operator_command) calls->hangUp(lostCallEnding());
-    // The burst on the air ends we know not when: its report sets the Disconnect's time.
-    if (hold) calls->retimeDisconnect(kHeldJob);
+    if (own_call || operator_command) calls->hangUp(lostCallClose());
+    // The burst on the air ends we know not when: its report frees the air.
+    if (hold) calls->holdAir(kHeldJob);
     dropStaleData();
 }
 
@@ -307,7 +308,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
     // The call's generation as the loop began: an iteration that ended the call (its sender's
     // limits spent) keys nothing more.
     const std::uint32_t generation = *data_generation;
-    while (data_generation == generation && playout.readyToKey(take_until - period_size)) {
+    while (data_generation == generation && mayKey(take_until)) {
         audio::KeyDown key_down{};
         KeyedJob keyed_job{KeyedJob::Kind::Ack, generation};
         if (!acks_due.empty()) {

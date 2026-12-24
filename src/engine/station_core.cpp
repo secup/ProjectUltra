@@ -286,9 +286,15 @@ bool StationCore::Impl::keysNow(SampleTime not_before, SampleTime end) const {
     return end + key_lead > wanted;
 }
 
+// Playout is free and its last key-down's report is read: what became of that one may hold back the
+// next.
+bool StationCore::Impl::mayKey(SampleTime take_until) const {
+    return keyed.empty() && playout.readyToKey(take_until - period_size);
+}
+
 void StationCore::Impl::submitJobs(SampleTime take_until) {
     // A job Playout could not key this period stays in session, where a hang-up still revokes it.
-    while (playout.readyToKey(take_until - period_size)) {
+    while (mayKey(take_until)) {
         const std::optional<SampleTime> due = calls->nextJobAt();
         if (!due || !keysNow(std::max(*due, turn_held_until), take_until)) break;
         const std::optional<session::ControlJobInfo> info = calls->nextJob();

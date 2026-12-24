@@ -208,12 +208,15 @@ void Playout::skip(SampleTime frames) {
     report_.on_air_start = frames;
     report_.on_air_end = frames;
     report_.frame_start = frames;
-    report_.scheduled_start = frames;
+    report_.scheduled_start = audioStart(timing_, current_.not_before, current_.lead_in,
+                                         current_.frames_ready, current_.decided) +
+                              static_cast<SampleTime>(current_.lead_in) + timing_.output_latency;
     report_.frame_end = frames;
     report_.planned_end = frames + static_cast<SampleTime>(length);
     report_.released = frames;
     report_.hears_again = frames;
     report_.first_missing = 0;
+    report_.skipped = true;
     report_.spent = std::move(current_.audio);
     reporting_ = true;
     active_.store(false, std::memory_order_release);

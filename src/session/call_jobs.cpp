@@ -60,14 +60,19 @@ bool CallControl::queue(ControlJob kind, std::initializer_list<wire::FrameBody> 
     return true;
 }
 
-void CallControl::identifyAtEnd(SampleTime not_before) {
+void CallControl::identifyAtEnd(SampleTime not_before, SampleTime start_by) {
     // A frame still to go that carries the callsign identifies the station: a Disconnect (its
     // Ident), a closing Ident, or a redial's Connect or ConnectAck.
     const bool queued = std::ranges::any_of(jobs_, [](const QueuedJob& q) {
         return q.teardown || q.kind == ControlJob::Connect || q.kind == ControlJob::ConnectAck;
     });
     if (!naming_.owed() || queued || state_ == CallState::Calling) return;
-    if (queue(ControlJob::Ident, {ident()}, not_before)) jobs_.back().teardown = true;
+    if (!queue(ControlJob::Ident, {ident()}, not_before)) return;
+    QueuedJob& last = jobs_.back();
+    last.teardown = true;
+    last.peer = peer_callsign_;
+    last.answerable = peer_in_call_;
+    last.job.start_by = start_by;
 }
 
 bool CallControl::closingWork() const {
@@ -92,7 +97,11 @@ std::optional<tx::TxJob> CallControl::takeJob() {
     QueuedJob queued = std::move(jobs_.front());
     queued.job.not_before = *due;
     jobs_.pop_front();
-    taken_.push_back(TakenJob{queued.kind, queued.exchange, queued.peer, queued.job.band});
+    taken_.push_back(TakenJob{.kind = queued.kind,
+                              .exchange = queued.exchange,
+                              .peer = queued.peer,
+                              .band = queued.job.band,
+                              .answerable = queued.answerable});
     // Taken is on the air: the caller may key DATA as soon as it ends.
     const bool answer =
         queued.kind == ControlJob::ConnectAck || queued.kind == ControlJob::ShortConnectAck;

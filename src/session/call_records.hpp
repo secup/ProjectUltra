@@ -23,7 +23,9 @@ struct QueuedJob {
     std::optional<wire::ControlCode> code;
     wire::StationHash to;
     bool teardown = false;  // a Disconnect or a closing Ident: survives its exchange's end
-    std::optional<wire::Callsign> peer{};  // a Disconnect's, if its callsign is known
+    std::optional<wire::Callsign> peer{};  // of a job that ends a call, if its callsign is known
+    bool answerable =
+        false;  // a closing Ident its peer, still in the call, may answer with its own
     std::optional<wire::TurnOver> word{};  // a TurnOver's
 };
 
@@ -31,9 +33,10 @@ struct QueuedJob {
 struct TakenJob {
     ControlJob kind;
     std::uint32_t exchange;
-    std::optional<wire::Callsign> peer;  // a Disconnect's, if its callsign is known
-    Band band;              // it went out on: its reply comes there, whatever call follows
-    bool answered = false;  // no reply to wait for: it came first, or a crossed call has none
+    std::optional<wire::Callsign> peer;  // as QueuedJob's
+    Band band;                // it went out on: its reply comes there, whatever call follows
+    bool answered = false;    // no reply to wait for: it came first, or a crossed call has none
+    bool answerable = false;  // as QueuedJob's
     std::optional<link::GrantTiming> grant{};  // a Grant's: the air it promises
 };
 
@@ -55,10 +58,13 @@ struct NextConnect {
     SampleTime last;
 };
 
-// The Ident a station sent a Disconnect may still owe, and by when it is over.
+// The Ident a station may still send after a Disconnect or a closing Ident, and by when it is over.
 struct ReturnIdent {
     std::optional<wire::Callsign> from;  // unknown: no Connect ends the wait
     SampleTime until = 0;
 };
+
+// Where a short call stands (none: the full exchange, or no call).
+enum class ShortStep : std::uint8_t { None, Calling, Requesting, Bursting, Answering, Accepting };
 
 }  // namespace ultra::session

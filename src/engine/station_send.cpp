@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -60,6 +61,7 @@ void StationCore::Impl::reportFailure(SampleTime at, TransferEnd why) {
     event.transfer_end = why;
     event.at = at;
     event.peer = data_peer;
+    event.seq = data_seq;
     event.dial = data_dial;
     event.turn = data_turn;
     emit(event);
@@ -165,7 +167,7 @@ void StationCore::Impl::emitReceipts(SampleTime at) {
         receipt.kind = StationEventKind::FileSent;
         receipt.at = at;
         receipt.peer = data_peer;
-        receipt.seq = calls->callSeq();
+        receipt.seq = data_seq;
         receipt.dial = data_dial;
         receipt.turn = data_turn;
         receipt.item_end = end;
@@ -189,9 +191,7 @@ bool StationCore::Impl::senderEnded(SampleTime at) {
 }
 
 // Every reported DATA burst owns a turn. Only a live sender opens an ACK window.
-void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownReport& report,
-                                   SampleTime /*from*/) {
-    if (job.kind != KeyedJob::Kind::Data) return;
+void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownReport& report) {
     const auto turn = ++ack_turn;
     if (!data_tx || job.generation != data_generation) {
         if (job.retired) {
@@ -211,6 +211,12 @@ void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownRepo
     next.turn = turn;
     // Inline may answer a late window inside request().
     traceBurst(data_tx->lastBurst(), report, job.generation, turn);
+    if (report.skipped) {  // nothing to answer: the window closes empty at once
+        rx::AckEvent none{};
+        none.carrier_snr_db = -std::numeric_limits<double>::infinity();
+        deliverAck(none, turn, step_from);
+        return;
+    }
     request(std::move(next));
 }
 

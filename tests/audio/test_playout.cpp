@@ -73,7 +73,8 @@ ULTRA_TEST(aKeyDownPastItsLatestStartIsNeverKeyed) {
         CHECK(!playout.period(960, period));
         KeyDownReport report;
         CHECK(playout.takeReport(report));
-        CHECK(report.first_missing == std::optional<std::size_t>{0} && report.spent);
+        CHECK(report.skipped && report.first_missing == std::optional<std::size_t>{0} &&
+              report.spent);
         CHECK(report.frame_start == 1200 && report.frame_end == 1200 && report.planned_end == 3200);
         CHECK(playout.submit(ones(0, 100)) && playout.period(1440, period));
     }

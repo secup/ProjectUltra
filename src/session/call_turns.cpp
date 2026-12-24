@@ -24,7 +24,10 @@ bool CallControl::namesBeforeGrant(SampleTime next, SampleTime poll) {
     const link::GrantTiming timing =
         settings_.grant_timing(band_, peerRung(), announced_, peer_deaf_after_);
     const SampleTime attempt = longFrameSamples(band_) + link::grantFence(0, timing);
-    if (!nameDue(next, TurnKeeper::kMaxAttempts * attempt + poll, false)) return false;
+    // The peer answered the last turn. Its callsign, not heard yet, is asked for once a turn.
+    const bool again = asked_turn_ != turns_.turn();
+    if (!nameDue(next, TurnKeeper::kMaxAttempts * attempt + poll, again)) return false;
+    asked_turn_ = turns_.turn();
     nameInCall(next);
     return true;
 }
@@ -71,6 +74,17 @@ void CallControl::turnTaken(const wire::TurnOver& word) {
         if (turns_.turn() == std::numeric_limits<std::uint16_t>::max()) return;
         publishTurn(DataRole::Receiver, static_cast<std::uint16_t>(turns_.turn() + 1), word.rung);
     }
+}
+
+// Nothing radiated, so nothing is owed for it. The Disconnect that answers a Grant: its peer grants
+// the turn again until its attempts run out, and this station stays off all that air. An Empty: the
+// grant's next attempt asks again.
+void CallControl::skipped(const TakenJob& taken, const Sent& sent) {
+    if (taken.kind != ControlJob::Disconnect) return;
+    const link::GrantTiming timing = grantTiming(kMaxDeafAfter, announced_);
+    const SampleTime attempt = longFrameSamples(taken.band) + link::grantFence(0, timing);
+    holdJobsUntil(sent.planned_end + TurnKeeper::kMaxAttempts * attempt);
+    identifyIfOwed();
 }
 
 // Its report. A call that ended since still owes the grantee the air it was promised.

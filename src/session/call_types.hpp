@@ -105,6 +105,8 @@ struct Sent {
     // callsign identifies the station.
     bool whole = true;
     SampleTime planned_end = 0;  // a peer may time its reply from the whole key-down even if cut
+    // Playout never keyed it: past its latest start. The times are where it would have been.
+    bool skipped = false;
 };
 
 enum class CallState : std::uint8_t { Idle, Calling, Answered, Connected };
@@ -163,6 +165,21 @@ enum class ControlJob : std::uint8_t {
 
 // No latest start.
 inline constexpr SampleTime kNoLatest = std::numeric_limits<SampleTime>::max();
+
+// How a station ends its call (CallControl::hangUp).
+struct CallClose {
+    enum class Ending : std::uint8_t {
+        Plain,
+        // The engine still answers the peer's bursts and holds the Disconnect (retimeDisconnect),
+        // whoever has the turn.
+        Receiving,
+        // The place this station's closing Ident had is over: it stays owed to its next
+        // transmission.
+        Unnamed,
+    };
+    Ending ending = Ending::Plain;
+    SampleTime start_by = kNoLatest;  // what it leaves queued starts no later
+};
 
 // The next job to take (monitoring, sweeps): its kind, the station it goes to (the call's when it
 // was queued; an answer signature's is none), and the short code a ShortConnect or

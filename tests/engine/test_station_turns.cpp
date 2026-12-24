@@ -140,16 +140,44 @@ ULTRA_TEST(aBatchWhoseAnswersAreLostIsReportedOnce) {
     CHECK(simultaneous(p.a, p.b) == 0);
 }
 
-// The operator hangs up while B's first burst is on the air: the Ident waits for its answer.
-ULTRA_TEST(aHangUpDuringAGrantedBurstWaitsForItsAnswer) {
+// The same, B redialling as soon as its closing Ident is out: A, still in the call, answers that
+// Ident, and the new call waits for it.
+ULTRA_TEST(aRedialAfterALostCallWaitsForThePeersIdent) {
     Pair p;
-    CHECK(p.b.core.queueItem(p.of_a, {}, fileOf(60, 2)) && p.a.core.call(p.of_b, 18, true));
+    CHECK(p.a.core.queueItem(p.of_b, {}, fileOf(100, 1)) &&
+          p.b.core.queueItem(p.of_a, {}, fileOf(60, 2)));
+    CHECK(p.a.core.call(p.of_b, 21, true));
     CHECK(p.until(120.0, [&] { return !p.b.taken.empty(); }));
-    const std::size_t at = p.b.air.size();
-    CHECK(p.until(30.0, [&] { return p.b.air.size() > at + 48'000 && p.b.air.back() != 0.0F; }));
-    CHECK(p.b.core.hangUp());
-    CHECK(p.until(400.0, [&] { return p.a.saw(Kind::Disconnected); }));
-    CHECK(simultaneous(p.a, p.b) == 0 && p.b.failed_why.size() == 1);
+    p.b.deaf_to_peer = true;
+    const auto count = [](const Station& s, session::ControlJob kind) {
+        return std::ranges::count(s.controls_sent, kind, &StationEvent::control);
+    };
+    CHECK(p.until(260.0, [&] { return count(p.b, session::ControlJob::Ident) == 1; }));
+    CHECK(p.b.core.call(callsignOf("K1ABC"), 22));
+    CHECK(p.until(60.0, [&] { return count(p.b, session::ControlJob::Connect) == 1; }));
+    CHECK(count(p.a, session::ControlJob::Ident) == 1);
+    CHECK(simultaneous(p.a, p.b) == 0);
+}
+
+// The operator hangs up while B's first burst is on the air: neither a redial nor, without one, the
+// Ident that burst makes B owe starts before A's answer to it is over.
+ULTRA_TEST(aHangUpDuringAGrantedBurstWaitsForItsAnswer) {
+    for (const bool redials : {false, true}) {
+        Pair p;
+        CHECK(p.b.core.queueItem(p.of_a, {}, fileOf(60, 2)) && p.a.core.call(p.of_b, 18, true));
+        CHECK(p.until(120.0, [&] { return !p.b.taken.empty(); }));
+        const std::size_t at = p.b.air.size();
+        CHECK(
+            p.until(30.0, [&] { return p.b.air.size() > at + 48'000 && p.b.air.back() != 0.0F; }));
+        const int answers = p.a.sent;
+        CHECK(p.b.core.hangUp() && (!redials || p.b.core.call(callsignOf("K1ABC"), 20)));
+        const auto named = redials ? session::ControlJob::Connect : session::ControlJob::Ident;
+        CHECK(p.until(120.0, [&] {
+            return std::ranges::count(p.b.controls_sent, named, &StationEvent::control) == 1;
+        }));
+        CHECK(p.a.sent > answers);  // A answered the burst, whole
+        CHECK(simultaneous(p.a, p.b) == 0 && p.b.failed_why.size() == 1);
+    }
 }
 
 // Short messages both ways, each batch one burst: no second burst for an Ident to go ahead of, yet

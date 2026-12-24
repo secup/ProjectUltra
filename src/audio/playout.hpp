@@ -122,9 +122,12 @@ struct KeyDownReport {
     SampleTime released;     // the transmitter is off the air
     SampleTime hears_again;  // the receiver hears again: released + rx_recovery
     // A transmit fault: the sample of `spent` that was due on the card before it was published,
-    // where Playout ended the key-down (frame_end follows the audio actually sent); 0 for one that
-    // missed its latest start (KeyDown::start_by). None on a whole key-down.
+    // where Playout ended the key-down (frame_end follows the audio actually sent); 0 on a skipped
+    // one. None on a whole key-down.
     std::optional<std::size_t> first_missing;
+    // It missed its latest start (KeyDown::start_by): nothing was keyed. frame_start and
+    // planned_end are where its frames would have been.
+    bool skipped = false;
     std::unique_ptr<KeyDownAudio> spent;  // the key-down's buffer, to free off the callback
 };
 

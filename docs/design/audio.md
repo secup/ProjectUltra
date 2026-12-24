@@ -187,7 +187,7 @@ there would; a fault inside a VOX lead-in reports an empty frame span and hangs 
 tone sample), and the full report queue.
 
 **The latest start** (`KeyDown::start_by`, `aKeyDownPastItsLatestStartIsNeverKeyed`): a key-down
-whose frames could only start later is never keyed, PTT or VOX. Its report has `first_missing` 0, an
+whose frames could only start later is never keyed, PTT or VOX. Its report says `skipped`, with an
 empty frame span where they would have started, and `planned_end` as announced, so its owner waits
 out the turn as after any fault.
 

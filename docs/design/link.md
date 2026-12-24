@@ -1254,7 +1254,8 @@ A Disconnect heard ends the call from every state.
   answered a burst it never read, which is no evidence. It adds the longest Ident at its latest
   start, both paths, the deaf-after, the guard and the clocks' stretch over the wait, so its place
   starts after the other's has ended. A place the channel's noise or a stall used up is not taken
-  late: the Ident stays owed to the next transmission. A redial waits as long as the Ident would.
+  late: the Ident stays owed to the next transmission. A redial waits as long as the Ident would,
+  and past the answer the peer, still in the call, may give to it.
 - **Only a usable ACK of this turn lifts the bound.** A stale one, a duplicate Grant, or carrier
   sense never does.
 

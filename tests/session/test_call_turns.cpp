@@ -156,6 +156,29 @@ ULTRA_TEST(aHangUpRespectsTheGrantedSpan) {
     }
 }
 
+// The answer to a Grant that missed its place never went out: the peer grants again, and a redial
+// waits until its attempts have run out.
+ULTRA_TEST(aSkippedDisconnectHoldsTheRedial) {
+    OpenCall call;
+    call.a.control.queueWord(wire::TurnWord::Grant, kAsked);
+    call.pass(call.a, call.b);
+    const SampleTime by = call.b.control.turns().replyBy();
+    call.b.control.hangUp();
+    const auto job = call.b.control.takeJob();
+    CHECK(job && job->start_by == by);
+    CHECK(call.b.control.call(callsignOf("K1ABC")));
+    const SampleTime missed = by + 1;
+    call.b.control.sent({.frame_end = missed,
+                         .hears_again = missed,
+                         .whole = false,
+                         .planned_end = missed + 300'000,
+                         .skipped = true});
+    const auto next = call.b.control.nextJob();
+    CHECK(next && next->kind == ControlJob::Connect);
+    const SampleTime fence = link::grantFence(0, timingOf(Band::Wide, kAsked, 4800, 4800));
+    CHECK(call.b.control.nextJobAt().value_or(0) >= missed + TurnKeeper::kMaxAttempts * fence);
+}
+
 // The full exchange proves both callsigns, which a turn either way needs.
 ULTRA_TEST(aCallKeptOpenNamesBothStations) {
     CallSettings settings = settingsFor("VE2ABC", 1);

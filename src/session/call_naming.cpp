@@ -31,7 +31,9 @@ void CallControl::onIdent(const Heard& heard) {
         naming_.answered(free_at);  // this station asked, and holds the turn
     } else if (state_ == CallState::Connected && naming_.answers(heard.start)) {
         peer_free_at_ = free_at;
-        queue(ControlJob::Ident, {ident()}, free_at);
+        // The peer waits this long for it; later it would meet what the peer sends next.
+        if (queue(ControlJob::Ident, {ident()}, free_at))
+            jobs_.back().job.start_by = free_at + settings_.reply_slack;
     }
 }
 

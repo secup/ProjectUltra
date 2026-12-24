@@ -68,6 +68,7 @@ void CallControl::endExchange() {
     identified_ = false;
     setup_published_ = false;
     turns_ = TurnKeeper(DataRole::Receiver);
+    peer_in_call_ = false;
     setup_.reset();  // a setup not yet taken belongs to the exchange that ended
 }
 
@@ -107,7 +108,7 @@ bool CallControl::call(const wire::Callsign& peer, std::size_t stream_bytes, std
     return state_ == CallState::Calling;  // encoding failure returns to Idle
 }
 
-void CallControl::hangUp(Ending ending) {
+void CallControl::hangUp(CallClose close) {
     if (state_ == CallState::Idle) return;
     // An answer already on the air will connect the caller: it gets a Disconnect, as a call that
     // is up does. An answer not yet taken dies with the exchange, unsent.
@@ -118,19 +119,21 @@ void CallControl::hangUp(Ending ending) {
     const bool connected = state_ == CallState::Connected || answer_on_air || by_burst_;
     // Past the first hand-over only the turn's holder may close, and not into a grant's span; or
     // the station just granted it, in place of an answer.
-    const bool closes = connected && (ending == Ending::Receiving || turns_.turn() == 0 ||
-                                      turns_.holds() || turns_.mayDecline(peer_free_at_));
+    const bool closes =
+        connected && (close.ending == CallClose::Ending::Receiving || turns_.turn() == 0 ||
+                      turns_.holds() || turns_.mayDecline(peer_free_at_));
     peerBusyUntil(turns_.fence().value_or(0));
-    const SampleTime start_by = turns_.state() == TurnState::Granted ? turns_.replyBy() : kNoLatest;
+    if (closes && turns_.state() == TurnState::Granted) close.start_by = turns_.replyBy();
     leaveReplyTurn();
     endExchange();
     state_ = CallState::Idle;
+    peer_in_call_ = connected;
     // The Disconnect names this station behind it: it leaves the frequency identified.
     if (closes) {
         if (!queue(ControlJob::Disconnect, {wire::Disconnect{}, ident()}, peer_free_at_)) return;
-        retimeDisconnect(peer_free_at_, start_by);
-    } else if (ending != Ending::Unnamed) {
-        identifyAtEnd(peer_free_at_);
+        jobs_.back().job.start_by = close.start_by;
+    } else if (close.ending != CallClose::Ending::Unnamed) {
+        identifyAtEnd(peer_free_at_, close.start_by);
     }
     emit(CallEventKind::Disconnected);
 }
@@ -307,6 +310,10 @@ void CallControl::sent(const Sent& sent) {
     if (taken_.empty()) return;
     const TakenJob taken = taken_.front();
     taken_.pop_front();
+    if (sent.skipped) {
+        skipped(taken, sent);
+        return;
+    }
     // On the air, in order: a frame carrying this station's callsign (a Connect, ConnectAck, Ident,
     // or a Disconnect with its Ident) identifies it; any other owes an Ident at the call's end.
     const bool names_me = taken.kind == ControlJob::Connect ||
@@ -315,8 +322,10 @@ void CallControl::sent(const Sent& sent) {
     naming_.keyed(names_me && sent.whole, sent.frame_end);
     // A Disconnect cut short may have lost its Ident: it goes once more, alone. A closing Ident
     // cut short is not retried (a fault that persists would loop): the next end owes it.
-    if (taken.kind == ControlJob::Disconnect) {
+    // The peer's own Ident may follow either: a redial waits until that is over.
+    if (taken.kind == ControlJob::Disconnect || taken.answerable)
         return_ident_ = {taken.peer, missedAnswerOver(taken.band, replyLatest(sent, announced_))};
+    if (taken.kind == ControlJob::Disconnect) {
         if (!sent.whole) identifyAtEnd(sent.hears_again);
         return;
     }

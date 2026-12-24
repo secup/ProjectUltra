@@ -101,7 +101,8 @@ struct StationCore::Impl {
     void flushFiles(SampleTime at);
     void flushRequests();
     std::optional<RxItem> receiverApply(const ReceiverRequest& request);
-    void reportData(const KeyedJob& job, const audio::KeyDownReport& report, SampleTime from);
+    void reportControl(const session::ControlJobInfo& info, const audio::KeyDownReport& report);
+    void reportData(const KeyedJob& job, const audio::KeyDownReport& report);
     void reportAck(const KeyedJob& job, const audio::KeyDownReport& report);
     void reportAsk(const audio::KeyDownReport& report);
     void repeatAck(SampleTime asked_at, SampleTime not_before);
@@ -115,7 +116,7 @@ struct StationCore::Impl {
     bool pastLinkLost(SampleTime air) const;
     void noteEvidence(SampleTime air);
     void hangUpCall(bool operator_command);
-    session::CallControl::Ending lostCallEnding();
+    session::CallClose lostCallClose();
     void releaseTeardown(const KeyedJob& job, const audio::KeyDownReport& report);
     void takeReports(SampleTime from);
     // A receiver's hang-up (station_close.cpp, docs/design/link.md Close).
@@ -133,6 +134,7 @@ struct StationCore::Impl {
     // chirp named from it is read at (station_receive.cpp).
     HeardChirp heardChirpOf(const rx::RxEvent& event) const;
     double namedPriorBound(const HeardChirp& frame, SampleTime samples) const;
+    bool mayKey(SampleTime take_until) const;
     void submitJobs(SampleTime take_until);
     bool keysNow(SampleTime not_before, SampleTime end) const;
     audio::KeyDown keyDownAt(SampleTime not_before, SampleTime take_until,
@@ -244,6 +246,7 @@ struct StationCore::Impl {
     // of its grant sends it from its start.
     std::optional<link::PreparedBatch> turn_batch;
     std::uint16_t data_turn = 0;        // the transfer's turn
+    std::uint16_t data_seq = 0;         // and its call's seq
     bool link_lost = false;             // the hang-up under way is the link-lost timer's
     std::uint8_t taken_attempt = 0;     // Granted: the attempt this station's batch was set up for
     SampleTime turn_decided = 0;        // everything on the air until then is decided

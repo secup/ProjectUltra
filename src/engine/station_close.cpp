@@ -43,7 +43,7 @@ void StationCore::Impl::enterClosing() {
     data_rx->closeCall();
     for (AckJob& ack : acks_due)
         closeAck(ack);
-    calls->hangUp(session::CallControl::Ending::Receiving);
+    calls->hangUp({.ending = session::CallClose::Ending::Receiving});
     calls->retimeDisconnect(kHeldJob);
 }
 

@@ -118,17 +118,18 @@ void StationCore::Impl::grantAgain() {
 // Both ends of a call may lose it and owe an Ident. The grantee's place comes first, its link-lost
 // time after the Grant; missed, it is gone. The other station's follows the latest end of that one,
 // and a redial waits as long.
-session::CallControl::Ending StationCore::Impl::lostCallEnding() {
-    using Ending = session::CallControl::Ending;
+session::CallClose StationCore::Impl::lostCallClose() {
+    using Ending = session::CallClose::Ending;
     const session::TurnKeeper& turns = calls->turns();
-    if (!link_lost || turns.turn() == 0 || turns.holds()) return Ending::Plain;
+    if (!link_lost || turns.turn() == 0 || turns.holds()) return {};
     if (turns.state() != session::TurnState::Granted &&
         turns.state() != session::TurnState::Silent) {
         calls->holdJobsUntil(step_from + calls->closingIdentRoom(kLinkLostSamples));
-        return Ending::Plain;
+        return {};
     }
-    const bool in_place = step_from <= calls->closingIdentBy(last_evidence, kLinkLostSamples);
-    return in_place ? Ending::Plain : Ending::Unnamed;
+    const SampleTime place_ends = calls->closingIdentBy(last_evidence, kLinkLostSamples);
+    if (step_from > place_ends) return {.ending = Ending::Unnamed};
+    return {.ending = Ending::Plain, .start_by = place_ends};
 }
 
 // Whether a DATA burst reaching the air by `on_air` keeps to the turn: the holder's any time, a

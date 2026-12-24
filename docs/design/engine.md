@@ -1037,6 +1037,8 @@ is not queued again: it may have arrived.
 **The latest start.** A key-down carries `start_by` (audio.md): a grantee's burst whose answer would
 pass the span, a reply past its place, an ACK past the answer envelope. Playout checks it as it
 keys, so a control thread that stalled between its decision and the card puts nothing on the air.
+Such a key-down is no frame sent and owes no callsign. Nothing else is handed to Playout before the
+last key-down's report is read: a redial may have to wait for what that one was.
 
 ## Duty
 
