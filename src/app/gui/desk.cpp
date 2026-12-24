@@ -17,7 +17,19 @@ OperatorSettings settingsAtStart(const std::filesystem::path& file, std::string&
 }
 
 Desk::Desk(StationController& station, std::filesystem::path settings_file)
-    : station_(station), settings_file_(std::move(settings_file)) {}
+    : station_(station),
+      settings_file_(std::move(settings_file)),
+      spectrum_(station.settings().band) {}
+
+void Desk::update() {
+    station_.update();
+    spectrum_.listenOn(station_.settings().band);
+    HeardBlock block;
+    while (station_.takeHeard(block)) {
+        spectrum_.take(block);
+        level_.take(block);
+    }
+}
 
 bool Desk::took(bool accepted, const std::string& error) {
     refusal_ = accepted ? std::string{} : error;

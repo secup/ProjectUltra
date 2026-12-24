@@ -9,6 +9,8 @@
 #include <string>
 
 #include "app/files.hpp"
+#include "app/input_level.hpp"
+#include "app/spectrum.hpp"
 #include "app/station_controller.hpp"
 
 namespace ultra::app::gui {
@@ -59,7 +61,10 @@ class Desk {
     bool closing() const { return closing_; }
     bool closed() const { return closing_ && station_.snapshot().power == Power::Off; }
 
-    void update() { station_.update(); }
+    // The station, and what it heard since.
+    void update();
+    const Spectrum& spectrum() const { return spectrum_; }
+    const InputLevel& level() const { return level_; }
 
    private:
     bool took(bool accepted, const std::string& error);
@@ -67,6 +72,8 @@ class Desk {
 
     StationController& station_;
     std::filesystem::path settings_file_;
+    Spectrum spectrum_;
+    InputLevel level_;
     std::string refusal_;
     bool closing_ = false;
 };

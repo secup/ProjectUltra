@@ -68,6 +68,35 @@ without SDL2 only the window is not built.
   the settings' folder, a received file saved only where the operator says, never over another
   unasked.
 
+## The waterfall
+
+A picture for the operator to tune the radio and judge the band by. Nothing in the station decides on
+it, or on anything computed for it.
+
+- **The way there.** The card's callback copies each period into a queue (`HeardTap`, `SpscQueue`)
+  and never waits: when nobody has taken audio for two seconds, more is dropped, and the next block
+  says so (`HeardBlock::gap`). The station's own work is the same whether anybody looks
+  (`aStationNobodyLooksAtDoesTheSame`). `StationController::takeHeard()` is any frontend's.
+- **`Spectrum`** runs on the frontend's thread. A transform sees 85 ms through a Kaiser window
+  whose leakage 35 Hz away is under -60 dB, every 17 ms, and is padded to twice its length: bins
+  5.9 Hz apart, a carrier about 23 Hz wide. A line, twenty a second, averages six transforms. That
+  brings one transform's 5.6 dB of noise under 3.3 and follows a connect chirp to within 110 Hz. The
+  drawn spectrum averages 0.3 s more, and each bin a little with its neighbours.
+- **The floor** every level is over is the median power of the station's band in the quietest
+  hundredth of the last 30 s of lines, longer than the longest burst, so a signal that fills the band
+  does not become its own floor. No level is absolute: the picture is the same at any input gain. A
+  radio turned up in mid-session shows a bright picture until the old floor is 30 s past.
+- **The band** is marked at the outer edges of its first and last OFDM carriers (`carriedSpan`, from
+  `phy::ofdmOf`).
+- **The station's own transmission**, and the time its radio takes to hear again (`deafAfter`), is a
+  plain dark red, and counts for neither the floor nor the level.
+- **`InputLevel`** is the one absolute reading: the peak against the card's full scale, a warning
+  for two seconds once a sample reaches it, and one after a second of exact zeros.
+- **The pixels** (`paintRow`, `WaterfallPanel`): the texture has one pixel for each of the
+  display's, a row painted once from the levels between two lines and two bins, before they become
+  colours. The picture moves a pixel at a time with the audio, a text's height a second, one line
+  behind it. The panel fills whatever width it is given.
+
 ## Open
 
 - The operator's PTT (CAT, RTS/DTR): `audio` has none yet, so a station keys by VOX.
@@ -78,8 +107,10 @@ without SDL2 only the window is not built.
 
 `tests/app`: two controllers over `sim::Air`, VOX both ways, run in simulated time: messages and
 files each way in separate calls, a call nobody takes, crossed calls, a hang-up mid-transfer, a stop,
-a lost card, refused commands, a file whose receiver raises the speed; the settings' refusals and their file. `thisMachine()` opens real
-devices and is not run in a test.
-`gui_pictures` draws the window's main states in memory over two simulated stations, and leaves
-their pictures in a folder when given one; `ultra_gui --self-test` draws a few frames over a computer
-with no sound card.
+a lost card, refused commands, a file whose receiver raises the speed; the settings' refusals and
+their file. `thisMachine()` opens real devices and is not run in a test.
+`test_spectrum`: a carrier's bin and leakage, a chirp followed, one picture from -40 to +10 dB of
+gain. `test_heard_audio`: a full queue, clipping, silence.
+`gui_pictures` draws the window's main states in memory over two simulated stations, at its usual
+and its least size and at two pixels a point, and leaves their pictures in a folder when given one;
+`ultra_gui --self-test` draws a few frames over a computer with no sound card.

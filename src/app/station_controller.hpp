@@ -13,6 +13,7 @@
 #include "app/call_tracker.hpp"
 #include "app/card.hpp"
 #include "app/contact_log.hpp"
+#include "app/heard_audio.hpp"
 #include "app/operator_settings.hpp"
 #include "engine/station_core.hpp"
 
@@ -67,6 +68,9 @@ class StationController {
     // Takes what the station did since the last look. Often, and at least twenty times a second to
     // see a lost card soon; the station itself never waits for it.
     void update();
+    // The oldest audio the station heard and nobody took: false when there is none. What a frontend
+    // leaves for two seconds is lost to it.
+    bool takeHeard(HeardBlock& block) { return heard_.tryPop(block); }
     const StationSnapshot& snapshot() const { return snapshot_; }
     const ContactLog& log() const { return log_; }
     // What happened since the controller was made, in plain words, oldest first.
@@ -88,6 +92,7 @@ class StationController {
     StationSnapshot snapshot_;
     std::set<std::uint64_t> handed_;  // the log's queued entries this station's core holds
     bool hung_up_ = false;            // Stopping: the core has the commands to end
+    HeardQueue heard_;                // the station's card fills it
     std::unique_ptr<Station> station_;
     std::unique_ptr<Card> card_;  // after the station it calls: destroyed first
 };

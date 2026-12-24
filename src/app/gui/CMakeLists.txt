@@ -1,7 +1,7 @@
 # The window over the shared app layer (docs/design/app.md, The window).
 
 # What it does, without one: always built, so it is tested wherever app is.
-add_library(ultra_desk STATIC desk.cpp)
+add_library(ultra_desk STATIC desk.cpp waterfall_image.cpp)
 target_link_libraries(ultra_desk PUBLIC ultra_app)
 ultra_apply_standards(ultra_desk)
 
@@ -10,7 +10,8 @@ if(NOT TARGET ultra_imgui)
   return()
 endif()
 
-add_library(ultra_window STATIC log_panel.cpp settings_panel.cpp style.cpp view.cpp window.cpp)
+add_library(ultra_window STATIC log_panel.cpp settings_panel.cpp style.cpp view.cpp waterfall_panel.cpp
+                               window.cpp)
 target_link_libraries(ultra_window PUBLIC ultra_desk ultra_imgui)
 ultra_apply_standards(ultra_window)
 

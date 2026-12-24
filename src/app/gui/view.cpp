@@ -46,8 +46,8 @@ void reading(const char* name, const std::string& value, const ImVec4* colour = 
     if (colour != nullptr) ImGui::PopStyleColor();
 }
 
-bool beginPanel(const char* id, float height) {
-    return ImGui::BeginChild(id, {0.0F, height},
+bool beginPanel(const char* id, float height, float width = 0.0F) {
+    return ImGui::BeginChild(id, {width, height},
                              ImGuiChildFlags_AlwaysUseWindowPadding |
                                  (height == 0.0F ? ImGuiChildFlags_AutoResizeY : 0));
 }
@@ -58,7 +58,7 @@ View::View(Desk& desk, DeviceLister devices) : desk_(desk), settings_(std::move(
     if (desk_.station().settings().callsign.empty()) openSettings();
 }
 
-void View::draw() {
+void View::draw(SDL_Renderer* renderer) {
     const ImGuiViewport* const view = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(view->WorkPos);
     ImGui::SetNextWindowSize(view->WorkSize);
@@ -68,18 +68,21 @@ void View::draw() {
     if (ImGui::Begin("station", nullptr, kFlags)) {
         warnings();
         header();
+        heard(renderer);
         const float left = std::min(em(21.0F), ImGui::GetContentRegionAvail().x * 0.45F);
         ImGui::BeginChild("left", {left, 0.0F}, 0, ImGuiWindowFlags_NoBackground);
         call();
         compose();
-        signal();
         ImGui::EndChild();
         ImGui::SameLine();
         ImGui::BeginChild("right", {0.0F, 0.0F}, 0, ImGuiWindowFlags_NoBackground);
-        const float below = em(8.5F);
+        const float below =
+            std::clamp(ImGui::GetContentRegionAvail().y * 0.35F, em(7.0F), em(11.5F));
         if (beginPanel("log", ImGui::GetContentRegionAvail().y - below))
             log_.draw(desk_.station().log());
         ImGui::EndChild();
+        signal();
+        ImGui::SameLine();
         happened();
         ImGui::EndChild();
         settings_.draw(desk_);
@@ -121,6 +124,13 @@ void View::header() {
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
+}
+
+// The picture's share of the window; hidden, its title's height.
+void View::heard(SDL_Renderer* renderer) {
+    const float height = std::clamp(ImGui::GetContentRegionAvail().y * 0.30F, em(9.0F), em(20.0F));
+    if (beginPanel("heard", waterfall_.shown() ? height : 0.0F)) waterfall_.draw(desk_, renderer);
+    ImGui::EndChild();
 }
 
 void View::controls() {
@@ -207,10 +217,11 @@ void View::compose() {
 
 void View::signal() {
     const StationSnapshot& now = desk_.station().snapshot();
-    if (beginPanel("signal", 0.0F)) {
+    if (beginPanel("signal", ImGui::GetContentRegionAvail().y,
+                   ImGui::GetContentRegionAvail().x * 0.56F)) {
         heading("Signal");
         if (ImGui::BeginTable("readings", 2)) {
-            ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed, em(10.5F));
+            ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed, em(9.6F));
             ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
             if (now.call.snr_db) reading("SNR heard here", numberText(*now.call.snr_db, 1) + " dB");
             if (now.call.cfo_hz)

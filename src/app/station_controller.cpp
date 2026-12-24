@@ -7,6 +7,7 @@
 #include <system_error>
 #include <utility>
 
+#include "audio/playout.hpp"
 #include "link/file_stream.hpp"
 #include "link/item_header.hpp"
 #include "wire/data_frame.hpp"
@@ -24,6 +25,17 @@ std::size_t mostStreamBytes(const LogEntry& entry) {
            std::numeric_limits<std::uint8_t>::max();
 }
 
+// Two seconds of the card's periods.
+constexpr std::size_t kHeardBlocks = 200;
+
+// From the last sample of its own signal the station gives the card to the first its radio hears.
+SampleTime deafAfter(const StationPlan& plan) {
+    const audio::KeyingTiming& keying = plan.station.keying;
+    return keying.output_latency +
+           audio::deafAfterBound(keying, static_cast<SampleTime>(plan.card.period_samples)) +
+           keying.input_latency;
+}
+
 std::optional<wire::Callsign> stationNamed(const std::string& text, std::string& error) {
     const std::optional<wire::Callsign> callsign = wire::makeCallsign(text);
     if (!callsign) error = "\"" + text + "\" is not a valid callsign";
@@ -35,15 +47,21 @@ std::optional<wire::Callsign> stationNamed(const std::string& text, std::string&
 // The card's callback is the station's.
 class StationController::Station final : public audio::CardCallback {
    public:
-    explicit Station(const engine::StationSettings& settings) : core(settings) {}
+    Station(const StationPlan& plan, HeardQueue& heard)
+        : core(plan.station), tap_(heard, deafAfter(plan)) {}
     bool period(std::span<const float> heard, std::span<float> played) override {
-        return core.period(heard, played);
+        const bool keyed = core.period(heard, played);
+        tap_.period(heard, core.transmitting());
+        return keyed;
     }
     engine::StationCore core;
+
+   private:
+    HeardTap tap_;
 };
 
 StationController::StationController(OperatorSettings settings, Machine machine)
-    : settings_(std::move(settings)), machine_(std::move(machine)) {}
+    : settings_(std::move(settings)), machine_(std::move(machine)), heard_(kHeardBlocks) {}
 
 // The card goes first and stops calling the station (the members' order).
 StationController::~StationController() = default;
@@ -67,7 +85,7 @@ bool StationController::start(std::string& error) {
     if (!plan) return false;
     plan->station.threading = machine_.threading;
     plan->station.seed = machine_.seed();
-    station_ = std::make_unique<Station>(plan->station);
+    station_ = std::make_unique<Station>(*plan, heard_);
     card_ = machine_.open(plan->card, *station_, error);
     bool runs = card_ != nullptr;
     if (runs) {

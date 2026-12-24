@@ -20,8 +20,6 @@ namespace {
 constexpr int kRestMs = 40;
 constexpr std::uint64_t kLeastMs = 16;
 
-constexpr int kWidth = 1180;
-constexpr int kHeight = 860;
 constexpr int kLeastWidth = 1000;
 constexpr int kLeastHeight = 640;
 
@@ -48,26 +46,26 @@ struct Window::Impl {
         SDL_Quit();
     }
 
-    bool open(Screen screen);
+    bool open(Canvas canvas, bool shown);
 };
 
-bool Window::Impl::open(Screen screen) {
+bool Window::Impl::open(Canvas canvas, bool shown) {
     SDL_SetMainReady();
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
-    if (screen == Screen::None) SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    if (!shown) SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
     if (SDL_Init(SDL_INIT_VIDEO) != 0) return false;
     SDL_EnableScreenSaver();
-    const float scale = screen == Screen::None ? 1.0F : ImGui_ImplSDL2_GetContentScaleForDisplay(0);
-    const auto scaled = [scale](int length) {
-        return static_cast<int>(static_cast<float>(length) * scale);
+    if (shown) canvas.scale = ImGui_ImplSDL2_GetContentScaleForDisplay(0);
+    const auto scaled = [&canvas](int length) {
+        return static_cast<int>(static_cast<float>(length) * canvas.scale);
     };
-    window =
-        SDL_CreateWindow("Ultra", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, scaled(kWidth),
-                         scaled(kHeight), SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+    window = SDL_CreateWindow("Ultra", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                              scaled(canvas.width), scaled(canvas.height),
+                              SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
     if (window == nullptr) return false;
     SDL_SetWindowMinimumSize(window, scaled(kLeastWidth), scaled(kLeastHeight));
     // No wait for the display's refresh: a sleeping display never refreshes.
-    renderer = SDL_CreateRenderer(window, -1, screen == Screen::None ? SDL_RENDERER_SOFTWARE : 0);
+    renderer = SDL_CreateRenderer(window, -1, shown ? 0 : SDL_RENDERER_SOFTWARE);
     if (renderer == nullptr) return false;
     imgui = ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -75,7 +73,7 @@ bool Window::Impl::open(Screen screen) {
     io.LogFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.Fonts->AddFontDefaultVector();
-    setStyle(scale);
+    setStyle(canvas.scale);
     return ImGui_ImplSDL2_InitForSDLRenderer(window, renderer) &&
            ImGui_ImplSDLRenderer2_Init(renderer);
 }
@@ -83,9 +81,17 @@ bool Window::Impl::open(Screen screen) {
 Window::Window(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 Window::~Window() = default;
 
-std::unique_ptr<Window> Window::open(Screen screen, std::string& error) {
+std::unique_ptr<Window> Window::open(std::string& error) {
+    return open(Canvas{}, true, error);
+}
+
+std::unique_ptr<Window> Window::open(const Canvas& canvas, std::string& error) {
+    return open(canvas, false, error);
+}
+
+std::unique_ptr<Window> Window::open(const Canvas& canvas, bool shown, std::string& error) {
     auto impl = std::make_unique<Impl>();
-    if (!impl->open(screen)) {
+    if (!impl->open(canvas, shown)) {
         error = std::string("no window can be opened: ") + SDL_GetError();
         return nullptr;
     }
@@ -116,7 +122,7 @@ void Window::draw(View& view) {
     ImGui_ImplSDLRenderer2_NewFrame();
     ImGui_ImplSDL2_NewFrame();
     ImGui::NewFrame();
-    view.draw();
+    view.draw(impl_->renderer);
     ImGui::Render();
     const ImVec2 scale = ImGui::GetIO().DisplayFramebufferScale;
     SDL_RenderSetScale(impl_->renderer, scale.x, scale.y);
