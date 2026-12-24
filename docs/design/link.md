@@ -191,8 +191,10 @@ Poor 5 +13.3 (2.6), AWGN 0 and 5 identical; every call delivered in both arms.
   Disconnect, up to the closing's end (rx decided past the 237 s cutoff and every Close planned
   by then handed to playout, with the confirmation lost), then for playout to be free: the
   channel is the closing call's until then. An ACK, a Close too, that can no longer start within
-  `kMaxAnswerLateness` is dropped: its turn has passed. A station whose capture has stopped does
-  not end its closing, as nothing decides past the cutoff.
+  `kMaxAnswerLateness` is dropped: its turn has passed. It is judged once, when control hands it to
+  playout (known gap: on a live card a handoff or render delayed after that still keys it late;
+  `audio.md`, The late key, reports by how much). A station whose capture has stopped does not end
+  its closing, as nothing decides past the cutoff.
 - Close exists where the ACK is the sealed block; the bottom rung's tone ACK (rx, to come)
   reserves its own word for it.
 
