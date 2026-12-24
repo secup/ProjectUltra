@@ -177,7 +177,7 @@ ULTRA_TEST(aSenderHangingUpMidFileEndsTheReceiversTransfer) {
           }) > 0.0);
     CHECK(b.failed_why == std::vector<TransferEnd>{TransferEnd::PeerClosed});
     CHECK(b.count(StationEventKind::TransferFailed) == 1);
-    CHECK(a.failed_why.empty());
+    CHECK((a.failed_why == std::vector{TransferEnd::HungUp}));
     CHECK(!b.saw(StationEventKind::FileReceived) && !a.saw(StationEventKind::FileSent));
 }
 

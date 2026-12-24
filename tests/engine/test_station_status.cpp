@@ -54,19 +54,23 @@ ULTRA_TEST(bothEndsTellTheCallAndTheTransferToItsEnd) {
     Station a(ofdmSettingsFor("VE2ABC", 7, kRung));
     Station b(ofdmSettingsFor("K1ABC", 9, kRung));
     CHECK(a.core.status().call == session::CallState::Idle && !a.core.status().band);
-    CHECK(a.core.sendFile(fileOf(4000, 5)) && a.core.call(callsignOf("K1ABC")));
+    CHECK(a.core.sendFile(fileOf(20000, 5)) && a.core.call(callsignOf("K1ABC")));
     Told caller;
     Told answerer;
+    bool heard_the_call = false;  // while still idle
     Air air{0, 11, 22, kQuiet};
-    const double took = runUntil(a, b, air, 180.0, [&] {
+    const double took = runUntil(a, b, air, 400.0, [&] {
         caller.look(a.core.status());
         answerer.look(b.core.status());
+        const StationStatus now = b.core.status();
+        heard_the_call |= now.receiving && now.call == session::CallState::Idle;
         return a.saw(StationEventKind::FileSent) && b.saw(StationEventKind::Disconnected);
     });
     CHECK(took > 0.0);
     CHECK(caller.sending && !answerer.sending);
+    CHECK(heard_the_call);
     for (const Told* told : {&caller, &answerer}) {
-        CHECK(told->rose_only && !told->steps.empty() && told->total > 4000);
+        CHECK(told->rose_only && !told->steps.empty() && told->total > 20000);
         CHECK(told->last_connected.band == Band::Wide);
         CHECK(told->last_connected.rung != kNoRung);
         CHECK(told->last_connected.heard_snr_db.value_or(-99.0) > 0.0);
@@ -81,6 +85,7 @@ ULTRA_TEST(bothEndsTellTheCallAndTheTransferToItsEnd) {
     // The call over, nothing of it is left to show.
     const StationStatus after = b.core.status();
     CHECK(after.call == session::CallState::Idle && !after.callsign && !after.transfer);
+    CHECK(!after.receiving);
     CHECK(after.rung == kNoRung && !after.heard_snr_db);
 }
 

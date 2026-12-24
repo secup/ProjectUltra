@@ -987,6 +987,9 @@ What a frontend shows between events. It decides nothing.
   whose caller named no size or one past its field's reach.
 - **The reading** is how this station hears its peer, from the latest decoded frame that a chirp
   headed. How the peer hears this station is not on the wire.
+- **Receiving** says that a frame's chirp was heard and the frame is not decided yet, in a call or
+  out of one. It rises once the whole chirp has been heard, and a false chirp raises it for up to
+  the longest frame. A tone ACK does not raise it.
 - **`takeHeardPeak()`:** the highest level heard since the last take, for one consumer. The
   station's own key-downs are left out, so a frontend can show the receive level.
 

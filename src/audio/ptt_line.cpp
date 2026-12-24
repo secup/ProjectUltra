@@ -19,6 +19,12 @@ SampleTime samplesSince(Clock::time_point start) {
     return samplesFromSeconds(std::chrono::duration<double>(Clock::now() - start).count());
 }
 
+// Never 0, which is no time here.
+SampleTime clockNow() {
+    return 1 + samplesFromSeconds(
+                   std::chrono::duration<double>(Clock::now().time_since_epoch()).count());
+}
+
 }  // namespace
 
 PttGuard::PttGuard(PttLimits limits) : limits_(limits) {
@@ -80,8 +86,26 @@ PttFault PttDriver::fault() const {
     return refused_ ? PttFault::CommandFailed : PttFault::None;
 }
 
-PttLine::PttLine(std::unique_ptr<PttSwitch> radio, Source source, PttLimits limits)
-    : radio_(std::move(radio)), source_(std::move(source)), driver_(*radio_, limits) {
+bool TimedSwitch::set(bool keyed) {
+    const SampleTime sent = clockNow();
+    since_.store(sent, std::memory_order_release);
+    const bool answered = radio_.set(keyed);
+    const bool in_time = clockNow() - sent <= bound_;
+    since_.store(0, std::memory_order_release);
+    return answered && in_time;
+}
+
+bool TimedSwitch::overdue() const {
+    const SampleTime since = since_.load(std::memory_order_acquire);
+    return since != 0 && clockNow() - since > bound_;
+}
+
+PttLine::PttLine(std::unique_ptr<PttSwitch> radio, Source source, PttLimits limits,
+                 SampleTime bound)
+    : radio_(std::move(radio)),
+      timed_(*radio_, bound),
+      source_(std::move(source)),
+      driver_(timed_, limits) {
     thread_ = std::thread([this] { run(); });
 }
 

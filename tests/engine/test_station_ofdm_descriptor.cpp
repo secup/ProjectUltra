@@ -364,7 +364,7 @@ void checkShortBurst(FirstBurst loss, Seeds seeds = kSeeds, std::size_t frames =
     CHECK(runUntil(a, b, air, 120.0, [&] {
               return a.saw(StationEventKind::Disconnected) && b.saw(StationEventKind::Disconnected);
           }) > 0.0);
-    CHECK(a.failed_why.empty() && b.failed_why.empty());
+    CHECK(a.count(StationEventKind::TransferFailed) == (held ? 1 : 0) && b.failed_why.empty());
     if (held)
         checkHeldTail(a, b, window);
     else

@@ -287,7 +287,8 @@ ULTRA_TEST(aHangUpDuringDataKeepsTheBurstInItsOriginalCallsTrace) {
         CHECK(a.count(StationEventKind::Calling) == 2 &&
               a.count(StationEventKind::Disconnected) == 1);
         CHECK(a.connected.size() == 1 && !a.saw(StationEventKind::CallFailed));
-        CHECK(!a.saw(StationEventKind::TransferFailed) && !a.saw(StationEventKind::FileSent));
+        CHECK((a.failed_why == std::vector{TransferEnd::HungUp}));
+        CHECK(!a.saw(StationEventKind::FileSent));
         CHECK(!a.saw(StationEventKind::AckHeard) && !b.saw(StationEventKind::FileReceived));
     };
     Station a(traced("VE2ABC", 1, 4096));

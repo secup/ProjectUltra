@@ -118,8 +118,11 @@ ULTRA_TEST(aFrameUnderWayWhenItsBandIsLeftIsGone) {
     for (const std::size_t away : {std::size_t{1}, std::size_t{4800}}) {
         BandReceiver receiver(bothBands(), test::sentBlocks(sent.infos));
         std::vector<RxEvent> events;
+        CHECK(!receiver.frameUnderWay());
         hear(receiver, audio.first(left), events);
+        CHECK(receiver.frameUnderWay());
         receiver.follow(Band::Wide);
+        CHECK(!receiver.frameUnderWay());
         hear(receiver, audio.subspan(left, away), events);
         receiver.follow(std::nullopt);
         CHECK(events.empty());
@@ -127,6 +130,7 @@ ULTRA_TEST(aFrameUnderWayWhenItsBandIsLeftIsGone) {
         hear(receiver, audio.subspan(left + away), events);
         receiver.finish(events);
         CHECK(events.size() == 1 && frames.holds(events[0], 1, Band::Narrow));
+        CHECK(!receiver.frameUnderWay());
         for (const RxEvent& event : events)
             CHECK(event.evidence.start >= decided);
     }

@@ -53,6 +53,7 @@ void StatusKeeper::noteHeard(std::span<const float> samples) {
 void StationCore::Impl::publishStatus() {
     StationStatus next{};
     next.call = calls->state();
+    next.receiving = receiving;
     if (next.call != session::CallState::Idle) {
         next.peer = calls->peer();
         next.callsign = calls->peerCallsign();

@@ -71,6 +71,11 @@ may block and the callback never may.
   seconds as it closes. `PttFault::ReleaseFailed` stands until one gets through, and `close()`
   returns false if none did: the radio may still be transmitting, and only its operator can stop
   it. A frontend shows this above everything else.
+- **A command that hangs.** A switch may block for `kLongestCommand`, one second. While a command
+  is out for half as long again, `fault()` says `PttFault::CommandHangs`, from any thread: the
+  radio may be transmitting, and nothing else can reach it through the path that hangs. An answer
+  that comes later than that counts as a refusal. `close()` waits for the command, so a switch must
+  keep its own time limit.
 - **What no program can do.** If this process is killed, the system closes the serial port and
   the lines drop; a radio keyed through rigctld stays keyed. The radio's own transmit time-out
   should be set.

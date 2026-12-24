@@ -40,8 +40,10 @@ struct RxItem {
     // The ACK event's: the turn of the window it answers (the window the receiver side held when
     // it came, or a window installed too late, as a miss).
     std::uint32_t ack_turn = 0;
-    // The progress item's: its push's decode work (rx::RobustReceiver::work).
+    // The progress item's: its push's decode work (rx::RobustReceiver::work), and whether a frame
+    // was under way behind it.
     rx::DecodeWork work{};
+    bool receiving = false;
 };
 
 // A key-down handed to Playout, in order: whose report it is. A data or ACK key-down of another

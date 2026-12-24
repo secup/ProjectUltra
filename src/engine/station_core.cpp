@@ -202,6 +202,7 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
         if (item.event) deliver(*item.event, item.at);
         if (item.ack) deliverAck(*item.ack, item.ack_turn, item.at);
         if (!item.event && !item.ack) {
+            receiving = item.receiving;
             calls->advance(item.decided_through);
             checkLinkLost(item.decided_through);
             if (item.work != rx::DecodeWork{}) {
@@ -321,7 +322,7 @@ void StationCore::Impl::receiveStep(std::span<const float> samples, SampleTime a
     // The work is a copy, not a move: rx keeps its readings' reserved capacity across pushes so
     // the receive thread never allocates for them (test_signature_work); moving would hand it away.
     step.push_back(RxItem{std::nullopt, std::nullopt, airOf(receiver.decidedThrough()), at,
-                          rx_consumed, 0, receiver.work()});
+                          rx_consumed, 0, receiver.work(), receiver.frameUnderWay()});
 }
 
 StationCore::StationCore(const StationSettings& settings)

@@ -201,4 +201,36 @@ ULTRA_TEST(aLineThatCannotReleaseItsRadioSaysSoAtTheEnd) {
     CHECK(!line.close() && line.fault() == PttFault::ReleaseFailed);
 }
 
+// A command that does not come back is told while it hangs; once back, late, it is a refusal.
+ULTRA_TEST(aCommandThatHangsIsToldFromAnotherThread) {
+    class StuckRadio : public PttSwitch {
+       public:
+        explicit StuckRadio(std::atomic<bool>& stuck) : stuck_(stuck) {}
+        bool set(bool keyed) override {
+            while (keyed && stuck_.load())
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            return true;
+        }
+
+       private:
+        std::atomic<bool>& stuck_;
+    };
+    std::atomic<bool> stuck{true};
+    std::atomic<std::uint64_t> edges{0};
+    std::atomic<std::uint64_t> periods{0};
+    PttLine line(std::make_unique<StuckRadio>(stuck),
+                 {.edges = [&] { return edges.load(); }, .periods = [&] { return ++periods; }},
+                 kLimits, samplesFromMs(300));
+    const auto becomes = [&](PttFault fault) {
+        for (int ms = 0; ms < 10'000 && line.fault() != fault; ++ms)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return line.fault() == fault;
+    };
+    edges.store(1);
+    CHECK(becomes(PttFault::CommandHangs) && !line.keyed());
+    stuck.store(false);
+    CHECK(becomes(PttFault::CommandFailed) && !line.keyed());
+    CHECK(line.close());
+}
+
 }  // namespace ultra::audio

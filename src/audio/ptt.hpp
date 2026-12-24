@@ -58,12 +58,15 @@ constexpr SampleTime firstCommandLatency(PttKind kind) {
     return 0;
 }
 
+// The longest PttSwitch::set may block, the path's own retries included.
+inline constexpr SampleTime kLongestCommand = samplesFromMs(1000);
+
 // One path to the radio's transmit switch, used by one thread.
 class PttSwitch {
    public:
     virtual ~PttSwitch() = default;
     // Keys or releases the radio; false when the command did not get through or was refused, and
-    // the radio's state is then unknown. Blocks for a second at most.
+    // the radio's state is then unknown. Blocks for kLongestCommand at most.
     virtual bool set(bool keyed) = 0;
 };
 

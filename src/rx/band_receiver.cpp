@@ -110,6 +110,12 @@ SampleTime BandReceiver::decidedThrough() const {
     return std::max(decided_, earliestDecided());
 }
 
+bool BandReceiver::frameUnderWay() const {
+    return std::ranges::any_of(listeners_, [this](const Listener& listener) {
+        return listens(listener) && listener.receiver.frameUnderWay();
+    });
+}
+
 SampleTime BandReceiver::longestReportLag() const {
     SampleTime longest = 0;
     for (const Listener& listener : listeners_)

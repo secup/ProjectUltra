@@ -29,6 +29,8 @@ struct TransferProgress {
 
 struct StationStatus {
     session::CallState call = session::CallState::Idle;
+    // A frame's chirp was heard and the frame is not decided yet, in a call or out of one.
+    bool receiving = false;
     // Only in a call, from here on.
     wire::StationHash peer = wire::kNoStation;
     std::optional<wire::Callsign> callsign;  // the peer's: as dialled, or as it named itself

@@ -101,12 +101,12 @@ ULTRA_TEST(aHangUpAndRedialInTheFinalAcksStepLeaveTheNewCallAlone) {
     CHECK(a.events.back() == StationEventKind::Calling && a.peers.back() == c);
     CHECK(a.sent >= sent_before + 2);  // B's Disconnect, then C's Connect, on the air
     checkRedialControls(a, controls_before, c);
-    // Nothing of B's transfer from the commands on, the same step's events included (from the last
-    // Calling on, the range was empty).
+    // The transfer to B ends once, as hung up, from the commands on, the same step's events
+    // included.
     const auto from = a.events.begin() + static_cast<std::ptrdiff_t>(events_before);
-    CHECK(std::none_of(from, a.events.end(), [](StationEventKind kind) {
-        return kind == StationEventKind::FileSent || kind == StationEventKind::TransferFailed;
-    }));
+    CHECK(std::count(from, a.events.end(), StationEventKind::TransferFailed) == 1);
+    CHECK((a.failed_why == std::vector{TransferEnd::HungUp}));
+    CHECK(!a.saw(StationEventKind::FileSent));
 }
 
 ULTRA_TEST(anAnswerersLinkTimerRunsFromTheLatestAcceptedConnect) {

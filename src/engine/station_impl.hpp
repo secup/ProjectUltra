@@ -317,6 +317,7 @@ struct StationCore::Impl {
     std::atomic<std::uint64_t> underruns{0};
     std::unique_ptr<audio::Recorder> recorder;  // StationSettings::record_to
     StatusKeeper shown;                         // what the frontend shows (station_status.cpp)
+    bool receiving = false;                     // the last progress item's
     // The transmitter's duty (station_duty.cpp): every key-down's audio, the reading the frontend
     // shows, and whether the limit's warning stands.
     DutyMeter duty_meter;

@@ -25,7 +25,12 @@ enum class PttFault : std::uint8_t {
     HeldTooLong,    // keyed past the longest key-down
     ReleaseFailed,  // a release did not get through: THE RADIO MAY STILL BE TRANSMITTING. Retried
                     // until it does; another fault takes its place once it has
+    CommandHangs,   // a command is out past its bound, unanswered: THE RADIO MAY BE TRANSMITTING.
+                    // Another fault takes its place once the command returns
 };
+
+// Half as long again as a command may take, so that a busy computer raises no false alarm.
+inline constexpr SampleTime kCommandBound = kLongestCommand * 3 / 2;
 
 struct PttLimits {
     SampleTime longest = 0;  // the station's longest key-down, its margin included
@@ -75,6 +80,21 @@ class PttDriver {
     std::uint64_t answered_ = 0;
 };
 
+// Times every command of a switch, so that one that hangs is seen from another thread. An answer
+// past the bound counts as a refusal: the switch broke its promise, and what the timing allows for
+// a command no longer holds.
+class TimedSwitch : public PttSwitch {
+   public:
+    explicit TimedSwitch(PttSwitch& radio, SampleTime bound) : radio_(radio), bound_(bound) {}
+    bool set(bool keyed) override;
+    bool overdue() const;  // any thread: a command is out past the bound
+
+   private:
+    PttSwitch& radio_;
+    SampleTime bound_;
+    std::atomic<SampleTime> since_{0};  // when the command out now was sent; 0: none is
+};
+
 class PttLine {
    public:
     // What the line follows, read on its thread: SoundCard::pttEdges and
@@ -83,18 +103,23 @@ class PttLine {
         std::function<std::uint64_t()> edges;
         std::function<std::uint64_t()> periods;
     };
-    // `radio` as openPtt returned it. The source must outlive the line.
-    PttLine(std::unique_ptr<PttSwitch> radio, Source source, PttLimits limits);
+    // `radio` as openPtt returned it, `bound` the longest one of its commands is waited for before
+    // it counts as failed. The source must outlive the line.
+    PttLine(std::unique_ptr<PttSwitch> radio, Source source, PttLimits limits,
+            SampleTime bound = kCommandBound);
     ~PttLine();  // close()
     PttLine(const PttLine&) = delete;
     PttLine& operator=(const PttLine&) = delete;
 
     // Stops following and releases the radio, retrying for up to two seconds. False: no release got
     // through, and the operator must be told to switch the radio off. One thread, once is enough.
+    // It waits for a command that hangs.
     bool close();
 
     // Any thread. From the first fault the radio is never keyed again: open a new line.
-    PttFault fault() const { return fault_.load(std::memory_order_acquire); }
+    PttFault fault() const {
+        return timed_.overdue() ? PttFault::CommandHangs : fault_.load(std::memory_order_acquire);
+    }
     // Any thread: the radio is keyed, as far as its switch answered.
     bool keyed() const { return keyed_.load(std::memory_order_relaxed); }
     // Any thread: the longest a command has taken from the poll before it to its answer. What
@@ -104,6 +129,7 @@ class PttLine {
    private:
     void run();
     std::unique_ptr<PttSwitch> radio_;
+    TimedSwitch timed_;
     Source source_;
     PttDriver driver_;
     std::atomic<bool> stop_{false};
