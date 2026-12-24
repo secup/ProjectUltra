@@ -129,7 +129,8 @@ decodes bits. M2 builds the dual chirp.
   another, so a stray sweep one spacing before a chirp, of the kind the chirp's second sweep is,
   pairs with the chirp's first sweep, and the true pair shares that sweep. A pair is decided only
   once every pair that could share a sweep with it is known: one spacing, the window and twice
-  the spread after its second sweep. Of pairs sharing a sweep the stronger (the weaker of its two
+  the spread after its second sweep (in pieces, after its last piece; the report deadline can come
+  sooner, Pieces of one arrival). Of pairs sharing a sweep the stronger (the weaker of its two
   sweeps) is taken and the others dropped; a tie goes to the earlier. A pair is settled for good
   at its due, on the pairs known then taken strongest first: taken, it is a chirp; not, it alone is
   dropped, even for a rival that later loses to a pair not known yet (Codex on #130: in a chain

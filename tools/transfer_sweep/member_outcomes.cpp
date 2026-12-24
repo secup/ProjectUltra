@@ -147,6 +147,22 @@ Piece piece(const CallTrace& read, const CallTrace& bytes) {
     return {read.call, read.epoch, read.seq, bytes.offset, bytes.length};
 }
 
+// One transmission can be read twice (its chirp found twice, an echo): its member is what the
+// better read made of it.
+int worth(TraceRead read) {
+    switch (read) {
+        case TraceRead::None:
+            return 0;
+        case TraceRead::Failed:
+            return 1;
+        case TraceRead::Refused:
+            return 2;
+        case TraceRead::Decoded:
+            return 3;
+    }
+    return 0;
+}
+
 }  // namespace
 
 MemberOutcomes memberOutcomes(const AuditCall& call, const SentData& data, SampleTime delay) {
@@ -174,10 +190,8 @@ MemberOutcomes memberOutcomes(const AuditCall& call, const SentData& data, Sampl
         if (row.kind == TraceKind::MemberRead) {
             if (row.read == TraceRead::Refused) ++result.refusals;
             const auto slot = slots[i];
-            if (!slot || result.members[*slot].read != TraceRead::None) {
-                ++result.unpaired_reads;
-                continue;
-            }
+            if (!slot || result.members[*slot].read != TraceRead::None) ++result.unpaired_reads;
+            if (!slot || worth(row.read) <= worth(result.members[*slot].read)) continue;
             const auto index = *slot;
             result.members[index].read = row.read;
             if (row.read == TraceRead::Decoded)

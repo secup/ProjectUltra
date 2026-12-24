@@ -61,14 +61,14 @@ class ChirpDetector {
 
     // The most input samples between a chirp's start and the push that reports it: its second
     // sweep one spacing on, that sweep's own partner window after it (pairs are decided once
-    // every competing pair is known; under a bound, by the bound), the trackers' closing and the
-    // correlator's lag.
+    // every competing pair is known, or here if sooner: under a bound, or after a sweep whose
+    // arrival came in pieces), the trackers' closing and the correlator's lag.
     SampleTime reportLag() const { return schedule_.bounded(); }
     // The most once no bound holds; reportLag() where none was given.
     SampleTime longestReportLag() const { return schedule_.full(); }
 
     // Whether max_report_lag holds for chirps that start from stream sample `from`: elsewhere a
-    // pair waits for every rival. A start already decided stays so.
+    // pair waits up to longestReportLag(). A start already decided stays so.
     void holdToBound(bool held, SampleTime from) { schedule_.setBounded(held, from, taken_); }
     // The earliest start a chirp may still be reported at once `heard` samples are pushed.
     SampleTime undecidedFrom(SampleTime heard) const { return schedule_.undecidedFrom(heard); }
