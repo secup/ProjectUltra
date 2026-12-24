@@ -104,6 +104,36 @@ ULTRA_TEST(theLevelHeardIsThePeaksSinceTheLastTake) {
     CHECK(core.takeHeardPeak() == 0.0625F);
 }
 
+// What hears() says before a period is what the station takes of it: loud wherever the radio could
+// not hear, quiet wherever it could, only the quiet ones are ever its level. A VOX radio, whose
+// hang outlasts the audio, and a card that captures late.
+ULTRA_TEST(whatTheRadioCouldNotHearIsNoneOfTheStations) {
+    StationSettings settings = settingsFor("VE2ABC", 7);
+    settings.keying.method = audio::KeyingMethod::Vox;
+    settings.keying.vox_hang = 24'000;
+    settings.keying.input_latency = 700;
+    StationCore core(settings);
+    CHECK(core.call(callsignOf("W1AW")));
+    std::vector<float> heard(kPeriod);
+    std::vector<float> played(kPeriod);
+    std::size_t deaf = 0;
+    std::size_t split = 0;  // periods only partly heard
+    for (int period = 0; period < 1000; ++period) {
+        std::size_t open = 0;
+        for (std::size_t i = 0; i < heard.size(); ++i) {
+            const bool hears = core.hears(core.now() + static_cast<SampleTime>(i));
+            heard[i] = hears ? 0.0625F : 0.5F;
+            open += hears ? 1 : 0;
+        }
+        core.period(heard, played);
+        CHECK(core.takeHeardPeak() == (open != 0 ? 0.0625F : 0.0F));
+        deaf += heard.size() - open;
+        split += open != 0 && open != heard.size() ? 1 : 0;
+    }
+    CHECK(deaf > 24'000 && split == 2);
+    CHECK(core.hears(core.now()));
+}
+
 ULTRA_TEST(theRungAndTheReadingFollowTheFramesHeard) {
     StatusKeeper keeper;
     StationEvent heard{};

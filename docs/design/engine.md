@@ -991,6 +991,8 @@ What a frontend shows between events. It decides nothing.
 - **Receiving** says that a frame's chirp was heard and the frame is not decided yet, in a call or
   out of one. It rises once the whole chirp has been heard, and a false chirp raises it for up to
   the longest frame. A tone ACK does not raise it.
+- **`hears(at)`:** whether the radio could hear when it gave the card a captured sample, by the
+  rule the station itself blanks its input with. A display asks it before `period()`.
 - **`takeHeardPeak()`:** the highest level heard since the last take, for one consumer. The
   station's own key-downs are left out, so a frontend can show the receive level.
 

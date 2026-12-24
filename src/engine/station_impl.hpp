@@ -174,6 +174,7 @@ struct StationCore::Impl {
     void appendItem(const wire::Callsign& to, link::FileStream file);
     void dial(const wire::Callsign& to, std::uint32_t number, bool keep_open);
     SampleTime airOf(SampleTime stream) const { return stream - settings.keying.input_latency; }
+    bool hears(SampleTime stream) const { return !playout.deaf(airOf(stream)); }
 
     // Inline: the whole period.
     bool periodInline(std::span<const float> heard, std::span<float> played);

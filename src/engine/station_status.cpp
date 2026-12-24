@@ -78,6 +78,10 @@ StationStatus StationCore::status() const {
     return impl_->shown.read();
 }
 
+bool StationCore::hears(SampleTime at) const {
+    return impl_->hears(at);
+}
+
 float StationCore::takeHeardPeak() {
     return impl_->shown.takePeak();
 }
