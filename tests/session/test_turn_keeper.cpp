@@ -61,13 +61,13 @@ ULTRA_TEST(aGrantHoldsTheAirUntilItsSpanIsOver) {
     constexpr SampleTime kFar = 100 * kSpan;
     CHECK(keeper.turn() == 1 && keeper.attempt() == 1);
     CHECK(!keeper.mayGrant(kFar) && !keeper.mayStart(kFar));  // its report has not come
-    const SampleTime fence = link::grantFence(0, kTiming);
-    CHECK(fence > kSpan);
+    constexpr SampleTime kFence = link::grantFence(0, kTiming);
+    static_assert(kFence > kSpan);
     for (std::uint8_t attempt = 1; attempt <= TurnKeeper::kMaxAttempts; ++attempt) {
         keeper.grantSent(0, kTiming);
-        CHECK(!keeper.mayStart(fence - 1) && keeper.mayStart(fence));
-        CHECK(!keeper.mayGrant(fence - 1));
-        CHECK(keeper.mayGrant(fence) == (attempt < TurnKeeper::kMaxAttempts));
+        CHECK(!keeper.mayStart(kFence - 1) && keeper.mayStart(kFence));
+        CHECK(!keeper.mayGrant(kFence - 1));
+        CHECK(keeper.mayGrant(kFence) == (attempt < TurnKeeper::kMaxAttempts));
         CHECK(keeper.nextGrant().turn == 1 && keeper.nextGrant().attempt == attempt + 1);
         if (attempt < TurnKeeper::kMaxAttempts) keeper.grantTaken();
     }
