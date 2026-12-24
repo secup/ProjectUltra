@@ -4,6 +4,7 @@
 #include <sstream>
 
 #include "base/sample_time.hpp"
+#include "engine/data_geometry.hpp"
 
 namespace ultra::app {
 
@@ -96,6 +97,7 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
     station.threading = engine::Threading::Threads;
     station.peak = settings.tx_level;
     station.band = settings.band;
+    station.ofdm_rate = engine::ofdmRatePolicy(settings.band);
     station.take_calls = settings.take_calls;
     station.decode_bound = kDecodeBound;
     station.keying = keyingOf(settings, plan.card);

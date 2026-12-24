@@ -54,7 +54,6 @@ call is closed first.
 ## Open
 
 - The operator's PTT (CAT, RTS/DTR): `audio` has none yet, so a station keys by VOX.
-- `StationSettings::ofdm_rate` is not set, so a receiving station commands no OFDM climb.
 - An incoming caller's name: the engine's events carry the 24-bit address alone. A station dialled
   before is known by name; any other shows none.
 
@@ -62,5 +61,5 @@ call is closed first.
 
 `tests/app`: two controllers over `sim::Air`, VOX both ways, run in simulated time: messages and
 files each way in separate calls, a call nobody takes, crossed calls, a hang-up mid-transfer, a stop,
-a lost card, refused commands; the settings' refusals and their file. `thisMachine()` opens real
+a lost card, refused commands, a file whose receiver raises the speed; the settings' refusals and their file. `thisMachine()` opens real
 devices and is not run in a test.

@@ -64,6 +64,23 @@ ULTRA_TEST(aMessageAndAFileGoEachWayInTheirOwnCalls) {
           on.b.log().entry(3).progress == Progress::Delivered);
 }
 
+// The receiver commands the rung (StationSettings::ofdm_rate): without a policy no call ever climbs
+// by command, and nothing says so.
+ULTRA_TEST(aFilesReceiverRaisesTheSpeed) {
+    SimulatedStations on;
+    std::string error;
+    CHECK(on.a.sendFile("W1AW", "big.bin", fileOf(24'000), error) && on.a.call("W1AW", error));
+    std::optional<RungCode> first;
+    std::optional<RungCode> top;
+    CHECK(on.runUntil(300.0, [&] {
+        const std::optional<RungCode> rung = on.a.snapshot().call.rung;
+        if (rung && !first) first = rung;
+        if (rung && (!top || top->value < rung->value)) top = rung;
+        return on.a.log().entry(0).progress == Progress::Delivered;
+    }));
+    CHECK(first && top && first->value < top->value);
+}
+
 ULTRA_TEST(aCallNobodyTakesLeavesItsMessageQueuedForTheNext) {
     SimulatedStations on;
     std::string error;
