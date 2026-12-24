@@ -128,6 +128,41 @@ ULTRA_TEST(pttCoversTheFrameAtTheRadioInput) {
     CHECK(report.hears_again == 3600);
 }
 
+namespace {
+
+// Whether every key-down of 400..1359 samples keeps the line up until the soonest release still
+// comes after its audio and tail, and reports the latest one.
+bool releasesAfterItsAudio(const KeyingTiming& timing) {
+    bool good = true;
+    for (std::size_t samples = 400; samples < 400 + 2 * kPeriod; samples += 37) {
+        Playout playout(timing, 2);
+        CHECK(playout.submit(ones(7000, samples)));
+        const Run run = play(playout, 40);
+        KeyDownReport report{};
+        CHECK(playout.takeReport(report));
+        const auto fall = static_cast<SampleTime>(
+            std::find(run.ptt.rbegin(), run.ptt.rend(), true).base() - run.ptt.begin());
+        const SampleTime soonest = fall + timing.command_latency - timing.command_spread;
+        good = good && soonest >= report.frame_end + timing.ptt_tail &&
+               report.released == fall + timing.command_latency;
+    }
+    return good;
+}
+
+}  // namespace
+
+ULTRA_TEST(aFastReleaseWaitsForTheAudio) {
+    KeyingTiming timing = kCat;
+    timing.command_latency = 960;
+    for (const SampleTime output : {0, 1440}) {
+        for (const SampleTime spread : {0, 100, 960}) {
+            timing.output_latency = output;
+            timing.command_spread = spread;
+            CHECK(releasesAfterItsAudio(timing));
+        }
+    }
+}
+
 ULTRA_TEST(eachReportedPttReleaseHasAFallingEdge) {
     // Two key-downs back to back still release in between.
     Playout playout(kCat, 2);
@@ -270,22 +305,25 @@ SampleTime worstDeafAfter(const KeyingTiming& timing) {
 ULTRA_TEST(theDeafAfterBoundHoldsAndIsTight) {
     // Over latencies and tails, every report stays within the bound, and the worst comes within
     // the frame lengths' step of it.
-    bool within = true;
     SampleTime closest = kPeriod;
+    const auto check = [&](KeyingTiming timing) {
+        for (const SampleTime tail : {0, 100, 2400}) {
+            timing.ptt_tail = tail;
+            const SampleTime gap = deafAfterBound(timing, kPeriod) - worstDeafAfter(timing);
+            CHECK(gap >= 0);
+            closest = std::min(closest, gap);
+        }
+    };
     for (const SampleTime output : {0, 480, 960, 4800}) {
         for (const SampleTime command : {0, 240, 4800}) {
-            for (const SampleTime tail : {0, 100, 2400}) {
-                KeyingTiming timing = kCat;
-                timing.output_latency = output;
-                timing.command_latency = command;
-                timing.ptt_tail = tail;
-                const SampleTime gap = deafAfterBound(timing, kPeriod) - worstDeafAfter(timing);
-                within = within && gap >= 0;
-                closest = std::min(closest, gap);
-            }
+            KeyingTiming timing = kCat;
+            timing.output_latency = output;
+            timing.command_latency = command;
+            check(timing);
+            timing.command_spread = command;
+            check(timing);
         }
     }
-    CHECK(within);
     CHECK(closest < 37);
     KeyingTiming vox = kCat;
     vox.method = KeyingMethod::Vox;

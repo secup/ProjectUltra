@@ -79,6 +79,7 @@ struct Command {
     wire::Callsign to{};      // Call, QueueItem, AcceptCall or RefuseCall: the other station
     link::FileStream file{};  // prepared content
     session::Answering answering = session::Answering::Off;  // TakeCalls
+    std::uint16_t seq = 0;                                   // AcceptCall or RefuseCall: the call's
 };
 
 struct PeerQueue {

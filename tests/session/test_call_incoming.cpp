@@ -33,6 +33,20 @@ struct Rung {
         b.control.heard(heardOf(connect));
     }
 
+    void accept() { b.control.acceptCall(callsignOf("VE2ABC"), connect.frame.seq); }
+    void refuse() { b.control.refuseCall(callsignOf("VE2ABC"), connect.frame.seq); }
+
+    // A hangs up and dials at once; its new Connect is heard by B.
+    void dialAgain() {
+        a.control.hangUp();
+        (void)a.transmit(connect.end, b.hash);  // the hang-up's Ident, if it owed one
+        CHECK(a.control.call(callsignOf("W1AW")));
+        const std::uint16_t old = connect.frame.seq;
+        connect = nextFrame(a, connect.end, b.hash).value_or(OnAir{});
+        CHECK(connect.frame.seq != old);
+        b.control.heard(heardOf(connect));
+    }
+
     // A's next Connect, heard by B; false once A gave up.
     bool again() {
         const std::optional<OnAir> next = nextFrame(a, connect.end, b.hash);
@@ -64,7 +78,7 @@ ULTRA_TEST(anAskingStationTellsOfACallAndKeysNothing) {
 
 ULTRA_TEST(anAcceptedCallIsAnsweredAtItsNextConnect) {
     Rung r;
-    r.b.control.acceptCall(callsignOf("VE2ABC"));
+    r.accept();
     CHECK(!r.b.control.takeJob());  // too late for the Connect already heard
     r.b.control.heard(heardOf(r.connect));
     CHECK(!r.b.control.takeJob());
@@ -79,9 +93,9 @@ ULTRA_TEST(anAcceptedCallIsAnsweredAtItsNextConnect) {
 
 ULTRA_TEST(aRefusedCallIsToldOnceAndNeverAnswered) {
     Rung r;
-    r.b.control.refuseCall(callsignOf("VE2ABC"));
-    r.b.control.refuseCall(callsignOf("VE2ABC"));
-    r.b.control.acceptCall(callsignOf("VE2ABC"));  // the refusal stands for this call
+    r.refuse();
+    r.refuse();
+    r.accept();  // the refusal stands for this call
     while (r.again())
         CHECK(!r.b.control.takeJob());
     CHECK((eventsOf(r.b.control) == std::vector{Kind::IncomingCall, Kind::IncomingGone}));
@@ -98,7 +112,7 @@ ULTRA_TEST(aRefusedCallIsToldOnceAndNeverAnswered) {
 // An accept with no Connect after it must not answer a call that comes much later.
 ULTRA_TEST(anAcceptExpiresWithTheCallItAnswered) {
     Rung r;
-    r.b.control.acceptCall(callsignOf("VE2ABC"));
+    r.accept();
     r.a.control.hangUp();
     const SampleTime later = r.connect.end + samplesFromMs(300'000);
     r.b.control.advance(later);
@@ -109,6 +123,30 @@ ULTRA_TEST(anAcceptExpiresWithTheCallItAnswered) {
     r.b.control.heard(heardOf(r.connect));
     CHECK(r.b.control.state() == CallState::Idle);
     CHECK((eventsOf(r.b.control) == std::vector{Kind::IncomingCall}));
+}
+
+// The operator's word is on one call: the same station's next one, dialled before the old wait ran
+// out, is told anew and answered only by a word of its own.
+ULTRA_TEST(aNewDialFromTheSameStationIsANewCall) {
+    for (const bool accepted : {true, false}) {
+        Rung r;
+        const std::uint16_t old = r.connect.frame.seq;
+        if (accepted) {
+            r.accept();
+        } else {
+            r.refuse();
+        }
+        r.dialAgain();
+        CHECK(r.b.control.state() == CallState::Idle && !r.b.control.takeJob());
+        CHECK((eventsOf(r.b.control) ==
+               std::vector{Kind::IncomingCall, Kind::IncomingGone, Kind::IncomingCall}));
+        // A click on the old call, late, decides nothing.
+        r.b.control.acceptCall(callsignOf("VE2ABC"), old);
+        r.b.control.refuseCall(callsignOf("VE2ABC"), old);
+        CHECK(r.again() && r.b.control.state() == CallState::Idle);
+        r.accept();
+        CHECK(r.again() && r.b.control.state() == CallState::Answered);
+    }
 }
 
 // What the operator is told holds for the caller's real back-off, and one Connect lost on the way
@@ -134,7 +172,7 @@ ULTRA_TEST(aCallOfItsOwnOrANewModeEndsTheWait) {
     Rung stops;
     stops.b.control.takeCalls(Answering::Off);
     CHECK((eventsOf(stops.b.control) == std::vector{Kind::IncomingCall, Kind::IncomingGone}));
-    stops.b.control.acceptCall(callsignOf("VE2ABC"));
+    stops.accept();
     CHECK(stops.again() && stops.b.control.state() == CallState::Idle);
     CHECK(eventsOf(stops.b.control).empty());
 }
@@ -147,7 +185,7 @@ ULTRA_TEST(eachCallerWaitsOnItsOwn) {
     const OnAir other = c.transmit(r.connect.end, r.b.hash).value_or(OnAir{});
     r.b.control.heard(heardOf(other));
     CHECK((eventsOf(r.b.control) == std::vector{Kind::IncomingCall, Kind::IncomingCall}));
-    r.b.control.acceptCall(callsignOf("VE2ABC"));
+    r.accept();
     const std::optional<OnAir> next = nextFrame(c, other.end, r.b.hash);
     CHECK(next.has_value());
     if (next) r.b.control.heard(heardOf(*next));

@@ -48,12 +48,14 @@ class Recorder {
     void run();
     void write(const Block& block);
     void append(std::span<const float> frames);
+    void silenceTo(SampleTime until);
     bool openNext();
 
     std::filesystem::path folder_;
     SampleTime file_samples_;
     SpscQueue<Block> queue_;
-    SampleTime card_ = 0;  // the callback's position
+    SampleTime card_ = 0;               // the callback's position
+    std::atomic<SampleTime> noted_{0};  // and as the writer reads it
     std::atomic<std::uint64_t> wake_{0};
     std::atomic<std::uint64_t> lost_{0};
     std::atomic<bool> failed_{false};

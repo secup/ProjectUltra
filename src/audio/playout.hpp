@@ -42,6 +42,7 @@ struct KeyingTiming {
     SampleTime output_latency = 0;   // card position -> the radio's audio input
     SampleTime input_latency = 0;    // the air -> the card position the sample is captured at
     SampleTime command_latency = 0;  // PTT: the PTT line or CAT command -> the radio
+    SampleTime command_spread = 0;   // PTT: how much sooner than command_latency it may arrive
     SampleTime tx_delay = 0;         // PTT: keyed -> audio reaches the air (T/R relay, PA)
     SampleTime ptt_tail = 0;         // PTT: held after the last audio sample
     SampleTime vox_attack = 0;       // VOX: audio the radio swallows before it keys
@@ -137,9 +138,9 @@ std::size_t voxLeadFor(const KeyingTiming& timing, SampleTime not_before, std::s
 
 // The longest a key-down's report can put between its frames' end on the air and the receiver
 // hearing again (hears_again - frame_end), for callbacks of `period` samples: what a station
-// announces as its deaf-after before it knows the report. PTT: the tail, or the release command's
-// lead over the output latency, plus up to a period of waiting for a period start; VOX: the hang.
-// The receiver's recovery in both.
+// announces as its deaf-after before it knows the report. PTT: the tail and the command's
+// spread, or the release command's lead over the output latency, plus up to a period of waiting for
+// a period start; VOX: the hang. The receiver's recovery in both.
 SampleTime deafAfterBound(const KeyingTiming& timing, SampleTime period);
 
 class Playout {

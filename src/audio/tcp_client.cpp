@@ -113,31 +113,48 @@ struct TcpClient::Socket {
     Handle handle = kNoHandle;
 };
 
-std::unique_ptr<TcpClient> TcpClient::connect(const std::string& host, std::uint16_t port,
-                                              std::chrono::milliseconds limit, std::string& error) {
-    const auto until = Clock::now() + limit;
-    auto socket = std::make_unique<Socket>();
+struct TcpClient::Addresses {
+    Addresses() = default;
+    ~Addresses() {
+        if (first != nullptr) freeaddrinfo(first);
+    }
+    Addresses(const Addresses&) = delete;
+    Addresses& operator=(const Addresses&) = delete;
+    Network network;
+    addrinfo* first = nullptr;
+    std::string name;
+};
+
+std::shared_ptr<const TcpClient::Addresses> TcpClient::find(const std::string& host,
+                                                            std::uint16_t port,
+                                                            std::string& error) {
+    const std::string service = std::to_string(port);
     addrinfo wanted{};
     wanted.ai_family = AF_UNSPEC;
     wanted.ai_socktype = SOCK_STREAM;
-    addrinfo* found = nullptr;
-    const std::string service = std::to_string(port);
-    if (!socket->network.up || getaddrinfo(host.c_str(), service.c_str(), &wanted, &found) != 0) {
-        error = "no such host: " + host;
-        return nullptr;
-    }
-    const std::unique_ptr<addrinfo, void (*)(addrinfo*)> addresses(
-        found, [](addrinfo* list) { freeaddrinfo(list); });
-    for (const addrinfo* to = addresses.get(); to != nullptr; to = to->ai_next) {
-        const Handle handle = ::socket(to->ai_family, to->ai_socktype, to->ai_protocol);
+    auto found = std::make_shared<Addresses>();
+    found->name = host + ":" + service;
+    if (found->network.up &&
+        getaddrinfo(host.c_str(), service.c_str(), &wanted, &found->first) == 0)
+        return found;
+    error = "no such host: " + host;
+    return nullptr;
+}
+
+std::unique_ptr<TcpClient> TcpClient::connect(const Addresses& to, std::chrono::milliseconds limit,
+                                              std::string& error) {
+    const auto until = Clock::now() + limit;
+    auto socket = std::make_unique<Socket>();
+    for (const addrinfo* at = to.first; at != nullptr; at = at->ai_next) {
+        const Handle handle = ::socket(at->ai_family, at->ai_socktype, at->ai_protocol);
         if (handle == kNoHandle) continue;
-        if (connected(handle, *to, until)) {
+        if (connected(handle, *at, until)) {
             socket->handle = handle;
             return std::unique_ptr<TcpClient>(new TcpClient(std::move(socket)));
         }
         closeHandle(handle);
     }
-    error = "nothing answers at " + host + ":" + service;
+    error = "nothing answers at " + to.name;
     return nullptr;
 }
 

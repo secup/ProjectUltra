@@ -33,6 +33,15 @@ constexpr bool keyingAgrees(const PttConfig& config, const KeyingTiming& timing)
     return keyingMethodOf(config.kind) == timing.method;
 }
 
+// The timing of a radio keyed through `kind`, whose slowest command takes `slowest`: how fast one
+// may be is not known, so a release is given no credit for being late.
+constexpr KeyingTiming keyedThrough(PttKind kind, SampleTime slowest, KeyingTiming timing) {
+    timing.method = keyingMethodOf(kind);
+    timing.command_latency = kind == PttKind::Vox ? 0 : slowest;
+    timing.command_spread = timing.command_latency;
+    return timing;
+}
+
 // A command latency to start from (KeyingTiming::command_latency) until PttLine::slowestCommand
 // has measured one: the line's poll, which an operating system's timer can stretch to 16 ms, and
 // for rigctld its round trip to the radio, 50-150 ms on common rigs and never a constant.

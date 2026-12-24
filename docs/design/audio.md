@@ -38,7 +38,7 @@ the radio. It makes no DSP or protocol decision.
     the enumerator's flags can be wrong, a duplex output default flagged as an input on CoreAudio).
   - `loss()`: the backend stopped the device unasked or rerouted it. Terminal: from the first
     period that sees it (before or after the station renders) the card plays silence, keys
-    nothing (`ptt()` is false once lost) and never calls the station again. Not recalled: audio
+    nothing (its PTT line falls once lost) and never calls the station again. Not recalled: audio
     the backend already queued or replays, the output latency, a VOX hang.
     The callback (`CardCallback::period`, the station's) runs on miniaudio's audio thread with
     exactly `period_samples` each way; a period of another size is zero-filled, counted
@@ -56,13 +56,16 @@ the radio. It makes no DSP or protocol decision.
 A radio is keyed by its VOX, by a serial port's RTS or DTR line, or by CAT through a running
 rigctld (`PttKind`). The keying method follows from that choice (`keyingMethodOf`), and
 `keyingAgrees` refuses settings where the two differ. `openPtt` gives the command path, a
-`PttSwitch`; a `PttLine` drives it from `SoundCard::ptt()` on its own thread, since a command
+`PttSwitch`; a `PttLine` drives it from `SoundCard::pttEdges()` on its own thread, since a command
 may block and the callback never may.
 
 - **Fail safe.** The line decides from outside the station (`PttGuard`). It releases the radio,
   for good, when no card period comes for the stall bound while keyed, or when a key-down passes
-  the station's longest with its margin. A lost card lowers `SoundCard::ptt()` itself. After any
+  the station's longest with its margin. A lost card lowers the line itself. After any
   fault the radio is keyed again only by a new line.
+- **A short release.** Playout may lower the line for one period only, shorter than the line's
+  thread can count on seeing. `pttEdges()` counts every rise and fall, so a release missed between
+  two looks still goes to the radio, ahead of the next key-up.
 - **A failed command.** A refused or unanswered key-up may still have keyed the radio, so a
   release follows it. A release that fails is retried every 50 ms while the line lives and for two
   seconds as it closes. `PttFault::ReleaseFailed` stands until one gets through, and `close()`
@@ -75,11 +78,15 @@ may block and the callback never may.
   raises both for a moment before the program can lower them, and a USB adapter may pulse them
   when plugged in. The port is held for this program alone, so CAT needs another one.
 - **rigctld.** `T 1` and `T 0`, each answered `RPRT 0`; connecting and asking may each take
-  500 ms. After a failure the next command makes a new connection. Hamlib is not linked.
-- **Command latency.** `KeyingTiming::command_latency` must cover the slowest command, or the
-  start of a frame is lost. `firstCommandLatency` gives a starting value: 20 ms for a serial line,
-  200 ms for rigctld. `PttLine::slowestCommand` reports what was measured, polls included. For
-  rigctld it includes the radio's answer, so it can read higher than the true keying delay.
+  500 ms. After a failure the next command makes a new connection, to the address looked up when
+  PTT was opened: the system's look-up has no time limit. Hamlib is not linked.
+- **Command latency.** `KeyingTiming::command_latency` must cover the slowest command, and
+  `command_spread` how much sooner one may act. How fast a real switch may be is not known, so
+  `keyedThrough` gives it no least time: the line falls only once the audio and its tail have
+  passed. With too small a latency the start of a frame is lost. `firstCommandLatency` gives a
+  starting value: 20 ms for a serial line, 200 ms for rigctld. `PttLine::slowestCommand` reports
+  what was measured, polls included. For rigctld it includes the radio's answer, so it can read
+  higher than the true keying delay.
 
 ## Recording
 
@@ -88,7 +95,8 @@ and replayed afterwards. Off unless `engine::StationSettings::record_to` names a
 
 - **The file:** WAV, 48 kHz, 16-bit, two channels: the card's input as it came (before the station
   masks its own key-downs) and its output. Both follow the card's clock. An hour a file, some
-  700 MB, named by the UTC time it begins. No callsign is in the name.
+  700 MB, named by the UTC time it begins. Two stations may share the folder: a file is made only
+  if its name is free, in one step. No callsign is in the name.
 - **The callback only queues** blocks into an `SpscQueue` with room for ten seconds. The writer
   thread does the rest.
 - **A slow disk** loses blocks, never audio on the air. Silence of the same length stands in for
@@ -106,8 +114,8 @@ and replayed afterwards. Off unless `engine::StationSettings::record_to` names a
 - **PTT.** The command reaches the radio `command_latency` after it is asserted, and the relay and
   PA take `tx_delay` more before audio reaches the air. PTT rises at a period's start: the last
   one that still lets the frames start at `not_before`, or at once when none does. It falls at
-  the first period start that lets the radio, `command_latency` later, release no earlier than
-  `ptt_tail` after the last sample reached its input (output latency included). After a release
+  the first period start that lets the radio, `command_latency - command_spread` later, release
+  no earlier than `ptt_tail` after the last sample reached its input (output latency included). After a release
   PTT stays down for at least one period, so every reported release is an edge the radio sees.
 - **VOX.** The modem never asserts PTT. A VOX key-down begins with a lead-in (`tx::voxLeadIn`: a
   1500 Hz tone at the frame's peak, 5 ms ramps, `vox_attack` + 10 ms long: `voxLeadInSamples`,
@@ -118,8 +126,8 @@ and replayed afterwards. Off unless `engine::StationSettings::record_to` names a
   air, and when the receiver hears again (`rx_recovery` later). The session announces the
   difference as its deaf-after and times replies from the peer's; it has no VOX or PTT case.
 - **The announced deaf-after** is `deafAfterBound(timing, period)`: the largest
-  hears_again - frame_end any report can give (PTT: `max(ptt_tail, command_latency - output_latency)
-  + period - 1`; VOX: `vox_hang`; plus `rx_recovery`). A station announces it before its first
+  hears_again - frame_end any report can give (PTT: `max(ptt_tail + command_spread,
+  command_latency - output_latency) + period - 1`; VOX: `vox_hang`; plus `rx_recovery`). A station announces it before its first
   report; a test sweeps latencies, tails and frame lengths against it.
 - **Deafness** runs from the radio keying until it hears again. With VOX it starts at the
   lead-in's first sample on the air, before the radio keys: conservative by up to `vox_attack`,

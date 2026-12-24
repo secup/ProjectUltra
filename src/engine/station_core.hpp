@@ -189,11 +189,12 @@ class StationCore {
     bool hangUp();
     // What an incoming call gets (StationSettings::answering, until changed).
     bool takeCalls(session::Answering answering);
-    // The operator's word on an IncomingCall: accepted, the station's next Connect is answered, and
-    // Connected or IncomingGone follows; refused, it stays unanswered while it goes on calling.
-    // Nothing for a station that no longer waits.
-    bool acceptCall(const wire::Callsign& caller);
-    bool refuseCall(const wire::Callsign& caller);
+    // The operator's word on an IncomingCall, by its caller and seq: accepted, the station's next
+    // Connect is answered, and Connected or IncomingGone follows; refused, it stays unanswered
+    // while it goes on calling. Nothing for a call that no longer waits, even when its caller has
+    // called anew.
+    bool acceptCall(const wire::Callsign& caller, std::uint16_t seq);
+    bool refuseCall(const wire::Callsign& caller, std::uint16_t seq);
     // Prepare the stream here on the caller's thread, ahead of any radio deadline.
     // Replaces the pending file. The next accepted dial takes it even if setup later fails.
     // Queuing a file during setup leaves the active dial's stream and advertised size intact.

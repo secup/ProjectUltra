@@ -53,10 +53,9 @@ class CallControl {
 
     // A change ends every incoming call still waiting for the operator.
     void takeCalls(Answering answering);
-    // The operator's word on an IncomingCall. Accepted: its next Connect is answered. Refused: it
-    // stays unanswered for as long as it goes on calling. Nothing if it no longer waits.
-    void acceptCall(const wire::Callsign& caller);
-    void refuseCall(const wire::Callsign& caller);
+    // The operator's word on the IncomingCall of this caller and seq, if that very call waits.
+    void acceptCall(const wire::Callsign& caller, std::uint16_t seq);
+    void refuseCall(const wire::Callsign& caller, std::uint16_t seq);
     // True when an idle station starts a call to a distinct address and queues its first job.
     // Supply the exact encoded byte count before any short-call callsign item, zero if unknown.
     bool call(const wire::Callsign& peer, std::size_t stream_bytes = 0);
@@ -220,7 +219,7 @@ class CallControl {
     void endExchange();
     void sendConnect(SampleTime not_before);
     void onConnect(const Heard& heard);
-    // Incoming calls (call_incoming.cpp). A station whose Connects wait for the operator.
+    // Incoming calls (call_incoming.cpp): a station whose Connects wait for the operator.
     struct Waiting {
         IncomingCall call;
         std::uint16_t seq;
@@ -233,6 +232,7 @@ class CallControl {
     bool answersCall(const Heard& heard, SampleTime due);
     Waiting* waitingFor(const wire::Callsign& caller);
     void emitWaiting(CallEventKind kind, const Waiting& waiting);
+    void tellGone(const Waiting& waiting);  // unless refused
     void endWaiting();
     void expireWaiting(SampleTime decided_through);
     // When a caller whose Connect ended at `heard_end` unanswered calls again: the first and the

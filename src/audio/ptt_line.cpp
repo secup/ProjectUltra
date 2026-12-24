@@ -40,8 +40,12 @@ bool PttGuard::keyed(bool asked, std::uint64_t periods, SampleTime now) {
     return fault_ == PttFault::None;
 }
 
-void PttDriver::step(bool asked, std::uint64_t periods, SampleTime now) {
-    const bool want = guard_.keyed(asked, periods, now) && !refused_;
+void PttDriver::step(std::uint64_t edges, std::uint64_t periods, SampleTime now) {
+    if (edges - std::exchange(edges_, edges) >= 2) {
+        (void)guard_.keyed(false, periods, now);
+        (void)release();
+    }
+    const bool want = guard_.keyed((edges & 1U) != 0, periods, now) && !refused_;
     if (!want) {
         (void)release();
         return;
@@ -91,11 +95,12 @@ bool PttLine::close() {
 
 void PttLine::run() {
     const auto start = Clock::now();
-    SampleTime last = 0;
+    (void)driver_.release();  // before anything is asked: whatever state the radio was left in
+    SampleTime last = samplesSince(start);
     while (!stop_.load(std::memory_order_acquire)) {
         const SampleTime now = samplesSince(start);
         const bool was = driver_.keyed();
-        driver_.step(source_.ptt(), source_.periods(), now);
+        driver_.step(source_.edges(), source_.periods(), now);
         const SampleTime done = samplesSince(start);
         if (driver_.keyed() != was)
             slowest_.store(std::max(slowest_.load(std::memory_order_relaxed), done - last),

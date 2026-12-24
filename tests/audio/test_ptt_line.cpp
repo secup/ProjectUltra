@@ -39,6 +39,19 @@ class FakeRadio : public PttSwitch {
     bool on = true;  // as a crashed program may have left it
 };
 
+// The driver, told the station's PTT as a level.
+struct Asked {
+    explicit Asked(FakeRadio& radio) : line(radio, kLimits) {}
+    void step(bool up, std::uint64_t periods, SampleTime now) {
+        if (up != ((edges & 1U) != 0)) ++edges;
+        line.step(edges, periods, now);
+    }
+    bool keyed() const { return line.keyed(); }
+    PttFault fault() const { return line.fault(); }
+    PttDriver line;
+    std::uint64_t edges = 0;
+};
+
 }  // namespace
 
 ULTRA_TEST(theKeyingMethodFollowsFromThePttChoice) {
@@ -49,6 +62,9 @@ ULTRA_TEST(theKeyingMethodFollowsFromThePttChoice) {
         CHECK(keyingAgrees({.kind = kind}, line) && !keyingAgrees({.kind = kind}, vox));
         CHECK(firstCommandLatency(kind) > 0);
     }
+    const KeyingTiming real = keyedThrough(PttKind::SerialRts, 960, {.ptt_tail = 100});
+    CHECK(real.command_latency == 960 && real.command_spread == 960 && real.ptt_tail == 100);
+    CHECK(keyedThrough(PttKind::Vox, 960, {}).command_latency == 0);
     std::string error;
     CHECK(!openPtt({.kind = PttKind::Vox}, error) && !error.empty());
 }
@@ -61,7 +77,7 @@ ULTRA_TEST(aPortThatIsNotThereIsRefusedWithItsName) {
 
 ULTRA_TEST(theRadioIsReleasedFirstAndToldOnlyWhatChanged) {
     FakeRadio radio;
-    PttDriver driver(radio, kLimits);
+    Asked driver(radio);
     std::uint64_t periods = 0;
     SampleTime now = 0;
     const auto steps = [&](bool asked, int count) {
@@ -80,7 +96,7 @@ ULTRA_TEST(theRadioIsReleasedFirstAndToldOnlyWhatChanged) {
 // The callback stopped with the station still asking: nothing inside it can release the radio.
 ULTRA_TEST(aStalledCardReleasesTheRadioForGood) {
     FakeRadio radio;
-    PttDriver driver(radio, kLimits);
+    Asked driver(radio);
     driver.step(true, 1, 480);
     driver.step(true, 1, 480 + kLimits.stall);
     CHECK(radio.on && driver.fault() == PttFault::None);
@@ -93,7 +109,7 @@ ULTRA_TEST(aStalledCardReleasesTheRadioForGood) {
 
 ULTRA_TEST(aKeyDownPastTheLongestReleasesTheRadioForGood) {
     FakeRadio radio;
-    PttDriver driver(radio, kLimits);
+    Asked driver(radio);
     std::uint64_t periods = 0;
     SampleTime now = 0;
     for (; now <= kLimits.longest; now += 4'800)
@@ -103,16 +119,31 @@ ULTRA_TEST(aKeyDownPastTheLongestReleasesTheRadioForGood) {
     CHECK(!radio.on && driver.fault() == PttFault::HeldTooLong);
     // Two key-downs with a release between are each timed alone.
     FakeRadio second;
-    PttDriver again(second, kLimits);
+    Asked again(second);
     for (SampleTime at = 0; at < 2 * kLimits.longest; at += 4'800)
         again.step(at != kLimits.longest, ++periods, at);
     CHECK(second.on && again.fault() == PttFault::None);
 }
 
+// A release over before the line looked again is still given to the radio, and starts the longest
+// key-down anew.
+ULTRA_TEST(aReleaseBetweenTwoLooksReachesTheRadio) {
+    FakeRadio radio;
+    PttDriver driver(radio, kLimits);
+    driver.step(1, 1, 480);
+    driver.step(3, 2, kLimits.longest);
+    CHECK(radio.commands == std::vector<bool>({false, true, false, true}));
+    driver.step(3, 3, kLimits.longest + 960);
+    CHECK(radio.on && driver.fault() == PttFault::None);
+    // A whole key-down missed: nothing to send but the release.
+    driver.step(6, 4, kLimits.longest + 1'440);
+    CHECK(!radio.on && radio.commands.size() == 5);
+}
+
 // Its answer lost, a key-up may have keyed the radio.
 ULTRA_TEST(aRefusedKeyUpIsReleasedAndNotTriedAgain) {
     FakeRadio radio;
-    PttDriver driver(radio, kLimits);
+    Asked driver(radio);
     driver.step(false, 1, 480);
     radio.refusals = 1;
     driver.step(true, 2, 960);
@@ -123,7 +154,7 @@ ULTRA_TEST(aRefusedKeyUpIsReleasedAndNotTriedAgain) {
 
 ULTRA_TEST(aFailedReleaseIsRetriedAndSaidUntilItGetsThrough) {
     FakeRadio radio;
-    PttDriver driver(radio, kLimits);
+    Asked driver(radio);
     driver.step(true, 1, 480);
     radio.refusals = 3;
     for (std::uint64_t i = 2; i < 5; ++i) {
@@ -136,23 +167,23 @@ ULTRA_TEST(aFailedReleaseIsRetriedAndSaidUntilItGetsThrough) {
 
 // The thread, on the wall clock: only what holds however late it runs.
 ULTRA_TEST(theLineFollowsThePttAndReleasesAtItsEnd) {
-    std::atomic<bool> ptt{false};
+    std::atomic<std::uint64_t> edges{0};
     std::atomic<std::uint64_t> periods{0};
     auto owned = std::make_unique<FakeRadio>();
     const FakeRadio& radio = *owned;
+    edges = 1;  // up already: the radio is still released first
     PttLine line(std::move(owned),
-                 {.ptt = [&] { return ptt.load(); }, .periods = [&] { return ++periods; }},
+                 {.edges = [&] { return edges.load(); }, .periods = [&] { return ++periods; }},
                  {.longest = samplesFromMs(60'000), .stall = samplesFromMs(60'000)});
     const auto until = [&](bool keyed) {
         for (int i = 0; i < 5'000 && line.keyed() != keyed; ++i)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         return line.keyed() == keyed;
     };
-    ptt = true;
     CHECK(until(true));
-    ptt = false;
+    ++edges;
     CHECK(until(false));
-    ptt = true;
+    ++edges;
     CHECK(until(true) && line.slowestCommand() > 0);
     CHECK(line.close() && !radio.on && !line.keyed());
     CHECK(radio.commands == std::vector<bool>({false, true, false, true, false}));
@@ -161,7 +192,7 @@ ULTRA_TEST(theLineFollowsThePttAndReleasesAtItsEnd) {
 ULTRA_TEST(aLineThatCannotReleaseItsRadioSaysSoAtTheEnd) {
     auto owned = std::make_unique<FakeRadio>();
     owned->refusals = 1'000'000;
-    PttLine line(std::move(owned), {.ptt = [] { return false; }, .periods = [] { return 0U; }},
+    PttLine line(std::move(owned), {.edges = [] { return 0U; }, .periods = [] { return 0U; }},
                  kLimits);
     CHECK(!line.close() && line.fault() == PttFault::ReleaseFailed);
 }

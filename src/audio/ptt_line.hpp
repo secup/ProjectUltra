@@ -55,7 +55,9 @@ class PttGuard {
 class PttDriver {
    public:
     PttDriver(PttSwitch& radio, PttLimits limits) : radio_(radio), guard_(limits) {}
-    void step(bool asked, std::uint64_t periods, SampleTime now);
+    // `edges`: how often the station's PTT has risen or fallen, odd while it is up. Two or more
+    // since the last step hold a release, and the radio gets it before it is keyed again.
+    void step(std::uint64_t edges, std::uint64_t periods, SampleTime now);
     // Releases the radio if it may be keyed; true once it is released.
     bool release();
     bool keyed() const { return at_ == At::Keyed; }
@@ -65,15 +67,17 @@ class PttDriver {
     enum class At : std::uint8_t { Released, Keyed, Unknown };
     PttSwitch& radio_;
     PttGuard guard_;
+    std::uint64_t edges_ = 0;
     At at_ = At::Unknown;  // released once at the start, whatever the path was left at
     bool refused_ = false;
 };
 
 class PttLine {
    public:
-    // What the line follows, read on its thread: SoundCard::ptt and SoundCard::periodsDelivered.
+    // What the line follows, read on its thread: SoundCard::pttEdges and
+    // SoundCard::periodsDelivered.
     struct Source {
-        std::function<bool()> ptt;
+        std::function<std::uint64_t()> edges;
         std::function<std::uint64_t()> periods;
     };
     // `radio` as openPtt returned it. The source must outlive the line.

@@ -17,15 +17,15 @@ void CallControl::takeCalls(Answering answering) {
     endWaiting();
 }
 
-void CallControl::acceptCall(const wire::Callsign& caller) {
+void CallControl::acceptCall(const wire::Callsign& caller, std::uint16_t seq) {
     Waiting* waiting = waitingFor(caller);
-    if (waiting && waiting->verdict == Waiting::Verdict::None)
+    if (waiting && waiting->seq == seq && waiting->verdict == Waiting::Verdict::None)
         waiting->verdict = Waiting::Verdict::Accepted;
 }
 
-void CallControl::refuseCall(const wire::Callsign& caller) {
+void CallControl::refuseCall(const wire::Callsign& caller, std::uint16_t seq) {
     Waiting* waiting = waitingFor(caller);
-    if (!waiting || waiting->verdict == Waiting::Verdict::Refused) return;
+    if (!waiting || waiting->seq != seq || waiting->verdict == Waiting::Verdict::Refused) return;
     waiting->verdict = Waiting::Verdict::Refused;
     emitWaiting(CallEventKind::IncomingGone, *waiting);
 }
@@ -45,6 +45,11 @@ void CallControl::emitWaiting(CallEventKind kind, const Waiting& waiting) {
     events_.push_back(event);
 }
 
+void CallControl::tellGone(const Waiting& waiting) {
+    if (waiting.verdict != Waiting::Verdict::Refused)  // a refusal was its end, told then
+        emitWaiting(CallEventKind::IncomingGone, waiting);
+}
+
 bool CallControl::answersCall(const Heard& heard, SampleTime due) {
     // A callee still waiting for a short call's frame 3 takes the full Connect that replaces it.
     if (state_ != CallState::Idle && short_ != ShortStep::Answering) return false;
@@ -54,6 +59,11 @@ bool CallControl::answersCall(const Heard& heard, SampleTime due) {
     const auto& request = std::get<wire::Connect>(heard.frame.body);
     Waiting* waiting = waitingFor(request.caller);
     if (waiting && heard.start <= waiting->heard_at) return false;  // one chirp, read twice
+    if (waiting && (waiting->seq != heard.frame.seq || waiting->call.band != heard.band)) {
+        // Not that call's retry: the caller dialled anew, and the operator's word was on the last.
+        tellGone(*waiting);
+        *waiting = Waiting{};
+    }
     if (waiting && waiting->verdict == Waiting::Verdict::Accepted && airFreeBy(due, true)) {
         std::erase_if(waiting_, [&](const Waiting& w) { return w.call.caller == request.caller; });
         return true;
@@ -80,8 +90,7 @@ void CallControl::endWaiting() {
 void CallControl::expireWaiting(SampleTime decided_through) {
     std::erase_if(waiting_, [&](const Waiting& waiting) {
         if (decided_through <= waiting.until) return false;
-        if (waiting.verdict != Waiting::Verdict::Refused)  // its end was told
-            emitWaiting(CallEventKind::IncomingGone, waiting);
+        tellGone(waiting);
         return true;
     });
 }

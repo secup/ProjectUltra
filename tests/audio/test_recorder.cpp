@@ -86,16 +86,16 @@ ULTRA_TEST(aFullFileGivesWayToTheNextWithoutAGap) {
     const auto folder = emptyFolder("rolled");
     {
         Recorder recorder(folder, 1024);
-        play(recorder, 10, 256);
+        play(recorder, 3, 700);  // no multiple of a queued block, or of the file
     }
     std::vector<float> all;
     const auto files = filesIn(folder, 0);
     CHECK(files.size() == 3);
     for (const std::vector<float>& file : files) {
-        CHECK(file.size() <= 1024);
+        CHECK(file.size() == 1024 || file.size() == 52);
         all.insert(all.end(), file.begin(), file.end());
     }
-    CHECK(all.size() == 2560);
+    CHECK(all.size() == 2100);
     bool same = true;
     for (std::size_t n = 0; n < all.size(); ++n)
         same = same && all[n] == mark(n);
@@ -116,12 +116,39 @@ ULTRA_TEST(lostSamplesAreSilenceOfTheSameLength) {
     const auto files = filesIn(folder, 0);
     CHECK(files.size() == 1);
     if (files.size() != 1) return;
-    CHECK(files[0].size() <= kPeriods * 256);
-    CHECK(files[0].size() + lost >= kPeriods * 256);
+    CHECK(files[0].size() == kPeriods * 256);  // the last blocks lost too
+    std::uint64_t silent = 0;
     bool in_time = true;
-    for (std::size_t n = 0; n < files[0].size(); ++n)
-        in_time = in_time && (files[0][n] == mark(n) || (lost > 0 && files[0][n] == 0.0F));
-    CHECK(in_time);
+    for (std::size_t n = 0; n < files[0].size(); ++n) {
+        if (files[0][n] == mark(n)) continue;
+        in_time = in_time && files[0][n] == 0.0F;
+        ++silent;
+    }
+    // A lost sample whose own value is 0 is not seen as one.
+    CHECK(in_time && silent <= lost && lost - silent <= kPeriods * 256 / 30'000 + 1);
+    std::filesystem::remove_all(folder);
+}
+
+// Two stations on one computer begin in the same second: neither writes over the other.
+ULTRA_TEST(twoRecordersInOneFolderKeepTheirOwnFiles) {
+    const auto folder = emptyFolder("shared");
+    {
+        Recorder first(folder, 256);
+        Recorder second(folder, 256);
+        for (int i = 0; i < 20; ++i) {
+            first.note(std::vector<float>(256, 0.25F), std::vector<float>(256));
+            second.note(std::vector<float>(256, 0.5F), std::vector<float>(256));
+        }
+        CHECK(!first.failed() && !second.failed());
+    }
+    std::size_t firsts = 0;
+    std::size_t seconds = 0;
+    for (const std::vector<float>& file : filesIn(folder, 0)) {
+        CHECK(file == std::vector<float>(256, file.empty() ? 0.0F : file[0]));
+        if (!file.empty() && file[0] == 0.25F) ++firsts;
+        if (!file.empty() && file[0] == 0.5F) ++seconds;
+    }
+    CHECK(firsts == 20 && seconds == 20);
     std::filesystem::remove_all(folder);
 }
 

@@ -27,10 +27,10 @@ class SerialSwitch : public PttSwitch {
 // restarted rigctld too.
 class RigctldSwitch : public PttSwitch {
    public:
-    explicit RigctldSwitch(PttConfig config) : config_(std::move(config)) {}
+    explicit RigctldSwitch(std::shared_ptr<const TcpClient::Addresses> at) : at_(std::move(at)) {}
 
     bool connect(std::string& error) {
-        client_ = TcpClient::connect(config_.host, config_.tcp_port, kLimit, error);
+        client_ = TcpClient::connect(*at_, kLimit, error);
         return client_ != nullptr;
     }
 
@@ -45,12 +45,16 @@ class RigctldSwitch : public PttSwitch {
 
    private:
     static constexpr std::chrono::milliseconds kLimit{500};  // each, connecting and asking
-    PttConfig config_;
+    std::shared_ptr<const TcpClient::Addresses> at_;
     std::unique_ptr<TcpClient> client_;
 };
 
 std::unique_ptr<PttSwitch> openRigctld(const PttConfig& config, std::string& error) {
-    auto radio = std::make_unique<RigctldSwitch>(config);
+    // The host is looked up here only: a release must never wait for the system to find it.
+    std::shared_ptr<const TcpClient::Addresses> at =
+        TcpClient::find(config.host, config.tcp_port, error);
+    if (!at) return nullptr;
+    auto radio = std::make_unique<RigctldSwitch>(std::move(at));
     if (!radio->connect(error)) return nullptr;
     if (!radio->set(false)) {
         error = "rigctld refused to release the radio: does its rig support PTT by CAT?";

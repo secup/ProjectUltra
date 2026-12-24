@@ -188,7 +188,8 @@ bool validKeying(const audio::KeyingTiming& k, SampleTime period) {
     for (const SampleTime span : {k.output_latency, k.input_latency, k.command_latency, k.tx_delay,
                                   k.ptt_tail, k.vox_attack, k.vox_hang, k.rx_recovery})
         if (span < 0) return false;
-    for (const SampleTime span : {k.ptt_tail, k.vox_hang, k.rx_recovery})
+    if (k.command_spread < 0 || k.command_spread > k.command_latency) return false;
+    for (const SampleTime span : {k.ptt_tail, k.command_spread, k.vox_hang, k.rx_recovery})
         if (span > session::kMaxDeafAfter) return false;
     return audio::deafAfterBound(k, period) <= session::kMaxDeafAfter;
 }
