@@ -3,12 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cstdint>
 #include <fstream>
 #include <map>
 #include <string_view>
-#include <system_error>
 #include <vector>
 
+#include "app/files.hpp"
 #include "base/parse_number.hpp"
 
 namespace ultra::app {
@@ -117,11 +118,11 @@ std::optional<OperatorSettings> loadSettings(const std::filesystem::path& file,
     error.clear();
     std::ifstream in(file);
     if (!in) {
-        error = "cannot read " + file.string();
+        error = "cannot read " + pathText(file);
         return std::nullopt;
     }
     std::map<std::string, Line> lines = linesOf(in, error);
-    if (in.bad()) error = "cannot read " + file.string();
+    if (in.bad()) error = "cannot read " + pathText(file);
     OperatorSettings settings;
     eachSetting(settings, [&lines, &error](const char* name, auto& value) {
         const auto line = lines.find(name);
@@ -150,21 +151,8 @@ bool saveSettings(const OperatorSettings& settings, const std::filesystem::path&
         text += std::string(name) + " = " + *as_text + "\n";
     });
     if (!error.empty()) return false;
-    std::filesystem::path beside = file;
-    beside += ".part";
-    {
-        std::ofstream out(beside, std::ios::trunc);
-        out << text;
-        out.close();
-        if (!out) {
-            error = "cannot write " + beside.string();
-            return false;
-        }
-    }
-    std::error_code failed;
-    std::filesystem::rename(beside, file, failed);
-    if (failed) error = "cannot replace " + file.string() + ": " + failed.message();
-    return !failed;
+    const std::vector<std::uint8_t> bytes(text.begin(), text.end());
+    return saveWhole(file, bytes, Existing::Replace, error) == Saved::Yes;
 }
 
 }  // namespace ultra::app

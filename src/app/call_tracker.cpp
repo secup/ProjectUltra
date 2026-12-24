@@ -174,11 +174,15 @@ void CallTracker::callOver(const std::string& why) {
 }
 
 void CallTracker::heard(const engine::StationEvent& event) {
-    if (event.frame_kind != rx::RxEventKind::FrameDecoded) return;
+    // A descriptor is a frame of its own, accepted by its own checks; it names its burst's rung.
+    if (event.frame_kind != rx::RxEventKind::FrameDecoded &&
+        event.frame_kind != rx::RxEventKind::DescriptorDecoded)
+        return;
     if (std::isfinite(event.evidence.channel_snr_db))
         status_.snr_db = event.evidence.channel_snr_db;
     if (std::isfinite(event.evidence.cfo_hz)) status_.cfo_hz = event.evidence.cfo_hz;
-    if (event.data_rung != kNoRung) status_.rung = event.data_rung;
+    if (event.data_rung != kNoRung && status_.phase == CallPhase::Connected)
+        status_.rung = event.data_rung;
 }
 
 void CallTracker::controlSent(session::ControlJob job) {

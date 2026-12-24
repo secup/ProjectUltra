@@ -39,6 +39,9 @@ function(ultra_apply_standards target)
       target_compile_options(${target} PRIVATE -Wmissing-designated-field-initializers)
     endif()
   endif()
+  if(WIN32)  # windows.h without its min and max macros and the interfaces nothing here uses
+    target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  endif()
   if(ULTRA_SANITIZE)
     target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer
                                              -fno-sanitize-recover=all)

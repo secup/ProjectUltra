@@ -26,7 +26,6 @@
 #include "app/heard_signals.hpp"
 #include "app/simulated_stations.hpp"
 #include "app/words.hpp"
-#include "base/splitmix64.hpp"
 #include "check.hpp"
 
 namespace ultra::app::gui {
@@ -62,15 +61,6 @@ class Pictures {
     std::filesystem::path folder_;
 };
 
-// Bytes compression cannot shorten: a call long enough to be seen in each of its states.
-std::vector<std::uint8_t> fileOf(std::size_t bytes) {
-    std::vector<std::uint8_t> file(bytes);
-    std::uint64_t state = 1;
-    for (std::uint8_t& byte : file)
-        byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56);
-    return file;
-}
-
 // Runs the air until `done`, `desk` looking on as a window's would.
 template <typename Done>
 bool watch(SimulatedStations& on, Desk& desk, double seconds, Done done) {
@@ -92,7 +82,7 @@ void theCaller(SimulatedStations& on, Pictures& pictures) {
     desk.form.text = "Good morning from the coast. The band opened about an hour ago.";
     desk.queueText();
     std::string error;
-    CHECK(on.a.sendFile("W1AW", "log.txt", fileOf(24'000), error));
+    CHECK(on.a.sendFile("W1AW", "log.txt", incompressible(24'000), error));
     desk.call();
     CHECK(desk.refusal().empty());
     pictures.take(view, "2-calling");
@@ -118,7 +108,7 @@ void theLog(Pictures& pictures) {
     CHECK(on.a.sendText("W1AW", "Good evening.", error));
     CHECK(on.a.call("W1AW", error) && on.runUntilIdle(300.0));
     CHECK(on.a.sendText("W1AW", "The antenna is up again.", error));
-    CHECK(on.a.sendFile("K1ABC", "schedule.txt", fileOf(900), error));
+    CHECK(on.a.sendFile("K1ABC", "schedule.txt", incompressible(900), error));
     CHECK(on.a.sendText("K1ABC", "Call me after the net.", error));
     const std::vector<std::uint64_t> queued = on.a.log().queued();
     pictures.take(view, "20-queued");
@@ -176,7 +166,7 @@ void theReceiver(Band band, Pictures& pictures, const std::string& name) {
     Desk desk(on.b, {});
     View view(desk, twoCards);
     std::string error;
-    CHECK(on.a.sendFile("W1AW", "log.txt", fileOf(band == Band::Wide ? 24'000 : 6'000), error));
+    CHECK(on.a.sendFile("W1AW", "log.txt", incompressible(band == Band::Wide ? 24'000 : 6'000), error));
     CHECK(on.a.call("W1AW", error));
     CHECK(watch(on, desk, 60.0, [&on] { return stateOf(on.b) == StationState::InContact; }));
     // Until a burst has filled the last three seconds.

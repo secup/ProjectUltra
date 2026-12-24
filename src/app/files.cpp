@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdio>
 #include <fstream>
+#include <random>
 #include <string_view>
 #include <system_error>
 
@@ -11,7 +12,9 @@
 
 #if defined(_WIN32)
 #include <windows.h>
-// After windows.h, whose types it uses.
+// After windows.h, whose types they use.
+#include <io.h>
+#include <objbase.h>
 #include <shlobj.h>
 #else
 #include <pwd.h>
@@ -31,15 +34,32 @@ std::filesystem::path knownFolder(const KNOWNFOLDERID& id) {
     return folder;
 }
 
-std::FILE* openToWrite(const std::filesystem::path& file, bool replace) {
+// Never one that is there already, even one made this instant.
+std::FILE* openNew(const std::filesystem::path& file) {
     std::FILE* opened = nullptr;
-    return _wfopen_s(&opened, file.c_str(), replace ? L"wb" : L"wbx") == 0 ? opened : nullptr;
+    return _wfopen_s(&opened, file.c_str(), L"wbx") == 0 ? opened : nullptr;
+}
+
+bool onDisk(std::FILE* file) {
+    return std::fflush(file) == 0 && _commit(_fileno(file)) == 0;
 }
 #else
-std::FILE* openToWrite(const std::filesystem::path& file, bool replace) {
-    return std::fopen(file.c_str(), replace ? "wb" : "wbx");
+// Never one that is there already, even one made this instant.
+std::FILE* openNew(const std::filesystem::path& file) {
+    return std::fopen(file.c_str(), "wbx");
+}
+
+bool onDisk(std::FILE* file) {
+    return std::fflush(file) == 0 && fsync(fileno(file)) == 0;
 }
 #endif
+
+// A name in `file`'s folder that no other save uses.
+std::filesystem::path unusedBeside(const std::filesystem::path& file) {
+    std::random_device chance;
+    return file.parent_path() /
+           (".ultra-" + std::to_string(chance()) + "-" + std::to_string(chance()) + ".part");
+}
 
 // The names Windows keeps for devices, whatever follows a dot.
 bool isDeviceName(std::string stem) {
@@ -123,18 +143,25 @@ std::string safeFileName(const std::string& name) {
     return isDeviceName(safe) ? "_" + safe : safe;
 }
 
-Saved saveReceived(const std::filesystem::path& file, std::span<const std::uint8_t> bytes,
-                   Existing existing, std::string& error) {
-    std::FILE* const out = openToWrite(file, existing == Existing::Replace);
+Saved saveWhole(const std::filesystem::path& file, std::span<const std::uint8_t> bytes,
+                Existing existing, std::string& error) {
+    const bool replace = existing == Existing::Replace;
+    const std::filesystem::path written = replace ? unusedBeside(file) : file;
+    std::FILE* const out = openNew(written);
     if (out == nullptr) {
         std::error_code ignored;
-        const bool there = std::filesystem::exists(file, ignored);
+        const bool there = !replace && std::filesystem::exists(file, ignored);
         error = "\"" + pathText(file) + "\" " + (there ? "already exists" : "cannot be written");
-        return there && existing == Existing::Refuse ? Saved::Exists : Saved::Failed;
+        return there ? Saved::Exists : Saved::Failed;
     }
-    const bool written = std::fwrite(bytes.data(), 1, bytes.size(), out) == bytes.size();
-    if (std::fclose(out) == 0 && written) return Saved::Yes;
-    error = "\"" + pathText(file) + "\" was not written whole";
+    bool whole = std::fwrite(bytes.data(), 1, bytes.size(), out) == bytes.size() && onDisk(out);
+    whole = std::fclose(out) == 0 && whole;
+    std::error_code refused;
+    if (whole && replace) std::filesystem::rename(written, file, refused);
+    if (whole && !refused) return Saved::Yes;
+    error =
+        "\"" + pathText(file) + "\" " + (whole ? "cannot be replaced" : "was not written whole");
+    std::filesystem::remove(written, refused);
     return Saved::Failed;
 }
 

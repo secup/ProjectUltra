@@ -110,7 +110,9 @@ without SDL2 only the window is not built.
 - **Closing** it stops the station first; closing again stops it at once.
 - **Words and files** (`app/words.hpp`, `app/files.hpp`) are every frontend's: the state in words,
   the settings' folder, a received file saved only where the operator says, never over another
-  unasked.
+  unasked. Every file is saved by `saveWhole`: a replaced one is written beside, brought to the disk
+  and renamed over, a new one is created under its own name, which no other file can then take, and
+  removed again if it cannot be written whole.
 
 ## The waterfall
 
@@ -157,6 +159,9 @@ it, or on anything computed for it.
 
 ## Open
 
+- **Two dials before the core's first step.** The engine's events do not say which dial they are of,
+  so the end of one given up at once ends the next one in the tracker, and what that one carries can
+  be deleted from the log although it goes on the air. The events need the dial's number.
 - The operator's PTT (CAT, RTS/DTR): `audio` has none yet, so a station keys by VOX.
 - An incoming caller's name: the engine's events carry the 24-bit address alone. A station dialled
   before is known by name; any other shows none.
@@ -166,7 +171,8 @@ it, or on anything computed for it.
 `tests/app`: two controllers over `sim::Air`, VOX both ways, run in simulated time: messages and
 files each way in separate calls, a call nobody takes, crossed calls, a hang-up mid-transfer, a stop,
 a lost card, refused commands, a file whose receiver raises the speed, the constellation a file
-comes on; the settings' refusals and their file. `thisMachine()` opens real devices and is not run in a test.
+comes on; the settings' refusals and their file. `thisMachine()` opens real devices and is not run in
+a test.
 `test_spectrum`: a carrier's bin and leakage, a chirp followed, one picture from -40 to +10 dB of
 gain, noise calmed while a weak carrier and a weak chirp stay. `test_heard_audio`: a full queue,
 clipping, silence.

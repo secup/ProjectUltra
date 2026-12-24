@@ -239,24 +239,32 @@ bool StationController::takeBack(std::span<const std::uint64_t> ids) {
     return true;
 }
 
-// The entries `to`'s call will carry, in order: those the core still holds from a call that never
-// took them, then what was queued since, as far as one call's stream reaches. The core gets the
-// new ones; one it has no room for now waits for the next call, and so does everything after it.
-std::vector<std::uint64_t> StationController::handBatch(const wire::Callsign& to) {
-    const std::string peer = callsignText(to);
+// Those the core still holds from a call that never took them come first: they are the oldest.
+std::vector<std::uint64_t> StationController::nextBatch(const wire::Callsign& to) const {
     std::vector<std::uint64_t> batch;
     std::size_t total = 0;
-    for (const LogEntry& entry : log_.entries()) {
-        if (entry.direction != Direction::Sent || entry.progress != Progress::Queued ||
-            entry.peer != peer)
-            continue;
+    for (const std::uint64_t id : log_.queued(callsignText(to))) {
+        const LogEntry& entry = log_.entry(id);
+        if (underWay(entry)) continue;
         total += mostStreamBytes(entry);
         if (total > wire::kStreamLimit) break;
-        if (!handed_.contains(entry.id)) {
-            if (!station_->core.queueItem(to, entry.content, entry.bytes)) break;
-            handed_.insert(entry.id);
+        batch.push_back(id);
+    }
+    return batch;
+}
+
+// Gives the core what it does not hold yet of `to`'s batch, and returns what the call will carry.
+// An entry the core has no room for now waits for the next call, and so does everything after it.
+std::vector<std::uint64_t> StationController::handBatch(const wire::Callsign& to) {
+    std::vector<std::uint64_t> batch = nextBatch(to);
+    for (std::size_t k = 0; k < batch.size(); ++k) {
+        if (handed_.contains(batch[k])) continue;
+        const LogEntry& entry = log_.entry(batch[k]);
+        if (!station_->core.queueItem(to, entry.content, entry.bytes)) {
+            batch.resize(k);
+            break;
         }
-        batch.push_back(entry.id);
+        handed_.insert(batch[k]);
     }
     return batch;
 }

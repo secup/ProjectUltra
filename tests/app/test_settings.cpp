@@ -77,6 +77,18 @@ ULTRA_TEST(settingsComeBackFromTheirFileAsTheyWere) {
     CHECK(loadSettings(file.path(), error) == plain());
 }
 
+// Another program may be saving the same file: its part is not ours to write over or publish.
+ULTRA_TEST(aSaveLeavesAnotherProgramsPartAlone) {
+    const ScratchFile file("ultra_settings_shared.txt");
+    const ScratchFile theirs("ultra_settings_shared.txt.part");
+    theirs.write("tx_level = 0.");
+    std::string error;
+    CHECK(saveSettings(plain(), file.path(), error));
+    CHECK(loadSettings(file.path(), error) == plain());
+    CHECK(std::filesystem::exists(theirs.path()) &&
+          std::filesystem::file_size(theirs.path()) == 13);
+}
+
 ULTRA_TEST(aSettingsFileWithAnythingUnreadableIsRefusedWhole) {
     const ScratchFile file("ultra_settings_refused.txt");
     std::string error;

@@ -57,8 +57,8 @@ class Desk {
     // refusal(): the settings form shows it itself.
     bool apply(const OperatorSettings& settings, std::string& error);
 
-    // The entries waiting for the next call to the form's station.
-    std::size_t queuedForCall() const;
+    // What the next call to the form's station takes, in words; empty: nothing.
+    std::string queuedForCall() const;
 
     // The last command's refusal, until one is accepted or it is dismissed.
     const std::string& refusal() const { return refusal_; }

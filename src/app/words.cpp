@@ -101,6 +101,14 @@ std::string sentence(std::string text) {
     return text;
 }
 
+std::string queuedText(std::size_t next_call, std::size_t later) {
+    if (next_call == 0) return {};
+    std::string text = std::to_string(next_call) + (next_call == 1 ? " item goes" : " items go") +
+                       " with the next call";
+    if (later != 0) text += ", " + std::to_string(later) + " with a later one";
+    return text;
+}
+
 std::string peerText(const LogEntry& entry) {
     return entry.peer.empty() ? "unknown" : entry.peer;
 }

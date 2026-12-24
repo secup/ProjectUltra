@@ -43,6 +43,9 @@ std::string numberText(double value, int decimals, bool signed_value = false);
 // `text`, one of the app layer's reasons or notices, as a sentence: "The station is off.".
 std::string sentence(std::string text);
 
+// "2 items go with the next call, 1 with a later one"; empty when there are none.
+std::string queuedText(std::size_t next_call, std::size_t later);
+
 // An entry's other station, or "unknown" when the engine gave no name for it.
 std::string peerText(const LogEntry& entry);
 std::string progressText(const LogEntry& entry);
