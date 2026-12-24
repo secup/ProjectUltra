@@ -1221,7 +1221,7 @@ first burst at, its deaf-after, and which of two things it says:
 | Granting k | nothing until the span is over, then the Grant again, one attempt higher | its answer to a burst of k handed over, to Receiving k; Empty of k at this attempt, to Holding k; the last attempt's span over: the Disconnect |
 | Granted k | its first burst and one retry inside the span, or one Empty | a usable ACK of k, to Sending k; Empty keyed, to Waiting k; the span over, to Silent k |
 | Silent k | nothing | a Grant of k at a higher attempt, to Granted; link loss, which ends the call unkeyed |
-| Holding k | DATA of k + 1, a Grant of k + 1, its Ident, the Disconnect | data queued, to Sending k + 1; the poll due, to Granting k + 1; idle too long: the Disconnect |
+| Holding k (the peer said Empty) | DATA of k + 1, a Grant of k + 1, its Ident, the Disconnect | data queued, to Sending k + 1; the poll due, to Granting k + 1; idle too long: the Disconnect |
 | Waiting k | the Ident an Ident heard asks for | DATA of k + 1, to Receiving; a Grant of k + 1, or of k at a higher attempt, to Granted; link loss |
 
 A Disconnect heard ends the call from every state.

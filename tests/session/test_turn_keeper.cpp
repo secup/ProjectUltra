@@ -1,0 +1,166 @@
+// Whose turn it is (docs/design/link.md, Turn hand-over): the rules one at a time. The two stations
+// against each other: test_turn_exchange.cpp.
+
+#include <cstdint>
+
+#include "base/rung.hpp"
+#include "base/sample_time.hpp"
+#include "check.hpp"
+#include "link/turn_timing.hpp"
+#include "session/call_types.hpp"
+#include "session/turn_keeper.hpp"
+#include "wire/control_frame.hpp"
+
+namespace ultra::session {
+
+namespace {
+
+constexpr link::GrantTiming kTiming{
+    .granter_deaf_after = 4800, .grantee_deaf_after = 9600, .burst = 600'000, .answer = 80'000};
+constexpr SampleTime kSpan = link::grantSpan(kTiming);
+constexpr SampleTime kReserve = link::grantAnswerSpan(kTiming);
+
+wire::TurnOver wordOf(wire::TurnWord word, std::uint16_t turn, std::uint8_t attempt) {
+    return {word, turn, attempt, RungCode{1}, 100};
+}
+
+wire::TurnOver grant(std::uint16_t turn, std::uint8_t attempt) {
+    return wordOf(wire::TurnWord::Grant, turn, attempt);
+}
+
+wire::TurnOver empty(std::uint16_t turn, std::uint8_t attempt) {
+    return wordOf(wire::TurnWord::Empty, turn, attempt);
+}
+
+// A caller that has sent its batch and granted turn 1, its grant ending at 0.
+TurnKeeper granted() {
+    TurnKeeper keeper(DataRole::Sender);
+    keeper.batchDone();
+    CHECK(keeper.mayGrant(0));
+    keeper.grantTaken();
+    keeper.grantSent(0, kTiming);
+    return keeper;
+}
+
+// A callee that took turn 1, heard ending at 0.
+TurnKeeper grantee() {
+    TurnKeeper keeper(DataRole::Receiver);
+    CHECK(keeper.heard(grant(1, 1), 0, kTiming));
+    return keeper;
+}
+
+}  // namespace
+
+ULTRA_TEST(aGrantHoldsTheAirUntilItsSpanIsOver) {
+    TurnKeeper keeper(DataRole::Sender);
+    CHECK(!keeper.mayGrant(0));  // its batch is not done
+    keeper.batchDone();
+    keeper.grantTaken();
+    constexpr SampleTime kFar = 100 * kSpan;
+    CHECK(keeper.turn() == 1 && keeper.attempt() == 1);
+    CHECK(!keeper.mayGrant(kFar) && !keeper.mayStart(kFar));  // its report has not come
+    const SampleTime fence = link::grantFence(0, kTiming);
+    CHECK(fence > kSpan);
+    for (std::uint8_t attempt = 1; attempt <= TurnKeeper::kMaxAttempts; ++attempt) {
+        keeper.grantSent(0, kTiming);
+        CHECK(!keeper.mayStart(fence - 1) && keeper.mayStart(fence));
+        CHECK(!keeper.mayGrant(fence - 1));
+        CHECK(keeper.mayGrant(fence) == (attempt < TurnKeeper::kMaxAttempts));
+        if (attempt < TurnKeeper::kMaxAttempts) keeper.grantTaken();
+    }
+    CHECK(keeper.turn() == 1);
+}
+
+ULTRA_TEST(onlyTheAwaitedWordCounts) {
+    TurnKeeper keeper = granted();
+    CHECK(!keeper.heard(grant(1, 1), 0, kTiming));  // no peer grants a turn this station gave
+    CHECK(!keeper.heard(empty(2, 1), 0, kTiming) && !keeper.heard(empty(1, 2), 0, kTiming));
+    CHECK(keeper.state() == TurnState::Granting);
+    CHECK(keeper.heard(empty(1, 1), 0, kTiming) && keeper.state() == TurnState::Holding);
+    CHECK(!keeper.heard(empty(1, 1), 0, kTiming));
+
+    TurnKeeper callee(DataRole::Receiver);
+    CHECK(!callee.heard(grant(2, 1), 0, kTiming));  // no turn is skipped
+    CHECK(callee.heard(grant(1, 2), 0, kTiming));   // its first attempt was lost
+    CHECK(!callee.heard(grant(1, 2), 0, kTiming) && !callee.heard(grant(1, 1), 0, kTiming));
+    CHECK(callee.heard(grant(1, 3), 0, kTiming));
+}
+
+ULTRA_TEST(anAnswerEndsTheGrantsOfItsTurn) {
+    TurnKeeper keeper = granted();
+    keeper.answerTaken();
+    CHECK(keeper.state() == TurnState::Receiving && !keeper.holds());
+    constexpr SampleTime kFar = 100 * kSpan;
+    CHECK(!keeper.mayGrant(kFar) && !keeper.mayStart(kFar));
+    CHECK(keeper.heard(grant(2, 1), 0, kTiming));
+}
+
+ULTRA_TEST(aGranteeKeysTwoBurstsInsideTheSpan) {
+    TurnKeeper keeper = grantee();
+    CHECK(!keeper.holds() && !keeper.mayStart(0) && !keeper.mayGrant(0));
+    CHECK(keeper.mayBurst(kSpan - kReserve) && !keeper.mayBurst(kSpan - kReserve + 1));
+    keeper.burstTaken();
+    CHECK(!keeper.mayDecline(0));  // a turn it began is not empty
+    keeper.burstTaken();
+    CHECK(!keeper.mayBurst(0));  // never a third
+    keeper.advance(kSpan);
+    CHECK(keeper.state() == TurnState::Granted);
+    keeper.advance(kSpan + 1);
+    CHECK(keeper.state() == TurnState::Silent);
+    CHECK(keeper.heard(grant(1, 2), 0, kTiming) && keeper.mayBurst(0));
+    CHECK(keeper.turn() == 1);  // the same transfer
+}
+
+ULTRA_TEST(aUsableAckMakesTheGranteeTheSender) {
+    TurnKeeper keeper = grantee();
+    keeper.acknowledged();  // none of its bursts is out: no ACK can answer one
+    CHECK(keeper.state() == TurnState::Granted);
+    keeper.burstTaken();
+    keeper.advance(kSpan + 1);
+    keeper.acknowledged();  // decided late, from inside the span
+    CHECK(keeper.state() == TurnState::Sending && keeper.holds());
+    keeper.batchDone();
+    keeper.grantTaken();
+    CHECK(keeper.turn() == 2 && keeper.attempt() == 1);
+}
+
+ULTRA_TEST(anEmptyLeavesThePeerTheTurn) {
+    TurnKeeper keeper = grantee();
+    CHECK(keeper.mayDecline(0) && !keeper.mayDecline(kSpan));
+    keeper.emptyTaken();
+    CHECK(!keeper.holds() && !keeper.mayStart(100 * kSpan));
+    TurnKeeper lost = keeper;  // its Empty was lost: the same turn again, now with data
+    CHECK(lost.heard(grant(1, 2), 0, kTiming) && lost.mayBurst(0));
+    TurnKeeper data = keeper;
+    data.burstHeard();
+    CHECK(data.state() == TurnState::Receiving && data.turn() == 2);
+    CHECK(keeper.heard(grant(2, 1), 0, kTiming) && keeper.turn() == 2);
+}
+
+ULTRA_TEST(aBatchBehindABatchNeedsAGrant) {
+    TurnKeeper keeper(DataRole::Sender);
+    keeper.batchDone();
+    CHECK(!keeper.maySendNext() && keeper.mayGrant(0));  // the peer still listens for turn 0
+    keeper.grantTaken();
+    keeper.grantSent(0, kTiming);
+    CHECK(keeper.heard(empty(1, 1), 0, kTiming) && keeper.maySendNext());
+    keeper.sendNext();
+    CHECK(keeper.state() == TurnState::Sending && keeper.turn() == 2);
+    keeper.batchDone();
+    CHECK(!keeper.maySendNext());
+}
+
+ULTRA_TEST(turnNumbersNeverComeBack) {
+    TurnKeeper keeper(DataRole::Sender);
+    keeper.batchDone();
+    std::uint32_t turns = 0;
+    while (keeper.mayGrant(0)) {
+        keeper.grantTaken();
+        ++turns;
+        CHECK(keeper.heard(empty(keeper.turn(), 1), 0, kTiming));
+    }
+    CHECK(turns == 65535 && keeper.turn() == 65535);
+    CHECK(!keeper.maySendNext() && keeper.mayStart(0));  // only the Disconnect is left
+}
+
+}  // namespace ultra::session

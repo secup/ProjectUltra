@@ -51,4 +51,36 @@ constexpr SampleTime afterLatestAnswer(const ReplyWindow& window, SampleTime ans
     return replyNotBefore(window.latest + answer_samples, deaf_after);
 }
 
+// The two ends of a turn hand-over as the granter and the grantee announced them.
+struct GrantTiming {
+    SampleTime granter_deaf_after;
+    SampleTime grantee_deaf_after;
+    SampleTime burst;   // the grantee's longest first burst, anchored
+    SampleTime answer;  // the longest answer to it
+};
+
+// What one unanswered burst of the grantee reserves past its end: the granter's latest answer, and
+// until that station hears again.
+constexpr SampleTime grantAnswerSpan(const GrantTiming& t) {
+    return afterLatestAnswer(replyWindow(0, t.grantee_deaf_after), t.answer, t.granter_deaf_after);
+}
+
+// The span S of a grant (link.md, Turn hand-over), from its end on the air: the grantee's first
+// burst and one retry, each started at the latest its rules allow, with the answer due to each.
+constexpr SampleTime grantSpan(const GrantTiming& t) {
+    return replyNotBefore(0, t.granter_deaf_after) +
+           2 * (wire::kMaxAnswerLateness + t.burst + grantAnswerSpan(t));
+}
+
+// When the granter may key again after a grant ending at `end` on its own clock that nobody took:
+// the grantee read that end within the guard and counted the span on a clock up to
+// kClockSkewDivisor slower, both paths lie between, and the grantee is deaf past its last key-down.
+inline constexpr SampleTime kClockSkewDivisor = 2500;  // 400 ppm: both clocks at their 200 ppm
+constexpr SampleTime grantFence(SampleTime end, const GrantTiming& t) {
+    const SampleTime span = grantSpan(t);
+    return replyNotBefore(
+        end + kRoundTrip + span + span / kClockSkewDivisor + 1 + wire::kReplyGuard,
+        t.grantee_deaf_after);
+}
+
 }  // namespace ultra::link
