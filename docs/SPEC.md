@@ -115,7 +115,7 @@ Samples rise from audio to rx as events, and jobs fall from control to tx. The l
 | `engine` | `StationCore`: builds the modules, owns the threads; the only interface frontends see | Algorithms |
 | `app` | GUI, TNC API, CLI, all thin | Modem logic of any kind |
 | `sim` | Channel models, channel server, virtual sound device on the sample clock, TX/PA model | Anything production links |
-| `tools` | Measurement harnesses built on `engine` or `rx` only | A private copy of any decoder |
+| `tools` | Measurement harnesses built on `engine` or `rx` only (`station_live`, a live station, on `app`) | A private copy of any decoder |
 
 `base` (units, the sample clock, spans, results) sits under every module and holds no state.
 

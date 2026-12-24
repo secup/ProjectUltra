@@ -1867,6 +1867,8 @@ station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--sec
 station_live --self-test
 ```
 
+- **The app's own settings and card** (app.md): `app::planStation` judges every value and
+  `app::Card` watches the card, as for every frontend.
 - **Checked before any device opens.** An unknown, repeated or valueless option, a number that
   does not parse whole or lies outside its range, a VOX hang plus recovery past the wire's
   2550 ms, or latencies that would answer later than the protocol's envelope
@@ -1884,8 +1886,8 @@ station_live --self-test
   left to send that can still go on the air (a call that was up has had its Disconnect; an
   answerer's hang-up holds one that never keys, link.md, Close), and the card past the radio's
   last release plus the output latency, so the last frame has left the card before it stops. It
-  reports whether it ended cleanly, the card's bad periods and the receiver's dropped samples,
-  and exits 0 only when all three are clean.
+  reports whether it ended cleanly and what the card or the receiver lost (bad periods, dropped
+  samples), and exits 0 only when nothing was.
 - **Limits** are checked in samples as the station will use them: a VOX hang and recovery that
   sum to 2550 ms can round to one sample over.
 - **In CI** (no sound card): `--self-test`, the command line's checks.

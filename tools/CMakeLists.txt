@@ -438,7 +438,7 @@ add_test(NAME lts_null_report
 # station_live: one station on a real sound card. CI has no card: it checks the command line.
 add_executable(station_live station_live/main.cpp station_live/plan.cpp station_live/self_test.cpp)
 target_include_directories(station_live PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(station_live PRIVATE sweep_common ultra_audio ultra_engine)
+target_link_libraries(station_live PRIVATE sweep_common ultra_app ultra_audio ultra_engine)
 ultra_apply_standards(station_live)
 add_test(NAME station_live_self_test COMMAND station_live --self-test)
 

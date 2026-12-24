@@ -1,0 +1,95 @@
+#pragma once
+
+// One operator's station: its settings, its sound card and its StationCore, run from one frontend
+// thread (docs/design/app.md). A window, a host's TCP commands and a command line all drive this.
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "app/call_tracker.hpp"
+#include "app/card.hpp"
+#include "app/contact_log.hpp"
+#include "app/operator_settings.hpp"
+#include "engine/station_core.hpp"
+
+namespace ultra::app {
+
+enum class Power : std::uint8_t {
+    Off,
+    On,
+    Stopping,  // hanging up: Off once its last frame has left the card
+};
+
+// The station as of the last update or command.
+struct StationSnapshot {
+    Power power = Power::Off;
+    CallStatus call;
+    bool transmitting = false;
+    double duty = 0.0;            // keyed, over the operator's duty window
+    std::uint64_t underruns = 0;  // transmissions cut short or late: any is this machine's fault
+    std::string fault;            // why the station stopped, unasked; empty: it did not
+    std::string capture;          // the devices opened, by name
+    std::string playback;
+};
+
+class StationController {
+   public:
+    StationController(OperatorSettings settings, Machine machine);
+    ~StationController();  // stops at once
+    StationController(const StationController&) = delete;
+    StationController& operator=(const StationController&) = delete;
+
+    // Every command below: false, and `error` in plain words, when it is refused.
+
+    // New settings, while the station is off.
+    bool configure(const OperatorSettings& settings, std::string& error);
+    const OperatorSettings& settings() const { return settings_; }
+
+    bool start(std::string& error);
+    // Answers no more, hangs up and lets the last frame out; update() turns it off. Behind a call
+    // that must still close that can take minutes: stopAtOnce cuts it.
+    void stop();
+    void stopAtOnce();
+
+    // Queues a message or a file for `to`: its next call takes it. The station may be off.
+    bool sendText(const std::string& to, const std::string& text, std::string& error);
+    bool sendFile(const std::string& to, const std::string& name, std::vector<std::uint8_t> bytes,
+                  std::string& error);
+    // Calls `to`, with what is queued for it.
+    bool call(const std::string& to, std::string& error);
+    bool hangUp(std::string& error);
+    bool takeCalls(bool on, std::string& error);
+
+    // Takes what the station did since the last look. Often, and at least twenty times a second to
+    // see a lost card soon; the station itself never waits for it.
+    void update();
+    const StationSnapshot& snapshot() const { return snapshot_; }
+    const ContactLog& log() const { return log_; }
+    // What happened since the controller was made, in plain words, oldest first.
+    const std::vector<std::string>& notices() const { return tracker_.notices(); }
+
+   private:
+    class Station;
+
+    bool queue(const std::string& to, LogEntry entry, std::string& error);
+    std::vector<std::uint64_t> handBatch(const wire::Callsign& to);
+    void collect();
+    void turnOff();
+    void refresh();
+
+    OperatorSettings settings_;
+    Machine machine_;
+    ContactLog log_;
+    CallTracker tracker_{log_};
+    StationSnapshot snapshot_;
+    std::set<std::uint64_t> handed_;  // the log's queued entries this station's core holds
+    bool hung_up_ = false;            // Stopping: the core has the commands to end
+    std::unique_ptr<Station> station_;
+    std::unique_ptr<Card> card_;  // after the station it calls: destroyed first
+};
+
+}  // namespace ultra::app

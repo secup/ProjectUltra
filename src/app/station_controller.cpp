@@ -1,0 +1,269 @@
+#include "app/station_controller.hpp"
+
+#include <array>
+#include <cstddef>
+#include <limits>
+#include <span>
+#include <system_error>
+#include <utility>
+
+#include "link/file_stream.hpp"
+#include "link/item_header.hpp"
+#include "wire/data_frame.hpp"
+
+namespace ultra::app {
+
+namespace {
+
+// What an entry takes of its call's stream at most: its bytes, sent raw when compression saves
+// none, and a header each for them and for its type and name (link::encodeItem). Batches within
+// the stream's reach on this count always go whole, so the log knows what each call carries.
+std::size_t mostStreamBytes(const LogEntry& entry) {
+    constexpr std::size_t kTypeAndNameLength = 2;
+    return entry.bytes.size() + 2 * link::kFileHeaderBytes + kTypeAndNameLength +
+           std::numeric_limits<std::uint8_t>::max();
+}
+
+std::optional<wire::Callsign> stationNamed(const std::string& text, std::string& error) {
+    const std::optional<wire::Callsign> callsign = wire::makeCallsign(text);
+    if (!callsign) error = "\"" + text + "\" is not a valid callsign";
+    return callsign;
+}
+
+}  // namespace
+
+// The card's callback is the station's.
+class StationController::Station final : public audio::CardCallback {
+   public:
+    explicit Station(const engine::StationSettings& settings) : core(settings) {}
+    bool period(std::span<const float> heard, std::span<float> played) override {
+        return core.period(heard, played);
+    }
+    engine::StationCore core;
+};
+
+StationController::StationController(OperatorSettings settings, Machine machine)
+    : settings_(std::move(settings)), machine_(std::move(machine)) {}
+
+// The card goes first and stops calling the station (the members' order).
+StationController::~StationController() = default;
+
+bool StationController::configure(const OperatorSettings& settings, std::string& error) {
+    if (station_) {
+        error = "stop the station before changing its settings";
+        return false;
+    }
+    if (!planStation(settings, error)) return false;
+    settings_ = settings;
+    return true;
+}
+
+bool StationController::start(std::string& error) {
+    if (station_) {
+        error = "the station is already on";
+        return false;
+    }
+    std::optional<StationPlan> plan = planStation(settings_, error);
+    if (!plan) return false;
+    plan->station.threading = machine_.threading;
+    plan->station.seed = machine_.seed();
+    station_ = std::make_unique<Station>(plan->station);
+    card_ = machine_.open(plan->card, *station_, error);
+    bool runs = card_ != nullptr;
+    if (runs) {
+        try {
+            station_->core.start();
+            runs = card_->start(error);
+        } catch (const std::system_error& refused) {
+            error = std::string("the system refused the station its threads: ") + refused.what();
+            runs = false;
+        }
+    }
+    if (!runs) {
+        card_.reset();
+        station_.reset();
+        return false;
+    }
+    snapshot_ = {};
+    snapshot_.power = Power::On;
+    snapshot_.capture = card_->captureName();
+    snapshot_.playback = card_->playbackName();
+    hung_up_ = false;
+    refresh();
+    return true;
+}
+
+void StationController::stop() {
+    if (snapshot_.power != Power::On) return;
+    snapshot_.power = Power::Stopping;
+    update();
+}
+
+void StationController::stopAtOnce() {
+    if (station_) turnOff();
+}
+
+bool StationController::queue(const std::string& to, LogEntry entry, std::string& error) {
+    const std::optional<wire::Callsign> peer = stationNamed(to, error);
+    if (!peer) return false;
+    if (mostStreamBytes(entry) > wire::kStreamLimit) {
+        error = "it is too large to send";
+        return false;
+    }
+    entry.peer = callsignText(*peer);
+    log_.add(std::move(entry));
+    return true;
+}
+
+bool StationController::sendText(const std::string& to, const std::string& text,
+                                 std::string& error) {
+    if (text.empty()) {
+        error = "the message is empty";
+        return false;
+    }
+    LogEntry entry;
+    entry.bytes.assign(text.begin(), text.end());
+    return queue(to, std::move(entry), error);
+}
+
+bool StationController::sendFile(const std::string& to, const std::string& name,
+                                 std::vector<std::uint8_t> bytes, std::string& error) {
+    LogEntry entry;
+    entry.content = {.type = link::ContentType::File, .name = name};
+    entry.bytes = std::move(bytes);
+    if (!link::encodeMetadata(entry.content)) {
+        error = "\"" + name + "\" cannot be a file's name at the other station";
+        return false;
+    }
+    return queue(to, std::move(entry), error);
+}
+
+// The entries `to`'s call will carry, in order: those the core still holds from a call that never
+// took them, then what was queued since, as far as one call's stream reaches. The core gets the
+// new ones; one it has no room for now waits for the next call, and so does everything after it.
+std::vector<std::uint64_t> StationController::handBatch(const wire::Callsign& to) {
+    const std::string peer = callsignText(to);
+    std::vector<std::uint64_t> batch;
+    std::size_t total = 0;
+    for (const LogEntry& entry : log_.entries()) {
+        if (entry.direction != Direction::Sent || entry.progress != Progress::Queued ||
+            entry.peer != peer)
+            continue;
+        total += mostStreamBytes(entry);
+        if (total > wire::kStreamLimit) break;
+        if (!handed_.contains(entry.id)) {
+            if (!station_->core.queueItem(to, entry.content, entry.bytes)) break;
+            handed_.insert(entry.id);
+        }
+        batch.push_back(entry.id);
+    }
+    return batch;
+}
+
+bool StationController::call(const std::string& to, std::string& error) {
+    const std::optional<wire::Callsign> peer = stationNamed(to, error);
+    if (!peer) return false;
+    if (snapshot_.power != Power::On)
+        error = "the station is off";
+    else if (snapshot_.call.phase != CallPhase::Idle)
+        error = "a call is already up";
+    else if (*peer == wire::makeCallsign(settings_.callsign))
+        error = "that is this station's own callsign";
+    else {
+        std::vector<std::uint64_t> batch = handBatch(*peer);
+        if (station_->core.call(*peer)) {
+            tracker_.dialled(*peer, std::move(batch));
+            refresh();
+            return true;
+        }
+        error = "the station is busy: try again";
+    }
+    return false;
+}
+
+bool StationController::hangUp(std::string& error) {
+    if (snapshot_.power != Power::On) {
+        error = "the station is off";
+        return false;
+    }
+    if (station_->core.hangUp()) {
+        tracker_.hungUp();
+        refresh();
+        return true;
+    }
+    error = "the station is busy: try again";
+    return false;
+}
+
+bool StationController::takeCalls(bool on, std::string& error) {
+    if (snapshot_.power == Power::Stopping) {
+        error = "the station is stopping";
+        return false;
+    }
+    if (station_ && !station_->core.takeCalls(on)) {
+        error = "the station is busy: try again";
+        return false;
+    }
+    settings_.take_calls = on;
+    return true;
+}
+
+void StationController::update() {
+    if (!station_) return;
+    collect();
+    snapshot_.fault = card_->fault();
+    if (!snapshot_.fault.empty()) {
+        turnOff();
+        return;
+    }
+    // The receiver never hears again, but the card still runs: the other station gets its
+    // Disconnect.
+    if (station_->core.droppedSamples() != 0) {
+        snapshot_.fault = "this computer fell behind the sound card and can hear no more";
+        snapshot_.power = Power::Stopping;
+    }
+    if (snapshot_.power == Power::Stopping) {
+        hung_up_ = hung_up_ || (station_->core.takeCalls(false) && station_->core.hangUp());
+        if (hung_up_ && station_->core.settled()) {
+            turnOff();
+            return;
+        }
+    }
+    refresh();
+}
+
+void StationController::collect() {
+    std::array<engine::StationEvent, 64> events{};
+    while (const std::size_t n = station_->core.poll(events))
+        for (const engine::StationEvent& event : std::span(events).first(n))
+            tracker_.take(event);
+    engine::ReceivedItem item;
+    while (station_->core.takeItem(item))
+        tracker_.received(std::move(item));
+}
+
+void StationController::turnOff() {
+    card_->stop();
+    station_->core.stop();
+    collect();
+    // A fault between the last look and the stop still counts.
+    if (snapshot_.fault.empty()) snapshot_.fault = card_->fault();
+    snapshot_.power = Power::Off;
+    refresh();
+    snapshot_.transmitting = false;
+    card_.reset();
+    station_.reset();
+    handed_.clear();  // what the core held is queued still: the next station is handed it anew
+    tracker_.stationGone();
+    snapshot_.call = tracker_.status();
+}
+
+void StationController::refresh() {
+    const engine::StationCore& core = station_->core;
+    snapshot_.call = tracker_.status();
+    snapshot_.transmitting = core.transmitting();
+    snapshot_.duty = core.duty();
+    snapshot_.underruns = core.underruns();
+}
+
+}  // namespace ultra::app

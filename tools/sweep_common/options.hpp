@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "base/parse_number.hpp"
 #include "sim/level_profile.hpp"
 
 namespace ultra::sweep {
@@ -20,8 +21,8 @@ using Options = std::map<std::string, std::string>;
 // `--key value` pairs, each key one of `known`, at most once; none if anything else.
 std::optional<Options> parseOptions(std::span<const std::string> args,
                                     const std::set<std::string>& known);
-// The whole text as a finite number, or an unsigned integer; none otherwise.
-std::optional<double> parseNumber(const std::string& text);
+using ultra::parseNumber;  // the whole text as a finite number; none otherwise
+// The whole text as an unsigned integer; none otherwise.
 std::optional<std::uint64_t> parseCount(const std::string& text);
 // The items of a comma list, at least one and none empty; none otherwise.
 std::optional<std::vector<std::string>> parseList(const std::string& list);

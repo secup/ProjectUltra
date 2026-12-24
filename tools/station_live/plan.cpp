@@ -1,12 +1,9 @@
 #include "station_live/plan.hpp"
 
-#include <chrono>
-#include <cmath>
-#include <cstdint>
 #include <set>
 
-#include "base/sample_time.hpp"
-#include "session/call_control.hpp"
+#include "app/operator_settings.hpp"
+#include "base/parse_number.hpp"
 #include "sweep_common/options.hpp"
 
 namespace ultra::live {
@@ -52,91 +49,41 @@ std::optional<Options> optionsOf(const std::vector<std::string>& args, std::stri
     return options;
 }
 
-// Reads the number options, each within its range; the first that is not sets `error`.
-struct Reader {
-    const Options& options;
-    std::string& error;
-
-    // The option `key` within [low, high] into `value`; `value` kept when the option is absent.
-    bool within(const char* key, double low, double high, double& value) const {
+// The number options, each into its setting; false, and `error`, on one that is no number. Its
+// range is planStation's to judge.
+bool numbersOf(const Options& options, app::OperatorSettings& settings, std::string& error) {
+    const auto read = [&options, &error](const char* key, auto& value) {
         const auto found = options.find(key);
         if (found == options.end()) return true;
-        const std::optional<double> parsed = sweep::parseNumber(found->second);
-        if (parsed && *parsed >= low && *parsed <= high) {
-            value = *parsed;
-            return true;
+        const std::optional<double> number = parseNumber(found->second);
+        if (!number) {
+            error = std::string("--") + key + " must be a number";
+            return false;
         }
-        error = std::string("--") + key + " must be a number from " + std::to_string(low) + " to " +
-                std::to_string(high);
+        const double parsed = *number;
+        value = parsed;
+        return true;
+    };
+    return read("peak", settings.tx_level) && read("vox-attack-ms", settings.vox_attack_ms) &&
+           read("vox-hang-ms", settings.vox_hang_ms) &&
+           read("rx-recovery-ms", settings.rx_recovery_ms) &&
+           read("input-latency-ms", settings.input_latency_ms) &&
+           read("output-latency-ms", settings.output_latency_ms) &&
+           read("duty-window-min", settings.duty_window_min) &&
+           read("duty-limit-pct", settings.duty_limit_pct) &&
+           read("duty-longest-s", settings.duty_longest_s);
+}
+
+// How long the run lasts, a second to a day.
+bool secondsOf(const Options& options, double& seconds, std::string& error) {
+    const auto found = options.find("seconds");
+    if (found == options.end()) return true;
+    const std::optional<double> number = parseNumber(found->second);
+    if (!number || *number < 1.0 || *number > 86400.0) {
+        error = "--seconds must be a number from 1 to 86400";
         return false;
     }
-};
-
-SampleTime samplesOfMs(double ms) {
-    return samplesFromSeconds(ms / 1000.0);
-}
-
-struct Timing {
-    double peak = 0.5;
-    double attack_ms = 30.0;
-    double hang_ms = 500.0;
-    double recovery_ms = 20.0;
-    double input_ms = 0.0;
-    double output_ms = 0.0;
-};
-
-bool timingOf(const Reader& r, Timing& t) {
-    if (!r.within("peak", 1e-3, 1.0, t.peak) ||
-        !r.within("vox-attack-ms", 0.0, 1000.0, t.attack_ms) ||
-        !r.within("vox-hang-ms", 0.0, 2550.0, t.hang_ms) ||
-        !r.within("rx-recovery-ms", 0.0, 2550.0, t.recovery_ms) ||
-        !r.within("input-latency-ms", 0.0, 1000.0, t.input_ms) ||
-        !r.within("output-latency-ms", 0.0, 1000.0, t.output_ms))
-        return false;
-    // The radio's deaf-after, as the frames carry it: at most 2550 ms - in the samples the station
-    // will use, each rounded on its own.
-    if (samplesOfMs(t.hang_ms) + samplesOfMs(t.recovery_ms) > session::kMaxDeafAfter) {
-        r.error = "--vox-hang-ms plus --rx-recovery-ms must not exceed 2550";
-        return false;
-    }
-    return true;
-}
-
-engine::StationSettings settingsOf(const wire::Callsign& me, const Timing& t, bool take_calls) {
-    engine::StationSettings s{};
-    s.callsign = me;
-    s.threading = engine::Threading::Threads;
-    s.peak = t.peak;
-    s.take_calls = take_calls;
-    s.decode_bound = 4800;
-    s.seed =
-        static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
-    s.keying.method = audio::KeyingMethod::Vox;
-    s.keying.vox_attack = samplesOfMs(t.attack_ms);
-    s.keying.vox_hang = samplesOfMs(t.hang_ms);
-    s.keying.rx_recovery = samplesOfMs(t.recovery_ms);
-    s.keying.input_latency = samplesOfMs(t.input_ms);
-    s.keying.output_latency = samplesOfMs(t.output_ms);
-    return s;
-}
-
-// The duty meter's window, and the rig's limit only if the operator entered part of one: no limit
-// by default (engine.md, Duty). A limit without a fraction is 100 %, without a longest key-down
-// the window.
-bool dutyOf(const Reader& r, engine::StationSettings& s) {
-    double window_min = static_cast<double>(engine::kDefaultDutyWindow) / (60.0 * 48000.0);
-    double percent = 100.0;
-    double longest_s = 0.0;
-    if (!r.within("duty-window-min", 1.0, 60.0, window_min) ||
-        !r.within("duty-limit-pct", 1.0, 100.0, percent) ||
-        !r.within("duty-longest-s", 1.0, 3600.0, longest_s))
-        return false;
-    s.duty_window = static_cast<SampleTime>(std::lround(window_min * 60.0 * 48000.0));
-    if (!r.options.contains("duty-limit-pct") && !r.options.contains("duty-longest-s")) return true;
-    s.duty_limit = engine::DutyLimit{
-        .fraction = percent / 100.0,
-        .longest = longest_s > 0.0 ? static_cast<SampleTime>(std::lround(longest_s * 48000.0))
-                                   : s.duty_window};
+    seconds = *number;
     return true;
 }
 
@@ -149,13 +96,8 @@ std::optional<Plan> planOf(const std::vector<std::string>& args, std::string& er
     plan.list = options->contains("list");
     plan.self_test = options->contains("self-test");
     if (plan.list || plan.self_test) return plan;
-    const auto me = options->find("me");
-    const std::optional<wire::Callsign> callsign =
-        me == options->end() ? std::nullopt : wire::makeCallsign(me->second);
-    if (!callsign) {
-        error = "--me needs a valid callsign";
-        return std::nullopt;
-    }
+    app::OperatorSettings settings;
+    if (const auto me = options->find("me"); me != options->end()) settings.callsign = me->second;
     if (const auto call = options->find("call"); call != options->end()) {
         plan.call = wire::makeCallsign(call->second);
         if (!plan.call) {
@@ -169,26 +111,16 @@ std::optional<Plan> planOf(const std::vector<std::string>& args, std::string& er
         error = "--take-calls must be 0 or 1";
         return std::nullopt;
     }
-    if (const auto c = options->find("capture"); c != options->end()) plan.card.capture = c->second;
+    settings.take_calls = take != options->end() && take->second == "1";
+    if (const auto c = options->find("capture"); c != options->end()) settings.capture = c->second;
     if (const auto p = options->find("playback"); p != options->end())
-        plan.card.playback = p->second;
-    Timing timing;
-    // Unset, each latency is the card's buffering: an estimate; the radio adds its own.
-    timing.input_ms = static_cast<double>(plan.card.period_samples * plan.card.periods) / 48.0;
-    timing.output_ms = timing.input_ms;
-    const Reader reader{*options, error};
-    if (!reader.within("seconds", 1.0, 86400.0, plan.seconds) || !timingOf(reader, timing))
+        settings.playback = p->second;
+    if (!secondsOf(*options, plan.seconds, error) || !numbersOf(*options, settings, error))
         return std::nullopt;
-    const bool take_calls = take != options->end() && take->second == "1";
-    plan.settings = settingsOf(*callsign, timing, take_calls);
-    if (!dutyOf(reader, plan.settings)) return std::nullopt;
-    const auto period = static_cast<SampleTime>(plan.card.period_samples);
-    if (!engine::withinAnswerEnvelope(plan.settings, period)) {
-        error =
-            "these latencies and VOX attack make the station answer later than the protocol "
-            "allows";
-        return std::nullopt;
-    }
+    const std::optional<app::StationPlan> station = app::planStation(settings, error);
+    if (!station) return std::nullopt;
+    plan.settings = station->station;
+    plan.card = station->card;
     return plan;
 }
 

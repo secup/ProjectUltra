@@ -289,6 +289,10 @@ operator's setup note on the radio's IF filter (link.md, Open). The expected tim
 send, with a warning on a large file at a low SNR. The TNC's stream (unknown size, typed text)
 goes in compressed chunks, after a short wait to batch keystrokes (Windows).
 
+- Built: the library every frontend shares (docs/design/app.md): the operator's settings and their
+  file, the station's controller, the contact log. Left on it: PTT by CAT or RTS/DTR, an incoming
+  caller's name, transfer progress and the expected time.
+
 ### M9 Parity and cut-over
 
 Gate: SPEC's Definition of done. The full matrix (at least 5 seeds a cell); v1's on-air recordings

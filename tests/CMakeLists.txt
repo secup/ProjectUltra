@@ -70,6 +70,8 @@ set(ULTRA_TEST_SHARDS_engine 32)
 set(ULTRA_SHARD_TIMEOUT_engine 3900)
 set(ULTRA_TEST_SHARDS_phy 8)
 set(ULTRA_TEST_SHARDS_tx 8)
+# app's run whole calls between two controllers.
+set(ULTRA_TEST_SHARDS_app 4)
 # sync's cut-chirp grids stream every cut of both sweeps through a detector, both geometries.
 set(ULTRA_TEST_SHARDS_sync 4)
 

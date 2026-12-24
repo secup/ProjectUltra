@@ -1,0 +1,66 @@
+# app
+
+## Purpose
+
+What every frontend shares: the window, the host TCP interface and the command line build on this
+one library, so a change here reaches all of them. It holds no modem logic and names no frontend.
+
+## Interface
+
+- **`app/operator_settings.hpp`:** `OperatorSettings`, in an operator's units (callsign, sound card
+  names, VOX times, transmit level, band, whether to take calls, the rig's duty rating).
+  `planStation` turns them into the engine's settings and the card's, or refuses them in plain
+  words. It is the only such check: `station_live` runs it too.
+- **`app/settings_file.hpp`:** the settings on disk, one `name = value` a line. A file with an
+  unknown name or an unreadable value is refused whole; a value out of range loads, and
+  `planStation` refuses it.
+- **`app/station_controller.hpp`:** `StationController` owns the settings, the sound card and the
+  `StationCore`. Commands: `configure`, `start`, `stop`, `stopAtOnce`, `sendText`, `sendFile`,
+  `call`, `hangUp`, `takeCalls`. `update()` takes what the station did; `snapshot()`, `log()` and
+  `notices()` show it.
+- **`app/contact_log.hpp`:** every message and file, sent or received, and what became of it:
+  queued, sending, delivered, or failed and why.
+- **`app/card.hpp`:** `Card`, a sound card that runs or says why it does not (lost, moved, stalled,
+  a bad period), and `Machine`, what a station needs of its computer: its cards, its threading, a
+  seed. `thisMachine()` is the real one; a test gives the simulator's.
+
+## Threads
+
+One frontend thread calls the controller. The card's callback goes straight to `StationCore`, which
+never waits for a look (engine.md, Threads). A lost card is seen at the next `update()`.
+
+## The tracker
+
+`CallTracker` reads the engine's events and decides nothing. A log entry's course:
+
+- A queued entry goes to the core when its station is called. The batch is bounded by what its
+  entries can take of the stream uncompressed, so the engine always carries it whole and the log
+  knows which entries a call holds.
+- It is Sending once the engine's sender took the batch: as this station's call comes up, or with a
+  first burst before that. From there it is delivered, or failed: the engine never sends it twice.
+- A dial whose sender never took the batch (nobody answered, or this station answered the other's
+  crossing call) leaves it queued, and the core holds it for that station's next call. A station
+  turned off loses its core's copy; the next one is handed the entry anew.
+- A failed entry may still have arrived: only the receipt was lost.
+
+## Stopping
+
+`stop()` answers no more, hangs up and turns the station off once `StationCore::settled()`, so the
+last frame leaves the card. A closing call can hold that for minutes (link.md, Close), so there is no
+time limit: the operator's `stopAtOnce()` cuts it. A card fault turns the station off at once, since
+nothing more can go out. A receiver that dropped samples hears no more but still transmits, so the
+call is closed first.
+
+## Open
+
+- The operator's PTT (CAT, RTS/DTR): `audio` has none yet, so a station keys by VOX.
+- `StationSettings::ofdm_rate` is not set, so a receiving station commands no OFDM climb.
+- An incoming caller's name: the engine's events carry the 24-bit address alone. A station dialled
+  before is known by name; any other shows none.
+
+## Tests
+
+`tests/app`: two controllers over `sim::Air`, VOX both ways, run in simulated time: messages and
+files each way in separate calls, a call nobody takes, crossed calls, a hang-up mid-transfer, a stop,
+a lost card, refused commands; the settings' refusals and their file. `thisMachine()` opens real
+devices and is not run in a test.
