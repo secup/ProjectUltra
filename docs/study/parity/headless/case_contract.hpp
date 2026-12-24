@@ -2,8 +2,10 @@
 
 #include <cctype>
 #include <cstddef>
+#include <optional>
 #include <string_view>
 
+#include "base/band.hpp"
 #include "base/sample_time.hpp"
 #include "link/file_stream.hpp"
 #include "link/item_header.hpp"
@@ -13,6 +15,17 @@ namespace ultra::parity {
 
 inline SampleTime timeoutSamples(double seconds) {
     return samplesFromSeconds(seconds);
+}
+
+// A band as the plan and every record spell it.
+constexpr std::string_view bandName(Band band) {
+    return band == Band::Narrow ? "narrow" : "wide";
+}
+
+constexpr std::optional<Band> bandOf(std::string_view name) {
+    for (const Band band : kBands)
+        if (bandName(band) == name) return band;
+    return std::nullopt;
 }
 
 inline constexpr std::size_t kMessageLimit = 256;

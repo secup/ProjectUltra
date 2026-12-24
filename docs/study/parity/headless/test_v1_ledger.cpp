@@ -91,11 +91,33 @@ bool crossedBurst(ModemEngine& tx, V1Ledger& ledger) {
     return true;
 }
 
-bool loneCoding(ModemEngine& tx) {
+bool narrowBurst(ModemEngine& tx) {
+    // Two frames of eight codewords, a 500 Hz burst. Three pilots of 21 carriers leave 18.
+    // 5184 coded bits at 8PSK take 96 symbols of 2048 samples plus the 192-sample prefix.
+    tx.crossConnectedWaveform(Mode::OFDM_NARROW, Modulation::QAM8, CodeRate::R2_3, 8, 0, 0);
+    V1Ledger ledger;
+    std::vector<ultra::Bytes> frames;
+    for (std::uint16_t seq = 7; seq <= 8; ++seq)
+        frames.push_back(
+            wire::makeFixedDataFrame(kSender, kPeer, seq, ultra::Bytes{1, 2}, CodeRate::R2_3, 8)
+                .serialize());
+    const auto audio = tx.transmitBurst(frames);
+    if (!ledger.queue(kRadio, tx, audio, context::kBurst, true) || ledger.rows.size() != 2)
+        return false;
+    for (const auto& row : ledger.rows) {
+        if (row.members != 2 || row.waveform != "OFDM-NARROW"sv || row.modulation != "8PSK"sv ||
+            row.rate != "R2/3"sv || row.codewords != 8 || row.symbol_samples != 2240 ||
+            row.coded_bits_per_symbol != 63 || row.air_bits != 5184 || row.info_bits != 3456 ||
+            row.capacity_bytes != 424 || row.data_samples != 96 * 2240 || row.raw_bps != 900.0)
+            return false;
+    }
+    return true;
+}
+
+bool loneCoding(ModemEngine& tx, Mode mode, std::uint64_t data_samples) {
     // ModemEngine retains the session rate. Check its ledger against the
     // final rate from the production encoder on the same serialized frame.
     constexpr auto session = CodeRate::R3_4;
-    constexpr auto mode = Mode::OFDM_CHIRP;
     constexpr auto mod = Modulation::QPSK;
     tx.crossConnectedWaveform(mode, mod, session, 8, 0, 0);
     ultra::gui::StreamingEncoder reference;
@@ -104,7 +126,9 @@ bool loneCoding(ModemEngine& tx) {
     reference.setDataMode(mod, session);
     reference.setOfdmCompactFrames(true);
     V1Ledger ledger;
-    // R1/2 fits 312 bytes, R2/3 fits 424. All three share the pilot grid.
+    // R1/2 fits 312 bytes, R2/3 fits 424. All three share the pilot grid. At 500 Hz
+    // the encoder keeps the session rate.
+    const bool lowers = mode == Mode::OFDM_CHIRP;
     for (const int bytes : {312, 313, 425}) {
         const auto data = wire::makeFixedDataFrame(
             kSender, kPeer, 9, ultra::Bytes(static_cast<std::size_t>(bytes), 1), session, 8);
@@ -124,12 +148,12 @@ bool loneCoding(ModemEngine& tx) {
             const auto rate = reference.lastFrameCodeRate();
             if (row.rate != std::string_view(ultra::codeRateToString(rate)) || row.codewords != 8 ||
                 row.capacity_bytes != wire::ofdmSessionPayloadCapacity(rate, 8) ||
-                row.session_rate != "R3/4"sv || row.pad || row.data_samples != 51 * 1120)
+                row.session_rate != "R3/4"sv || row.pad || row.data_samples != data_samples)
                 return false;
         }
     }
-    return ledger.rows.size() == 6 && ledger.rows[0].rate == "R1/2"sv &&
-           ledger.rows[2].rate == "R2/3"sv && ledger.rows[4].rate == "R3/4"sv;
+    return ledger.rows.size() == 6 && ledger.rows[0].rate == (lowers ? "R1/2"sv : "R3/4"sv) &&
+           ledger.rows[2].rate == (lowers ? "R2/3"sv : "R3/4"sv) && ledger.rows[4].rate == "R3/4"sv;
 }
 
 bool paddedRetry(ModemEngine& tx) {
@@ -184,7 +208,8 @@ int main() {
         std::fputs("v1 burst DATA accounting after crossing failed\n", stderr);
         return 1;
     }
-    if (!loneCoding(tx)) {
+    if (!loneCoding(tx, Mode::OFDM_CHIRP, 51 * 1120) ||
+        !loneCoding(tx, Mode::OFDM_NARROW, 144 * 2240)) {
         std::fputs("v1 lone DATA rate or header codeword accounting failed\n", stderr);
         return 1;
     }
@@ -194,6 +219,10 @@ int main() {
     }
     if (!fullHeader(tx)) {
         std::fputs("v1 full header accounting failed\n", stderr);
+        return 1;
+    }
+    if (!narrowBurst(tx)) {
+        std::fputs("v1 500 Hz burst accounting failed\n", stderr);
         return 1;
     }
     return 0;

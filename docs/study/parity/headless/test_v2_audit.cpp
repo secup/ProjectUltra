@@ -310,14 +310,15 @@ ULTRA_TEST(aTimeoutAfterSetupStillRequiresMatchingConnectedEvents) {
 
 ULTRA_TEST(thePolicyLabelRequiresBothConfiguredStations) {
     engine::StationSettings caller{};
-    caller.ofdm_rate = sweep::provisionalOfdmPolicy();
+    caller.ofdm_rate = sweep::provisionalOfdmPolicy(Band::Wide);
     auto peer = caller;
-    CHECK(checkedPolicy(caller, peer) == "provisional");
+    CHECK(checkedPolicy(caller, peer, Band::Wide) == "provisional");
     peer.ofdm_rate->cost.retry_up_s += 1.0;
-    CHECK(rejects([&] { (void)checkedPolicy(caller, peer); }));
+    CHECK(rejects([&] { (void)checkedPolicy(caller, peer, Band::Wide); }));
     peer = caller;
+    CHECK(rejects([&] { (void)checkedPolicy(caller, peer, Band::Narrow); }));
     caller.receiver_commands = false;
-    CHECK(rejects([&] { (void)checkedPolicy(caller, peer); }));
+    CHECK(rejects([&] { (void)checkedPolicy(caller, peer, Band::Wide); }));
 }
 
 // The label is the requested profile's, once both stations' settings are really it.
@@ -363,10 +364,35 @@ ULTRA_TEST(aCrossingCountsEachCompletedMemberAtItsOwnCapacity) {
     CHECK(limits.capacity_bytes == 50 * n + 152 * m);
     CHECK(limits.raw_bps.at(1) == 46.875 && limits.raw_bps.at(2) == 0.0);
     CHECK_NEAR(limits.raw_bps.at(4), 59.0 * 0.5 * 48000.0 / 1152.0, 1e-9);
-    CHECK_NEAR(rawRate(kRungs[1]), 93.75, 1e-9);
-    CHECK_NEAR(rawRate(kRungs[2]), 480.0 * 48000 / (121 * 1024), 1e-9);
+    CHECK_NEAR(rawRate(Band::Wide, kRungs[1]), 93.75, 1e-9);
+    CHECK_NEAR(rawRate(Band::Wide, kRungs[2]), 480.0 * 48000 / (121 * 1024), 1e-9);
     CHECK(limits.occupied_hz == 2765.625);
     CHECK_NEAR(limits.shannon_bps, 2765.625 * std::log2(1 + 3000 / 2765.625), 1e-9);
+}
+
+// 500 Hz: 21 carriers of 48000 / 2048 Hz, 2240-sample symbols. The spread frame is 160 blocks of 16
+// slots of 2 chips of 128 samples at R1, half of them at R2. No DQPSK, and two members at most.
+ULTRA_TEST(aNarrowCallIsBoundedByItsOwnBand) {
+    sweep::TransferCell cell{};
+    cell.band = Band::Narrow;
+    cell.first_rung = kNoRung;
+    cell.paths[0].snr_db = 0;
+    V2Evidence e{};
+    e.bursts.at(1) = e.members.at(1) = 1;
+    e.bursts.at(4) = 1;
+    e.members.at(4) = 2;
+    const Verdict open{kLimit, true, false};
+    const auto limits = boundsOf(cell, e, open);
+    CHECK(limits.occupied_hz == 492.1875 && limits.capacity_bytes == 50 + 2 * 152);
+    CHECK_NEAR(limits.shannon_bps, 492.1875 * std::log2(1 + 3000 / 492.1875), 1e-9);
+    CHECK_NEAR(limits.raw_bps.at(1), 480.0 * 48000 / 655'360, 1e-9);
+    CHECK_NEAR(rawRate(Band::Narrow, kRungs[1]), 480.0 * 48000 / 327'680, 1e-9);
+    CHECK_NEAR(limits.raw_bps.at(4), 21.0 * 0.5 * 48000 / 2240, 1e-9);
+    e.members.at(4) = 3;
+    CHECK(rejects([&] { (void)boundsOf(cell, e, open); }));
+    e.members.at(4) = 2;
+    e.bursts.at(3) = e.members.at(3) = 1;
+    CHECK(rejects([&] { (void)boundsOf(cell, e, open); }));
 }
 
 ULTRA_TEST(onlyConfirmedStreamBytesCanEarnCreditWithinPhysicalLimits) {

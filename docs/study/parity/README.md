@@ -1,12 +1,12 @@
-# Comparing messages and files on the wideband channel
+# Comparing messages and files on the wideband and the 500 Hz channel
 
 Use this study to compare the same message or file on two pairs of stations.
 Both generations use the simulator's channel clock at 48 kHz. The frozen v1
 station runs synchronously behind a shared library. The v2 station uses the
 simulator's processing delays, its provisional automatic rate policy, one short
-attempt per end and the uncapped wideband window. Record those differences
+attempt per end and the uncapped window of the band. Record those differences
 with any results. This setup does not measure native CPU timing, connection
-teardown, repeated items on an open link or the 500 Hz mode.
+teardown or repeated items on an open link.
 
 ## Build and test
 
@@ -36,10 +36,10 @@ and keep their logs outside the results tree.
 Use a separate UTF-8 CSV plan. Each row requests a pair. The header is
 
 ```csv
-kind,bytes,fading,snr_db,dial_hz,if_filter,costs,timeout_s,seed
+kind,bytes,band,fading,snr_db,dial_hz,if_filter,costs,timeout_s,seed
 ```
 
-Use at least five distinct seeds for each combination of the first eight fields.
+Use at least five distinct seeds for each combination of the first nine fields.
 Seeds are positive unsigned 64-bit integers. The range 54201 through 55400 is
 reserved. Each profile is its own comparison cell. The two generations
 receive identical application bytes within a pair. `costs` is what v2's own
@@ -68,10 +68,16 @@ Report compressibility alongside the application size. Use equal forward
 and reverse SNR from −30 to 40 dB, dial offset from −100 to 100 Hz, zero
 clock offset and a timeout of 1 to 86,400 whole seconds.
 
+`band` is `wide` or `narrow`, the 500 Hz channel. Every record names it and the
+readers check it against the plan. Both v2 stations run at the band. In v1 only
+the caller chooses 500 Hz, with the two settings behind the Bandwidth selector
+and the TNC's `BW500`, and the answerer follows the chirp it hears. v1 picks and
+changes its rate as shipped. A plan from before the column ran `wide`.
+
 `if_filter` is the radio both stations of either generation receive through:
 `LOW/HIGH[/SKIRT[/TILT]]`, the −6 dB edges and skirt in Hz and the tilt in dB
 ([sim](../../design/sim.md)), or `none`. The noise passes it too. The wide mode
-requires 2.8 kHz, for example `100/2900`. There is no transmit filter.
+requires 2.8 kHz, for example `100/2900`. A 500 Hz filter is `1250/1750`. There is no transmit filter.
 
 Choose two fresh sibling directories outside both source trees and substitute
 the three independently recorded SHA-256 values. Use the executable from the
@@ -102,7 +108,7 @@ The runner creates the parent `../RESULTS/0` for the first row, then
 ending in `v1` or `v2` and the seed immediately after the byte count.
 
 ```text
-parity_call v1|v2 file|message|status|log BYTES SEED awgn|good|moderate|poor SNR_DB DIAL_HZ IF_FILTER slowest|free TIMEOUT_S FRESH_DIR
+parity_call v1|v2 file|message|status|log BYTES SEED wide|narrow awgn|good|moderate|poor SNR_DB DIAL_HZ IF_FILTER slowest|free TIMEOUT_S FRESH_DIR
 ```
 
 A failed delivery is a valid observation. Keep it. A nonzero exit, incomplete
@@ -134,12 +140,13 @@ The reader checks both generations against the independent plan, requires
 the exact set of pair directories and creates a new summary file.
 
 * For v1, `v1_data.csv` and `levels.csv` record the actual transmit modes and
-  playout. A lone OFDM frame may use different coding from the session.
+  playout. A 500 Hz v1 session sends DATA as OFDM only. A lone OFDM frame may use different coding from the session.
   Padding and unfinished transmissions add no delivered capacity.
 * For v2, `v2.csv` includes setup (`burst`: a first burst made the call; `burst-short`: frame 4
   after one; `burst-fallback`: a full Connect after one), fallback, encoded stream size, the selected
   and first transmitted rungs and completed DATA bursts by rung.
-* Check the reported physical limits before interpreting goodput. Capacity
+* Check the reported physical limits before interpreting goodput. The channel is
+  as wide as the band's OFDM, 2766 or 492 Hz, which holds its robust waveforms. Capacity
   includes repeated transmissions. Application bytes count each delivered
   item once, after decompression. Neither quantity measures unique coded
   bytes on the air.

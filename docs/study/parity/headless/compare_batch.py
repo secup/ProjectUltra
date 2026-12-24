@@ -1,4 +1,4 @@
-"""Compare a status queued first or last in a single wideband dial.
+"""Compare a status queued first or last in a single dial.
 
 Run python -I -B compare_batch.py PLAN.csv RESULTS NEW.csv. Plan bytes name
 the file or log only. For each planned pair, credit an item once both ends
@@ -18,10 +18,9 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from compare import CELL, change, comparison
-from evidence import (CAPACITY, FALLBACKS, HZ, MODES, PREFIXED, RAW, RUNGS, regular, require,
-                      shannon)
+from evidence import AIR, CAPACITY, FALLBACKS, HZ, MODES, PREFIXED, RUNGS, regular, require
 
-CALL = """seed fading snr_db dial_hz if_filter costs limit setup fallback picked_rung first_sent_rung
+CALL = """seed band fading snr_db dial_hz if_filter costs limit setup fallback picked_rung first_sent_rung
 bursts members elapsed timeout delivered""".split()
 HEADER = CALL + "index kind bytes encoded received confirmed".split()
 ARMS = ("first", "last")
@@ -55,15 +54,15 @@ def records(folder):
         header, a, b = csv.reader(source, strict=True)
     require(header == HEADER and len(a) == len(b) == len(header), "batch schema")
     require(a[:len(CALL)] == b[:len(CALL)], "conflicting call records")
-    text = {"fading", "snr_db", "dial_hz", "if_filter", "costs", "setup", "kind"}
+    text = {"band", "fading", "snr_db", "dial_hz", "if_filter", "costs", "setup", "kind"}
     return [{key: value if key in text else integer(value) for key, value in zip(header, row)}
             for row in (a, b)]
 
 
 def check_call(row, case):
-    require((row["seed"], row["fading"], float(row["snr_db"]), float(row["dial_hz"]),
+    require((row["seed"], row["band"], row["fading"], float(row["snr_db"]), float(row["dial_hz"]),
              row["if_filter"], row["costs"], row["limit"]) ==
-            (case.seed, case.fading, case.snr_db, case.dial_hz, case.if_filter, case.costs,
+            (case.seed, case.band, case.fading, case.snr_db, case.dial_hz, case.if_filter, case.costs,
              case.limit),
             "call differs from plan")
     mode, fallback = row["setup"], row["fallback"]
@@ -73,12 +72,15 @@ def check_call(row, case):
         # A fallback attempt or a first burst can end without a connection.
         require(picked == 0, "rung without setup")
     else:
-        require(picked in RUNGS and fallback == int(mode in FALLBACKS), "setup conflict")
+        require(picked in RUNGS and case.air.members[picked - 1] and
+                fallback == int(mode in FALLBACKS), "setup conflict")
     turns, members, elapsed = row["bursts"], row["members"], row["elapsed"]
     require(0 < elapsed <= case.limit, "elapsed")
-    # The ACK mask names at most sixteen members per turn.
-    require(0 <= turns <= members <= min(16 * turns, elapsed), "invalid DATA counts")
-    require(sent in (0,) + RUNGS and bool(sent) == bool(turns), "first DATA rung")
+    require(sent in (0,) + RUNGS and bool(sent) == bool(turns) and
+            (not sent or case.air.members[sent - 1]), "first DATA rung")
+    # The opening burst is at its own rung, a later one at any.
+    most = case.air.members[sent - 1] + (turns - 1) * max(case.air.members) if sent else 0
+    require(0 <= turns <= members <= min(most, elapsed), "invalid DATA counts")
     require(row["timeout"] in (0, 1) and (not row["timeout"] or elapsed == case.limit),
             "timeout")
 
@@ -99,22 +101,23 @@ def check_stream(rows, received, case):
     require(prefix + sum(r["encoded"] for r in rows) <= 2**24, "batch too large")
     if not any(received):
         return
-    # Aggregate counts name only the opening rung. Give any unknown later
-    # members the largest possible capacity when checking this lower bound.
+    # Aggregate counts name only the opening rung. It sent at least the members
+    # the later bursts cannot hold. Give the others the largest capacity.
     sent = row["first_sent_rung"]
     require(sent, "receipt without completed DATA")
     needed = prefix + sum(r["encoded"] for r, at in zip(rows, received) if at)
-    capacity = CAPACITY[sent - 1]
-    raw = RAW[sent - 1]
-    extra = capacity if row["bursts"] == 1 else max(CAPACITY)
+    later = (row["bursts"] - 1) * max(case.air.members)
+    opening = max(1, row["members"] - later)
+    capacity = opening * CAPACITY[sent - 1]
+    raw = case.air.raw[sent - 1]
     # Frame 4 answers a caller whose first burst was not read: its members carried nothing.
     missed = row["setup"] == "burst-short"
     require(not missed or row["bursts"] > 1, "receipt from a missed first burst")
-    require(needed <= (0 if missed else capacity) + (row["members"] - 1) * extra,
+    require(needed <= (0 if missed else capacity) + (row["members"] - opening) * max(CAPACITY),
             "receipt exceeds DATA capacity")
     rate = 8 * needed * HZ / row["elapsed"]
-    require(rate <= shannon(case.snr_db) and rate <= (raw if row["bursts"] == 1 else max(RAW)),
-            "impossible encoded rate")
+    require(rate <= case.air.shannon(case.snr_db) and
+            rate <= (raw if row["bursts"] == 1 else max(case.air.raw)), "impossible encoded rate")
 
 
 def read_arm(folder, arm, case):
@@ -163,9 +166,9 @@ def pair(root, index, case):
     return calls
 
 
-def traffic(row, arm, calls, size):
+def traffic(row, arm, calls, size, air):
     rungs = sorted({call.sent for call in calls if call.sent})
-    row[arm + "_opening_raw_bps"] = " ".join(f"R{r}={RAW[r - 1]:.12g}" for r in rungs)
+    row[arm + "_opening_raw_bps"] = " ".join(f"R{r}={air.raw[r - 1]:.12g}" for r in rungs)
     row[arm + "_data_turns"] = sum(c.turns for c in calls)
     row[arm + "_members"] = sum(c.members for c in calls)
     row[arm + "_timeouts"] = sum(c.timeout for c in calls)
@@ -180,9 +183,11 @@ def summarize(key, group, root):
     require(key[0] in ("file", "log") and key[1] <= MAX_FILE, "file or log must fit with status")
     pairs = [pair(root, index, case) for index, case in group.values()]
     row = dict(zip(CELL, key))
-    row.update(pairs=len(group), seeds=" ".join(map(str, group)), shannon_bps=shannon(key[3]))
+    air = AIR[row["band"]]
+    row.update(pairs=len(group), seeds=" ".join(map(str, group)),
+               shannon_bps=air.shannon(row["snr_db"]))
     for arm, calls in zip(ARMS, zip(*pairs)):
-        traffic(row, arm, calls, key[1])
+        traffic(row, arm, calls, key[1], air)
     limit = key[-1] * HZ
     for i, name in enumerate(("status", "file", "batch")):
         times = [(a.times[i], b.times[i]) for a, b in pairs]

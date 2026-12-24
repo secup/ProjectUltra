@@ -23,6 +23,7 @@ engine::StationSettings settingsFor(const Case& scenario, const sim::StationConf
                                     std::size_t index) {
     auto s = sweep::stationSettings(sweep::kSceneCallsigns[index], radio,
                                     scenario.seed + index * 0x5EED);
+    s.band = scenario.cell.band;
     s.data_rung = scenario.cell.first_rung;
     s.short_attempts = scenario.cell.short_attempts[index];
     s.ofdm_rate = scenario.cell.ofdm_rate;
@@ -65,7 +66,7 @@ QueueResult runQueue(const Case& scenario, std::span<const BatchItem> items) {
     const auto configs = sweep::configsOf(cell, 2);
     const auto caller = settingsFor(scenario, configs[0], 0);
     const auto callee = settingsFor(scenario, configs[1], 1);
-    const auto policy = checkedPolicy(caller, callee);
+    const auto policy = checkedPolicy(caller, callee, cell.band);
     const auto costs = checkedCosts(caller, callee, *scenario.costs);
     sweep::Station a(caller);
     sweep::Station b(callee);
@@ -79,8 +80,8 @@ QueueResult runQueue(const Case& scenario, std::span<const BatchItem> items) {
             throw std::runtime_error("v2 queue failed");
     if (!a.core.call(callee.callsign)) throw std::runtime_error("v2 dial failed");
     const auto bytes = items.back().end;
-    StationAudit left{true, wire::hashCallsign(callee.callsign), bytes};
-    StationAudit right{false, wire::hashCallsign(caller.callsign), bytes};
+    StationAudit left{true, wire::hashCallsign(callee.callsign), bytes, cell.band};
+    StationAudit right{false, wire::hashCallsign(caller.callsign), bytes, cell.band};
     Result result{};
     do {
         air.run(std::min(kObserve, limit - air.now()));

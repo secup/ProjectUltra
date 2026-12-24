@@ -12,13 +12,13 @@
 namespace ultra::parity {
 
 V1Card::V1Card(const sim::StationConfig& radio, const char* local, const char* peer,
-               const char* receive_dir)
+               const char* receive_dir, bool call_narrow)
     : timing_(sweep::stationKeying(radio.keying, radio.card)),
       playout_(timing_, 16),
       capture_(radio.card.period_samples) {
     if (timing_.method != audio::KeyingMethod::Ptt)
         throw std::invalid_argument("v1 common card requires PTT");
-    const V1Config config{local, peer, receive_dir, {this, queue, active}};
+    const V1Config config{local, peer, receive_dir, {this, queue, active}, call_narrow ? 1 : 0};
     station_.reset(pu_v1_create(&config));
     if (!station_) throw std::runtime_error("cannot create v1 station");
 }

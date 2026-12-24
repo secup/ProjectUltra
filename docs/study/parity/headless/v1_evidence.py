@@ -17,6 +17,8 @@ waveform modulation rate codewords symbol_samples coded_bits_per_symbol air_bits
 info_bits capacity_bytes data_samples raw_bps block_bps session_rate pad compact""".split()
 BITS = {"R1/4": 162, "R1/2": 324, "R2/3": 432, "R3/4": 486, "R5/6": 540}
 OFDM = {"BPSK": 1, "QPSK": 2, "8PSK": 3, "16QAM": 4, "32QAM": 5, "64QAM": 6}
+# Each band's OFDM: name, samples of a symbol with its prefix, carriers.
+BANDS = {"wide": ("OFDM-CHIRP", 1024 + 96, 59), "narrow": ("OFDM-NARROW", 2048 + 192, 21)}
 MC = {"DBPSK": 8, "DQPSK": 16, "D8PSK": 24, "16FSK": 4, "16FSK-F": 4}
 
 
@@ -62,8 +64,8 @@ def grid(modulation, rate):
     return 5 if dense else 8
 
 
-def geometry(row):
-    """Check the actual member against the wideband v1 profile at c683e31b."""
+def geometry(row, band):
+    """Check the actual member against its band's v1 profile at c683e31b."""
     rate, session = row["rate"], row["session_rate"]
     require(rate in BITS and session in BITS, "unsupported v1 coding")
     n = number(row, "codewords", 1)
@@ -71,18 +73,20 @@ def geometry(row):
     mod = row["modulation"]
     compact, pad = flag(row, "compact"), flag(row, "pad")
     coded, nominal = 648 * n, BITS[rate] * n
-    if row["waveform"] == "OFDM-CHIRP":
+    ofdm, prefixed_symbol, carriers = BANDS[band]
+    if row["waveform"] == ofdm:
         require(mod in OFDM and not (pad and compact), "wrong OFDM mode")
         if rate != session:
-            require(compact and number(row, "members") == 1 and BITS[rate] < BITS[session]
+            require(band == "wide" and compact and number(row, "members") == 1 and BITS[rate] < BITS[session]
                     and grid(mod, rate) == grid(mod, session), "unexpected lone code")
-        symbol = 1120  # balanced preset, FFT 1024 + 96 CP
-        width = 59 * OFDM[mod]
-        per_symbol = (59 - math.ceil(59 / grid(mod, rate))) * OFDM[mod]
+        symbol = prefixed_symbol
+        width = carriers * OFDM[mod]
+        per_symbol = (carriers - math.ceil(carriers / grid(mod, rate))) * OFDM[mod]
         info = n * (BITS[rate] // 8)
         capacity = 0 if pad else info - (8 if compact else 19)
     else:
-        require(row["waveform"] == "MC-DPSK" and mod in MC and session == rate and
+        # A 500 Hz session is OFDM on every rung.
+        require(band == "wide" and row["waveform"] == "MC-DPSK" and mod in MC and session == rate and
                 compact and not pad, "wrong MC mode")
         symbol = 1024
         width = per_symbol = MC[mod]
@@ -103,7 +107,7 @@ def geometry(row):
     return (row["waveform"], mod, rate, n, raw, block)
 
 
-def ledger(folder, elapsed, delivered):
+def ledger(folder, elapsed, delivered, band):
     levels = {"A": [], "B": []}
     for row in records(folder / "levels.csv", LEVELS):
         who = row["station"]
@@ -144,7 +148,7 @@ def ledger(folder, elapsed, delivered):
                     and flag(row, "completed") == complete, "playout mismatch")
             require(number(row, "member") == i and number(row, "members") == len(frames)
                     and number(row, "seq") < 65536, "member order")
-            profile = geometry(row)
+            profile = geometry(row, band)
             data_samples += number(row, "data_samples")
             if who == "A" and complete:
                 members += 1

@@ -89,7 +89,8 @@ Result runV1(const Case& scenario) {
     const auto right = scenario.directory / "rx-b";
     if (!fs::create_directory(left) || !fs::create_directory(right))
         throw std::runtime_error("new v1 receiver folders required");
-    V1Card a(configs[0], names[0], names[1], left.string().c_str());
+    // Only the caller chooses the band. The answerer follows its chirp.
+    V1Card a(configs[0], names[0], names[1], left.string().c_str(), cell.band == Band::Narrow);
     V1Card b(configs[1], names[1], names[0], right.string().c_str());
     ObservedCard first(a, configs[0].card);
     ObservedCard second(b, configs[1].card);

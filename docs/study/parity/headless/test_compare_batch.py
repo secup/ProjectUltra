@@ -5,15 +5,16 @@ from pathlib import Path
 import statistics
 import sys
 from tempfile import TemporaryDirectory
+import types
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from compare import PLAN
-from compare_batch import compare
-from evidence import HZ
+from compare_batch import check_call, check_stream, compare
+from evidence import AIR, CAPACITY, HZ
 from test_compare import save
 
-HEADER = """seed fading snr_db dial_hz if_filter costs limit setup fallback picked_rung first_sent_rung
+HEADER = """seed band fading snr_db dial_hz if_filter costs limit setup fallback picked_rung first_sent_rung
 bursts members elapsed timeout delivered index kind bytes encoded received confirmed""".split()
 LIMIT = 30 * HZ
 
@@ -30,7 +31,7 @@ class BatchTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name)
         self.plan, self.root, self.out = base / "plan.csv", base / "results", base / "stats.csv"
-        self.cases = [["file", 100, "good", 5, -1, "100/2900", "slowest", 30, seed] for seed in range(21, 26)]
+        self.cases = [["file", 100, "wide", "good", 5, -1, "100/2900", "slowest", 30, seed] for seed in range(21, 26)]
         save(self.plan, PLAN, self.cases)
         for i in range(5):
             self.write(i, "first", 10, 20)
@@ -38,8 +39,8 @@ class BatchTest(unittest.TestCase):
 
     def write(self, i, arm, a, b, **changes):
         # a and b are confirmation seconds in transmission order.
-        kind, size, fading, snr, dial, if_filter, costs, _, seed = self.cases[i]
-        call = dict(seed=seed, fading=fading, snr_db=snr, dial_hz=dial, if_filter=if_filter,
+        kind, size, band, fading, snr, dial, if_filter, costs, _, seed = self.cases[i]
+        call = dict(seed=seed, band=band, fading=fading, snr_db=snr, dial_hz=dial, if_filter=if_filter,
                     costs=costs,
                     limit=LIMIT,
                     setup="short", fallback=0, picked_rung=4, first_sent_rung=4,
@@ -174,7 +175,7 @@ class BatchTest(unittest.TestCase):
 
     def test_call_must_back_both_items_and_the_plan(self):
         for change in (
-            dict(seed=21), dict(costs="free"), dict(fading="poor"), dict(dial_hz=1), dict(if_filter="none"), dict(snr_db="nan"),
+            dict(seed=21), dict(costs="free"), dict(band="narrow"), dict(fading="poor"), dict(dial_hz=1), dict(if_filter="none"), dict(snr_db="nan"),
             dict(limit=LIMIT + 1), dict(elapsed=22 * HZ), dict(timeout=1), dict(delivered=0),
             dict(fallback=1), dict(setup="fallback"), dict(picked_rung=14),
             dict(first_sent_rung=0), dict(first_sent_rung=14), dict(bursts=0),
@@ -186,6 +187,32 @@ class BatchTest(unittest.TestCase):
                 self.write(4, "last", 11, 21)
                 self.edit(4, "last", **change)
                 self.rejected()
+
+    def test_the_opening_burst_holds_its_rungs_window(self):
+        # 66 encoded bytes and no caller identity. One narrow R1 frame carries 50, two R2 frames
+        # 100. Later bursts hold two members and at most 1448 bytes each.
+        band = AIR["narrow"]
+        case = types.SimpleNamespace(band="narrow", air=band, seed=1, fading="good", snr_db=5.0,
+                                     dial_hz=0.0, if_filter="none", costs="slowest", limit=LIMIT)
+
+        def check(rung, turns, members, sizes=(28, 38), setup="full", seconds=28):
+            row = dict(seed=1, band="narrow", fading="good", snr_db="5", dial_hz="0",
+                       if_filter="none", costs="slowest", limit=LIMIT, setup=setup, fallback=0,
+                       picked_rung=4, first_sent_rung=rung, bursts=turns, members=members,
+                       elapsed=seconds * HZ, timeout=0)
+            check_call(row, case)
+            check_stream([dict(row, encoded=n) for n in sizes], (1, 1), case)
+
+        check(2, 1, 2)
+        check(1, 2, 3)
+        for bad in ((1, 1, 2), (1, 2, 4), (2, 1, 3), (3, 1, 1)):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "DATA"):
+                check(*bad)
+        # Of four members in two turns at least two are the opening's, at R2 with 50 bytes each.
+        top = 2 * max(CAPACITY)
+        check(2, 2, 4, (28, 72 + top), seconds=29)
+        with self.assertRaisesRegex(ValueError, "capacity"):
+            check(2, 2, 4, (28, 73 + top), seconds=29)
 
     def test_frame_4_after_a_first_burst_needs_another_burst(self):
         self.edit(4, "last", setup="burst-short")

@@ -53,11 +53,13 @@ struct V1Ledger {
     // The connected station installs compact frames for each session. A lone
     // compact OFDM member has no descriptor. The encoder restores its session
     // setting before returning, so ask the same grid and fit predicates which
-    // code the serialized frame carries. Both queue contexts can send one.
+    // code the serialized frame carries. Both queue contexts can send one. The
+    // encoder lowers the rate on the wide band only.
     static ultra::CodeRate codedRate(const ultra::gui::ModemEngine& modem,
                                      const ultra::Bytes& frame, const V1Data& row) {
         const auto session = modem.getDataCodeRate();
-        if (row.members == 1) {
+        if (row.members == 1 &&
+            modem.getWaveformMode() == ultra::protocol::WaveformMode::OFDM_CHIRP) {
             for (auto rate : ultra::ofdm_link_adaptation::sameGridLowerRates(
                      modem.getDataModulation(), session)) {
                 if (ultra::protocol::ofdm_frame::fits(frame, rate, static_cast<int>(row.codewords)))
@@ -82,7 +84,7 @@ struct V1Ledger {
         // A standalone OFDM frame overrides the encoder's count locally.
         // The burst path commits it, and compact MC uses the rebuilt count.
         const int cw = header.total_cw;
-        if ((!single || mode != Mode::OFDM_CHIRP) && cw != modem.getFixedFrameCodewords())
+        if ((!single || !protocol::isOFDMMode(mode)) && cw != modem.getFixedFrameCodewords())
             return false;
         if (!wire::isWireDataMode(mod, rate) || cw != wire::sanitizeFixedFrameCodewords(cw))
             return false;
@@ -90,7 +92,7 @@ struct V1Ledger {
         row.modulation = modulationToString(mod);
         row.session_rate = codeRateToString(rate);
         row.codewords = static_cast<std::uint32_t>(cw);
-        if (mode == Mode::OFDM_CHIRP) {
+        if (protocol::isOFDMMode(mode)) {
             row.pad = wire::isOFDMBurstPadHeader(header) ? 1U : 0U;
             row.compact = header.type == wire::FrameType::DATA && !row.pad ? 1U : 0U;
             if (row.compact) rate = codedRate(modem, frame, row);
@@ -99,7 +101,7 @@ struct V1Ledger {
             row.compact = 1;
             if (!compact(modem, row)) return false;
         } else {
-            return false;  // Only the two wideband families enter this comparison.
+            return false;
         }
         row.rate = codeRateToString(rate);
         if (!row.data_samples || (!row.capacity_bytes && !row.pad) || !row.air_bits) return false;
@@ -120,10 +122,13 @@ struct V1Ledger {
         const auto& cfg = modem.getConfig();
         const auto mod = modem.getDataModulation();
         const int cw = static_cast<int>(row.codewords);
-        const air::FrameShape shape{air::Waveform::OfdmWide, mod, rate, cw};
+        const bool narrow = modem.getWaveformMode() == ultra::protocol::WaveformMode::OFDM_NARROW;
+        const air::FrameShape shape{narrow ? air::Waveform::OfdmNarrow : air::Waveform::OfdmWide,
+                                    mod, rate, cw};
+        const auto preset = narrow ? ultra::presets::narrowbandOFDM() : ultra::presets::balanced();
         row.symbol_samples = air::ofdmSymbolSamples(shape.waveform);
         if (cfg.getSymbolDuration() != row.symbol_samples ||
-            cfg.num_carriers != ultra::presets::balanced().num_carriers)
+            cfg.num_carriers != preset.num_carriers)
             return false;
         row.coded_bits_per_symbol = cfg.num_carriers * ultra::getBitsPerSymbol(mod);
         row.air_bits = row.codewords * wire::LDPC_CODEWORD_BYTES * 8;
