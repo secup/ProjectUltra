@@ -1218,7 +1218,7 @@ first burst at, its deaf-after, and which of two things it says:
 | --- | --- | --- |
 | Sending k | DATA, its Ident | every byte acknowledged: kept open, to Granting k + 1; else the Disconnect |
 | Receiving k | the answer to a burst heard: ACK, Close, Ident | a Grant of k + 1, to Granted; link loss |
-| Granting k | nothing until the span is over, then the Grant again, one attempt higher | DATA of k read, to Receiving k; Empty of k at this attempt, to Holding k; the last attempt unanswered: the call ends |
+| Granting k | nothing until the span is over, then the Grant again, one attempt higher | its answer to a burst of k handed over, to Receiving k; Empty of k at this attempt, to Holding k; the last attempt's span over: the Disconnect |
 | Granted k | its first burst and one retry inside the span, or one Empty | a usable ACK of k, to Sending k; Empty keyed, to Waiting k; the span over, to Silent k |
 | Silent k | nothing | a Grant of k at a higher attempt, to Granted; link loss, which ends the call unkeyed |
 | Holding k | DATA of k + 1, a Grant of k + 1, its Ident, the Disconnect | data queued, to Sending k + 1; the poll due, to Granting k + 1; idle too long: the Disconnect |
@@ -1231,24 +1231,31 @@ A Disconnect heard ends the call from every state.
 - **Taking the Grant gives the turn away.** From the moment its key-down is handed to the
   transmitter the granter sends no DATA of its own, whether or not its report says the frame left
   whole. Its receiver for turn k is armed at that same moment, before the fastest answer.
-- **The span** is S = dA + G + L + D1 + Q1 + J + D2 + Q2 from the Grant's end on the air, with
-  Q_i = dB + 2G + L + 2P + a_i + dA + G. G is the guard, L the answer lateness, P the one-way path,
-  D_i attempt i's longest anchored burst, a_i the longest answer, d the deaf-afters, and J the
-  longest from that bound to the retry's start. Both ends compute it from the rung and the
-  deaf-afters. The grantee counts it on its own clock from the Grant's measured end. A key-down
-  whose last reply opportunity does not fit is dropped before PTT or VOX, queued work included.
+- **The span** is S = dA + G + L + D1 + Q1 + J + D2 + Q2 from the Grant's end on the air, with Q_i =
+  dB + 2G + L + 2P + a_i + dA + G. G is the guard, L the answer lateness, P the one-way path, D_i
+  attempt i's longest anchored burst, a_i the longest answer, d the deaf-afters, and J the longest
+  from that bound to the retry's start. Both ends compute it from the rung and the deaf-afters. The
+  grantee counts it on its own clock from the Grant's measured end. A key-down whose last reply
+  opportunity does not fit is dropped before PTT or VOX, queued work included.
 - **The granter waits all of it**, plus both paths, the clocks' worst ratio, the end's error, the
   peer's deaf-after and the guard, and has every pending decision drained, before it grants again.
   It listens first; safety does not rest on that.
+- **The last attempt is fenced like every other.** Nothing ends a grant early: not a hang-up, an
+  idle or a link-lost timer, nor a redial. The wish to close is kept, and the Disconnect goes when
+  the same bound has passed, or as a receiver's if an answer went out first.
 - **An answer committed ends the grants of its turn.** Once an ACK to a burst of turn k is handed
-  over, the granter is the receiver, whatever becomes of that ACK.
+  over, the granter is the receiver, whatever becomes of that ACK and even if it claims no new byte.
+- **Whoever does not hold the turn starts nothing**, link loss included: from the first Grant on it
+  ends such a call without a Disconnect. An Ident it still owes goes once the holder's longest
+  silence between two bursts has passed as well, and the channel is quiet.
 - **Only a usable ACK of this turn lifts the bound.** A stale one, a duplicate Grant, or carrier
   sense never does.
 
 **A repeated Grant** is a new attempt at the same transfer, not a new setup: bytes, epoch, receipts
 and send budgets stand, and the step-down of a second unheard turn waits for the next Grant. Only
-the rung of the first burst is named anew: one robuster at each attempt. A grantee that cannot
-recut to it (`kMaxOpenEpochs`) stays silent.
+the rung of the first burst is named anew: one robuster at each attempt, down to the most robust.
+A grantee that cannot recut to it (`kMaxOpenEpochs`) stays silent. The receiver of turn k likewise
+keeps its coverage and what it delivered through every attempt.
 
 **The rung a Grant or an Empty names** is `connectPick` on its sender's latest reading of the peer's
 chirp. A station that has heard only tone ACKs since then uses the last chirp's. Never zero, always
@@ -1260,27 +1267,36 @@ for a stream of unknown length, so new input never changes the shape one end loo
 - *The last ACK of a turn:* the sender does not know it is done, holds the turn and sends again; the
   receiver answers, delivers nothing twice, and stays so until it reads a Grant.
 - *The Grant:* one span, then the next attempt.
-- *An Empty:* the same; its sender may answer the next attempt with data.
-- *Both ACKs of a first burst and its retry:* the grantee is Silent, the granter believes itself
-  Receiving, and the call ends on the link-lost timers. A second grant here could meet a sender that
-  did hear an ACK.
+- *An Empty:* the same; its sender may answer the next attempt with data. A station that keyed one
+  listens for DATA of k + 1, at the rung it named, from the moment the Empty is handed over, and for
+  a higher attempt of k beside it.
+- *Every first burst of k + 1 after an Empty:* only the holder tries again, within a sender's usual
+  bounds, and reports those items unconfirmed.
+- *Both ACKs of a first burst and its retry:* the items may have arrived. The grantee reports them
+  unconfirmed, once, and never queues them again by itself. It is Silent, the granter believes
+  itself Receiving, and the call ends on the link-lost timers. A second grant here could meet a
+  sender that did hear an ACK.
 
-**What a turn sends.** A finite batch: the items queued for the peer when the turn starts, taken once
-its callsign is proven, never by its address alone. Later input waits for the next turn. A grantee
-may use the answer envelope to let its host reply before it says Empty.
+**What a turn sends.** A finite batch: the items queued for the peer when the turn starts, taken
+once its callsign is proven, never by its address alone. A call kept open with nothing to send yet
+is made with the full Connect, which carries the caller's name, so no lost Ident can leave a grantee
+unable to choose its queue. Later input waits for the next turn. A grantee may use the answer
+envelope to let its host reply before it says Empty.
 
 **Idle.** The holder polls with a Grant at growing intervals, which a transfer resets, and closes
 after ten minutes with no content sent either way. How soon it polls sets the other station's wait
-against the air spent; to be measured. The other station has no way to ask for the turn: two
-stations that may both start can meet, and neither hears the other. Its Ident, when due, goes while
-it holds the turn and never inside a grant's span, and asks for the peer's as in a transfer: who
-asks follows the turn, not who called.
+against the air spent; to be measured, with the longest gap, a lost exchange included, inside the
+link-lost time. The other station has no way to ask for the turn: two stations that may both start
+can meet, and neither hears the other. Its Ident, when due, goes while it holds the turn and never
+inside a grant's span, and asks for the peer's as in a transfer: who asks follows the turn, not who
+called.
 
 **Hanging up.** The holder keys its Disconnect. A receiver ends the transfer as it does today. A
 station Granted answers with the Disconnect. One Waiting or Silent keys nothing until its next
 Grant, or link loss.
 
-**Not carried.** A callee cannot ask for a turn on a call its caller did not keep open: it calls back.
+**Not carried.** A callee cannot ask for a turn on a call its caller did not keep open: it calls
+back.
 
 ### Resume (M7)
 

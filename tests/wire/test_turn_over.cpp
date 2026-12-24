@@ -77,6 +77,28 @@ ULTRA_TEST(aTurnOverNobodyCouldKeyIsRefused) {
     CHECK(!validTurnOver(frame));
 }
 
+// The transmitter refuses what no receiver would take, rather than key it.
+ULTRA_TEST(aTurnOverNobodyWouldReadIsNotSent) {
+    const auto sent = [](const TurnOver& turn, StationHash to = kGrantee) {
+        ControlFrame frame = frameOf(turn);
+        frame.to = to;
+        CHECK(validTurnOver(frame) == validCallFrame(frame));
+        return validTurnOver(frame);
+    };
+    const auto with = [](auto field, auto value) {
+        TurnOver turn = kGrant;
+        turn.*field = value;
+        return turn;
+    };
+    CHECK(sent(kGrant) && sent(with(&TurnOver::word, TurnWord::Empty)));
+    CHECK(!sent(with(&TurnOver::word, static_cast<TurnWord>(2))));
+    CHECK(!sent(with(&TurnOver::turn, std::uint16_t{0})));
+    CHECK(!sent(with(&TurnOver::attempt, std::uint8_t{0})));
+    CHECK(!sent(with(&TurnOver::rung, kNoRung)));
+    CHECK(!sent(with(&TurnOver::deaf_after_ms, std::uint16_t{kMaxDeafMs + 1})));
+    CHECK(!sent(kGrant, kGranter));
+}
+
 // A block sealed in one turn of a call fails in every other, 255 to 256 included, and turn 0's
 // keys are the call's.
 ULTRA_TEST(everyTurnHasItsOwnKeys) {

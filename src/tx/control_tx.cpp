@@ -52,7 +52,7 @@ std::optional<fec::CodeSpec> controlCode(Modulation modulation, const wire::Fram
 std::optional<TxFrame> controlTxFrame(const wire::ControlFrame& frame, Modulation modulation,
                                       std::optional<wire::ControlCode> selection,
                                       std::uint32_t callee_key) {
-    if (wire::isShortCall(frame.body) && !wire::validShortCall(frame)) return std::nullopt;
+    if (!wire::validCallFrame(frame)) return std::nullopt;
     const auto spec = controlCode(modulation, frame.body, selection);
     if (!spec) return std::nullopt;
     const std::size_t content_bytes = wire::controlContentBytes(frame.body);

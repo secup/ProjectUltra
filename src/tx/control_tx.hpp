@@ -56,7 +56,7 @@ std::optional<fec::CodeSpec> controlCode(Modulation modulation, const wire::Fram
 
 // Packed, sealed with wire::controlKey(frame, callee_key) - `callee_key` the callsignKey of the
 // station the call is to (wire/station.hpp); an Ident's is the public key - and encoded. No frame
-// for an invalid choice.
+// for an invalid choice or one no receiver would take (wire::validCallFrame).
 std::optional<TxFrame> controlTxFrame(const wire::ControlFrame& frame, Modulation modulation,
                                       std::optional<wire::ControlCode> selection,
                                       std::uint32_t callee_key);

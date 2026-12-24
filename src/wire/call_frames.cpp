@@ -29,8 +29,8 @@ bool validCallBurst(const ControlFrame& frame) {
 
 bool validTurnOver(const ControlFrame& frame) {
     const auto* f = std::get_if<TurnOver>(&frame.body);
-    return f && betweenTwoStations(frame) && f->turn != 0 && f->attempt != 0 &&
-           rungOfCode(f->rung) != nullptr && f->deaf_after_ms <= kMaxDeafMs;
+    return f && betweenTwoStations(frame) && f->word <= TurnWord::Empty && f->turn != 0 &&
+           f->attempt != 0 && rungOfCode(f->rung) != nullptr && f->deaf_after_ms <= kMaxDeafMs;
 }
 
 bool validShortCall(const ControlFrame& frame) {
