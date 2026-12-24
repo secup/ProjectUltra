@@ -208,28 +208,38 @@ ULTRA_TEST(theFullConnectAfterAShortAttemptGoesFull) {
     CHECK(ack.decoded && ack.chirp == sync::ChirpLength::Full);
 }
 
-// The 500 Hz band has no short chirp: a strong peer is still named Full.
-ULTRA_TEST(aBandWithoutAShortChirpNamesFull) {
-    CallSettings settings = settingsFor("W1AW", 2);
-    settings.short_attempts = 1;
-    settings.band = Band::Narrow;
-    Station b{CallControl(settings), wire::hashCallsign(settings.me)};
-    b.control.takeCalls(true);
-    CallSettings caller = settingsFor("VE2ABC", 1);
-    caller.short_attempts = 1;
-    caller.band = Band::Narrow;
-    Station a{CallControl(caller), wire::hashCallsign(caller.me)};
-    a.control.call(callsignOf("W1AW"));
-    const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
-    CHECK(hearSignatureAt(b.control, signatureOf(call, wire::SignatureKind::Call, b.hash, kFrame3),
-                          kStrongDb));
-    CHECK(b.control.acceptanceCode() == kFrame3);
-    CHECK(b.control.acceptanceChirp() == sync::ChirpLength::Full);
+// At 500 Hz a strong peer is named Short at the code measured there, Bits336, and Full at the
+// other or read below its table (rate::kNarrowShortChirpLosses).
+ULTRA_TEST(aStrongPeerIsNamedShortAt500HzAtTheMeasuredCode) {
+    struct Case {
+        wire::ControlCode code;
+        double snr_db;
+        sync::ChirpLength named;
+    };
+    for (const Case& c : {Case{wire::ControlCode::Bits336, kStrongDb, sync::ChirpLength::Short},
+                          Case{wire::ControlCode::Bits336, -9.0, sync::ChirpLength::Full},
+                          Case{wire::ControlCode::Bits224, kStrongDb, sync::ChirpLength::Full}}) {
+        CallSettings settings = settingsFor("W1AW", 2);
+        settings.short_attempts = 1;
+        settings.band = Band::Narrow;
+        Station b{CallControl(settings), wire::hashCallsign(settings.me)};
+        b.control.takeCalls(true);
+        CallSettings caller = settingsFor("VE2ABC", 1);
+        caller.short_attempts = 1;
+        caller.band = Band::Narrow;
+        Station a{CallControl(caller), wire::hashCallsign(caller.me)};
+        a.control.call(callsignOf("W1AW"));
+        const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
+        CHECK(hearSignatureAt(
+            b.control, signatureOf(call, wire::SignatureKind::Call, b.hash, c.code), c.snr_db));
+        CHECK(b.control.acceptanceCode() == c.code);
+        CHECK(b.control.acceptanceChirp() == c.named);
+    }
 }
 
-// A peer asking for the Short chirp on a band without one (the wire carries the bit on every band)
-// gets the Full chirp: frames 3 and 4 and the first DATA anchor alike, at the codes it named.
-ULTRA_TEST(aShortRequestOnABandWithoutOneGoesFull) {
+// A peer's requests for the Short chirp are kept at 500 Hz too: frames 3 and 4 and the first DATA
+// anchor alike, at the codes it named.
+ULTRA_TEST(aPeersShortRequestsAreKeptAt500Hz) {
     const auto narrow = [](const char* callsign, std::uint64_t seed) {
         CallSettings settings = settingsFor(callsign, seed);
         settings.short_attempts = 1;
@@ -251,14 +261,14 @@ ULTRA_TEST(aShortRequestOnABandWithoutOneGoesFull) {
     heard->signature.reply_short = true;  // the answer asks frame 3 Short
     a.control.heardSignature(*heard);
     OnAir request = a.transmit(answer.end, b.hash).value_or(OnAir{});
-    CHECK(request.decoded && request.chirp == sync::ChirpLength::Full);
+    CHECK(request.decoded && request.chirp == sync::ChirpLength::Short);
     auto* body = std::get_if<wire::ShortConnect>(&request.frame.body);
     CHECK(body != nullptr);
     if (body == nullptr) return;
     body->reply_short = true;  // frame 3 asks frame 4 Short
     b.control.heard(heardOf(request));
     OnAir accept = b.transmit(request.end, a.hash).value_or(OnAir{});
-    CHECK(accept.decoded && accept.chirp == sync::ChirpLength::Full);
+    CHECK(accept.decoded && accept.chirp == sync::ChirpLength::Short);
     auto* ack = std::get_if<wire::ShortConnectAck>(&accept.frame.body);
     CHECK(ack != nullptr);
     if (ack == nullptr) return;
@@ -266,7 +276,7 @@ ULTRA_TEST(aShortRequestOnABandWithoutOneGoesFull) {
     a.control.heard(heardOf(accept));
     CHECK(a.control.state() == CallState::Connected);
     const auto setup = a.control.takeSetup();
-    CHECK(setup && setup->first_chirp == sync::ChirpLength::Full);
+    CHECK(setup && setup->first_chirp == sync::ChirpLength::Short);
 }
 
 }  // namespace ultra::session

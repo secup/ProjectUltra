@@ -1,6 +1,5 @@
-// The one naming rule (session/chirp_naming.hpp): Short where the band has a short chirp and
-// rate's verdict pays at the frame's shape, the reading, the prior and a lost frame's cost; Full
-// otherwise.
+// The one naming rule (session/chirp_naming.hpp): Short where rate's verdict pays on the band at
+// the frame's shape, the reading, the prior and a lost frame's cost; Full otherwise.
 
 #include <limits>
 
@@ -23,19 +22,25 @@ constexpr SampleTime kTurn = 480'000;
 
 }  // namespace
 
-// A DATA rung (spread 1 and 2, DQPSK 3, OFDM 5) on a strong reading goes Short on the wideband,
-// Full below its table (OFDM below 3 dB), on the 500 Hz band (no short chirp) and with no rung.
-ULTRA_TEST(aDataAnchorIsShortOnlyWhereTheBandAndTheMeasurementAllowIt) {
+// A DATA rung (spread 1 and 2, DQPSK 3, OFDM 5) on a strong reading goes Short, Full below its
+// band's table (OFDM below 3 dB wideband, below -3 dB at 500 Hz), on a rung the band lacks (DQPSK
+// at 500 Hz) and with no rung.
+ULTRA_TEST(aDataAnchorIsShortOnlyWhereTheMeasurementAllowsIt) {
     using sync::ChirpLength;
     for (const RungCode spread : {RungCode{1}, RungCode{2}, RungCode{3}}) {
         CHECK(dataChirpFor(Band::Wide, spread, kStrong, kTurn) == ChirpLength::Short);
         CHECK(dataChirpFor(Band::Wide, spread, kWeak, kTurn) == ChirpLength::Full);
-        CHECK(dataChirpFor(Band::Narrow, spread, kStrong, kTurn) == ChirpLength::Full);
+        CHECK(dataChirpFor(Band::Narrow, spread, kStrong, kTurn) ==
+              (carries(Band::Narrow, spread) ? ChirpLength::Short : ChirpLength::Full));
+        CHECK(dataChirpFor(Band::Narrow, spread, kWeak, kTurn) == ChirpLength::Full);
     }
     CHECK(dataChirpFor(Band::Wide, RungCode{5}, kStrong, kTurn) == ChirpLength::Short);
-    CHECK(dataChirpFor(Band::Wide, RungCode{5}, {.channel_snr_db = 2.0, .prior_bound_hz = 1.0},
-                       kTurn) == ChirpLength::Full);
-    CHECK(dataChirpFor(Band::Narrow, RungCode{5}, kStrong, kTurn) == ChirpLength::Full);
+    CHECK(dataChirpFor(Band::Narrow, RungCode{5}, kStrong, kTurn) == ChirpLength::Short);
+    // Between the two tables' first readings the band decides.
+    constexpr PeerReading kBetween{.channel_snr_db = 2.0, .prior_bound_hz = 1.0};
+    CHECK(dataChirpFor(Band::Wide, RungCode{5}, kBetween, kTurn) == ChirpLength::Full);
+    CHECK(dataChirpFor(Band::Narrow, RungCode{5}, kBetween, kTurn) == ChirpLength::Short);
+    CHECK(dataChirpFor(Band::Narrow, RungCode{5}, kWeak, kTurn) == ChirpLength::Full);
     CHECK(dataChirpFor(Band::Wide, kNoRung, kStrong, kTurn) == ChirpLength::Full);
 }
 

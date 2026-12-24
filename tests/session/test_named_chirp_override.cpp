@@ -83,12 +83,12 @@ ULTRA_TEST(aFullOverrideNamesFrames3And4Full) {
     CHECK(a.control.state() == CallState::Connected);
 }
 
-// The override cannot name a chirp the band lacks: a 500 Hz call stays Full.
-ULTRA_TEST(aShortOverrideOnABandWithoutTheShortChirpStaysFull) {
+// The override names the band's own chirps: a 500 Hz call's frames 3 and 4 go Short too.
+ULTRA_TEST(aShortOverrideNamesA500HzCallsFramesShort) {
     Station a = overridden("VE2ABC", 1, sync::ChirpLength::Short, Band::Narrow);
     Station b = overridden("W1AW", 2, sync::ChirpLength::Short, Band::Narrow);
-    const ShortExchange x = callAt(a, b, kStrongDb);
-    checkFrames(x, b, sync::ChirpLength::Full);
+    const ShortExchange x = callAt(a, b, kNoReading);
+    checkFrames(x, b, sync::ChirpLength::Short);
     CHECK(a.control.state() == CallState::Connected);
 }
 
