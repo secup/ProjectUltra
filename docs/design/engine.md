@@ -384,10 +384,11 @@ progress never decides it. Both receivers' events are published before the progr
    decoded frame ends with no event: no burst, no ACK. The engine never infers a
    burst from elapsed time; late evidence for a closed burst makes no second ACK or rate reading.
    A chirp found twice (an echo, or a side peak of a strong one) reads one transmission as two
-   bursts that close together. The second one ended before the first one's answer could begin, so
-   the peer hears that answer: a burst that ends by then gets none and is not weighed. Two answers
-   back to back met the peer's next burst. One that ends later is answered: the earlier chirp was
-   false, or the peer was still sending. A
+   bursts that close together. The peer sends its next burst only after the answer, so one that
+   starts before the first one's answer could begin is the same transmission: it gets none and is
+   not weighed. Two answers back to back met the peer's next burst. If the answered one decoded
+   nothing, its chirp may have been false: then only a burst that also ends by that time is left
+   unanswered. A
    lone control frame is no burst.
 2. DATA members of the call (data key, this epoch) go to `ArqReceiver::receive`; a duplicate still
    proves the rung. `decoded_at` is the settled shape's rung if any DATA member decoded.

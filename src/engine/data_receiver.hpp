@@ -189,6 +189,18 @@ class DataReceiver {
     // side hands the call over to that side's controller (rate.md, The crossing and the connect
     // pick).
     void settle(RungCode rung, bool accepted);
+    // The last burst answered: its answer's AckJob::not_before, and whether it proved a rung.
+    struct Answered {
+        SampleTime from;
+        bool proven;
+        // Whether a burst is that transmission read again (its chirp found twice), neither answered
+        // nor weighed again. The peer sends its next only after the answer, so any burst that
+        // starts sooner is, even one timed too long because its descriptor was lost. An unproven
+        // answer may be to a false chirp: a burst still on the air at `from` heard nothing.
+        bool covers(SampleTime start, SampleTime end) const {
+            return (proven ? start : end) <= from;
+        }
+    };
     AckJob answer(const tx::AckShape& shape, SampleTime end, ClosedBurst closed, RungCode own_rung);
 
     wire::StationHash me_;
@@ -222,8 +234,8 @@ class DataReceiver {
     // a full burst otherwise: a receiver that lost the descriptor answers from the W end.
     std::optional<std::size_t> burst_members_;
     sync::ChirpLength burst_chirp_ = sync::ChirpLength::Full;
-    bool burst_closed_ = false;                    // one has, answered or not
-    std::optional<SampleTime> answered_from_;      // the last answer's AckJob::not_before
+    bool burst_closed_ = false;  // one has, answered or not
+    std::optional<Answered> answered_;
     std::optional<rx::ReplyWindow> reply_window_;  // the last ACK's, until a burst closes
     std::optional<sync::CfoTracker> path_cfo_;     // the latest OFDM burst's (RxEvent::path_cfo)
     OpenBursts open_;                              // the bursts being read

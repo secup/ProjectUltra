@@ -129,7 +129,7 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
     outcome.evidence =
         read.reading == MemberReading::Decoded || event.kind == rx::RxEventKind::DescriptorDecoded;
     // A second burst's, not the first one's read again: it follows the first one's answer.
-    const bool follows = event.evidence.start - input_latency > answered_from_.value_or(0);
+    const bool follows = !answered_ || event.evidence.start - input_latency > answered_->from;
     if (outcome.evidence && burst_closed_ && follows) caller_went_on_ = true;
     outcome.accepted = arq_.takeAccepted();
     for (const link::StreamPiece& piece : arq_.takeDelivered()) {
@@ -225,16 +225,14 @@ std::optional<AckJob> DataReceiver::close(const OpenBurst& burst, SampleTime inp
     burst_chirp_ = chirp.chirp_length;
     burst_members_ = announcedMembers(events.front());
     const RungCode highest = commander_.highestNamed();  // before the burst moves the commander
+    const SampleTime start = anchorStart(chirp, band_) - input_latency;
     const std::optional<SampleTime> end =
-        commander_.burst(anchorStart(chirp, band_) - input_latency,
-                         chirp.chirp_order == sync::ChirpOrder::DownUp, proven);
+        commander_.burst(start, chirp.chirp_order == sync::ChirpOrder::DownUp, proven);
     // No end: the mark named no burst and no DATA decoded. rx read the chirp at its best guess of a
     // shape, which says nothing of the sender's rung; weighed, it could queue a command that a
     // later, unrelated ACK carries. Nothing is answered or learned.
     if (!end) return std::nullopt;
-    // The peer had finished before this station's last answer could begin, so it heard that one:
-    // the same transmission read again (its chirp found twice), neither answered nor weighed again.
-    if (answered_from_ && *end <= *answered_from_) return std::nullopt;
+    if (answered_ && answered_->covers(start, *end)) return std::nullopt;
     if (proven) settle(*proven, outcome.settled->decoded > 0);
     const bool nameless = namesCaller() && !caller();
     const tx::AckShape* shape = ackShapeOf(band_, proven, highest);
@@ -244,7 +242,9 @@ std::optional<AckJob> DataReceiver::close(const OpenBurst& burst, SampleTime inp
     // While the caller's name is owed, only a proven burst is answered, and only by a word that
     // owns to the hole at offset zero (link.md, The callsign item).
     if (nameless && !mustClose() && !(proven && arq_.atOrigin())) return std::nullopt;
-    return answer(*shape, *end, closed, proven.value_or(*read_at));
+    AckJob ack = answer(*shape, *end, closed, proven.value_or(*read_at));
+    answered_ = Answered{.from = ack.not_before, .proven = proven.has_value()};
+    return ack;
 }
 
 // The answer to a burst that ends at `end`, from a sender at `own_rung`: its plan, the next
@@ -266,7 +266,6 @@ AckJob DataReceiver::answer(const tx::AckShape& shape, SampleTime end, ClosedBur
             ? nextBurstNamedFrom(band_, timing_, closed, next_rung, latest_ack_end)
             : std::nullopt;
     plan.word.next_short = named_from.has_value();
-    answered_from_ = plan.not_before;
     return AckJob{.word = plan.word,
                   .key = ack_key_,
                   .shape = &shape,
