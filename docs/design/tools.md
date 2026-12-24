@@ -942,7 +942,7 @@ outcome comes from a sweep that accepts long calls only.
 
 With no script, `hold` sends no receiver commands. The sender still steps
 down after two unheard turns. `commands` runs the receiver's controller on S5a's provisional
-policy (`provisionalOfdmPolicy`, calls.hpp; rate.md, S5a before the calibration), and
+policy (`engine::ofdmRatePolicy`, data_geometry.hpp; rate.md, S5a before the calibration), and
 `summary.csv`'s policy column says `provisional`. Rung 4 is the OFDM floor, so the A/A check
 starts there. `--geometry narrow` runs the
 call at 500 Hz, both stations on that band; add `--if-filter 1250,1750`, the filter a 500 Hz

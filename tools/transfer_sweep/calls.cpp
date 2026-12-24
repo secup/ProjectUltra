@@ -332,19 +332,9 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
         plan.cell.wishes = *wishes;
     }
     plan.cell.first_rung = *first;
-    if (plan.arm == "commands") plan.cell.ofdm_rate = provisionalOfdmPolicy(plan.cell.band);
+    if (plan.arm == "commands") plan.cell.ofdm_rate = engine::ofdmRatePolicy(plan.cell.band);
     plan.cell.receiver_commands = plan.arm == "commands";
     return std::nullopt;
-}
-
-rate::OfdmRatePolicy provisionalOfdmPolicy(Band band) {
-    const RungCode rung = kOfdmRungCodes.front();  // a band's members are all as long
-    const std::size_t window = engine::dataWindow(band, rung);
-    const double member_s = secondsFromSamples(engine::dataBurstSamples(band, rung, window)) /
-                            static_cast<double>(window);
-    return {.horizon_s = 60.0,
-            .cost = {.up_s = member_s, .down_s = member_s, .retry_up_s = member_s},
-            .bound = {}};
 }
 
 int measureCalls(const Plan& plan) {

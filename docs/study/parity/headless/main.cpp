@@ -16,6 +16,7 @@
 #include "base/rung.hpp"
 #include "batch_report.hpp"
 #include "case_contract.hpp"
+#include "engine/data_geometry.hpp"
 #include "parity_call.hpp"
 #include "payload.hpp"
 #include "sweep_common/if_filter.hpp"
@@ -81,7 +82,7 @@ Case parse(char** argv) {
     cell.timeout_s = static_cast<double>(timeout);
     cell.first_rung = kNoRung;
     cell.short_attempts = {1, 1};
-    cell.ofdm_rate = sweep::provisionalOfdmPolicy(cell.band);
+    cell.ofdm_rate = engine::ofdmRatePolicy(cell.band);
     request.directory = std::filesystem::absolute(argv[12]);
     if (!std::filesystem::create_directory(request.directory))
         throw std::runtime_error("require a new output directory");

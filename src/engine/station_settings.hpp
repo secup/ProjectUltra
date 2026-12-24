@@ -146,8 +146,7 @@ struct StationSettings {
     // The OFDM rung command at the receiver (docs/design/engine.md, The OFDM rung command): the
     // controller's measured H, C_sr and bound. Absent (the default), the OFDM controller wishes
     // nothing; the sender still steps down on its own and the robust controller still commands
-    // (receiver_commands turns both off). No value exists in src: the app's is set from the
-    // campaigns (rate.md).
+    // (receiver_commands turns both off). A real station sets ofdmRatePolicy(band).
     std::optional<rate::OfdmRatePolicy> ofdm_rate;
     // Whether this station, receiving, commands the sender's rung (both sides' controllers). Off,
     // a study's hold arm: the ACKs carry no wish but a script's, and the sender moves only on its
