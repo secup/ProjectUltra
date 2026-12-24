@@ -92,6 +92,28 @@ class RecordedTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "a session in two bands"):
             v1.ledger(self.root, 431000, False, "narrow")
 
+    def test_a_false_answer_can_name_a_rate_outside_the_table(self):
+        # 64QAM R1/3, seven codewords: 5 of 21 carriers are pilots, 48 symbols. v1 sizes it as R1/2.
+        ofdm = dict(waveform="OFDM-NARROW", modulation="64QAM", codewords=7, symbol_samples=2240,
+                    coded_bits_per_symbol=126, air_bits=4536, info_bits=2240, capacity_bytes=272,
+                    data_samples=48*2240, raw_bps=1350, block_bps=48000*2240/(48*2240))
+        # DBPSK carries the rate itself: 216 or 567 bits of 648.
+        mc = {rate: dict(waveform="MC-DPSK", modulation="DBPSK", codewords=1, symbol_samples=1024,
+                         coded_bits_per_symbol=8, air_bits=648, info_bits=info, capacity_bytes=info//8 - 4,
+                         data_samples=81*1024, raw_bps=48000*8*bits/(1024*648),
+                         block_bps=48000*info/(81*1024))
+              for rate, bits, info in (("R1/3", 216, 184), ("R7/8", 567, 528))}
+        for rate in v1.UNLISTED:
+            for band, row in (("narrow", ofdm), ("wide", mc[rate])):
+                with self.subTest(rate=rate, waveform=row["waveform"]):
+                    files(self.root, [level()], [frame(rate=rate, session_rate=rate, **row)])
+                    self.assertEqual(v1.ledger(self.root, 175000, False, band).modes[0][2], rate)
+                    with self.assertRaisesRegex(ValueError, "a rate v1 does not use"):
+                        v1.ledger(self.root, 175000, True, band)
+        files(self.root, [level()], [frame(rate="R2/5", session_rate="R2/5", **ofdm)])
+        with self.assertRaisesRegex(ValueError, "unsupported v1 coding"):
+            v1.ledger(self.root, 175000, False, "narrow")
+
     def test_data_cannot_play_before_queueing(self):
         for queued in (25001, 180000):
             with self.subTest(queued=queued), self.assertRaisesRegex(ValueError, "key span"):

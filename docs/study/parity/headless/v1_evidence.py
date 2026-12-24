@@ -16,6 +16,10 @@ DATA = """station key_down queued samples frame_start frame_end completed member
 waveform modulation rate codewords symbol_samples coded_bits_per_symbol air_bits
 info_bits capacity_bytes data_samples raw_bps block_bps session_rate pad compact""".split()
 BITS = {"R1/4": 162, "R1/2": 324, "R2/3": 432, "R3/4": 486, "R5/6": 540}
+# Rates no v1 station chooses. A caller that takes noise for its tone answer can enter a session at
+# one. v1 sizes its OFDM frames there as R1/2, its MC-DPSK frames at the rate's own fraction.
+UNLISTED = {"R1/3": 216, "R7/8": 567}
+RATES = "R1/4 R1/3 R1/2 R2/3 R3/4 R5/6 R7/8".split()
 OFDM = {"BPSK": 1, "QPSK": 2, "8PSK": 3, "16QAM": 4, "32QAM": 5, "64QAM": 6}
 # Each band's OFDM: name, samples of a symbol with its prefix, carriers.
 BANDS = {"wide": ("OFDM-CHIRP", 1024 + 96, 59), "narrow": ("OFDM-NARROW", 2048 + 192, 21)}
@@ -67,22 +71,23 @@ def grid(modulation, rate):
 def geometry(row, band):
     """Check the actual member against its band's v1 profile at c683e31b."""
     rate, session = row["rate"], row["session_rate"]
-    require(rate in BITS and session in BITS, "unsupported v1 coding")
+    require(rate in RATES and session in RATES, "unsupported v1 coding")
     n = number(row, "codewords", 1)
     require(n <= 16, "oversize codeword count")
     mod = row["modulation"]
     compact, pad = flag(row, "compact"), flag(row, "pad")
-    coded, nominal = 648 * n, BITS[rate] * n
     ofdm, prefixed_symbol, carriers = BANDS[band]
+    block_bits = BITS.get(rate) or (BITS["R1/2"] if row["waveform"] == ofdm else UNLISTED[rate])
+    coded, nominal = 648 * n, block_bits * n
     if row["waveform"] == ofdm:
         require(mod in OFDM and not (pad and compact), "wrong OFDM mode")
         if rate != session:
-            require(band == "wide" and compact and number(row, "members") == 1 and BITS[rate] < BITS[session]
+            require(band == "wide" and compact and number(row, "members") == 1 and RATES.index(rate) < RATES.index(session)
                     and grid(mod, rate) == grid(mod, session), "unexpected lone code")
         symbol = prefixed_symbol
         width = carriers * OFDM[mod]
         per_symbol = (carriers - math.ceil(carriers / grid(mod, rate))) * OFDM[mod]
-        info = n * (BITS[rate] // 8)
+        info = n * (block_bits // 8)
         capacity = 0 if pad else info - (8 if compact else 19)
     else:
         # A session called at 500 Hz is OFDM on every rung.
@@ -162,6 +167,7 @@ def ledger(folder, elapsed, received, band):
                     and number(row, "seq") < 65536, "member order")
             used = session_band(row, band, received)
             require(session.setdefault(who, used) == used, "a session in two bands")
+            require(not received or row["session_rate"] in BITS, "a receipt at a rate v1 does not use")
             profile = geometry(row, used)
             data_samples += number(row, "data_samples")
             if who == "A" and complete:

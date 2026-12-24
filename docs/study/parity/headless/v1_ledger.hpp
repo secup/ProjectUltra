@@ -50,6 +50,16 @@ struct V1Ledger {
     }
 
    private:
+    // Information bits per 648 coded ones. v1 sizes an OFDM frame at a rate without a code as
+    // R1/2, and the compact MC-DPSK frame at any rate's own fraction.
+    static std::uint64_t blockBits(ultra::protocol::WaveformMode mode, ultra::CodeRate rate) {
+        if (mode == ultra::protocol::WaveformMode::MC_DPSK) {
+            if (rate == ultra::CodeRate::R1_3) return 648 / 3;
+            if (rate == ultra::CodeRate::R7_8) return 648 / 8 * 7;
+        }
+        return ultra::protocol::v2::getInfoBitsForRate(rate);
+    }
+
     // The connected station installs compact frames for each session. A lone
     // compact OFDM member has no descriptor. The encoder restores its session
     // setting before returning, so ask the same grid and fit predicates which
@@ -86,7 +96,9 @@ struct V1Ledger {
         const int cw = header.total_cw;
         if ((!single || !protocol::isOFDMMode(mode)) && cw != modem.getFixedFrameCodewords())
             return false;
-        if (!wire::isWireDataMode(mod, rate) || cw != wire::sanitizeFixedFrameCodewords(cw))
+        // Not the rate: a caller that takes noise for its tone answer enters the session the false
+        // word names, and v1 transmits the two rates its table lacks (R1/3 and R7/8) like any.
+        if (!wire::isWireModulation(mod) || cw != wire::sanitizeFixedFrameCodewords(cw))
             return false;
         row.waveform = protocol::waveformModeToString(mode);
         row.modulation = modulationToString(mod);
@@ -107,7 +119,7 @@ struct V1Ledger {
         if (!row.data_samples || (!row.capacity_bytes && !row.pad) || !row.air_bits) return false;
         // Raw assumes every carrier carries data. Scale nominal information
         // by actual coded length, including any shortening at this rung.
-        const double nominal = static_cast<double>(wire::getInfoBitsForRate(rate) * row.codewords);
+        const double nominal = static_cast<double>(blockBits(mode, rate) * row.codewords);
         const double clock = airtime::kSampleRateHz;
         row.raw_bps = clock * static_cast<double>(row.coded_bits_per_symbol) * nominal /
                       static_cast<double>(row.symbol_samples * row.air_bits);

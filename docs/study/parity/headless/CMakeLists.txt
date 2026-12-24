@@ -84,6 +84,24 @@ add_executable(test_v1_ledger test_v1_ledger.cpp)
 target_link_libraries(test_v1_ledger PRIVATE v1_station)
 add_test(NAME v1_ledger COMMAND test_v1_ledger)
 
+# Every session a false tone answer can name, on the station itself (v1_adapter.cpp is part of it).
+add_executable(test_false_answer test_false_answer.cpp)
+target_compile_definitions(test_false_answer PRIVATE ULTRA_V1_BUILD)
+target_link_libraries(test_false_answer PRIVATE v1_station)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(answers "${CMAKE_CURRENT_BINARY_DIR}/false-answers")
+add_test(NAME v1_false_answer_clear COMMAND ${CMAKE_COMMAND} -E rm -rf ${answers})
+set_tests_properties(v1_false_answer_clear PROPERTIES FIXTURES_SETUP false_answers)
+# 17 constellations at 7 rates, a message and a file each.
+foreach(shard RANGE 7)
+  add_test(NAME v1_false_answer_${shard} COMMAND test_false_answer ${answers} ${shard} 8 60 7)
+  set_tests_properties(v1_false_answer_${shard} PROPERTIES
+    FIXTURES_SETUP false_calls FIXTURES_REQUIRED false_answers)
+endforeach()
+add_test(NAME v1_false_answer_read COMMAND ${Python3_EXECUTABLE} -B
+  ${CMAKE_CURRENT_SOURCE_DIR}/check_false_answer.py ${answers} 238)
+set_tests_properties(v1_false_answer_read PROPERTIES FIXTURES_REQUIRED false_calls)
+
 if(TARGET transfer_sweep_calls)
   add_library(v1_card STATIC v1_card.cpp)
   target_link_libraries(v1_card PUBLIC transfer_sweep_calls ultra_tx v1_adapter)
