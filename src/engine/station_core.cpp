@@ -93,6 +93,7 @@ StationCore::Impl::Impl(const StationSettings& s)
     assert(validStationSettings(s));
     if (s.trace_capacity > 0)
         traces = std::make_unique<audio::SpscQueue<CallTrace>>(s.trace_capacity);
+    if (s.record_to) recorder = std::make_unique<audio::Recorder>(*s.record_to);
 }
 
 bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b) {
@@ -334,9 +335,20 @@ bool StationCore::period(std::span<const float> heard, std::span<float> played) 
     Impl& s = *impl_;
     // The announced deaf-after holds for one period size only.
     assert(played.size() == heard.size());
-    if (s.settings.threading == Threading::Threads) return s.periodThreads(heard, played);
-    assert(s.period_size == 0 || static_cast<SampleTime>(heard.size()) == s.period_size);
-    return s.periodInline(heard, played);
+    assert(s.settings.threading == Threading::Threads || s.period_size == 0 ||
+           static_cast<SampleTime>(heard.size()) == s.period_size);
+    const bool ptt = s.settings.threading == Threading::Threads ? s.periodThreads(heard, played)
+                                                                : s.periodInline(heard, played);
+    if (s.recorder) s.recorder->note(heard, played);
+    return ptt;
+}
+
+std::uint64_t StationCore::recordingLost() const {
+    return impl_->recorder ? impl_->recorder->lost() : 0;
+}
+
+bool StationCore::recordingFailed() const {
+    return impl_->recorder && impl_->recorder->failed();
 }
 
 bool StationCore::transmitting() const {

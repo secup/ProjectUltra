@@ -290,7 +290,8 @@ The status a frontend shows (call, rung, signal heard, transfer progress, receiv
 ([engine.md](docs/design/engine.md#status); Windows).
 PTT by a serial port's RTS or DTR line or by CAT through rigctld is written
 ([audio.md](docs/design/audio.md#ptt); Windows). Next: a try against a real rigctld and a real
-serial interface.
+serial interface. A recording of all a station hears and plays, off by default, is written
+([audio.md](docs/design/audio.md#recording); Windows).
 
 Gate: the TNC compatibility suite and a GUI smoke run. GUI, TNC API and CLI on `engine` only; the
 operator's setup note on the radio's IF filter (link.md, Open). The expected time shown before a

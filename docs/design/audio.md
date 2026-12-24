@@ -81,6 +81,22 @@ may block and the callback never may.
   200 ms for rigctld. `PttLine::slowestCommand` reports what was measured, polls included. For
   rigctld it includes the radio's answer, so it can read higher than the true keying delay.
 
+## Recording
+
+`Recorder` writes what a station hears and plays, whole, so that a test on the air can be studied
+and replayed afterwards. Off unless `engine::StationSettings::record_to` names a folder.
+
+- **The file:** WAV, 48 kHz, 16-bit, two channels: the card's input as it came (before the station
+  masks its own key-downs) and its output. Both follow the card's clock. An hour a file, some
+  700 MB, named by the UTC time it begins. No callsign is in the name.
+- **The callback only queues** blocks into an `SpscQueue` with room for ten seconds. The writer
+  thread does the rest.
+- **A slow disk** loses blocks, never audio on the air. Silence of the same length stands in for
+  them, so every sample keeps its time, and `lost()` counts them for the operator.
+- **A disk that fails** stops the recording (`failed()`), and the station runs on.
+- **A crash or a power cut** costs about the last second: the header's length is brought up to date
+  every second.
+
 ## Playout
 
 - **Air time.** A sample written at card position p reaches the radio at p + output latency.

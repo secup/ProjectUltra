@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "audio/playout.hpp"
+#include "audio/recorder.hpp"
 #include "audio/spsc_queue.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
@@ -308,7 +309,8 @@ struct StationCore::Impl {
     // Key-downs whose audio ran out before its end (KeyDownReport::first_missing): a render that
     // missed its deadline without stopping. A streamed burst stops instead; any is a fault.
     std::atomic<std::uint64_t> underruns{0};
-    StatusKeeper shown;  // what the frontend shows (station_status.cpp)
+    std::unique_ptr<audio::Recorder> recorder;  // StationSettings::record_to
+    StatusKeeper shown;                         // what the frontend shows (station_status.cpp)
     // The transmitter's duty (station_duty.cpp): every key-down's audio, the reading the frontend
     // shows, and whether the limit's warning stands.
     DutyMeter duty_meter;

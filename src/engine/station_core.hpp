@@ -258,6 +258,10 @@ class StationCore {
     // envelope could not schedule (RenderLate). Any is a fault the frontend should show: a
     // streamed burst that falls behind otherwise stops whole.
     std::uint64_t underruns() const;
+    // Any thread, with StationSettings::record_to: samples missing from the recording, and that it
+    // stopped (the folder cannot be written, the disk is full). The station runs on either way.
+    std::uint64_t recordingLost() const;
+    bool recordingFailed() const;
     // The render bound of one frame the next streamed burst is scheduled at: the declared
     // frame_render_bound, or the longest frame render the last burst measured if longer.
     SampleTime streamedFrameBound() const;

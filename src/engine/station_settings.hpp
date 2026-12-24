@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <vector>
 
@@ -113,6 +114,9 @@ struct StationSettings {
     // as it holds the receiver's events decode_bound; a VOX lead-in grows to fill the wait.
     // answerLateness charges the longer of R and the key-up. 0, the default, renders at once.
     SampleTime render_bound = 0;
+    // Records everything heard and played into files in this folder (audio::Recorder), as evidence
+    // of a test on the air. Unset, the default: nothing is written.
+    std::optional<std::filesystem::path> record_to = std::nullopt;
     // The call trace's room (call_trace.hpp): 0, off, records nothing. A tool sizes it for what it
     // drains between takeTraces calls; a record finding it full is lost, latching traceOverflowed.
     std::size_t trace_capacity = 0;
