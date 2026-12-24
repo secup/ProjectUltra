@@ -73,6 +73,25 @@ class RecordedTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             v1.ledger(self.root, 175000, True, "narrow")
 
+    def test_a_false_answer_can_open_a_wideband_session_at_500_hz(self):
+        files(self.root, [level()], [frame()])
+        self.assertEqual(v1.ledger(self.root, 175000, False, "narrow").modes[0][0], "OFDM-CHIRP")
+        # A call whose peer received never does, the row still holds the wideband's numbers, and a station
+        # keeps to one session.
+        with self.assertRaisesRegex(ValueError, "a receipt in another band's mode"):
+            v1.ledger(self.root, 175000, True, "narrow")
+        files(self.root, [level()], [frame(symbol_samples=2240)])
+        with self.assertRaisesRegex(ValueError, "symbol_samples"):
+            v1.ledger(self.root, 175000, False, "narrow")
+        narrow = dict(waveform="OFDM-NARROW", modulation="8PSK", rate="R2/3", session_rate="R2/3",
+                      symbol_samples=2240, coded_bits_per_symbol=63, info_bits=3456,
+                      capacity_bytes=424, data_samples=96*2240, raw_bps=900,
+                      block_bps=48000*3456/(96*2240), samples=250000, key_down=1, queued=180000,
+                      frame_start=181000, frame_end=431000)
+        files(self.root, [level(), level(queued=180000, samples=250000)], [frame(), frame(**narrow)])
+        with self.assertRaisesRegex(ValueError, "a session in two bands"):
+            v1.ledger(self.root, 431000, False, "narrow")
+
     def test_data_cannot_play_before_queueing(self):
         for queued in (25001, 180000):
             with self.subTest(queued=queued), self.assertRaisesRegex(ValueError, "key span"):

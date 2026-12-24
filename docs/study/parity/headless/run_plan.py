@@ -162,7 +162,7 @@ def run_pair(args, index, case, failed):
             elif generation == "v1":
                 # Stop before launching the second process on bad baseline evidence.
                 first = read(folder / "v1", "v1", case)
-                ledger(folder / "v1", round(first.elapsed_s * HZ), first.delivered,
+                ledger(folder / "v1", round(first.elapsed_s * HZ), first.received,
                        case.band)
         pins(args)
         record_pair(args, index, case, verify=False)

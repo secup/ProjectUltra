@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import evidence
+from test_v1_evidence import files, frame, level
 
 
 CASE = evidence.Case("file", 100, 21, "wide", "good", 5, 0, "none", "slowest", evidence.HZ)
@@ -305,6 +306,25 @@ class EvidenceTest(unittest.TestCase):
             self.assertEqual(late.dial_bps, 0)
             self.assertTrue(late.timeout)
             self.assertIsNone(late.transfer_s)
+
+    def test_a_receipt_rules_out_a_false_answer_even_when_the_final_ack_is_lost(self):
+        case = replace(CASE, band="narrow", limit=480000)
+        lost = dict(ROW, band="narrow", limit="480000", confirmed="-1", confirmations="0",
+                    timeout="1", delivered="0", elapsed="480000")
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files(root, [level()], [frame()])  # the caller's DATA, in a wideband session
+
+            def pair(**changes):
+                with (root / "call.csv").open("w", encoding="utf-8", newline="") as out:
+                    csv.writer(out).writerows([HEADER, dict(lost, **changes).values()])
+                evidence.read_pair(root, root / "v2", case)
+
+            with self.assertRaisesRegex(ValueError, "a receipt in another band's mode"):
+                pair(received="200000")
+            # With nothing received v1's evidence stands, and the reader goes on to v2's.
+            with self.assertRaises(FileNotFoundError):
+                pair(peer_up="-1", received="-1", receipts="0", matches="0")
 
     def test_v2_receipt_needs_data_even_when_the_final_ack_is_lost(self):
         hz = evidence.HZ
