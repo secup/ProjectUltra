@@ -53,9 +53,9 @@ class CallControl {
 
     // A change ends every incoming call still waiting for the operator.
     void takeCalls(Answering answering);
-    // The operator's word on the IncomingCall of this caller and seq, if that very call waits.
-    void acceptCall(const wire::Callsign& caller, std::uint16_t seq);
-    void refuseCall(const wire::Callsign& caller, std::uint16_t seq);
+    // The operator's word on the IncomingCall of this caller, seq and band, if it waits.
+    void acceptCall(const wire::Callsign& caller, std::uint16_t seq, Band band);
+    void refuseCall(const wire::Callsign& caller, std::uint16_t seq, Band band);
     // True when an idle station starts a call to a distinct address and queues its first job.
     // Supply the exact encoded byte count before any short-call callsign item, zero if unknown.
     bool call(const wire::Callsign& peer, std::size_t stream_bytes = 0);
@@ -226,9 +226,9 @@ class CallControl {
         SampleTime heard_at;  // its latest Connect's start
         SampleTime until;     // no Connect starting by then: it stopped calling
         enum class Verdict : std::uint8_t { None, Accepted, Refused } verdict = Verdict::None;
+        bool isCall(std::uint16_t s, Band band) const { return seq == s && call.band == band; }
     };
-    // Whether an idle station answers this Connect, its answer due at `due`; under
-    // Answering::Ask the operator hears of it instead until they accept.
+    // Whether an idle station answers this Connect, due at `due`; if asking, once accepted.
     bool answersCall(const Heard& heard, SampleTime due);
     Waiting* waitingFor(const wire::Callsign& caller);
     void emitWaiting(CallEventKind kind, const Waiting& waiting);

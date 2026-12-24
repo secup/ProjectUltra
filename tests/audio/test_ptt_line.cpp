@@ -131,9 +131,12 @@ ULTRA_TEST(aReleaseBetweenTwoLooksReachesTheRadio) {
     FakeRadio radio;
     PttDriver driver(radio, kLimits);
     driver.step(1, 1, 480);
+    CHECK(driver.answered() == 2);
     driver.step(3, 2, kLimits.longest);
+    CHECK(driver.answered() == 4);  // keyed before and after: two commands to time all the same
     CHECK(radio.commands == std::vector<bool>({false, true, false, true}));
     driver.step(3, 3, kLimits.longest + 960);
+    CHECK(driver.answered() == 4);
     CHECK(radio.on && driver.fault() == PttFault::None);
     // A whole key-down missed: nothing to send but the release.
     driver.step(6, 4, kLimits.longest + 1'440);

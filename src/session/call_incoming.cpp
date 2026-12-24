@@ -17,15 +17,16 @@ void CallControl::takeCalls(Answering answering) {
     endWaiting();
 }
 
-void CallControl::acceptCall(const wire::Callsign& caller, std::uint16_t seq) {
+void CallControl::acceptCall(const wire::Callsign& caller, std::uint16_t seq, Band band) {
     Waiting* waiting = waitingFor(caller);
-    if (waiting && waiting->seq == seq && waiting->verdict == Waiting::Verdict::None)
+    if (waiting && waiting->isCall(seq, band) && waiting->verdict == Waiting::Verdict::None)
         waiting->verdict = Waiting::Verdict::Accepted;
 }
 
-void CallControl::refuseCall(const wire::Callsign& caller, std::uint16_t seq) {
+void CallControl::refuseCall(const wire::Callsign& caller, std::uint16_t seq, Band band) {
     Waiting* waiting = waitingFor(caller);
-    if (!waiting || waiting->seq != seq || waiting->verdict == Waiting::Verdict::Refused) return;
+    if (!waiting || !waiting->isCall(seq, band) || waiting->verdict == Waiting::Verdict::Refused)
+        return;
     waiting->verdict = Waiting::Verdict::Refused;
     emitWaiting(CallEventKind::IncomingGone, *waiting);
 }
@@ -59,7 +60,7 @@ bool CallControl::answersCall(const Heard& heard, SampleTime due) {
     const auto& request = std::get<wire::Connect>(heard.frame.body);
     Waiting* waiting = waitingFor(request.caller);
     if (waiting && heard.start <= waiting->heard_at) return false;  // one chirp, read twice
-    if (waiting && (waiting->seq != heard.frame.seq || waiting->call.band != heard.band)) {
+    if (waiting && !waiting->isCall(heard.frame.seq, heard.band)) {
         // Not that call's retry: the caller dialled anew, and the operator's word was on the last.
         tellGone(*waiting);
         *waiting = Waiting{};

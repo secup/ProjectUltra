@@ -26,12 +26,14 @@ bool StationCore::takeCalls(session::Answering answering) {
     return impl_->command({.kind = Command::Kind::TakeCalls, .answering = answering});
 }
 
-bool StationCore::acceptCall(const wire::Callsign& caller, std::uint16_t seq) {
-    return impl_->command({.kind = Command::Kind::AcceptCall, .to = caller, .seq = seq});
+bool StationCore::acceptCall(const wire::Callsign& caller, std::uint16_t seq, Band band) {
+    return impl_->command(
+        {.kind = Command::Kind::AcceptCall, .to = caller, .seq = seq, .band = band});
 }
 
-bool StationCore::refuseCall(const wire::Callsign& caller, std::uint16_t seq) {
-    return impl_->command({.kind = Command::Kind::RefuseCall, .to = caller, .seq = seq});
+bool StationCore::refuseCall(const wire::Callsign& caller, std::uint16_t seq, Band band) {
+    return impl_->command(
+        {.kind = Command::Kind::RefuseCall, .to = caller, .seq = seq, .band = band});
 }
 
 }  // namespace ultra::engine

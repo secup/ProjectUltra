@@ -53,6 +53,7 @@ void PttDriver::step(std::uint64_t edges, std::uint64_t periods, SampleTime now)
     if (at_ == At::Keyed) return;
     if (radio_.set(true)) {
         at_ = At::Keyed;
+        ++answered_;
         return;
     }
     // The command may have reached the radio and only its answer been lost.
@@ -65,6 +66,7 @@ bool PttDriver::release() {
     if (at_ == At::Released) return true;
     if (radio_.set(false)) {
         at_ = At::Released;
+        ++answered_;
         return true;
     }
     at_ = At::Unknown;
@@ -99,10 +101,10 @@ void PttLine::run() {
     SampleTime last = samplesSince(start);
     while (!stop_.load(std::memory_order_acquire)) {
         const SampleTime now = samplesSince(start);
-        const bool was = driver_.keyed();
+        const std::uint64_t before = driver_.answered();
         driver_.step(source_.edges(), source_.periods(), now);
         const SampleTime done = samplesSince(start);
-        if (driver_.keyed() != was)
+        if (driver_.answered() != before)
             slowest_.store(std::max(slowest_.load(std::memory_order_relaxed), done - last),
                            std::memory_order_relaxed);
         last = now;

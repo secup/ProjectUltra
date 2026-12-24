@@ -189,7 +189,7 @@ frames it can accept and which key it uses.
 engine's control step feeds it and carries out what it asks.
 
 - **Inputs** include the operator's `call(peer, stream_bytes)`, `hangUp()`,
-  `takeCalls(Answering)`, `acceptCall(caller, seq)` and `refuseCall(caller, seq)`.
+  `takeCalls(Answering)`, `acceptCall(caller, seq, band)` and `refuseCall(caller, seq, band)`.
   The engine passes each decoded control frame and its chirp start to `heard(Heard)`, and the
   frame end and hears-again from each `audio::KeyDownReport` to `sent(Sent)`. Session has no
   audio dependency. Its only clock is `rx`'s `decidedThrough()`, via `advance(decided_through)`.
@@ -252,8 +252,9 @@ ended. The station keys nothing before that.
   wire's ConnectNak is not sent.
 - Each caller waits by its callsign, for one call: a Connect with another seq, or on the other
   band, is a new dial. The old wait ends, and the operator is asked anew. Their word names the
-  call's seq, so a late click cannot decide the next call. Answering one, a call of the station's own or a change of
-  `takeCalls` ends every other wait.
+  call's seq and band, so a late click cannot decide the next call: a caller that starts again may
+  repeat its seq. Answering one, a call of the station's own or a change of `takeCalls` ends every
+  other wait.
 - A short call's signature names no caller, so an asking station leaves it unanswered and the
   caller's full Connect follows: asking costs one lost short attempt.
 - A renewed call from the peer of a live call, and a crossed call, are answered without asking: the

@@ -61,6 +61,8 @@ class PttDriver {
     // Releases the radio if it may be keyed; true once it is released.
     bool release();
     bool keyed() const { return at_ == At::Keyed; }
+    // The commands the radio has answered; one step may send two.
+    std::uint64_t answered() const { return answered_; }
     PttFault fault() const;
 
    private:
@@ -70,6 +72,7 @@ class PttDriver {
     std::uint64_t edges_ = 0;
     At at_ = At::Unknown;  // released once at the start, whatever the path was left at
     bool refused_ = false;
+    std::uint64_t answered_ = 0;
 };
 
 class PttLine {

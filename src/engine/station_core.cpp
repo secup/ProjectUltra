@@ -174,10 +174,10 @@ void StationCore::Impl::takeCommands() {
                 calls->takeCalls(command.answering);
                 break;
             case Command::Kind::AcceptCall:
-                calls->acceptCall(command.to, command.seq);
+                calls->acceptCall(command.to, command.seq, command.band);
                 break;
             case Command::Kind::RefuseCall:
-                calls->refuseCall(command.to, command.seq);
+                calls->refuseCall(command.to, command.seq, command.band);
                 break;
             case Command::Kind::SendFile:
                 pending_file = std::move(command.file);

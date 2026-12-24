@@ -11,8 +11,8 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   - `StationCore(StationSettings)`;
   - `period(heard, played) -> ptt`: the sound card's callback;
   - `start()` / `stop()`: Threads only;
-  - commands `call(to)`, `hangUp()`, `takeCalls(answering)`, `acceptCall(caller, seq)` and
-    `refuseCall(caller, seq)` (session.md, The operator accepts). A false return means the command queue was full.
+  - commands `call(to)`, `hangUp()`, `takeCalls(answering)`, `acceptCall(caller, seq, band)` and
+    `refuseCall(caller, seq, band)` (session.md, The operator accepts). A false return means the command queue was full.
     A queued call to this station's own hash produces `CallFailed` without a transmission.
   - `poll(events)` for `StationEvent`s;
   - `now()`.

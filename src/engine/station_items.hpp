@@ -7,6 +7,7 @@
 #include <limits>
 #include <optional>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "engine/data_receiver.hpp"
@@ -80,6 +81,7 @@ struct Command {
     link::FileStream file{};  // prepared content
     session::Answering answering = session::Answering::Off;  // TakeCalls
     std::uint16_t seq = 0;                                   // AcceptCall or RefuseCall: the call's
+    Band band = Band::Wide;                                  // and its band
 };
 
 struct PeerQueue {

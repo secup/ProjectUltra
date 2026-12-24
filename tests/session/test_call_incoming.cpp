@@ -33,8 +33,8 @@ struct Rung {
         b.control.heard(heardOf(connect));
     }
 
-    void accept() { b.control.acceptCall(callsignOf("VE2ABC"), connect.frame.seq); }
-    void refuse() { b.control.refuseCall(callsignOf("VE2ABC"), connect.frame.seq); }
+    void accept() { b.control.acceptCall(callsignOf("VE2ABC"), connect.frame.seq, Band::Wide); }
+    void refuse() { b.control.refuseCall(callsignOf("VE2ABC"), connect.frame.seq, Band::Wide); }
 
     // A hangs up and dials at once; its new Connect is heard by B.
     void dialAgain() {
@@ -141,11 +141,40 @@ ULTRA_TEST(aNewDialFromTheSameStationIsANewCall) {
         CHECK((eventsOf(r.b.control) ==
                std::vector{Kind::IncomingCall, Kind::IncomingGone, Kind::IncomingCall}));
         // A click on the old call, late, decides nothing.
-        r.b.control.acceptCall(callsignOf("VE2ABC"), old);
-        r.b.control.refuseCall(callsignOf("VE2ABC"), old);
+        r.b.control.acceptCall(callsignOf("VE2ABC"), old, Band::Wide);
+        r.b.control.refuseCall(callsignOf("VE2ABC"), old, Band::Wide);
         CHECK(r.again() && r.b.control.state() == CallState::Idle);
         r.accept();
         CHECK(r.again() && r.b.control.state() == CallState::Answered);
+    }
+}
+
+// A caller that started again repeats its seq: on the other band it is another call all the same,
+// and a word on the first decides nothing on it.
+ULTRA_TEST(theOperatorsWordNamesTheBandToo) {
+    for (const bool accepted : {true, false}) {
+        Rung r;
+        const std::uint16_t seq = r.connect.frame.seq;
+        Heard narrow = heardOf(r.connect);
+        narrow.band = Band::Narrow;
+        narrow.start = r.connect.end;
+        r.b.control.heard(narrow);
+        CHECK((eventsOf(r.b.control) ==
+               std::vector{Kind::IncomingCall, Kind::IncomingGone, Kind::IncomingCall}));
+        if (accepted) {
+            r.accept();  // the wide call's
+        } else {
+            r.refuse();
+        }
+        CHECK(eventsOf(r.b.control).empty());
+        narrow.start += narrow.samples + 1;
+        r.b.control.heard(narrow);
+        CHECK(r.b.control.state() == CallState::Idle);
+        CHECK((eventsOf(r.b.control) == std::vector{Kind::IncomingCall}));
+        r.b.control.acceptCall(callsignOf("VE2ABC"), seq, Band::Narrow);
+        narrow.start += narrow.samples + 1;
+        r.b.control.heard(narrow);
+        CHECK(r.b.control.state() == CallState::Answered);
     }
 }
 
