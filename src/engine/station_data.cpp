@@ -291,12 +291,22 @@ void StationCore::Impl::noteEvidence(SampleTime air) {
     if (!pastLinkLost(air)) last_evidence = std::max(last_evidence, air);
 }
 
-// An ACK that had to key a period ago to start within its envelope: the peer has stopped listening
-// for it, and it would meet the peer's next turn.
-void StationCore::Impl::dropLateAcks(SampleTime take_until) {
-    std::erase_if(acks_due, [&](const AckJob& ack) {
-        return keysNow(ack.not_before + wire::kMaxAnswerLateness, take_until - period_size);
-    });
+// An ACK's key-down, keyed in the period ending at `take_until`; none when its frames could only
+// start past the answer envelope: the peer has stopped listening, and they would meet its next turn.
+std::optional<audio::KeyDown> StationCore::Impl::ackKeyDown(const AckJob& ack,
+                                                            SampleTime take_until) const {
+    const audio::KeyingTiming& k = settings.keying;
+    audio::KeyDown key_down = keyDownAt(ack.not_before, take_until);
+    const SampleTime start = audio::audioStart(k, ack.not_before, key_down.lead_in,
+                                               key_down.frames_ready, take_until - period_size) +
+                             static_cast<SampleTime>(key_down.lead_in) + k.output_latency;
+    if (start > ack.not_before + wire::kMaxAnswerLateness) return std::nullopt;
+    std::vector<float> audio = tx::voxLeadIn(key_down.lead_in, settings.peak);
+    const std::vector<float> frames =
+        tx::renderAck(data_band, ack.word, ack.key, *ack.shape, settings.peak);
+    audio.insert(audio.end(), frames.begin(), frames.end());
+    key_down.audio = std::make_unique<audio::KeyDownAudio>(std::move(audio));
+    return key_down;
 }
 
 // After session's jobs: the answerer's ACKs, then the sender's next burst, each when Playout would
@@ -306,23 +316,19 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
     // The call's generation as the loop began: an iteration that ended the call (its sender's
     // limits spent) keys nothing more.
     const std::uint32_t generation = *data_generation;
-    dropLateAcks(take_until);
     while (data_generation == generation && playout.readyToKey(take_until - period_size)) {
         audio::KeyDown key_down{};
         KeyedJob keyed_job{KeyedJob::Kind::Ack, generation};
         if (!acks_due.empty()) {
-            const AckJob& ack = acks_due.front();
+            const AckJob ack = acks_due.front();
+            if (!keysNow(ack.not_before, take_until)) return;
+            acks_due.pop_front();
+            std::optional<audio::KeyDown> in_time = ackKeyDown(ack, take_until);
+            if (!in_time) continue;
+            key_down = std::move(*in_time);
             keyed_job.word = ack.word;
             keyed_job.rx_burst = ack.rx_burst;
             keyed_job.named_from = ack.named_from;
-            if (!keysNow(ack.not_before, take_until)) return;
-            key_down = keyDownAt(ack.not_before, take_until);
-            std::vector<float> audio = tx::voxLeadIn(key_down.lead_in, settings.peak);
-            const std::vector<float> ack_audio =
-                tx::renderAck(data_band, ack.word, ack.key, *ack.shape, settings.peak);
-            audio.insert(audio.end(), ack_audio.begin(), ack_audio.end());
-            key_down.audio = std::make_unique<audio::KeyDownAudio>(std::move(audio));
-            acks_due.pop_front();
         } else if (data_tx) {
             if (calls->askingAfterBurst() || senderEnded(from)) return;
             const std::optional<SampleTime> ready = data_tx->readyAt();

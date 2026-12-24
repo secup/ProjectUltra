@@ -146,7 +146,7 @@ struct StationCore::Impl {
     void reportAck(const KeyedJob& job, const audio::KeyDownReport& report);
     void reportAsk(const audio::KeyDownReport& report);
     void repeatAck(SampleTime asked_at, SampleTime not_before);
-    void dropLateAcks(SampleTime take_until);
+    std::optional<audio::KeyDown> ackKeyDown(const AckJob& ack, SampleTime take_until) const;
     void submitData(SampleTime from, SampleTime take_until);
     void renderStep(SampleTime now);
     void checkLinkLost(SampleTime decided_through);
