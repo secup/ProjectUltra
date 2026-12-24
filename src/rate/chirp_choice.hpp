@@ -3,6 +3,7 @@
 // Which chirp a station names for its peer's next frame (docs/design/rate.md, Short chirps; the
 // chirps themselves are sync's, docs/design/sync.md, Short chirps).
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -147,8 +148,10 @@ inline constexpr std::array<ShortChirpLoss, kRungs.size() + 2> kWideShortChirpLo
 }();
 
 // 500 Hz's: one row per DATA rung the band carries, then the short call's one code.
-inline constexpr std::array<ShortChirpLoss, kRungs.size()> kNarrowShortChirpLosses = [] {
-    std::array<ShortChirpLoss, kRungs.size()> rows{};
+inline constexpr std::size_t kNarrowRungs = static_cast<std::size_t>(
+    std::ranges::count_if(kRungs, [](const Rung& rung) { return carries(Band::Narrow, rung); }));
+inline constexpr std::array<ShortChirpLoss, kNarrowRungs + 1> kNarrowShortChirpLosses = [] {
+    std::array<ShortChirpLoss, kNarrowRungs + 1> rows{};
     std::size_t k = 0;
     for (const Rung& rung : kRungs)
         if (carries(Band::Narrow, rung.code))

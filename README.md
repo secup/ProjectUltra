@@ -258,7 +258,8 @@ configuration of the same code; the narrow chirp is 2.2 s (session.md, Open).
   32 % faster from 5 dB up (150 bytes: 30 s for 44); below 0 dB mixed, 12 % slower at 1024 bytes,
   AWGN -3 dB. It stays.
 - Built: the short chirp at 500 Hz, 0.63 s for 2.2 s (sync.md and rate.md, Short chirps): 4,000-byte
-  calls 3.7 % faster. The short call's setup frames always take the 336-bit code there.
+  calls 3.7 % faster (se 1.2, eight seeds a cell) with it on OFDM's bursts alone. On robust
+  bursts and setup frames, with the 336-bit code always taken there, calls showed no gain.
 - Left: that timing; the first burst's worth on 8 KB; one strong chirp reported as two, 10 ms apart
   (Mac, sync; the engine answers such a burst once); the app's band setting; the matrix.
 - Gate test: a whole 500 Hz contact through the filter, both ways, with a deep fade at the lowest

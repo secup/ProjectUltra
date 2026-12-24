@@ -24,16 +24,16 @@ ULTRA_TEST(dualChirpHasItsGeometry) {
     CHECK(std::abs(chirp[0]) < 0.001f);
 }
 
-// The Short chirp is the wideband chirp's band at a quarter of its sweep, its gaps the noise
-// reading's least (chirp_level.hpp): 0.378 s in all.
-ULTRA_TEST(aShortChirpIsAQuarterOfTheWidebandSweep) {
+// Each band's Short chirp is its chirp's band at a quarter of the sweep, its gaps the noise
+// reading's least (chirp_level.hpp): 0.378 s in all wideband, 0.628 s at 500 Hz.
+ULTRA_TEST(aShortChirpIsAQuarterOfItsBandsSweep) {
     CHECK(&chirpOf(Band::Wide, ChirpLength::Full) == &kWideChirp);
     CHECK(&chirpOf(Band::Narrow, ChirpLength::Full) == &kNarrowChirp);
     CHECK(&chirpOf(Band::Wide, ChirpLength::Short) == &kWideShortChirp);
     CHECK(&chirpOf(Band::Narrow, ChirpLength::Short) == &kNarrowShortChirp);
     bool refused = false;
     try {
-        (void)chirpOf(Band::Narrow, ChirpLength::Short);
+        (void)chirpOf(static_cast<Band>(7), ChirpLength::Short);
     } catch (const std::invalid_argument&) {
         refused = true;
     }
@@ -42,6 +42,10 @@ ULTRA_TEST(aShortChirpIsAQuarterOfTheWidebandSweep) {
           kWideShortChirp.high_hz == kWideChirp.high_hz);
     CHECK(sweepSamples(kWideShortChirp) * 4 == sweepSamples(kWideChirp));
     CHECK(2 * sweepSpacingSamples(kWideShortChirp) == 18144);  // 0.378 s
+    CHECK(kNarrowShortChirp.low_hz == kNarrowChirp.low_hz &&
+          kNarrowShortChirp.high_hz == kNarrowChirp.high_hz);
+    CHECK(sweepSamples(kNarrowShortChirp) * 4 == sweepSamples(kNarrowChirp));
+    CHECK(2 * sweepSpacingSamples(kNarrowShortChirp) == 30144);  // 0.628 s
     // Four times the sweep rate: four times the phantom a path switch can fake.
     CHECK_NEAR(phantomBoundHz(kWideShortChirp), 4.0 * phantomBoundHz(kWideChirp), 1e-9);
 }
