@@ -21,7 +21,7 @@ using namespace harness;
 namespace {
 
 ShortExchange queuedRequest(Station& caller, Station& peer) {
-    peer.control.takeCalls(true);
+    peer.control.takeCalls(Answering::Automatic);
     CHECK(caller.control.call(callsignOf("W1AW")));
     ShortExchange x;
     x.call = caller.transmit(0, peer.hash).value_or(OnAir{});
@@ -168,7 +168,7 @@ ULTRA_TEST(aStaleReportChangesNothing) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
     Station c = stationOf("K1ABC", 3);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     c.control.call(callsignOf("W1AW"));
     const OnAir from_a = a.transmit(0, b.hash).value_or(OnAir{});
@@ -201,7 +201,7 @@ ULTRA_TEST(aHangUpWithTheAnswerOnTheAirStillEndsTheCall) {
     for (const bool on_air : {true, false}) {
         Station a = stationOf("VE2ABC", 1);
         Station b = stationOf("W1AW", 2);
-        b.control.takeCalls(true);
+        b.control.takeCalls(Answering::Automatic);
         a.control.call(callsignOf("W1AW"));
         const OnAir from_a = a.transmit(0, b.hash).value_or(OnAir{});
         b.control.heard(heardOf(from_a));
@@ -230,7 +230,7 @@ ULTRA_TEST(aHangUpWithTheAnswerOnTheAirStillEndsTheCall) {
 ULTRA_TEST(anAnswerDuringTheBackoffCancelsTheRetry) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(connect));
@@ -267,7 +267,7 @@ ULTRA_TEST(theDeadlineWaitsForTheAnnouncedDeafAfter) {
     settings.reply_slack = 0;
     Station a{CallControl(settings), wire::hashCallsign(settings.me), 4801};
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(connect));
@@ -282,7 +282,7 @@ ULTRA_TEST(theDeadlineWaitsForTheAnnouncedDeafAfter) {
 ULTRA_TEST(oneReceptionIsAnsweredOnce) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(connect));
@@ -294,7 +294,7 @@ ULTRA_TEST(oneReceptionIsAnsweredOnce) {
 ULTRA_TEST(anOlderConnectCannotReopenTheCall) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     const OnAir newer = a.transmit(1000000, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(newer));
@@ -328,7 +328,7 @@ ULTRA_TEST(stationsGivenOneSeedDrawApart) {
 ULTRA_TEST(aDisconnectOfAnotherExchangeIsIgnored) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(connect));
@@ -346,7 +346,7 @@ ULTRA_TEST(aLostFinalAnswerLeavesOnlyTheAnswererConnected) {
     // (B's own timeout comes with the link, M3.)
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     SampleTime now = 0;
     int answers = 0;
@@ -367,7 +367,7 @@ ULTRA_TEST(aRedialStillTearsDownTheCallBefore) {
     // first; C's Connect follows.
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(connect));

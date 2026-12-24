@@ -42,7 +42,7 @@ sync::ChirpLength CallControl::nameChirp(wire::ControlCode code, PeerReading rea
     if (!spec) return sync::ChirpLength::Full;
     const SampleTime latest = link::replyWindow(0, peer_deaf_after_, settings_.reply_slack).latest;
     const SampleTime retry = link::replyNotBefore(latest + shortFrameSamples(band_), announced_) +
-                             exchangeSamples(std::max(announced_, peer_deaf_after_));
+                             exchangeSamples(band_, std::max(announced_, peer_deaf_after_));
     // Frames 3 and 4 are control frames at their named code: the shape the chirp heads.
     return chirpFor(band_, {tx::kControlModulation, *spec}, reading, retry);
 }
@@ -56,7 +56,8 @@ sync::ChirpLength CallControl::nameDataChirp(RungCode rung, PeerReading reading)
 }
 
 bool CallControl::takesSignatureCalls() const {
-    return settings_.short_attempts > 0 && taking_calls_ && state_ == CallState::Idle;
+    return settings_.short_attempts > 0 && answering_ == Answering::Automatic &&
+           state_ == CallState::Idle;
 }
 
 void CallControl::queueSignature(ControlJob kind, const wire::Signature& signature,
@@ -167,7 +168,7 @@ void CallControl::onShortConnect(const Heard& heard) {
         askedAfterBurst(heard);
         return;
     }
-    if (!taking_calls_) return;  // switched off since the answer: no new call
+    if (answering_ != Answering::Automatic) return;  // changed since the answer: no new call
     const wire::ControlFrame& frame = heard.frame;
     const auto& request = std::get<wire::ShortConnect>(frame.body);
     const std::uint8_t offered = servable(band_, request.waveform_mask);

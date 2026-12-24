@@ -199,7 +199,7 @@ ULTRA_TEST(aStationToldToRefuseCallsStaysSilentUntilToldToTakeThem) {
         {{.from = 0, .to = 1, .snr_db = 10.0}, {.from = 1, .to = 0, .snr_db = 10.0}}};
     const std::array<sim::CardClient*, 2> clients{&a, &b};
     sim::Air air(configs, pairs, clients, 3);
-    CHECK(b.core.takeCalls(false));
+    CHECK(b.core.takeCalls(session::Answering::Off));
     CHECK(a.core.call(wire::makeCallsign("W1AW").value_or(wire::Callsign{})));
     End end_a;
     End end_b;
@@ -215,7 +215,7 @@ ULTRA_TEST(aStationToldToRefuseCallsStaysSilentUntilToldToTakeThem) {
     }
     CHECK(end_a.frames_sent == 1 && end_a.calls == 1);  // the first Connect, unanswered
     CHECK(!b_keyed && end_b.connects == 0 && !end_a.up);
-    CHECK(b.core.takeCalls(true));  // A's retry is answered
+    CHECK(b.core.takeCalls(session::Answering::Automatic));  // A's retry is answered
     while (air.now() < samplesFromMs(150'000) && !(end_a.up && end_b.up) && !end_a.failed) {
         air.run(4800);
         end_a.take(a.core);
@@ -261,7 +261,7 @@ ULTRA_TEST(aHeldReceiverReportsTheUnprocessedSamples) {
     const sim::StationConfig config = radio();
     StationCore core(threaded("VE2ABC", config, 1));
     ReceiverGate::startControl(core);
-    CHECK(core.takeCalls(false));
+    CHECK(core.takeCalls(session::Answering::Off));
     std::array<float, 480> heard{};
     std::array<float, 480> played{};
     (void)core.period(heard, played);

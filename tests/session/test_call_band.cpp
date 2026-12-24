@@ -50,7 +50,7 @@ ULTRA_TEST(aStationAnswersOnTheBandItWasCalledOn) {
         for (const int short_attempts : {0, 1}) {
             Station a = stationOn(called, "VE2ABC", 1, short_attempts);
             Station b = stationOn(own, "W1AW", 2, short_attempts);
-            b.control.takeCalls(true);
+            b.control.takeCalls(Answering::Automatic);
             CHECK(b.control.band() == own);
             CHECK(a.control.call(callsignOf("W1AW"), 0));
             const OnAir answer = connect(a, b, short_attempts);
@@ -79,7 +79,7 @@ ULTRA_TEST(aDisconnectWaitsForItsOwnBandsReplyBehindARedial) {
         for (const bool taken_first : {false, true}) {
             Station a = stationOn(called, "VE2ABC", 1, 0);
             Station b = stationOn(own, "W1AW", 2, 0);
-            b.control.takeCalls(true);
+            b.control.takeCalls(Answering::Automatic);
             CHECK(a.control.call(callsignOf("W1AW"), 0));
             const OnAir answer = connect(a, b, 0);
             b.control.hangUp();
@@ -110,8 +110,8 @@ ULTRA_TEST(aCallHeardWhileThePeersIdentIsAwaitedIsAnsweredInTimeOrNotAtAll) {
             Station a = stationOn(called, "VE2ABC", 1, 0);
             Station b = stationOn(own, "W1AW", 2, 0);
             Station c = stationOn(own, callsign, 3, 0);
-            a.control.takeCalls(true);
-            b.control.takeCalls(true);
+            a.control.takeCalls(Answering::Automatic);
+            b.control.takeCalls(Answering::Automatic);
             CHECK(a.control.call(callsignOf("W1AW"), 0));
             const OnAir answer = connect(a, b, 0);
             a.control.hangUp();
@@ -149,8 +149,8 @@ ULTRA_TEST(aCallHeardBehindACommittedTeardownIsNotTaken) {
         Station a = stationOn(Band::Wide, "VE2ABC", 1, 0);
         Station b = stationOn(Band::Wide, "W1AW", 2, 0);
         Station again = stationOn(Band::Wide, "W1AW", 3, 0);
-        a.control.takeCalls(true);
-        b.control.takeCalls(true);
+        a.control.takeCalls(Answering::Automatic);
+        b.control.takeCalls(Answering::Automatic);
         CHECK(a.control.call(callsignOf("W1AW"), 0));
         const OnAir answer = connect(a, b, 0);
         a.control.hangUp();
@@ -166,7 +166,7 @@ ULTRA_TEST(aCallHeardBehindACommittedTeardownIsNotTaken) {
     // cannot.
     for (const bool full : {false, true}) {
         Station b = stationOn(Band::Wide, "W1AW", 2, 1);
-        b.control.takeCalls(true);
+        b.control.takeCalls(Answering::Automatic);
         constexpr std::uint8_t kTwoSeconds = 12;  // the deaf-after class of 2,040 ms
         const wire::Signature call{wire::SignatureKind::Call, b.hash, kTwoSeconds, std::nullopt};
         const SampleTime length = tx::signatureSamples(Band::Wide, call.kind);

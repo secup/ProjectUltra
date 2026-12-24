@@ -11,7 +11,8 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   - `StationCore(StationSettings)`;
   - `period(heard, played) -> ptt`: the sound card's callback;
   - `start()` / `stop()`: Threads only;
-  - commands `call(to)` and `hangUp()`. A false return means the command queue was full.
+  - commands `call(to)`, `hangUp()`, `takeCalls(answering)`, `acceptCall(caller)` and
+    `refuseCall(caller)` (session.md, The operator accepts). A false return means the command queue was full.
     A queued call to this station's own hash produces `CallFailed` without a transmission.
   - `poll(events)` for `StationEvent`s;
   - `now()`.
@@ -243,7 +244,7 @@ it. `engine::answerLateness(settings, period)` sums capture latency, the receive
 tail included, on the worse band it listens on), the decode bound, two periods, the PTT lead or the
 VOX lead-in, and output latency. It is asserted at the session's start, and a test holds the slowest
 supported station (200 ms card buffers each way, 2048-sample periods, a 500 ms CAT command or VOX
-attack) within the envelope. `StationSettings` adds `take_calls`, the run's `seed` and
+attack) within the envelope. `StationSettings` adds `answering`, the run's `seed` and
 `named_chirp`, a measurement-only override of frames 3 and 4's chirp (session.md, Frames 3 and 4's
 chirps), unset by default.
 

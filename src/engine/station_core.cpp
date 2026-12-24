@@ -146,7 +146,7 @@ void StationCore::Impl::startSession(SampleTime period) {
         return chosenFirstBurst(band, offer, acker);
     };
     calls = std::make_unique<session::CallControl>(call);
-    calls->takeCalls(settings.take_calls);
+    calls->takeCalls(settings.answering);
     followAcceptance(0);
 }
 
@@ -170,8 +170,13 @@ void StationCore::Impl::takeCommands() {
                 hangUpCall(true);
                 break;
             case Command::Kind::TakeCalls:
-            case Command::Kind::RefuseCalls:
-                calls->takeCalls(command.kind == Command::Kind::TakeCalls);
+                calls->takeCalls(command.answering);
+                break;
+            case Command::Kind::AcceptCall:
+                calls->acceptCall(command.to);
+                break;
+            case Command::Kind::RefuseCall:
+                calls->refuseCall(command.to);
                 break;
             case Command::Kind::SendFile:
                 pending_file = std::move(command.file);
@@ -232,6 +237,7 @@ void StationCore::Impl::emitCallEvents(SampleTime at) {
         event.data_rung = call_event->first_rung;
         event.short_code = call_event->short_code;
         event.short_call = call_event->short_code.has_value() || call_event->by_burst;
+        event.incoming = call_event->incoming;
         emit(event);
     }
 }
@@ -330,26 +336,6 @@ bool StationCore::period(std::span<const float> heard, std::span<float> played) 
     if (s.settings.threading == Threading::Threads) return s.periodThreads(heard, played);
     assert(s.period_size == 0 || static_cast<SampleTime>(heard.size()) == s.period_size);
     return s.periodInline(heard, played);
-}
-
-bool StationCore::Impl::command(Command given) {
-    const bool queued = commands.tryPush(std::move(given));
-    if (queued) commands_sent.fetch_add(1, std::memory_order_release);
-    wakeControl();
-    return queued;
-}
-
-bool StationCore::call(const wire::Callsign& to) {
-    return impl_->command(Command{Command::Kind::Call, to, {}});
-}
-
-bool StationCore::hangUp() {
-    return impl_->command(Command{Command::Kind::HangUp, {}, {}});
-}
-
-bool StationCore::takeCalls(bool on) {
-    return impl_->command(
-        Command{on ? Command::Kind::TakeCalls : Command::Kind::RefuseCalls, {}, {}});
 }
 
 bool StationCore::transmitting() const {

@@ -36,7 +36,7 @@ struct Pair {
             wire::hashCallsign(callsignOf("VE2ABC"))},
           b{CallControl(narrow("W1AW", 2, short_attempts)),
             wire::hashCallsign(callsignOf("W1AW"))} {
-        b.control.takeCalls(true);
+        b.control.takeCalls(Answering::Automatic);
         CHECK(a.control.call(callsignOf("W1AW"), 0));
     }
     // The caller's request on the air: the long call's Connect, or the short one's frame 3.

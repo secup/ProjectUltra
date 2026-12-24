@@ -98,7 +98,7 @@ ULTRA_TEST(anAddressTwinOfTheStationCalledDoesNotCrossTheCall) {
         Station me = dialler("VE2ABC", 4, Band::Wide);
         Station twin = dialler("N15TJZU", 5, Band::Wide);
         Station called = dialler("W1AW", 6, Band::Wide);
-        called.control.takeCalls(true);
+        called.control.takeCalls(Answering::Automatic);
         CHECK(twin.hash == called.hash);
         CHECK(twin.control.call(callsignOf("VE2ABC")));
         const OnAir stray = twin.transmit(0, me.hash).value_or(OnAir{});
@@ -121,7 +121,7 @@ ULTRA_TEST(anAddressTwinOfThePeerNeitherRenewsNorRepeatsItsCall) {
         for (const bool twin : {true, false}) {
             Station a = dialler("W1AW", 1, Band::Wide);
             Station b = dialler("VE2ABC", 2, Band::Wide);
-            b.control.takeCalls(true);
+            b.control.takeCalls(Answering::Automatic);
             CHECK(a.control.call(callsignOf("VE2ABC")));
             const OnAir request = a.transmit(0, b.hash).value_or(OnAir{});
             b.control.heard(heardOf(request));

@@ -44,7 +44,8 @@ class FrontendEvents {
     static bool keep(StationEventKind kind) {
         using Kind = StationEventKind;
         return kind == Kind::Calling || kind == Kind::Connected || kind == Kind::CallFailed ||
-               kind == Kind::Disconnected || kind == Kind::PeerIdentified ||
+               kind == Kind::Disconnected || kind == Kind::IncomingCall ||
+               kind == Kind::IncomingGone || kind == Kind::PeerIdentified ||
                kind == Kind::FileSent || kind == Kind::FileReceived || kind == Kind::TransferFailed;
     }
 
@@ -59,7 +60,8 @@ class FrontendEvents {
               rung(e.data_rung),
               code(e.short_code),
               short_call(e.short_call),
-              end(e.item_end) {}
+              end(e.item_end),
+              incoming(e.incoming) {}
 
         StationEvent event() const {
             StationEvent e{};
@@ -72,6 +74,7 @@ class FrontendEvents {
             e.short_code = code;
             e.short_call = short_call;
             e.item_end = end;
+            e.incoming = incoming;
             return e;
         }
 
@@ -84,6 +87,7 @@ class FrontendEvents {
         std::optional<wire::ControlCode> code;
         bool short_call;
         std::uint32_t end;
+        std::optional<session::IncomingCall> incoming;
     };
 
     audio::SpscQueue<StationEvent> ready_;

@@ -94,7 +94,29 @@ struct Sent {
 
 enum class CallState : std::uint8_t { Idle, Calling, Answered, Connected };
 
-enum class CallEventKind : std::uint8_t { Calling, Connected, CallFailed, Disconnected };
+// What the station does with a call to it: nothing, tell the operator and answer only once they
+// accept (session.md, The operator accepts), or answer at once.
+enum class Answering : std::uint8_t { Off, Ask, Automatic };
+
+enum class CallEventKind : std::uint8_t {
+    Calling,
+    Connected,
+    CallFailed,
+    Disconnected,
+    IncomingCall,  // Answering::Ask: a station calls, once for each Connect heard from it
+    // That station no longer waits for an answer here: it stopped calling, accepted or not, the
+    // operator refused it, or this station went into another call.
+    IncomingGone,
+};
+
+struct IncomingCall {
+    wire::Callsign caller;
+    Band band;
+    double channel_snr_db;  // its Connect's chirp's
+    // Its next Connect starts no earlier (this station's clock): an accept given before that
+    // Connect has ended answers it.
+    SampleTime next_call_at;
+};
 
 struct CallEvent {
     CallEventKind kind;
@@ -105,6 +127,7 @@ struct CallEvent {
     RungCode first_rung{1};
     std::optional<wire::ControlCode> short_code;
     bool by_burst = false;  // the caller's first burst opened it (session.md, A first burst)
+    std::optional<IncomingCall> incoming = std::nullopt;  // IncomingCall's and IncomingGone's
 };
 
 // The control frames session keys, one job each.

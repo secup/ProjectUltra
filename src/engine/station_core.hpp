@@ -33,13 +33,17 @@
 
 namespace ultra::engine {
 
-// The first four are session's call events, the same values (stationEventOf).
+// The first six are session's call events, the same values (stationEventOf).
 enum class StationEventKind : std::uint8_t {
     Calling = static_cast<std::uint8_t>(session::CallEventKind::Calling),      // a CONNECT went out
     Connected = static_cast<std::uint8_t>(session::CallEventKind::Connected),  // the call is up
     // The calls went unanswered, or `peer` refused.
     CallFailed = static_cast<std::uint8_t>(session::CallEventKind::CallFailed),
     Disconnected = static_cast<std::uint8_t>(session::CallEventKind::Disconnected),  // it ended
+    // Answering::Ask: a station calls and waits for acceptCall (`incoming`), once for each Connect
+    // heard from it; and it no longer waits.
+    IncomingCall = static_cast<std::uint8_t>(session::CallEventKind::IncomingCall),
+    IncomingGone = static_cast<std::uint8_t>(session::CallEventKind::IncomingGone),
     FrameHeard,  // any frame the receiver demodulated, decoded or not (monitoring, tests)
     FrameSent,   // a key-down left the air: `at` is its frames' end on the air
     // One FileSent per acknowledged logical item. One FileReceived per item available
@@ -139,6 +143,8 @@ struct StationEvent {
     SampleTime key_down;  // KeyDownTooLong's
     // FileSent and FileReceived: exclusive stream end of this item in the call named by seq.
     std::uint32_t item_end = 0;
+    // IncomingCall's and IncomingGone's.
+    std::optional<session::IncomingCall> incoming = std::nullopt;
 };
 
 struct ReceivedItem {
@@ -181,8 +187,13 @@ class StationCore {
     // command queue is full.
     bool call(const wire::Callsign& to);
     bool hangUp();
-    // Whether an incoming call is answered (StationSettings::take_calls, until changed).
-    bool takeCalls(bool on);
+    // What an incoming call gets (StationSettings::answering, until changed).
+    bool takeCalls(session::Answering answering);
+    // The operator's word on an IncomingCall: accepted, the station's next Connect is answered, and
+    // Connected or IncomingGone follows; refused, it stays unanswered while it goes on calling.
+    // Nothing for a station that no longer waits.
+    bool acceptCall(const wire::Callsign& caller);
+    bool refuseCall(const wire::Callsign& caller);
     // Prepare the stream here on the caller's thread, ahead of any radio deadline.
     // Replaces the pending file. The next accepted dial takes it even if setup later fails.
     // Queuing a file during setup leaves the active dial's stream and advertised size intact.

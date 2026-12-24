@@ -35,7 +35,7 @@ constexpr SampleTime kChirpSaved = 57'600 - 18'144;
 
 // A short call whose signatures are read at `snr_db`, through frame 4.
 ShortExchange shortCallAt(Station& a, Station& b, double snr_db) {
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     ShortExchange x = sendShortRequest(a, b, snr_db);
     Heard request = heardOf(x.request);
@@ -97,7 +97,7 @@ ULTRA_TEST(theFirstDataAnchorIsNamedOnFrame3sReading) {
 ULTRA_TEST(aFullConnectsFirstAnchorIsFull) {
     Station a = dataStation("VE2ABC", 1, RungCode{1});
     Station b = dataStation("W1AW", 2, RungCode{1});
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     const OnAir request = sendShortRequest(a, b, kStrongDb).request;
     Heard frame3 = heardOf(request);
@@ -151,7 +151,7 @@ namespace {
 // rate has their row), each frame heard as sent.
 ShortExchange askedCall(Station& a, Station& b, bool frame3_short, bool frame4_short) {
     ShortExchange x;
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     x.call = a.transmit(0, b.hash).value_or(OnAir{});
     CHECK(hearSignature(b.control, x.call, wire::SignatureKind::Call, b.hash, kFrame3));
@@ -223,7 +223,7 @@ ULTRA_TEST(aStrongPeerIsNamedShortAt500HzAtTheMeasuredCode) {
         settings.short_attempts = 1;
         settings.band = Band::Narrow;
         Station b{CallControl(settings), wire::hashCallsign(settings.me)};
-        b.control.takeCalls(true);
+        b.control.takeCalls(Answering::Automatic);
         CallSettings caller = settingsFor("VE2ABC", 1);
         caller.short_attempts = 1;
         caller.band = Band::Narrow;
@@ -249,7 +249,7 @@ ULTRA_TEST(aPeersShortRequestsAreKeptAt500Hz) {
     };
     Station a = narrow("VE2ABC", 1);
     Station b = narrow("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
     CHECK(hearSignature(b.control, call, wire::SignatureKind::Call, b.hash, kFrame3));

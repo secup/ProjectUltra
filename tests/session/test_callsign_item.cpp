@@ -22,7 +22,7 @@ namespace {
 
 // W1AW calls VE2ABC. Stop with the answerer about to key frame 4.
 OnAir requestAtAnswerer(Station& a, Station& b, std::size_t bytes) {
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     CHECK(a.control.call(callsignOf("VE2ABC"), bytes));
     const OnAir request = sendShortRequest(a, b).request;
     const auto* brief = std::get_if<wire::ShortConnect>(&request.frame.body);
@@ -127,7 +127,7 @@ ULTRA_TEST(theExactSizeDeterminesShortEligibilityEvenWhenTheCountSaturates) {
         const auto* full = std::get_if<wire::Connect>(&first.frame.body);
         CHECK(first.decoded && full && full->payload_bytes == 65535);
         auto b = shortStation("VE2ABC", 2);
-        b.control.takeCalls(true);
+        b.control.takeCalls(Answering::Automatic);
         b.control.heard(heardOf(first));
         const auto ack = b.transmit(first.end, a.hash).value_or(OnAir{});
         a.control.heard(heardOf(ack));

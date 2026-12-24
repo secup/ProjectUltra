@@ -11,6 +11,7 @@
 #include <initializer_list>
 #include <limits>
 #include <optional>
+#include <vector>
 
 #include "base/band.hpp"
 #include "base/rung.hpp"
@@ -49,7 +50,12 @@ class CallControl {
    public:
     explicit CallControl(const CallSettings& settings);
 
-    void takeCalls(bool on);
+    // A change ends every incoming call still waiting for the operator.
+    void takeCalls(Answering answering);
+    // The operator's word on an IncomingCall. Accepted: its next Connect is answered. Refused: it
+    // stays unanswered for as long as it goes on calling. Nothing if it no longer waits.
+    void acceptCall(const wire::Callsign& caller);
+    void refuseCall(const wire::Callsign& caller);
     // True when an idle station starts a call to a distinct address and queues its first job.
     // Supply the exact encoded byte count before any short-call callsign item, zero if unknown.
     bool call(const wire::Callsign& peer, std::size_t stream_bytes = 0);
@@ -162,7 +168,9 @@ class CallControl {
     // The cap this station's answer signature named: a new caller's first burst may come behind
     // the chirp acceptanceChirp() names, frame 3 behind the other chirp order.
     std::optional<RungCode> offeredBurst() const {
-        return acceptance() == Acceptance::FirstContact ? offered_burst_ : std::nullopt;
+        return answering_ == Answering::Automatic && acceptance() == Acceptance::FirstContact
+                   ? offered_burst_
+                   : std::nullopt;
     }
     // Whether rx should expect a call signature to this station (it pins this station's hash).
     bool takesSignatureCalls() const;
@@ -207,6 +215,28 @@ class CallControl {
     void endExchange();
     void sendConnect(SampleTime not_before);
     void onConnect(const Heard& heard);
+    // Incoming calls (call_incoming.cpp). A station whose Connects wait for the operator.
+    struct Waiting {
+        IncomingCall call;
+        std::uint16_t seq;
+        SampleTime heard_at;  // its latest Connect's start
+        SampleTime until;     // no Connect starting by then: it stopped calling
+        enum class Verdict : std::uint8_t { None, Accepted, Refused } verdict = Verdict::None;
+    };
+    // Whether an idle station answers this Connect, its answer due at `due`; under
+    // Answering::Ask the operator hears of it instead until they accept.
+    bool answersCall(const Heard& heard, SampleTime due);
+    Waiting* waitingFor(const wire::Callsign& caller);
+    void emitWaiting(CallEventKind kind, const Waiting& waiting);
+    void endWaiting();
+    void expireWaiting(SampleTime decided_through);
+    // When a caller whose Connect ended at `heard_end` unanswered calls again: the first and the
+    // last start its back-off allows (timeOut).
+    struct NextConnect {
+        SampleTime first;
+        SampleTime last;
+    };
+    NextConnect nextConnect(Band band, SampleTime heard_end, SampleTime deaf_after) const;
     bool canAnswerCrossed(const Heard& heard) const;
     bool callUnsent() const;  // Calling: its first frame is still queued
     // Whether an answer may start at `due`, its first legal moment: every reservation of the air is
@@ -285,7 +315,7 @@ class CallControl {
     bool onAir(ControlJob kind) const;  // a job of this exchange taken, not yet reported
     // A retry's back-off slots, each one exchange long at the caller's announced deaf-after.
     static constexpr std::uint64_t kBackoffSlots = 2;
-    SampleTime exchangeSamples(SampleTime deaf_after) const;
+    SampleTime exchangeSamples(Band band, SampleTime deaf_after) const;
     void withholdCrossedAnswer(SampleTime heard_end, SampleTime envelope);
     // When the peer, heard ending at `heard_end`, hears again (link::replyNotBefore at its
     // deaf-after).
@@ -310,7 +340,8 @@ class CallControl {
     std::optional<wire::Callsign> peer_callsign_;
     SampleTime announced_;  // the deaf-after as the frames carry it (whole 10 ms)
     std::uint64_t rng_;
-    bool taking_calls_ = false;
+    Answering answering_ = Answering::Off;
+    std::vector<Waiting> waiting_;
     // The peer has met this exchange's identification requirement.
     bool identified_ = false;
     std::uint32_t identifications_ = 0;

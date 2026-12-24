@@ -235,7 +235,7 @@ bool runFor(Ears& ears, engine::StationCore& core, Watch& watch, double seconds)
 // station settled - the hang-up carried out, its Disconnect played out, the radio released -
 // within 20 s; false at once when the card stops running the station's periods.
 bool drain(engine::StationCore& core, Watch& watch, Ears& ears) {
-    (void)core.takeCalls(false);
+    (void)core.takeCalls(session::Answering::Off);
     (void)core.hangUp();
     const auto until = Clock::now() + std::chrono::seconds(20);
     while (Clock::now() < until) {
@@ -260,7 +260,8 @@ int live(const Plan& plan) {
               << "\nlatency in/out (estimates): "
               << static_cast<double>(plan.settings.keying.input_latency) / 48.0 << " / "
               << static_cast<double>(plan.settings.keying.output_latency) / 48.0
-              << " ms\nanswering calls: " << (plan.settings.take_calls ? "yes" : "no") << "\n";
+              << " ms\nanswering calls: "
+              << (plan.settings.answering == session::Answering::Automatic ? "yes" : "no") << "\n";
     station.core.start();
     if (!card->start(error)) {
         std::cerr << "station_live: " << error << "\n";

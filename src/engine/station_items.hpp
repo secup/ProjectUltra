@@ -66,10 +66,19 @@ bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b);
 
 // An operator command, carried out in the order given.
 struct Command {
-    enum class Kind : std::uint8_t { Call, HangUp, TakeCalls, RefuseCalls, SendFile, QueueItem };
+    enum class Kind : std::uint8_t {
+        Call,
+        HangUp,
+        TakeCalls,
+        AcceptCall,
+        RefuseCall,
+        SendFile,
+        QueueItem
+    };
     Kind kind = Kind::HangUp;
-    wire::Callsign to{};    // Call or QueueItem
-    link::FileStream file;  // prepared content
+    wire::Callsign to{};      // Call, QueueItem, AcceptCall or RefuseCall: the other station
+    link::FileStream file{};  // prepared content
+    session::Answering answering = session::Answering::Off;  // TakeCalls
 };
 
 struct PeerQueue {

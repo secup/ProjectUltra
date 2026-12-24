@@ -54,9 +54,11 @@ int selfTest() {
     failures = 0;
     std::string error;
     const auto quiet = planOf({"--me", "VE2ABC"}, error);
-    expect(quiet && !quiet->settings.take_calls, "answering is off unless asked for");
+    expect(quiet && quiet->settings.answering == session::Answering::Off,
+           "answering is off unless asked for");
     const auto answering = planOf({"--me", "VE2ABC", "--take-calls", "1"}, error);
-    expect(answering && answering->settings.take_calls, "--take-calls 1 answers");
+    expect(answering && answering->settings.answering == session::Answering::Automatic,
+           "--take-calls 1 answers");
     expect(refused({"--me", "VE2ABC", "--take-call", "0"}), "a misspelt option");
     expect(refused({"--me", "VE2ABC", "--playbak", "USB"}), "an unknown output option");
     expect(refused({"--me", "VE2ABC", "--take-calls", "yes"}), "--take-calls not 0 or 1");

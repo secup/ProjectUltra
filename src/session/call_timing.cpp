@@ -170,13 +170,22 @@ void CallControl::withholdCrossedAnswer(SampleTime heard_end, SampleTime envelop
         return;
     }
     const auto last_slot = static_cast<SampleTime>(kBackoffSlots - 1);
-    deadline_ = peer_retry + last_slot * exchangeSamples(peer_deaf_after_) + frame + kReplyGuard +
-                settings_.reply_slack;
+    deadline_ = peer_retry + last_slot * exchangeSamples(band_, peer_deaf_after_) + frame +
+                kReplyGuard + settings_.reply_slack;
 }
 
-SampleTime CallControl::exchangeSamples(SampleTime deaf_after) const {
-    return 2 * longFrameSamples(band_) + 2 * deaf_after + 2 * kReplyGuard + settings_.reply_slack +
+SampleTime CallControl::exchangeSamples(Band band, SampleTime deaf_after) const {
+    return 2 * longFrameSamples(band) + 2 * deaf_after + 2 * kReplyGuard + settings_.reply_slack +
            link::kRoundTrip;
+}
+
+CallControl::NextConnect CallControl::nextConnect(Band band, SampleTime heard_end,
+                                                  SampleTime deaf_after) const {
+    const SampleTime deadline =
+        link::replyWindow(heard_end, deaf_after, settings_.reply_slack).latest;
+    const SampleTime first = missedAnswerOver(band, deadline);
+    return {first,
+            first + static_cast<SampleTime>(kBackoffSlots - 1) * exchangeSamples(band, deaf_after)};
 }
 
 }  // namespace ultra::session

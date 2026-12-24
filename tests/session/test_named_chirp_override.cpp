@@ -35,7 +35,7 @@ Station overridden(const char* callsign, std::uint64_t seed, sync::ChirpLength n
 
 // A short call through frame 4, its frames read at `snr_db`: frame 3 carries the reading too.
 ShortExchange callAt(Station& a, Station& b, double snr_db) {
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     ShortExchange x = sendShortRequest(a, b, snr_db);
     Heard request = heardOf(x.request);

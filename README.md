@@ -272,7 +272,8 @@ configuration of the same code; the narrow chirp is 2.2 s (session.md, Open).
 Gate: a three-station monitor test; file transfers with 500 ms VOX. Station ID, monitor mode (a
 call's DATA and ACKs are sealed to the callee's full callsign, wire.md: a monitor reads a full call
 from its Connect and ConnectAck, but a short call carries only hashes, so the monitor needs the
-callee's callsign from elsewhere), VOX handling, carrier sense, manual accept (the operator keeps it). The periodic Ident inside a long
+callee's callsign from elsewhere), VOX handling, carrier sense. Manual accept is written
+(session.md, The operator accepts; Windows). The periodic Ident inside a long
 contact: a long transfer passes the ten-minute rule (session.md: not built; Windows). Turn
 hand-over, so both stations send within one call: today data goes caller to callee only, and a
 reply costs a new call (link.md, Open; Windows). Resume: an interrupted transfer continues in a

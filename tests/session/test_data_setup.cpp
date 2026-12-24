@@ -18,7 +18,7 @@ ULTRA_TEST(theAnswererPublishesItsSetupWhenItsAnswerIsTaken) {
     // the job is taken, before any report.
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(connect));
@@ -40,7 +40,7 @@ ULTRA_TEST(theAnswererPublishesItsSetupWhenItsAnswerIsTaken) {
 ULTRA_TEST(theCallerPublishesItsSetupWhenItAcceptsTheAnswer) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"), 1234);
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     CHECK(!a.control.takeSetup());
@@ -61,7 +61,7 @@ ULTRA_TEST(theCallerPublishesItsSetupWhenItAcceptsTheAnswer) {
 ULTRA_TEST(aRepeatedAnswerPublishesNoSecondSetup) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"), 0x1234);
     const OnAir first = a.transmit(0, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(first));
@@ -81,7 +81,7 @@ ULTRA_TEST(aRepeatedAnswerPublishesNoSecondSetup) {
 ULTRA_TEST(aDuplicateRequestCannotReviseThePendingAnswerSize) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"), 321);
     Heard request = heardOf(a.transmit(0, b.hash).value_or(OnAir{}));
     b.control.heard(request);
@@ -99,7 +99,7 @@ ULTRA_TEST(aDuplicateRequestCannotReviseThePendingAnswerSize) {
 ULTRA_TEST(aRenewedCallPublishesANewGeneration) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"), 1234);
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(connect));
@@ -128,7 +128,7 @@ ULTRA_TEST(aSetupNotTakenEndsWithItsCall) {
     // A hang-up between publication and the engine's next step leaves no setup to install.
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(connect));
@@ -142,7 +142,7 @@ ULTRA_TEST(aSetupStandsUntilItsExchangeEnds) {
     // needs the generation itself.
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(connect));
@@ -198,7 +198,7 @@ ULTRA_TEST(theSetupCarriesTheAnnouncedDeafAfters) {
     b_settings.deaf_after = 9601;
     Station a{CallControl(a_settings), wire::hashCallsign(a_settings.me), 4801};
     Station b{CallControl(b_settings), wire::hashCallsign(b_settings.me), 9601};
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(connect));

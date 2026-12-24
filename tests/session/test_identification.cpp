@@ -43,7 +43,7 @@ ULTRA_TEST(anEqualAddressFailsBeforeTheFirstJob) {
 ULTRA_TEST(aFullExchangeIdentifiesEachPeerByItsOwnFrame) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     CHECK(!a.control.peerIdentified() && !b.control.peerIdentified());
     a.control.call(callsignOf("W1AW"));
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
@@ -63,7 +63,7 @@ ULTRA_TEST(aFullExchangeIdentifiesEachPeerByItsOwnFrame) {
 ULTRA_TEST(anIdentHeardFromThePeerIsEvidenceOfIt) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     a.control.call(callsignOf("W1AW"));
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(connect));
@@ -87,7 +87,7 @@ ULTRA_TEST(thePeerIsFreeAfterTheFrameHeardNotAnAssumedOne) {
     const auto free_after = [](SampleTime samples) {
         Station a = stationOf("VE2ABC", 1);
         Station b = stationOf("W1AW", 2);
-        b.control.takeCalls(true);
+        b.control.takeCalls(Answering::Automatic);
         a.control.call(callsignOf("W1AW"));
         Heard connect = heardOf(a.transmit(0, b.hash).value_or(OnAir{}));
         connect.samples = samples;
@@ -108,7 +108,7 @@ struct Call {
 // A calls B, B answers: both connected, each having keyed one frame carrying its callsign.
 Call connected() {
     Call c;
-    c.b.control.takeCalls(true);
+    c.b.control.takeCalls(Answering::Automatic);
     c.a.control.call(callsignOf("W1AW"));
     c.connect = c.a.transmit(0, c.b.hash).value_or(OnAir{});
     c.b.control.heard(heardOf(c.connect));

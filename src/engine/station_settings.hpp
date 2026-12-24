@@ -122,7 +122,8 @@ struct StationSettings {
     // covers it: a machine slower than its declaration is the fault this models, unlike
     // decode_costs, where a bound below the costs is the configuration's own error.
     RenderCosts render_costs{};
-    bool take_calls = true;  // answer a Connect addressed to this station
+    // What a call to this station gets.
+    session::Answering answering = session::Answering::Automatic;
     // The session's back-off and seq draws: a simulated run replays exactly. A real station seeds
     // it from its clock: a restart on the same seed repeats its calls' seqs, and so their ACK keys.
     std::uint64_t seed = 0;

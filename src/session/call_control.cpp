@@ -42,14 +42,10 @@ CallControl::CallControl(const CallSettings& settings)
     assert(settings.deaf_after >= 0 && settings.deaf_after <= kMaxDeafAfter);
 }
 
-void CallControl::takeCalls(bool on) {
-    taking_calls_ = on;
-}
-
 Acceptance CallControl::acceptance() const {
     // A callee answering a short call: frame 3 comes from a caller it cannot name yet.
     if (state_ == CallState::Idle || short_ == ShortStep::Answering)
-        return taking_calls_ ? Acceptance::FirstContact : Acceptance::None;
+        return answering_ != Answering::Off ? Acceptance::FirstContact : Acceptance::None;
     return Acceptance::FromPeer;
 }
 
@@ -84,6 +80,7 @@ bool CallControl::call(const wire::Callsign& peer, std::size_t stream_bytes) {
             CallEvent{CallEventKind::CallFailed, address, 0, configuredRung(), std::nullopt});
         return false;
     }
+    endWaiting();
     endExchange();
     band_ = settings_.band;
     state_ = CallState::Calling;
@@ -200,10 +197,6 @@ void CallControl::onConnect(const Heard& heard) {
         answerAgain(heard);
         return;
     }
-    // A callee still waiting for a short call's frame 3 takes the full Connect that replaces it. An
-    // answer the air's reservations hold would come late: the caller's retry gets it.
-    const bool idle_call = (state_ == CallState::Idle || short_ == ShortStep::Answering) &&
-                           taking_calls_ && airFreeBy(due, true);
     // Both called each other: the lower hash answers.
     const bool calling_peer = state_ == CallState::Calling && request.caller == called_;
     // On another band it hears nothing of ours: it is answered if ours has not gone out.
@@ -218,7 +211,8 @@ void CallControl::onConnect(const Heard& heard) {
     const bool renewed = answering && from_peer && heard.start > last_peer_start_;
     // A caller that receives no rung of the band cannot be served: no answer.
     const std::uint8_t offered = servable(heard.band, request.waveform_mask);
-    if ((!idle_call && !crossed && !renewed) || !mostRobustHeld(offered)) return;
+    if (!mostRobustHeld(offered)) return;
+    if (!crossed && !renewed && !answersCall(heard, due)) return;
     // A renewed call ends the session the operator saw open.
     if (renewed && state_ == CallState::Connected) emit(CallEventKind::Disconnected);
     // The higher hash never answers a crossed call: our Connect still on the air awaits no reply.
@@ -239,6 +233,7 @@ void CallControl::onConnect(const Heard& heard) {
 // This station answers a call to it, on the band it came on: the call's frames are sealed to its
 // own callsign.
 void CallControl::becomeAnswerer(Band band) {
+    endWaiting();
     band_ = band;
     state_ = CallState::Answered;
     called_.reset();
@@ -347,6 +342,7 @@ void CallControl::sent(const Sent& sent) {
 }
 
 void CallControl::advance(SampleTime decided_through) {
+    expireWaiting(decided_through);
     if (short_ != ShortStep::None && short_ != ShortStep::Accepting) {
         // After a first burst either answer may come: the tone ACK's window must have closed too.
         const bool ack_open = askingAfterBurst() && burst_answer_;
@@ -381,7 +377,7 @@ void CallControl::timeOut(SampleTime deadline, SampleTime decided_through) {
     // slots count from the end of every hold on the air (leaveReplyTurn), the callee's Ident after
     // a short attempt included: a hold past them would close up two callers' slots.
     const auto slot = static_cast<SampleTime>(splitmix64Next(rng_) % kBackoffSlots);
-    retry_at_ = std::max(decided_through, airFreeAt()) + slot * exchangeSamples(announced_);
+    retry_at_ = std::max(decided_through, airFreeAt()) + slot * exchangeSamples(band_, announced_);
 }
 
 void CallControl::retimeDisconnect(SampleTime not_before) {

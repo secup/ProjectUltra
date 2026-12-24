@@ -54,7 +54,7 @@ struct Pair {
         : a{CallControl(configured("VE2ABC", 1, caller, answerer.short_attempts)),
             wire::hashCallsign(callsignOf("VE2ABC"))},
           b{CallControl(answerer), wire::hashCallsign(callsignOf("W1AW"))} {
-        b.control.takeCalls(true);
+        b.control.takeCalls(Answering::Automatic);
         CHECK(a.control.call(callsignOf("W1AW"), bytes));
     }
 };

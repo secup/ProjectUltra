@@ -107,7 +107,7 @@ engine::StationSettings settingsOf(const wire::Callsign& me, const Timing& t, bo
     s.callsign = me;
     s.threading = engine::Threading::Threads;
     s.peak = t.peak;
-    s.take_calls = take_calls;
+    s.answering = take_calls ? session::Answering::Automatic : session::Answering::Off;
     s.decode_bound = 4800;
     s.seed =
         static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());

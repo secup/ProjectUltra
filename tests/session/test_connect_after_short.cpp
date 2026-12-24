@@ -41,7 +41,7 @@ struct Failure {
 void connectReachesTheCallee(const Failure& failure) {
     Station a = deafStation("VE2ABC", 1, failure.a_deaf);
     Station b = deafStation("W1AW", 2, failure.b_deaf);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     CHECK(a.control.call(callsignOf("W1AW")));
     const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
     CHECK(hearSignature(b.control, call, wire::SignatureKind::Call, b.hash, kFrame3));
@@ -80,7 +80,7 @@ ULTRA_TEST(aFullConnectReachesACalleeStillInTheAttempt) {
 ULTRA_TEST(aSecondConnectWaitsOutTheCalleesIdent) {
     Station a = deafStation("VE2ABC", 1, kDeafAfter);
     Station b = deafStation("W1AW", 2, kDeafAfter);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     CHECK(a.control.call(callsignOf("W1AW")));
     const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
     CHECK(hearSignature(b.control, call, wire::SignatureKind::Call, b.hash, kFrame3));
@@ -153,7 +153,7 @@ void laterConnectsMissTheIdent(Station& a, Station& b, SampleTime over) {
 ULTRA_TEST(aDeclinedOffersIdentIsWaitedOutToo) {
     Station a = offeringStation("VE2ABC", 1);
     Station b = offeringStation("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     CHECK(a.control.call(callsignOf("W1AW")));  // no content: it declines
     const auto lost = sendShortRequest(a, b);
     laterConnectsMissTheIdent(a, b, lost.request.end);
@@ -163,7 +163,7 @@ ULTRA_TEST(aDeclinedOffersIdentIsWaitedOutToo) {
 ULTRA_TEST(aTakenOffersIdentIsWaitedOutToo) {
     Station a = offeringStation("VE2ABC", 1);
     Station b = offeringStation("W1AW", 2);
-    b.control.takeCalls(true);
+    b.control.takeCalls(Answering::Automatic);
     CHECK(a.control.call(callsignOf("W1AW"), kBytes));
     const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
     CHECK(hearSignature(b.control, call, wire::SignatureKind::Call, b.hash, wire::kDecliningCode));
