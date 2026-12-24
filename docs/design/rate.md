@@ -936,6 +936,14 @@ At 500 Hz the same, behind a 1,250-1,750 Hz filter:
   6 % longer at 8,192 bytes and 2 % at 24,000 (standard errors 3 and 2 %): the largest loss of 56
   points, neither shown to be real nor ruled out.
 
+  With the new table 201 of the 672 calls dropped a rung at least once, 273 with the AWGN table.
+
+  Old 642c46f0, new be969c92, which differ in `src` only in this table and its law.
+  `transfer_sweep --arm commands --rung auto --geometry narrow --if-filter 1250,1750
+  --short-attempts 1,1 --dial-hz 7.3 --clock-ppm 50`, PTT, `--timeout-s` 1800 at 8,192 bytes and
+  3600 at 24,000. The change is `elapsed_s`, connect included, new less old on the same seed over
+  the point's old mean.
+
 ### The share of a window that decodes
 
 The curve above is the chance that a member decodes **given its own noisy reading**. A reading on a
