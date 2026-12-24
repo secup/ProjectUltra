@@ -19,7 +19,7 @@ void setStyle(float scale) {
     style.WindowPadding = {12.0F, 12.0F};
     style.FramePadding = {9.0F, 6.0F};
     style.ItemSpacing = {8.0F, 8.0F};
-    style.CellPadding = {8.0F, 5.0F};
+    style.CellPadding = {8.0F, 3.0F};
     style.ItemInnerSpacing = {8.0F, 6.0F};
     style.WindowBorderSize = 0.0F;
     ImVec4* const colours = style.Colors;

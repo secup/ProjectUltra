@@ -16,6 +16,10 @@ namespace ultra::app::gui {
 
 namespace {
 
+// How fast the waterfall moves, in text heights: 12 pixels a second at the usual size, so that a
+// burst and its answer are seen together.
+constexpr float kEmPerSecond = 0.75F;
+
 constexpr ImU32 kEdge = IM_COL32(235, 240, 245, 150);
 constexpr ImU32 kGrid = IM_COL32(150, 160, 175, 40);
 constexpr ImU32 kTrace = IM_COL32(150, 200, 245, 255);
@@ -171,11 +175,11 @@ void WaterfallPanel::draw(const Desk& desk, SDL_Renderer* renderer) {
                     .width = whole(room.x, density.x),
                     .middle = corner.y + trace,
                     .bottom = corner.y + whole(height, density.y)};
-    // A second is a text's height.
     paint(desk.spectrum(),
           {.width = static_cast<int>(std::lround(plot.width * density.x)),
            .rows = static_cast<int>(std::lround((plot.bottom - plot.middle) * density.y)),
-           .lines_per_row = kSpectrumLinesPerSecond / static_cast<double>(em(1.0F) * density.y)},
+           .lines_per_row =
+               kSpectrumLinesPerSecond / static_cast<double>(em(kEmPerSecond) * density.y)},
           renderer);
 
     ImGui::Dummy(room);

@@ -13,9 +13,6 @@ namespace {
 
 // Kaiser's attenuation, for a window whose leakage stays 60 dB under a carrier (test_spectrum).
 constexpr double kWindowDb = 90.0;
-// The transforms a line averages reach into the line before it. More would calm the noise further
-// and blur a chirp.
-constexpr std::size_t kAveraged = 2 * kSpectrumHopsPerLine;
 // The floor is looked for over the last 30 s: longer than a burst can last, so that a pause is
 // always among them.
 constexpr std::size_t kFloorLines = 600;
@@ -34,6 +31,16 @@ float levelOf(double ratio) {
     return static_cast<float>(dbFromPowerRatio(std::max(ratio, kLowestRatio)));
 }
 
+std::vector<float> windowOf() {
+    const dsp::KaiserWindow kaiser(dsp::kaiserBeta(kWindowDb));
+    std::vector<float> window;
+    window.reserve(kSpectrumWindow);
+    for (std::size_t n = 0; n < kSpectrumWindow; ++n)
+        window.push_back(static_cast<float>(
+            kaiser(2.0 * static_cast<double>(n) / static_cast<double>(kSpectrumWindow) - 1.0)));
+    return window;
+}
+
 }  // namespace
 
 AudioSpan carriedSpan(Band band) {
@@ -45,12 +52,8 @@ AudioSpan carriedSpan(Band band) {
     return {.low_hz = edge(0, -0.5), .high_hz = edge(geometry.carriers - 1, 0.5)};
 }
 
-Spectrum::Spectrum(Band band) : work_(kSpectrumFft), band_(band), lines_(kKept) {
-    const dsp::KaiserWindow kaiser(dsp::kaiserBeta(kWindowDb));
-    window_.reserve(kSpectrumWindow);
-    for (std::size_t n = 0; n < kSpectrumWindow; ++n)
-        window_.push_back(static_cast<float>(
-            kaiser(2.0 * static_cast<double>(n) / static_cast<double>(kSpectrumWindow) - 1.0)));
+Spectrum::Spectrum(Band band)
+    : window_(windowOf()), speckle_(window_), work_(kSpectrumFft), band_(band), lines_(kKept) {
     average_.fill(levelOf(0.0));
 }
 
@@ -73,7 +76,7 @@ void Spectrum::take(const HeardBlock& block) {
         transform();
         pending_.erase(pending_.begin(), pending_.begin() + kSpectrumHop);
         deaf_until_ -= std::min(deaf_until_, kSpectrumHop);
-        if (++hops_ == kSpectrumHopsPerLine) makeLine();
+        if (++hops_ == kSpectrumHopsPerLine) makeRaw();
     }
 }
 
@@ -93,28 +96,43 @@ void Spectrum::transform() {
     for (std::size_t n = 0; n < kSpectrumWindow; ++n)
         work_[n] = pending_[n] * window_[n];
     fft_.forward(work_);
-    if (recent_.size() == kAveraged) recent_.pop_front();
-    Powers& power = recent_.emplace_back();
+    if (recent_.size() == kSpectrumAveraged) recent_.pop_front();
+    SpectrumPowers& power = recent_.emplace_back();
     for (std::size_t k = 0; k < kSpectrumBins; ++k)
         power.at(k) = static_cast<double>(std::norm(work_[k]));
 }
 
-void Spectrum::makeLine() {
+void Spectrum::makeRaw() {
     hops_ = 0;
+    if (raw_.size() == 2 * SpeckleFilter::kLines + 1) raw_.pop_front();
+    Raw& raw = raw_.emplace_back();
+    raw.deaf = recent_.empty();
+    if (!raw.deaf) {
+        for (const SpectrumPowers& one : recent_)
+            for (std::size_t k = 0; k < kSpectrumBins; ++k)
+                raw.power.at(k) += one.at(k) / static_cast<double>(recent_.size());
+        trackFloor(raw.power);
+        const double floor = std::pow(10.0, floor_db_ / 10.0);
+        for (double& power : raw.power)
+            power /= floor;
+    }
+    if (raw_.size() > SpeckleFilter::kLines) makeLine();
+}
+
+// The line SpeckleFilter::kLines before the newest.
+void Spectrum::makeLine() {
+    const std::size_t own = raw_.size() - 1 - SpeckleFilter::kLines;
     SpectrumLine& line = lines_.at(count_++ % kKept);
-    line.deaf = recent_.empty();
+    line.deaf = raw_[own].deaf;
     if (line.deaf) return;
-    Powers power{};
-    for (const Powers& one : recent_)
-        for (std::size_t k = 0; k < kSpectrumBins; ++k)
-            power.at(k) += one.at(k) / static_cast<double>(recent_.size());
-    trackFloor(power);
-    const double floor = std::pow(10.0, floor_db_ / 10.0);
+    SpeckleFilter::Around around{};
+    for (std::size_t n = 0; n < raw_.size(); ++n)
+        if (!raw_[n].deaf) around.at(n + SpeckleFilter::kLines - own) = &raw_[n].power;
+    const SpectrumPowers power = speckle_.calmed(around);
     const double step = stepOf(kAverageS);
     for (std::size_t k = 0; k < kSpectrumBins; ++k) {
-        const double ratio = power.at(k) / floor;
-        line.levels.at(k) = levelOf(ratio);
-        mean_.at(k) += step * (ratio - mean_.at(k));
+        line.levels.at(k) = levelOf(power.at(k));
+        mean_.at(k) += step * (power.at(k) - mean_.at(k));
     }
     for (std::size_t k = 0; k < kSpectrumBins; ++k) {
         const double beside =
@@ -125,7 +143,7 @@ void Spectrum::makeLine() {
 
 // The floor is the band's median power in the quietest of the recent lines. The median over
 // frequency ignores a narrow signal; the quietest lines are the pauses of one that fills the band.
-void Spectrum::trackFloor(const Powers& power) {
+void Spectrum::trackFloor(const SpectrumPowers& power) {
     const AudioSpan span = carriedSpan(band_);
     std::vector<double> in_band;
     for (std::size_t k = 0; k < kSpectrumBins; ++k) {

@@ -1,8 +1,11 @@
 // The waterfall's lines: where a signal lands, what the levels are over, and what is left out.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <span>
 #include <vector>
 
 #include "app/spectrum.hpp"
@@ -51,6 +54,14 @@ Spread spreadOf(const SpectrumLevels& levels) {
     return {.mean = mean, .deviation = std::sqrt(squares / count - mean * mean)};
 }
 
+// When line n was heard, in seconds: it ends with transform 3n + 2 and averages six, the middle one
+// 2.5 hops before.
+double middleOf(std::uint64_t n) {
+    return ((3.0 * static_cast<double>(n) + 2.0 - 2.5) * static_cast<double>(kSpectrumHop) +
+            static_cast<double>(kSpectrumWindow) / 2.0) /
+           kSampleRateHz;
+}
+
 }  // namespace
 
 ULTRA_TEST(spectrumPutsAToneInItsBin) {
@@ -88,11 +99,7 @@ ULTRA_TEST(spectrumFollowsAChirp) {
     Spectrum spectrum(Band::Wide);
     hear(spectrum, audio);
     for (std::uint64_t n = 1; n < spectrum.count(); ++n) {
-        // Line n ends with transform 3n + 2 and averages six, the middle one 2.5 hops before.
-        const double middle =
-            (3.0 * static_cast<double>(n) + 2.0 - 2.5) * static_cast<double>(kSpectrumHop) +
-            static_cast<double>(kSpectrumWindow) / 2.0;
-        const double hz = kFrom + kPace * middle / kSampleRateHz;
+        const double hz = kFrom + kPace * middleOf(n);
         const SpectrumLevels& levels = spectrum.line(n).levels;
         // Six transforms cover 83 ms of the sweep, 200 Hz.
         CHECK_NEAR(strongestHz(levels), hz, 110.0);
@@ -105,8 +112,8 @@ ULTRA_TEST(spectrumIsTheSameAtAnyInputLevel) {
     addTone(audio, 1700.0, 0.05);
     Spectrum reference(Band::Wide);
     hear(reference, audio);
-    CHECK_NEAR(spreadOf(lastLine(reference).levels).mean, 0.0, 1.5);
-    CHECK(spreadOf(lastLine(reference).levels).deviation < 5.0);  // the tone's bins with it
+    CHECK_NEAR(spreadOf(lastLine(reference).levels).mean, 1.2, 1.0);  // mean over median
+    CHECK(spreadOf(lastLine(reference).levels).deviation < 5.0);      // the tone's bins with it
     for (const double gain_db : {-40.0, 10.0}) {
         std::vector<float> scaled = audio;
         for (float& sample : scaled)
@@ -119,17 +126,48 @@ ULTRA_TEST(spectrumIsTheSameAtAnyInputLevel) {
     }
 }
 
-ULTRA_TEST(spectrumNoiseIsCalmFromLineToLine) {
+ULTRA_TEST(spectrumNoiseIsCalm) {
     Spectrum spectrum(Band::Wide);
     hear(spectrum, noiseOf(3.0, 0.02));
-    CHECK(spreadOf(lastLine(spectrum).levels).deviation < 3.3);  // one transform's: 5.6
-    CHECK(spreadOf(spectrum.average()).deviation < 2.0);
-    const SpectrumLevels& before = spectrum.line(spectrum.count() - 2).levels;
-    double change = 0.0;
-    for (std::size_t k = 0; k < kSpectrumBins; ++k)
-        change += std::abs(lastLine(spectrum).levels.at(k) - before.at(k)) /
-                  static_cast<double>(kSpectrumBins);
-    CHECK(change < 2.5);
+    CHECK(spreadOf(lastLine(spectrum).levels).deviation < 1.0);  // 2.5 before it is calmed
+    CHECK(spreadOf(spectrum.average()).deviation < 0.8);
+}
+
+// Calmed, a steady carrier 6 dB over its own bandwidth's noise keeps its level and its width.
+ULTRA_TEST(spectrumCalmsAroundACarrierAndNotTheCarrier) {
+    std::vector<float> audio = noiseOf(20.0, 0.01);
+    addTone(audio, 1200.0, std::sqrt(2.0 * 4.0) * 0.01 * std::sqrt(23.0 / (kSampleRateHz / 2.0)));
+    Spectrum spectrum(Band::Wide);
+    hear(spectrum, audio);
+    std::array<double, kSpectrumBins> mean{};
+    for (std::uint64_t n = 20; n < spectrum.count(); ++n)
+        for (std::size_t k = 0; k < kSpectrumBins; ++k)
+            mean.at(k) += powerRatioFromDb(static_cast<double>(spectrum.line(n).levels.at(k))) /
+                          static_cast<double>(spectrum.count() - 20);
+    const auto peak = static_cast<std::size_t>(std::lround(1200.0 / kSpectrumBinHz));
+    CHECK_NEAR(dbFromPowerRatio(mean.at(peak)), 8.2, 0.7);  // before: 8.2
+    std::size_t bins = 0;
+    for (const double power : mean)
+        bins += power > mean.at(peak) / 2.0 ? 1 : 0;
+    CHECK(bins >= 3 && bins <= 5);  // before: 4
+}
+
+// A chirp whose line stands 10 dB over the noise still stands out in each line, in its place.
+ULTRA_TEST(spectrumKeepsAWeakChirpInSight) {
+    std::vector<float> audio = noiseOf(3.0, 0.01);
+    addSweep(std::span(audio).subspan(48'000, 48'000), 300.0, 2700.0, 0.004);
+    Spectrum spectrum(Band::Wide);
+    hear(spectrum, audio);
+    double level = 0.0;
+    double lines = 0.0;
+    for (std::uint64_t n = 21; n < 36; ++n) {
+        const double hz = 300.0 + 2400.0 * (middleOf(n) - 1.0);
+        const auto at = static_cast<std::size_t>(std::lround(hz / kSpectrumBinHz));
+        const auto near = std::span(spectrum.line(n).levels).subspan(at - 15, 31);
+        level += static_cast<double>(std::ranges::max(near));
+        lines += 1.0;
+    }
+    CHECK(level / lines > 9.0);
 }
 
 // Nineteen seconds of a signal that fills the band do not become the floor.

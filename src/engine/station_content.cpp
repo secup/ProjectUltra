@@ -29,6 +29,10 @@ bool StationCore::queueItem(const wire::Callsign& to, const link::ItemMetadata& 
     return impl_->command(Command{Command::Kind::QueueItem, to, std::move(*stream)});
 }
 
+bool StationCore::dropItems(const wire::Callsign& to) {
+    return impl_->command(Command{Command::Kind::DropItems, to, {}});
+}
+
 bool StationCore::takeItem(ReceivedItem& item) {
     return impl_->files_out.tryPop(item);
 }
@@ -49,6 +53,17 @@ void StationCore::Impl::appendItem(const wire::Callsign& to, link::FileStream fi
     const bool added = queue->items.push(std::move(file));
     assert(added);  // frontend only submits whole, individually encodable items
     (void)added;
+}
+
+// While Calling, the dial holds its batch as a count of the queue's first items until its sender
+// takes them. In any other state no dial will send them, even one abandoned in this same step.
+void StationCore::Impl::dropQueued(const wire::Callsign& to) {
+    const auto queue = std::ranges::find(queues, to, &PeerQueue::peer);
+    if (queue == queues.end()) return;
+    const bool announced = calls->state() == session::CallState::Calling && dialled &&
+                           dialled->peer == to && !dialled->batch;
+    queue->items.keep(announced ? dialled->items : 0);
+    if (queue->items.empty()) queues.erase(queue);
 }
 
 void StationCore::Impl::dial(const wire::Callsign& to) {

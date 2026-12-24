@@ -136,6 +136,12 @@ if(TARGET ultra_window)
   add_test(NAME gui_pictures COMMAND gui_pictures usual)
   add_test(NAME gui_pictures_least COMMAND gui_pictures least)
   add_test(NAME gui_pictures_double COMMAND gui_pictures double)
+  # The log's clicks and keys, with neither window nor renderer.
+  add_executable(gui_clicks ${CMAKE_CURRENT_SOURCE_DIR}/gui/clicks.cpp)
+  target_include_directories(gui_clicks PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(gui_clicks PRIVATE ultra_window ultra_sim)
+  ultra_apply_standards(gui_clicks)
+  add_test(NAME gui_clicks COMMAND gui_clicks)
 endif()
 
 # The runner's selection on its own fixture (tests/runner): which tests each mode runs, how often,

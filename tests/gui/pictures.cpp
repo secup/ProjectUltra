@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <imgui.h>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -44,12 +45,15 @@ class Pictures {
     Pictures(Window& window, std::filesystem::path folder)
         : window_(window), folder_(std::move(folder)) {}
 
-    void take(View& view, const std::string& name) {
+    void settle(View& view) {
         constexpr int kSettle = 4;  // a new panel finds its size over its first frames
         for (int k = 0; k < kSettle; ++k) {
             static_cast<void>(window_.listen(view));
             window_.draw(view);
         }
+    }
+    void take(View& view, const std::string& name) {
+        settle(view);
         if (!folder_.empty()) CHECK(window_.savePicture(folder_ / (name + ".bmp")));
     }
 
@@ -101,6 +105,40 @@ void theCaller(SimulatedStations& on, Pictures& pictures) {
     pictures.take(view, "5-closing");
     CHECK(watch(on, desk, 300.0, [&desk] { return desk.closed(); }));
     CHECK(on.runUntilIdle(300.0));
+}
+
+// The log's actions, over entries of every kind.
+void theLog(Pictures& pictures) {
+    SimulatedStations on;
+    Desk desk(on.a, {});
+    View view(desk, twoCards);
+    std::string error;
+    CHECK(on.b.sendText("VE2ABC", "Copy you well here, five by nine.", error));
+    CHECK(on.b.call("VE2ABC", error) && on.runUntilIdle(300.0));
+    CHECK(on.a.sendText("W1AW", "Good evening.", error));
+    CHECK(on.a.call("W1AW", error) && on.runUntilIdle(300.0));
+    CHECK(on.a.sendText("W1AW", "The antenna is up again.", error));
+    CHECK(on.a.sendFile("K1ABC", "schedule.txt", fileOf(900), error));
+    CHECK(on.a.sendText("K1ABC", "Call me after the net.", error));
+    const std::vector<std::uint64_t> queued = on.a.log().queued();
+    pictures.take(view, "20-queued");
+    view.log().choose(queued.front());
+    pictures.take(view, "21-one-chosen");
+    view.log().chooseAlso(queued.back());
+    view.log().chooseAlso(on.a.log().finished().back());
+    pictures.take(view, "22-three-chosen");
+    CHECK(on.a.call("W1AW", error));
+    desk.remove(queued);
+    pictures.take(view, "23-refused");
+    CHECK(on.a.log().queued() == queued);
+    desk.dismiss();
+    CHECK(on.runUntilIdle(300.0));
+    std::vector<std::uint64_t> all = on.a.log().queued();
+    for (const std::uint64_t id : on.a.log().finished())
+        all.push_back(id);
+    view.log().remove(desk, all);
+    pictures.take(view, "24-asked");
+    CHECK(on.a.log().entries().size() == 5);
 }
 
 void theCalled(SimulatedStations& on, Pictures& pictures) {
@@ -158,6 +196,48 @@ void theReceiver(Band band, Pictures& pictures, const std::string& name) {
     pictures.take(view, name + "-hidden");
 }
 
+// Where the mouse finds the edge under the received audio; none, 0.
+float edgeUnder(Pictures& pictures, View& view) {
+    ImGuiIO& io = ImGui::GetIO();
+    const float step = ImGui::GetStyle().ItemSpacing.y / 2.0F;
+    const int steps = static_cast<int>(io.DisplaySize.y / step);
+    for (int k = steps / 5; k < steps * 9 / 10; ++k) {
+        const float y = static_cast<float>(k) * step;
+        io.AddMousePosEvent(io.DisplaySize.x / 2.0F, y);
+        pictures.settle(view);
+        if (ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeNS) return y;
+    }
+    return 0.0F;
+}
+
+// The operator drags the picture's edge as far down as it goes, then clicks it back.
+void theDrag(Pictures& pictures) {
+    SimulatedComputer computer(1);
+    StationController station(operatorOf("VE2ABC"), computer.machine());
+    Desk desk(station, {});
+    View view(desk, twoCards);
+    ImGuiIO& io = ImGui::GetIO();
+    const float x = io.DisplaySize.x / 2.0F;
+    const auto button = [&](bool down) {
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+        pictures.settle(view);
+    };
+    const float at = edgeUnder(pictures, view);
+    CHECK(at > 0.0F);
+    button(true);
+    io.AddMousePosEvent(x, io.DisplaySize.y);
+    pictures.settle(view);
+    button(false);
+    pictures.take(view, "15-dragged");
+    const float down = edgeUnder(pictures, view);
+    CHECK(down > at + ImGui::GetFontSize());
+    io.MouseDoubleClickTime = 10.0F;  // however slowly these frames go by
+    for (const bool pressed : {true, false, true, false})
+        button(pressed);
+    CHECK_NEAR(edgeUnder(pictures, view), at, 1.0);
+    io.AddMousePosEvent(0.0F, 0.0F);
+}
+
 // Audio of our own making, straight from a card.
 void hearing(Pictures& pictures, const std::string& name, std::span<const float> audio) {
     SimulatedComputer computer(1);
@@ -205,11 +285,13 @@ int run(const Canvas& canvas, const std::filesystem::path& folder) {
         return 1;
     }
     Pictures pictures(*window, folder);
+    theLog(pictures);
     SimulatedStations on;
     theCaller(on, pictures);
     theReceiver(Band::Wide, pictures, "10-receiving");
     theReceiver(Band::Narrow, pictures, "11-receiving-500-hz");
     theAir(pictures);
+    theDrag(pictures);
     theCalled(on, pictures);  // last: it leaves the settings open
     return test::registry().failures == 0 ? 0 : 1;
 }
