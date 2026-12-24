@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "app/files.hpp"
 #include "app/station_controller.hpp"
@@ -42,6 +43,14 @@ class Desk {
     // Clears the field it took from.
     void queueText();
     void queueFile();
+    void remove(const std::vector<std::uint64_t>& ids);
+    void removeQueued();  // every station's
+    // Those of `ids` that were sent, delivered or not.
+    void sendAgain(const std::vector<std::uint64_t>& ids);
+    std::vector<std::uint64_t> sentOf(const std::vector<std::uint64_t>& ids) const;
+    // What to ask before removing `ids`; empty when nothing is lost that a click cannot restore,
+    // or only one queued entry.
+    std::string questionBefore(const std::vector<std::uint64_t>& ids) const;
     // False when they are refused, `error` saying why. The reason goes to the caller, not to
     // refusal(): the settings form shows it itself.
     bool apply(const OperatorSettings& settings, std::string& error);

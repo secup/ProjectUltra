@@ -85,6 +85,40 @@ void theCaller(SimulatedStations& on, Pictures& pictures) {
     CHECK(on.runUntilIdle(300.0));
 }
 
+// The log's actions, over entries of every kind.
+void theLog(Pictures& pictures) {
+    SimulatedStations on;
+    Desk desk(on.a, {});
+    View view(desk, twoCards);
+    std::string error;
+    CHECK(on.b.sendText("VE2ABC", "Copy you well here, five by nine.", error));
+    CHECK(on.b.call("VE2ABC", error) && on.runUntilIdle(300.0));
+    CHECK(on.a.sendText("W1AW", "Good evening.", error));
+    CHECK(on.a.call("W1AW", error) && on.runUntilIdle(300.0));
+    CHECK(on.a.sendText("W1AW", "The antenna is up again.", error));
+    CHECK(on.a.sendFile("K1ABC", "schedule.txt", fileOf(900), error));
+    CHECK(on.a.sendText("K1ABC", "Call me after the net.", error));
+    const std::vector<std::uint64_t> queued = on.a.log().queued();
+    pictures.take(view, "20-queued");
+    view.log().choose(queued.front());
+    pictures.take(view, "21-one-chosen");
+    view.log().chooseAlso(queued.back());
+    view.log().chooseAlso(on.a.log().finished().back());
+    pictures.take(view, "22-three-chosen");
+    CHECK(on.a.call("W1AW", error));
+    desk.remove(queued);
+    pictures.take(view, "23-refused");
+    CHECK(on.a.log().queued() == queued);
+    desk.dismiss();
+    CHECK(on.runUntilIdle(300.0));
+    std::vector<std::uint64_t> all = on.a.log().queued();
+    for (const std::uint64_t id : on.a.log().finished())
+        all.push_back(id);
+    view.log().remove(desk, all);
+    pictures.take(view, "24-asked");
+    CHECK(on.a.log().entries().size() == 5);
+}
+
 void theCalled(SimulatedStations& on, Pictures& pictures) {
     std::string error;
     CHECK(on.a.start(error));
@@ -122,6 +156,7 @@ int run(const std::filesystem::path& folder) {
         return 1;
     }
     Pictures pictures(*window, folder);
+    theLog(pictures);
     SimulatedStations on;
     theCaller(on, pictures);
     theCalled(on, pictures);

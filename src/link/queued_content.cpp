@@ -79,6 +79,11 @@ std::size_t ContentQueue::plannedItems() const {
     return batch.ends.size();
 }
 
+void ContentQueue::keep(std::size_t items) {
+    while (items_.size() > items)
+        items_.pop_back();
+}
+
 PreparedBatch ContentQueue::take(std::size_t items) {
     PreparedBatch batch;
     const auto total = plan(items_, &batch, items);

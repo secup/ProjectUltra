@@ -43,6 +43,23 @@ never waits for a look (engine.md, Threads). A lost card is seen at the next `up
   turned off loses its core's copy; the next one is handed the entry anew.
 - A failed entry may still have arrived: only the receipt was lost.
 
+## Deleting and sending again
+
+- **`remove`** takes entries off the log, any that nothing is happening to. An entry a call carries, or
+  is about to take, is refused, and all those asked for with it: the operator hangs up first.
+  `removeQueued` takes every queued entry, or one station's, and a notice says how many the call
+  under way kept.
+- **A deleted entry is never sent.** Where the core holds it from a call that never took it, the core
+  drops all it holds for that station (`StationCore::dropItems`), and the entries that stay are
+  handed anew at its next call, in the log's order. Commands are carried out in order, so no later
+  call can overtake the drop. The tracker lets go of a dial's entries only on the engine's own word
+  that it is over, or as this station is up as the answerer, or with a hang-up queued ahead of the
+  drop: no dial still counts on them.
+- **A full command queue removes nothing.** The log changes only once the core has every drop. A
+  station whose drop went through before another's was refused has its entries handed anew.
+- **`sendAgain`** queues a copy of what was sent, delivered or not, as a new entry; the old one stays.
+- An entry's id is never given again, so a frontend may keep ids across a deletion.
+
 ## Stopping
 
 `stop()` answers no more, hangs up and turns the station off once `StationCore::settled()`, so the
@@ -63,6 +80,9 @@ without SDL2 only the window is not built.
 - **`Window`** is SDL2's: it draws at rest every 40 ms and never waits for the display's refresh. A
   hidden window is not drawn, and `update()` still runs. While the station is on, the computer is
   kept from sleeping.
+- **The log's entries** are marked by click, Shift and Ctrl or Cmd, and deleted by button or key. One
+  queued entry, or what was sent and is done, goes unasked; several queued, or anything received, is
+  asked about once.
 - **Closing** it stops the station first; closing again stops it at once.
 - **Words and files** (`app/words.hpp`, `app/files.hpp`) are every frontend's: the state in words,
   the settings' folder, a received file saved only where the operator says, never over another
@@ -82,4 +102,4 @@ a lost card, refused commands, a file whose receiver raises the speed; the setti
 devices and is not run in a test.
 `gui_pictures` draws the window's main states in memory over two simulated stations, and leaves
 their pictures in a folder when given one; `ultra_gui --self-test` draws a few frames over a computer
-with no sound card.
+with no sound card. `gui_clicks` marks and deletes log entries by mouse and key, with no window.

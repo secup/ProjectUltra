@@ -27,6 +27,7 @@
 #include "engine/frontend_events.hpp"
 #include "engine/receiver_request.hpp"
 #include "engine/render_ahead.hpp"
+#include "engine/station_command.hpp"
 #include "engine/station_core.hpp"
 #include "link/file_stream.hpp"
 #include "link/queued_content.hpp"
@@ -87,19 +88,6 @@ struct KeyedJob {
 // Whether two acceptances are the same session's: the kind and peer, and while FromPeer the
 // call's seq too (a renewed call keeps both of the others).
 bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b);
-
-// An operator command, carried out in the order given.
-struct Command {
-    enum class Kind : std::uint8_t { Call, HangUp, TakeCalls, RefuseCalls, SendFile, QueueItem };
-    Kind kind = Kind::HangUp;
-    wire::Callsign to{};    // Call or QueueItem
-    link::FileStream file;  // prepared content
-};
-
-struct PeerQueue {
-    wire::Callsign peer;
-    link::ContentQueue items;
-};
 
 // A held Disconnect's time until the engine sets it: never, in any call's span. Jobs queued
 // behind it wait too.
@@ -206,6 +194,7 @@ struct StationCore::Impl {
     void traceLateAck(const rx::AckEvent& event, SampleTime at);
     bool command(Command given);  // frontend: queues it and wakes control
     void appendItem(const wire::Callsign& to, link::FileStream file);
+    void dropQueued(const wire::Callsign& to);
     void dial(const wire::Callsign& to);
     SampleTime airOf(SampleTime stream) const { return stream - settings.keying.input_latency; }
 

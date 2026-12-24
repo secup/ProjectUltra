@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -59,6 +60,16 @@ class StationController {
     bool sendText(const std::string& to, const std::string& text, std::string& error);
     bool sendFile(const std::string& to, const std::string& name, std::vector<std::uint8_t> bytes,
                   std::string& error);
+    // Whether a call under way has `entry` still to deliver, or is about to take it.
+    bool underWay(const LogEntry& entry) const;
+    // Takes entries off the log. One still queued is never sent; one a call under way carries is
+    // refused, and all of `ids` with it.
+    bool remove(std::span<const std::uint64_t> ids, std::string& error);
+    // Every queued entry, or `to`'s alone, but for those a call under way carries: a notice says
+    // how many went and how many stayed. Refused when none can go.
+    bool removeQueued(const std::string& to, std::string& error);
+    // Queues what was sent, delivered or not, once more, as a new entry.
+    bool sendAgain(std::uint64_t id, std::string& error);
     // Calls `to`, with what is queued for it.
     bool call(const std::string& to, std::string& error);
     bool hangUp(std::string& error);
@@ -76,6 +87,9 @@ class StationController {
     class Station;
 
     bool queue(const std::string& to, LogEntry entry, std::string& error);
+    // The core forgets what it holds queued for these entries' stations, so that none of them is
+    // sent. False when it cannot be told now.
+    bool takeBack(std::span<const std::uint64_t> ids);
     std::vector<std::uint64_t> handBatch(const wire::Callsign& to);
     void collect();
     void turnOff();

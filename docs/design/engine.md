@@ -878,6 +878,13 @@ same batch again, kept with the dial until an answer. If that fails too, the bat
 queued again: it may have arrived. Items that did not
 fit remain queued for their original peer.
 
+**Taking items back.** `dropItems(to)` empties that exact callsign's queue, in order with the other
+commands. Only while session is Calling does a dial count on the queue's first items; those stay,
+since the request has announced their size, and the rest go. In any other state nothing counts on
+them: a dial that answered a crossed call or was hung up earlier in the same step sends nothing more,
+so all go. A batch a sender holds has left the queue and is not touched. Dropping by callsign rather
+than by item needs no names for items: the frontend queues what it still wants anew.
+
 The sender reports `FileSent` once for each end covered by bytes the ACK proves have reached
 the peer's assembler (link.md, The receipt). A single ACK can report several. The batch ends
 when that prefix reaches the entire encoded stream, including any callsign item. The sender

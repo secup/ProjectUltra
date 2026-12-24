@@ -1,7 +1,9 @@
 // What the window's fields and buttons do, without a window.
 
+#include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "app/gui/desk.hpp"
 #include "app/settings_file.hpp"
@@ -31,6 +33,32 @@ ULTRA_TEST(whatIsQueuedLeavesItsFieldAndARefusalKeepsIt) {
     CHECK(on.a.log().entry(1).content.name == "ultra_desk_note.txt");
     desk.form.to = "VE3XYZ";
     CHECK(desk.queuedForCall() == 0);
+}
+
+ULTRA_TEST(onlyWhatWouldBeLostIsAskedAbout) {
+    SimulatedStations on;
+    Desk desk(on.a, {});
+    std::string error;
+    for (const char* text : {"one", "two"})
+        CHECK(on.a.sendText("W1AW", text, error));
+    const std::vector<std::uint64_t> queued = on.a.log().queued();
+    CHECK(desk.questionBefore({queued[0]}).empty());
+    CHECK(desk.questionBefore(queued) == "2 queued entries will not be sent.");
+    CHECK(on.a.call("W1AW", error));
+    CHECK(desk.questionBefore(queued).empty());  // refused, not asked
+    desk.remove(queued);
+    CHECK(desk.refusal().ends_with("hang up first"));
+    CHECK(on.runUntilIdle(300.0));
+    CHECK(desk.questionBefore(queued).empty() && desk.sentOf(queued) == queued);
+    desk.sendAgain(queued);
+    CHECK(desk.refusal().empty() && on.a.log().queued().size() == 2);
+    desk.removeQueued();
+    desk.remove(queued);
+    CHECK(on.a.log().entries().empty());
+    const Desk other(on.b, {});
+    CHECK(other.sentOf(on.b.log().finished()).empty());
+    CHECK(other.questionBefore(on.b.log().finished()) ==
+          "2 received entries are lost, but for what you saved.");
 }
 
 ULTRA_TEST(acceptedSettingsAreKeptAndRefusedOnesAreNot) {

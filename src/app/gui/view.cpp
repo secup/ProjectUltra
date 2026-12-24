@@ -77,8 +77,7 @@ void View::draw() {
         ImGui::SameLine();
         ImGui::BeginChild("right", {0.0F, 0.0F}, 0, ImGuiWindowFlags_NoBackground);
         const float below = em(8.5F);
-        if (beginPanel("log", ImGui::GetContentRegionAvail().y - below))
-            log_.draw(desk_.station().log());
+        if (beginPanel("log", ImGui::GetContentRegionAvail().y - below)) log_.draw(desk_);
         ImGui::EndChild();
         happened();
         ImGui::EndChild();

@@ -1,6 +1,7 @@
 #include "app/gui/desk.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <optional>
 #include <system_error>
 #include <utility>
@@ -98,12 +99,53 @@ void Desk::queueFile() {
 std::size_t Desk::queuedForCall() const {
     const std::optional<wire::Callsign> to = wire::makeCallsign(form.to);
     if (!to) return 0;
-    const std::string peer = callsignText(*to);
-    return static_cast<std::size_t>(
-        std::ranges::count_if(station_.log().entries(), [&peer](const LogEntry& entry) {
-            return entry.direction == Direction::Sent && entry.progress == Progress::Queued &&
-                   entry.peer == peer;
-        }));
+    return station_.log().queued(callsignText(*to)).size();
+}
+
+void Desk::remove(const std::vector<std::uint64_t>& ids) {
+    std::string error;
+    took(station_.remove(ids, error), error);
+}
+
+void Desk::removeQueued() {
+    std::string error;
+    took(station_.removeQueued({}, error), error);
+}
+
+std::vector<std::uint64_t> Desk::sentOf(const std::vector<std::uint64_t>& ids) const {
+    std::vector<std::uint64_t> sent;
+    std::ranges::copy_if(ids, std::back_inserter(sent), [this](std::uint64_t id) {
+        const LogEntry* const entry = station_.log().find(id);
+        return entry != nullptr && entry->direction == Direction::Sent && isFinished(*entry);
+    });
+    return sent;
+}
+
+void Desk::sendAgain(const std::vector<std::uint64_t>& ids) {
+    for (const std::uint64_t id : sentOf(ids)) {
+        std::string error;
+        if (!took(station_.sendAgain(id, error), error)) return;
+    }
+}
+
+std::string Desk::questionBefore(const std::vector<std::uint64_t>& ids) const {
+    std::size_t queued = 0;
+    std::size_t received = 0;
+    for (const std::uint64_t id : ids) {
+        const LogEntry* const entry = station_.log().find(id);
+        if (entry == nullptr || station_.underWay(*entry)) continue;
+        if (entry->progress == Progress::Queued) ++queued;
+        if (entry->direction == Direction::Received) ++received;
+    }
+    std::string question;
+    if (queued > 1) question = std::to_string(queued) + " queued entries will not be sent.";
+    if (received != 0) {
+        if (!question.empty()) question += " ";
+        question += received == 1 ? "What was received is lost, unless you saved it."
+                                  : std::to_string(received) +
+                                        " received entries are lost, but for what you saved.";
+    }
+    return question;
 }
 
 void Desk::close() {
