@@ -63,8 +63,17 @@ void Spectrum::listenOn(Band band) {
     medians_.clear();
 }
 
+// Its floor, and what was measured over that. The lines made of it stay.
+void Spectrum::forgetInput() {
+    medians_.clear();
+    raw_.clear();
+    mean_.fill(0.0);
+    average_.fill(levelOf(0.0));
+}
+
 void Spectrum::take(const HeardBlock& block) {
-    if (block.gap) {
+    if (block.after == After::NewInput) forgetInput();
+    if (block.after != After::TheLastBlock) {
         pending_.clear();
         recent_.clear();
         deaf_until_ = 0;

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 
 #include "audio/spsc_queue.hpp"
@@ -13,18 +14,25 @@
 
 namespace ultra::app {
 
+// What a block's audio comes after.
+enum class After : std::uint8_t {
+    TheLastBlock,
+    Loss,      // audio between it and the last block is missing
+    NewInput,  // the card was opened since: maybe another one, at another level
+};
+
 struct HeardBlock {
     std::array<float, 480> samples{};  // full scale is 1
     std::size_t count = 0;             // of them, in use
     bool deaf = false;                 // this station transmitted, or its radio did not hear yet
-    bool gap = false;                  // audio is missing between the block before and this one
+    After after = After::TheLastBlock;
 
     std::span<const float> audio() const { return std::span(samples).first(count); }
 };
 
 using HeardQueue = audio::SpscQueue<HeardBlock>;
 
-// The card's thread's end of the queue.
+// The card's thread's end of the queue, from the card's opening to its close.
 class HeardTap {
    public:
     // `deaf_after`: how long after its own transmission's last sample the card may still carry what
@@ -38,10 +46,13 @@ class HeardTap {
             block.count = std::min(heard.size(), block.samples.size());
             std::ranges::copy(heard.first(block.count), block.samples.begin());
             block.deaf = transmitting || deaf_left_ > 0;
-            block.gap = gap_;
+            block.after = after_;
             if (!transmitting) deaf_left_ -= static_cast<SampleTime>(block.count);
             heard = heard.subspan(block.count);
-            gap_ = queue_.pushSome(std::span(&block, 1)) == 0;
+            if (queue_.pushSome(std::span(&block, 1)) != 0)
+                after_ = After::TheLastBlock;
+            else if (after_ != After::NewInput)  // which the next one still tells
+                after_ = After::Loss;
         }
     }
 
@@ -49,7 +60,7 @@ class HeardTap {
     HeardQueue& queue_;
     SampleTime deaf_after_;
     SampleTime deaf_left_ = 0;
-    bool gap_ = true;  // nothing goes before a station's first audio
+    After after_ = After::NewInput;
 };
 
 }  // namespace ultra::app

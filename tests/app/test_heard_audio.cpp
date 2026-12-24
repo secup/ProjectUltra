@@ -29,7 +29,7 @@ struct Outcome {
 void takeAll(StationController& station, Outcome& outcome) {
     HeardBlock block;
     while (station.takeHeard(block)) {
-        CHECK(block.gap == (outcome.taken == 0));
+        CHECK(block.after == (outcome.taken == 0 ? After::NewInput : After::TheLastBlock));
         ++outcome.taken;
         outcome.transmitted = outcome.transmitted || block.deaf;
     }
@@ -61,11 +61,25 @@ ULTRA_TEST(aFullQueueDropsAudioAndSaysSo) {
     HeardBlock block;
     for (int k = 0; k < 3; ++k)
         CHECK(queue.tryPop(block) && block.samples.front() == static_cast<float>(k) &&
-              block.gap == (k == 0));
+              block.after == (k == 0 ? After::NewInput : After::TheLastBlock));
     CHECK(!queue.tryPop(block));
     tap.period(std::vector<float>(700, 9.0F), false);  // a longer period goes in two blocks
-    CHECK(queue.tryPop(block) && block.gap && block.count == 480);
-    CHECK(queue.tryPop(block) && !block.gap && block.count == 220);
+    CHECK(queue.tryPop(block) && block.after == After::Loss && block.count == 480);
+    CHECK(queue.tryPop(block) && block.after == After::TheLastBlock && block.count == 220);
+}
+
+// A card opened while the queue is full of the last one's audio: the first block that finds room
+// tells of it.
+ULTRA_TEST(aNewInputIsToldOfThoughItsFirstAudioIsLost) {
+    HeardQueue queue(1);
+    const std::vector<float> period(480);
+    HeardTap(queue, 0).period(period, false);
+    HeardTap second(queue, 0);
+    second.period(period, false);
+    HeardBlock block;
+    CHECK(queue.tryPop(block) && !queue.tryPop(block));
+    second.period(period, false);
+    CHECK(queue.tryPop(block) && block.after == After::NewInput);
 }
 
 ULTRA_TEST(theAudioIsDeafUntilTheRadioHearsAgain) {

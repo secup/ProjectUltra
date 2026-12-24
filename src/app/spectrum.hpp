@@ -60,6 +60,7 @@ class Spectrum {
         bool deaf = false;
     };
 
+    void forgetInput();
     void transform();
     void makeRaw();
     void makeLine();

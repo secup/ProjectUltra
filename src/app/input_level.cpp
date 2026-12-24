@@ -16,6 +16,7 @@ constexpr double kFallDbPerSecond = 20.0;
 }  // namespace
 
 void InputLevel::take(const HeardBlock& block) {
+    if (block.after == After::NewInput) *this = {};
     if (block.deaf) return;
     const auto length = static_cast<SampleTime>(block.count);
     float loudest = 0.0F;

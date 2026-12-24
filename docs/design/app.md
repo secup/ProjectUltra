@@ -131,7 +131,8 @@ it, or on anything computed for it.
 
 - **The way there.** The card's callback copies each period into a queue (`HeardTap`, `SpscQueue`)
   and never waits: when nobody has taken audio for two seconds, more is dropped, and the next block
-  says so (`HeardBlock::gap`). The station's own work is the same whether anybody looks
+  says so (`After::Loss`). The first block of a card just opened says that too (`After::NewInput`):
+  the floor, the average and the level start afresh, since it may be another input. The station's own work is the same whether anybody looks
   (`aStationNobodyLooksAtDoesTheSame`). `StationController::takeHeard()` is any frontend's.
 - **`Spectrum`** runs on the frontend's thread. A transform sees 85 ms through a Kaiser window
   whose leakage 35 Hz away is under -60 dB, every 17 ms, and is padded to twice its length: bins

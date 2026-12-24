@@ -190,7 +190,7 @@ ULTRA_TEST(spectrumMarksItsOwnTransmissionAndStartsAfreshPastAGap) {
         if (!spectrum.line(n).deaf) CHECK_NEAR(spreadOf(spectrum.line(n).levels).mean, 0.0, 2.0);
 
     const std::uint64_t before = spectrum.count();
-    hear(spectrum, noiseOf(0.05, 0.01, 4), false, true);
+    hear(spectrum, noiseOf(0.05, 0.01, 4), false, After::Loss);
     CHECK(spectrum.count() == before && spectrum.nextLine() < 1.0);
 }
 
