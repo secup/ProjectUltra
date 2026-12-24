@@ -54,7 +54,7 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   `PeerClosed` is either end's: the receiver answered with
   Close (link.md), or a Disconnect or new Connect from the peer ended the call mid-transfer (as
   link loss judges one: a sender's, or a receiver's from its first DATA heard until it holds the
-  whole file). Every transfer that ends says so: one
+  whole file). `HungUp` is the sender's: its own operator ended the call. Every transfer that ends says so: one
   the peer's frame ends used to drop with only `Disconnected`. A sweep classifies on it, not on
   event timings.
 
