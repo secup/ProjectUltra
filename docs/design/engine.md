@@ -993,6 +993,23 @@ What a frontend shows between events. It decides nothing.
 - **`takeHeardPeak()`:** the highest level heard since the last take, for one consumer. The
   station's own key-downs are left out, so a frontend can show the receive level.
 
+### The expected time
+
+`expectedSend` (`engine/send_time.hpp`) says before a send how long it should take: a short call's
+setup, then the bytes of the encoded stream at the rung that finishes them soonest. It uses the
+rate controller's own price for the end of a file (rate.md, `finishSeconds`) with the sends a frame
+takes on the connect pick's odds.
+
+- **What it needs** is a channel reading, the latest of that peer. A reading is how this station
+  hears the peer, so the estimate takes the path to be as good the other way. With no reading it
+  promises nothing, and a frontend should say so.
+- **How near it comes.** The odds are those of a fading channel. Against 120 simulated wideband
+  transfers of 1,000 and 20,000 bytes at 0 to 20 dB (medians of five), the transfer took 0.88 to
+  1.16 of the estimate on ITU Moderate, 0.52 to 1.16 on ITU Good and 0.44 to 1.16 on a steady
+  channel. A frontend shows it as "about". 500 Hz was not compared.
+- **What it leaves out:** a failed short call and the full call behind it, another station's
+  traffic, and a channel that changes.
+
 ## Duty
 
 The transmitter's duty is the operator's (session.md, Duty): the station shows it and, only where

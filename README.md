@@ -296,8 +296,9 @@ serial interface. A recording of all a station hears and plays, off by default, 
 ([audio.md](docs/design/audio.md#recording); Windows).
 
 Gate: the TNC compatibility suite and a GUI smoke run. GUI, TNC API and CLI on `engine` only; the
-operator's setup note on the radio's IF filter (link.md, Open). The expected time shown before a
-send, with a warning on a large file at a low SNR. The TNC's stream (unknown size, typed text)
+operator's setup note on the radio's IF filter (link.md, Open). The expected time of a send is
+written ([engine.md](docs/design/engine.md#the-expected-time); Windows); a frontend shows it, with a
+warning on a large file at a low SNR. The TNC's stream (unknown size, typed text)
 goes in compressed chunks, after a short wait to batch keystrokes (Windows).
 
 ### M9 Parity and cut-over
