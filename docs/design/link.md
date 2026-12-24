@@ -385,7 +385,7 @@ Pure, on seqs, words and sample times: no audio, no waveform.
   churn (Timeouts and failure), and rate keeps it rare by commanding up only on decoded frames
   (progress) and down only toward the slowest rung (finite); not re-probing an up step at once
   after one was commanded back is rate's to pin.
-- Turn hand-over (TurnOver/TurnRequest) after a file: M3 sends in one direction.
+- Turn hand-over (TurnOver) after a file: M3 sends in one direction.
 - The step-down's count, 2, measured (Codex on #137): on the reported ITU Good ACK FER (phy.md),
   independent losses give a spurious drop within 20 turns 77 % of the time at -10 dB (30 % FER),
   8 % at -6 dB and 1.4 % at -4 dB; at 3, 31 %, 0.6 % and 0.04 %. A spurious drop costs a rung
@@ -958,7 +958,7 @@ field zero means "none". The parse rule stays: unused bytes are zero.
 | ShortConnect | 14 of 16 | 2 | `payload_bytes` (2) |
 | ShortConnectAck | 14 of 16 | 2 | `payload_bytes` (2, the answerer's own queue) |
 | Descriptor | 15 of 16; flags bits 1-7 | 1 byte, 7 bits | none: kept spare |
-| TurnOver | 9 of 16 (no fields today) | 7 | `return_rung` (1), `grant` (1, Turn or Idle), turn and attempt identifiers (M7 proposal) |
+| TurnOver | 9 of 16 (no fields today) | 7 | turn (2), attempt (1), rung (1), deaf-after (1, 10 ms ticks), Grant or Empty (1); 1 left (M7) |
 | Tone ACK | 32 of 32 bits | none | the frame mask's bit 0, false by definition, names the next anchor's chirp length (v3, wire.md Chirp length requests) |
 | Stream header | 8 bytes: length, CRC-32C | length bits 24-31 (`kStreamLimit` is 2^24) | the item flags and kind |
 
@@ -1194,119 +1194,93 @@ The loss calculation follows that single path without allocating a table of rece
 
 ### Turn hand-over (M7): both stations send within one call
 
-A station keys only in a turn it holds. The caller holds the first; a turn passes only by a grant
-the granter knows it gave (Codex P1-a: a final ACK lost at the sender alone left both stations
-holding the turn).
+Exactly one station holds the turn: it alone may start a transmission. The other only answers. The
+caller holds the first. A call its caller did not ask to keep open ends as before, with the
+Disconnect behind its last receipt, and pays nothing for any of this.
 
-- **Announced at the call.** Each station's call frame carries the payload it has queued for the
-  other: the caller's Connect or ShortConnect, the callee's ConnectAck or ShortConnectAck.
-- **Yield.** Freeze a finite batch at turn start. Yield after its last acknowledged burst, even
-  with a live content open. New input waits for the next turn. Keep the open content's metadata,
-  byte cursor and expansion budget. A caller polling with no queued data may grant immediately
-  after long setup. On a short call it first sends just the caller identification record and
-  waits for its ACK. Neither poll creates an empty application message.
-- **The grant is TurnOver, and it replaces the Disconnect on every call.** A sender that yields
-  keys TurnOver where it keys its Disconnect today, with:
-  - `return_rung`: the rung it wants the peer's first burst at, as the next receiver: the sized
-    pick on the peer's announced payload, read on the latest SNR of the peer's signal (its call
-    frame's chirp as `connectPick` reads it, then its tone ACKs if rx can read a usable SNR from
-    them). Every Turn, including the first reverse turn and every retry, names a nonzero
-    permitted rung. Without a reading choose the most robust common rung in the call's band.
-    Decline a Turn with zero or an unsupported rung. Idle uses zero.
-  - `grant` names Turn or Idle. Bind each to this call, turn number and grant attempt.
-  The grant's rung wins (Mac): on every Turn grant, a re-sent one included, the grantee's first
-  burst goes at `return_rung`, whatever its own sender stepped to in an earlier
-  span (the receiver commands the rung), so both ends agree on the shape of the next first burst.
-  A re-grant never resets ARQ (Codex: two misses recut 9 to 8, a re-grant back to 9, two more to
-  8, leaves four epochs open, and the next return to 9 is refused at `kMaxOpenEpochs`):
-  - the step-down a span's second miss would make is deferred, never recut while silent;
-  - the sender keeps its byte coverage, unresolved claims, epoch, seqs, verdicts and send
-    budgets; only the shape estimator and anchor probation restart;
-  - a recut the new grant needs but ARQ refuses leaves the grantee silent; the call recovers by
-    the bounded re-grants or a new call, and never sends a shape other than the one granted.
-  Tests: repeated grants through a fade, a lost reverse Ack, a duplicate grant.
-  A sender that never heard its final Ack holds the turn: it re-sends as today, and the peer, which
-  holds no grant, only answers.
-- **The peer's answer to Turn.** On a valid grant the peer sends queued DATA, its closing
-  Ident if finished, or one Idle response when it wishes to keep the connection open. Keep an
-  incomplete incoming content open across an empty turn. An Idle response echoes the Turn's
-  identifiers with rung zero. The responder may answer incoming DATA with ACK or Close.
-  It may originate no DATA until a new Turn, even if its queue fills or it hears no reply.
-- **Idle (proposal for measurement).** Transmit Idle only inside the first reply envelope, never
-  retry it autonomously. On receiving a matching Idle, the original granter cancels its scheduled
-  re-grant, waits through peer recovery and the guard, and retains the turn. A lost Idle costs
-  the normal bounded grant span. A duplicate attempt cannot renew permission.
-  The holder sends queued data or polls with a fresh Turn on a bounded idle timer. Set the polling interval
-  below the idle timeout and the identification interval, and measure reply latency and duty
-  before choosing it. On expiry only the holder may close, outside any outstanding grant.
-- **The granter listens.** From its TurnOver's end the granter holds a data receiver for the peer's
-  return (engine, Windows) and hears, in order of what it may be:
-  - the peer's Ident ends the call once both stations have identified,
-  - a matching Idle returns control as above,
-  - a burst: the peer holds the turn, and the granter answers as a receiver;
-  - nothing decodable within the turn span (below): no grant was taken; it re-sends TurnOver, up
-    to session's Disconnect attempts, then ends the call as a lost Disconnect does today.
-- **The grant is bounded** (Codex). A grantee keys unanswered at most twice (its first burst and
-  one retry; never a third `next()`, whatever slack a short tail left) and only within the span S,
-  timed on its own clock from the TurnOver's measured air end (never from when its decoder
-  reported it). With G the guard, L the answer lateness, P the one-way path, D_i attempt i's
-  latest full anchored burst end at W (also for a tail or a stopped renderer), a_i the longest
-  answer, and d the deaf-afters:
-  - Q_i = dB + 2G + L + 2P + a_i + dA + G (`afterLatestAnswer(replyWindow(D_end, dB), a_i, dA)`
-    less D_end);
-  - S = dA + G + L + D1 + Q1 + J + D2 + Q2, where J is a new enforced maximum from that ready
-    bound to the retry's actual frame start (decision lag, queue, render, key-up, VOX, output).
-  Worked example: J = L, dA = dB = 0, D = 863,468 and a full answer give Q = 162,560 and
-  S = 2,196,536 samples (45.8 s): an example, not a measured bound. A rung-independent span takes
-  D <= 912,000 at today's geometry, the worst answer shape and the closing Ident. Enforced at
-  playout before PTT or VOX, queued work included (`audio/playout.cpp`): an attempt whose whole
-  planned span with its last reply opportunity does not fit is dropped, and an expired job never
-  keys. No duty deferral past the span.
-- **Reclaiming.** The granter honours the whole span even when it heard nothing, a missed head
-  included. It reads the span on its own clock from its transmitted grant's end: at least
-  2P + ceil(rho_max S) + end_error + dB + G, rho_max its samples per grantee sample at the worst
-  clock ratio, every term in its units. It listens through the last legal arrival and drains its
-  pending decisions to that boundary before re-sending TurnOver (a new grant attempt of the same
-  turn); no pre-roll or queued re-grant preempts the drain, and a late answer and a re-grant are
-  exclusive.
-- **Asymmetric loss** (Codex). Each side leaves the grant on its own evidence:
-  - the granter, once it commits an Ack to a burst of this turn, cancels every re-grant of it and
-    stays receiver;
-  - the grantee leaves bounded operation only on a usable Ack of this turn and epoch. Past its
-    span without one it enters a waiting state: no DATA, no Disconnect, no closing Ident, no
-    automatic retry, the evidence and no-progress budgets unchanged (today's link-lost hang-up,
-    `station_data.cpp`, does not apply there). Its Ack lost, both may expire silently; a granter
-    that never committed an Ack may grant again after the span. Stale or other-epoch replies
-    never extend a grant, and carrier sense never stands for acceptance.
-  - The TurnOver carries the turn number and the grant attempt apart, so a duplicate report is
-    told from a newly authorized span; both are budgeted on the wire.
-  - A missed first grant costs a whole span where early sensing might have saved it: that buys
-    safety in a fade, priced in the loss matrix. A smaller fixed first grant is the latency
-    trade. No re-send can meet a retry, because the grantee keys none past the
-  span: this holds whatever the granter could hear, a tail shorter than W or a deep fade included.
-  - **Why a span suffices** (Mac's objection, answered). The granter cannot see the grantee's
-    timing: a tail is shorter than W, and an unbounded grantee would retry through the whole fade,
-    its quiet gap about one reply window, shorter than any control frame. Under the bounded grant
-    those retries end with the span, so the granter needs no view of the grantee's timing, only
-    the span's bound, which both ends compute from the grant.
-  - **Listen before the re-send** (Mac) stays as a second guard: the granter keys a re-sent
-    TurnOver only when its carrier sense (M7) finds the channel idle. It catches what the span
-    does not model (another station, a grantee outside the protocol) and costs nothing. Safety
-    does not rest on it: v1's numbers put sense below every OFDM rung's floor (OFDM heard to about
-    -4 dB) but not at the bottom (16-FSK sensed to -8 dB, decoded to -12), so on the robust rungs
-    it is a guard only until it integrates longer or uses the grantee's chirp. To measure (Mac,
-    sync and rx), not to assume.
-  - Only a Turn for the pending call and turn with a fresh attempt can authorize a new span
-    after the previous one has expired. A duplicate, an old attempt and Idle never
-    reopen a DATA grant. Scope ACK searches to the active direction, turn and transmitted
-    burst. Drain or retire pending decisions before reusing a group. A delayed decode from
-    an earlier turn cannot claim a new burst even if its group and epoch match.
-  - The re-sends are bounded (session's Disconnect attempts), then the granter ends the call as a
-    lost Disconnect does today. A grantee that took the turn ends on the link-lost timer.
-  - The span's bound is checked against link's retry and step-down timing, for every rung and both
-    deaf-afters (Codex, at f344367c: bounded with the hard cutoff above).
-- The final Ack and the TurnOver come from different stations (the receiver acks, the sender
-  grants), so they cannot share a key-down: that option is withdrawn (Codex).
+**A turn is a transfer of its own.** When it passes, both ends publish a new data setup with the
+roles swapped, and what belonged to the last turn (sender, receiver, windows, expectation) goes as
+it goes when a call is renewed. A sender never becomes a receiver; ARQ and the rate controller know
+nothing of turns. Each turn has a number, two bytes, counted up through the call and mixed into its
+DATA and ACK keys beside the call's seq: a late frame or tone ACK of an earlier turn fails like
+noise. A call whose numbers run out closes.
+
+**One frame, TurnOver**, carries the turn, the attempt, the rung its sender wants the peer's next
+first burst at, its deaf-after, and which of two things it says:
+
+- **Grant:** the peer has turn `turn`, for one bounded span.
+- **Empty:** the answer to a grant by a station with nothing to send. It echoes turn and attempt,
+  gives nothing, and leaves its sender receiving.
+
+**The states.** k is the last turn number used.
+
+| State | May key | Leaves it on |
+| --- | --- | --- |
+| Sending k | DATA, its Ident | every byte acknowledged: kept open, to Granting k + 1; else the Disconnect |
+| Receiving k | the answer to a burst heard: ACK, Close, Ident | a Grant of k + 1, to Granted; link loss |
+| Granting k | nothing until the span is over, then the Grant again, one attempt higher | DATA of k read, to Receiving k; Empty of k at this attempt, to Holding k; the last attempt unanswered: the call ends |
+| Granted k | its first burst and one retry inside the span, or one Empty | a usable ACK of k, to Sending k; Empty keyed, to Waiting k; the span over, to Silent k |
+| Silent k | nothing | a Grant of k at a higher attempt, to Granted; link loss, which ends the call unkeyed |
+| Holding k | DATA of k + 1, a Grant of k + 1, its Ident, the Disconnect | data queued, to Sending k + 1; the poll due, to Granting k + 1; idle too long: the Disconnect |
+| Waiting k | the Ident an Ident heard asks for | DATA of k + 1, to Receiving; a Grant of k + 1, or of k at a higher attempt, to Granted; link loss |
+
+A Disconnect heard ends the call from every state.
+
+**What keeps two stations from keying at once:**
+
+- **Taking the Grant gives the turn away.** From the moment its key-down is handed to the
+  transmitter the granter sends no DATA of its own, whether or not its report says the frame left
+  whole. Its receiver for turn k is armed at that same moment, before the fastest answer.
+- **The span** is S = dA + G + L + D1 + Q1 + J + D2 + Q2 from the Grant's end on the air, with
+  Q_i = dB + 2G + L + 2P + a_i + dA + G. G is the guard, L the answer lateness, P the one-way path,
+  D_i attempt i's longest anchored burst, a_i the longest answer, d the deaf-afters, and J the
+  longest from that bound to the retry's start. Both ends compute it from the rung and the
+  deaf-afters. The grantee counts it on its own clock from the Grant's measured end. A key-down
+  whose last reply opportunity does not fit is dropped before PTT or VOX, queued work included.
+- **The granter waits all of it**, plus both paths, the clocks' worst ratio, the end's error, the
+  peer's deaf-after and the guard, and has every pending decision drained, before it grants again.
+  It listens first; safety does not rest on that.
+- **An answer committed ends the grants of its turn.** Once an ACK to a burst of turn k is handed
+  over, the granter is the receiver, whatever becomes of that ACK.
+- **Only a usable ACK of this turn lifts the bound.** A stale one, a duplicate Grant, or carrier
+  sense never does.
+
+**A repeated Grant** is a new attempt at the same transfer, not a new setup: bytes, epoch, receipts
+and send budgets stand, and the step-down of a second unheard turn waits for the next Grant. Only
+the rung of the first burst is named anew: one robuster at each attempt. A grantee that cannot
+recut to it (`kMaxOpenEpochs`) stays silent.
+
+**The rung a Grant or an Empty names** is `connectPick` on its sender's latest reading of the peer's
+chirp. A station that has heard only tone ACKs since then uses the last chirp's. Never zero, always
+one the band carries. The first burst goes behind the Full chirp, and both ends size its window as
+for a stream of unknown length, so new input never changes the shape one end looks for.
+
+**Losses.**
+
+- *The last ACK of a turn:* the sender does not know it is done, holds the turn and sends again; the
+  receiver answers, delivers nothing twice, and stays so until it reads a Grant.
+- *The Grant:* one span, then the next attempt.
+- *An Empty:* the same; its sender may answer the next attempt with data.
+- *Both ACKs of a first burst and its retry:* the grantee is Silent, the granter believes itself
+  Receiving, and the call ends on the link-lost timers. A second grant here could meet a sender that
+  did hear an ACK.
+
+**What a turn sends.** A finite batch: the items queued for the peer when the turn starts, taken once
+its callsign is proven, never by its address alone. Later input waits for the next turn. A grantee
+may use the answer envelope to let its host reply before it says Empty.
+
+**Idle.** The holder polls with a Grant at growing intervals, which a transfer resets, and closes
+after ten minutes with no content sent either way. How soon it polls sets the other station's wait
+against the air spent; to be measured. The other station has no way to ask for the turn: two
+stations that may both start can meet, and neither hears the other. Its Ident, when due, goes while
+it holds the turn and never inside a grant's span, and asks for the peer's as in a transfer: who
+asks follows the turn, not who called.
+
+**Hanging up.** The holder keys its Disconnect. A receiver ends the transfer as it does today. A
+station Granted answers with the Disconnect. One Waiting or Silent keys nothing until its next
+Grant, or link loss.
+
+**Not carried.** A callee cannot ask for a turn on a call its caller did not keep open: it calls back.
 
 ### Resume (M7)
 
@@ -1394,16 +1368,19 @@ Each station identifies at least every ten minutes of its own transmissions in a
 - With both hosts open, send a question and require a reply generated by a host read before
   either socket closes. Repeat with a lost ACK. Pass opaque chunks once and in order. Queue
   a named file, a plain message and a real empty file. Split within metadata and force a recut.
-- Poll from an empty queue, then lose an Idle response. Queue a reply at the non-holder just
+- Poll from an empty queue, then lose an Empty. Queue a reply at the non-holder just
   before and after identification. Check exclusive keying and bounded time to a DATA grant.
-  Send DATA immediately after an Idle and require an ACK. Put identification between live
+  Send DATA immediately after an Empty and require an ACK. Put identification between live
   chunks and inside a frozen transfer. Lose the Ident and check unchanged offsets and receipts.
   Delay an ACK report past a yield and reuse its group and epoch. Require no new byte claim.
 
 - The turn:
   - drop only the last forward Ack, then separately the TurnOver, the return head and the return
     Ident;
-  - repeat on a robust-only call, and with an identification grant due;
+  - lose the first reverse ACK, then both: no third burst, no regrant once an ACK was handed over;
+  - an ACK at the last legal sample whose decode comes late; a renderer that stalls past the span;
+  - turn 255 to 256, a duplicate attempt, and a call whose turn numbers run out;
+  - repeat on a robust-only call, and with an Ident due;
   - check the keyed intervals, deaf-afters included, for overlap; recovery within the retry budget;
     and exactly-once delivery each way.
 - Acceptance:
