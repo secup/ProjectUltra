@@ -62,11 +62,13 @@ endfunction()
 # run their OFDM key-downs through the full limiter and band filter, too long for one job in a debug
 # or sanitizer build.
 set(ULTRA_TEST_SHARDS_rx 8)
-# Thirty-two: hosted gcc Debug takes up to 47 times the Mac's Release time, and at sixteen the
-# longest engine shard ran into the 3,900 s timeout below with its tests still passing. Timed test by
-# test (Release, 326 regular tests, 1,022 s) the longest shard is 116 s at sixteen and 80 s at
-# thirty-two.
-set(ULTRA_TEST_SHARDS_engine 32)
+# Sixty-four: hosted Linux and Windows Debug take 1.8 to 2.8 times a Mac's Debug time, and at
+# thirty-two the longest engine shard ran into the 3,900 s timeout below with its tests still
+# passing. Timed test by test (Mac Debug, 19,300 s in all) the longest shard is 1,463 s at
+# thirty-two. At sixty-four it is 1,319 s, and 941 s with the redials of test_two_bands.cpp one
+# test each: a long test shares its shard with whatever falls there, so a long loop of calls is
+# better as a test a call.
+set(ULTRA_TEST_SHARDS_engine 64)
 set(ULTRA_SHARD_TIMEOUT_engine 3900)
 set(ULTRA_TEST_SHARDS_phy 8)
 set(ULTRA_TEST_SHARDS_tx 8)

@@ -24,7 +24,7 @@ namespace ultra::parity {
 // and bounds. Refuse a different policy instead of giving it this label.
 inline std::string_view checkedPolicy(const engine::StationSettings& caller,
                                       const engine::StationSettings& peer, Band band) {
-    const auto expected = sweep::provisionalOfdmPolicy(band);
+    const auto expected = engine::ofdmRatePolicy(band);
     for (const auto* station : {&caller, &peer}) {
         if (!station->receiver_commands || !station->ofdm_rate ||
             !station->scripted_ofdm_wishes.empty() || station->band != band ||

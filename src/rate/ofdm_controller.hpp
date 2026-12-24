@@ -81,8 +81,8 @@ inline constexpr std::size_t kOfdmRungs = kOfdmRungCodes.size();
 using PerOfdmRung = std::array<double, kOfdmRungs>;  // in kOfdmRungCodes order
 
 // The controller's measured policy: H, C_sr and the climb bound (rate.md, Measured before the
-// switch turns on). No defaults exist in src: a station without one holds its first rung, and the
-// one the app runs is set from the campaigns with its provenance in rate.md.
+// switch turns on). No default: a station without one holds its first rung. The one stations
+// run is engine::ofdmRatePolicy, its provenance in rate.md.
 struct OfdmRatePolicy {
     double horizon_s;  // H
     SwitchCost cost;

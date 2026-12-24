@@ -3,6 +3,7 @@
 #include <stdexcept>
 
 #include "check.hpp"
+#include "engine/data_geometry.hpp"
 #include "v2_audit.hpp"
 #include "v2_bounds.hpp"
 
@@ -310,7 +311,7 @@ ULTRA_TEST(aTimeoutAfterSetupStillRequiresMatchingConnectedEvents) {
 
 ULTRA_TEST(thePolicyLabelRequiresBothConfiguredStations) {
     engine::StationSettings caller{};
-    caller.ofdm_rate = sweep::provisionalOfdmPolicy(Band::Wide);
+    caller.ofdm_rate = engine::ofdmRatePolicy(Band::Wide);
     auto peer = caller;
     CHECK(checkedPolicy(caller, peer, Band::Wide) == "provisional");
     peer.ofdm_rate->cost.retry_up_s += 1.0;

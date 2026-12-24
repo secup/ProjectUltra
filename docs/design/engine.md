@@ -810,8 +810,9 @@ burst is cut by `nextJob` only after the ACK is decided.
 - **The policy.** `StationSettings::ofdm_rate`, a `std::optional<rate::OfdmRatePolicy>` (H, C_sr,
   the bound): absent, the OFDM controller wishes nothing. The call is not held by that: the sender
   still steps down on unheard turns, and the robust controller still commands the climb back
-  (`receiver_commands` below turns both controllers off). src holds no value; the app's comes from
-  the campaigns, with its provenance in rate.md. `full_rate` per rung is `fullRate` (file bytes
+  (`receiver_commands` below turns both controllers off). A real station
+  sets `ofdmRatePolicy(band)` (data_geometry.hpp), its provenance in rate.md; the tools and
+  the match against v1 run the same one. `full_rate` per rung is `fullRate` (file bytes
   per second, every rung's on one scale: the robust controller reads the same function) from the
   call's announced deaf-afters, the peer sending. The answerer also prices the first
   rung using its own announced recovery time, rounded up to a whole tick. Both stations
