@@ -1,0 +1,35 @@
+#pragma once
+
+// The window's look, and the few drawing helpers its panels share. Every length is in text
+// heights (em), so the window scales with its font.
+
+#include <imgui.h>
+#include <string>
+
+namespace ultra::app::gui {
+
+namespace colour {
+inline constexpr ImVec4 kQuiet{0.60F, 0.64F, 0.69F, 1.0F};
+inline constexpr ImVec4 kGood{0.42F, 0.78F, 0.52F, 1.0F};
+inline constexpr ImVec4 kWaiting{0.93F, 0.74F, 0.35F, 1.0F};
+inline constexpr ImVec4 kBad{0.96F, 0.50F, 0.46F, 1.0F};
+inline constexpr ImVec4 kFaultBack{0.55F, 0.13F, 0.12F, 1.0F};
+inline constexpr ImVec4 kRefusalBack{0.30F, 0.24F, 0.12F, 1.0F};
+}  // namespace colour
+
+// `scale`: the display's, where the system leaves scaling to the program.
+void setStyle(float scale);
+
+float em(float heights);
+// Where the current line's room ends, from the window's left. Asked at the line's start.
+float rightEdge();
+
+void quietText(const std::string& text);  // wrapped
+// A panel's title.
+void heading(const char* text);
+// A strip across the window with a message on it; true when it was dismissed, if it may be.
+bool strip(const char* id, const std::string& text, const ImVec4& back, bool dismissable);
+// A label over the full-width field drawn next.
+void fieldLabel(const char* text);
+
+}  // namespace ultra::app::gui

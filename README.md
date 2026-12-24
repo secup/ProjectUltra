@@ -25,7 +25,7 @@ widths.
 | `src/<module>/` | One directory per module; `cmake/modules.txt` lists the modules and what each may depend on |
 | `tests/<module>/` | That module's tests, one executable per module (`tests/check.hpp` is the harness) |
 | `tools/` | The standards checker and measurement tools |
-| `thirdparty/` | PocketFFT, miniaudio and [miniz](thirdparty/miniz/), each under its own licence |
+| `thirdparty/` | PocketFFT, miniaudio, Dear ImGui and [miniz](thirdparty/miniz/), each under its own licence |
 | `docs/SPEC.md` | The specification |
 | `docs/design/<module>.md` | One design note per module |
 | `docs/decisions.md` | One line per decision, with its measurement |

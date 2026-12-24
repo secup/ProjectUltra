@@ -37,8 +37,20 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      # The window's library (src/app/gui). Windows links it into the program: no DLL to find.
+      - name: Install SDL2 (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Install SDL2 (macOS)
+        if: runner.os == 'macOS'
+        run: brew install sdl2
+      - name: Install SDL2 (Windows)
+        if: runner.os == 'Windows'
+        run: vcpkg install sdl2:x64-windows-static-md
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build }}
+        run: >-
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build }}
+          ${{ runner.os == 'Windows' && '-DCMAKE_PREFIX_PATH=C:/vcpkg/installed/x64-windows-static-md' || '' }}
       - name: Build
         run: cmake --build build --config ${{ matrix.build }} --parallel 4
       - name: Test
@@ -62,6 +74,8 @@ jobs:
       CXX: clang++
     steps:
       - uses: actions/checkout@v4
+      - name: Install SDL2
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
       # At -O1 with asserts kept, and the tests in parallel on the runner's cores, as the local gate
       # (ASan's guidance; TSan runs 2-4x faster than at -O0). Serial TSan at -O0 took 4.6 h on #189
       # and reached GitHub's 6 h job limit on two runs before it.
@@ -81,6 +95,8 @@ jobs:
       CXX: clang++
     steps:
       - uses: actions/checkout@v4
+      - name: Install SDL2
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
       - name: Install pinned clang-format and clang-tidy
         run: python3 -m pip install --user clang-format==22.1.4 clang-tidy==22.1.8
       - name: Standards

@@ -1,0 +1,74 @@
+#pragma once
+
+// The operator's desk: what the window's fields hold and what its buttons do, with no window, so
+// that it is tested without one (docs/design/app.md, The window).
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+
+#include "app/files.hpp"
+#include "app/station_controller.hpp"
+
+namespace ultra::app::gui {
+
+// The settings on disk, or the defaults when there is no file yet; `error` when there is one that
+// cannot be read, and the defaults with it.
+OperatorSettings settingsAtStart(const std::filesystem::path& file, std::string& error);
+
+class Desk {
+   public:
+    // `settings_file`: where every accepted change is kept; empty, nowhere.
+    Desk(StationController& station, std::filesystem::path settings_file);
+
+    // What the operator is typing.
+    struct Form {
+        std::string to;    // the station to call, and what is queued goes to
+        std::string text;  // a message
+        std::string file;  // a file's path
+    };
+    Form form;
+
+    const StationController& station() const { return station_; }
+
+    void turnOn();
+    void turnOff();  // after its last transmission
+    void stopAtOnce();
+    void call();
+    void hangUp();
+    void setTakeCalls(bool on);
+    void setBand(Band band);
+    // Clears the field it took from.
+    void queueText();
+    void queueFile();
+    // False when they are refused, `error` saying why. The reason goes to the caller, not to
+    // refusal(): the settings form shows it itself.
+    bool apply(const OperatorSettings& settings, std::string& error);
+
+    // The entries waiting for the next call to the form's station.
+    std::size_t queuedForCall() const;
+
+    // The last command's refusal, until one is accepted or it is dismissed.
+    const std::string& refusal() const { return refusal_; }
+    void refuse(const std::string& why) { refusal_ = why; }
+    void dismiss() { refusal_.clear(); }
+
+    // The operator closed the window: the station stops first, and closing again stops it at once.
+    void close();
+    bool closing() const { return closing_; }
+    bool closed() const { return closing_ && station_.snapshot().power == Power::Off; }
+
+    void update() { station_.update(); }
+
+   private:
+    bool took(bool accepted, const std::string& error);
+    void keepSettings();
+
+    StationController& station_;
+    std::filesystem::path settings_file_;
+    std::string refusal_;
+    bool closing_ = false;
+};
+
+}  // namespace ultra::app::gui

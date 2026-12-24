@@ -77,7 +77,7 @@ These rules are not guidelines. A PR that breaks one is not merged, and CI check
 ### Language and tooling
 
 16. C++20 with clang-format and clang-tidy. Builds use `-Wall -Wextra -Werror` on clang, gcc and MSVC. CI runs ASan/UBSan and TSan builds.
-17. Allowed dependencies: PocketFFT, Dear ImGui (GUI only) and one portable audio library, miniaudio (the owner's choice). Anything else needs the owner's approval.
+17. Allowed dependencies: PocketFFT, Dear ImGui and SDL2 (GUI only) and one portable audio library, miniaudio (the owner's choice). Anything else needs the owner's approval.
 18. The real-time path does no allocation and no logging, and holds no lock across DSP. Logs go to a lock-free queue drained elsewhere.
 19. Errors are values (`expected`-style results). A fallback that hides a failure is a defect.
 

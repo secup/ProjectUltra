@@ -1,0 +1,138 @@
+#include "app/words.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+
+namespace ultra::app {
+
+namespace {
+
+const char* modulationText(Modulation modulation) {
+    switch (modulation) {
+        case Modulation::Spread:
+            return "spread spectrum";
+        case Modulation::Dqpsk:
+            return "DQPSK";
+        case Modulation::Qpsk:
+            return "QPSK";
+        case Modulation::Psk8:
+            return "8PSK";
+        case Modulation::Qam16:
+            return "16QAM";
+        case Modulation::Qam32:
+            return "32QAM";
+        case Modulation::Qam64:
+            return "64QAM";
+    }
+    return "?";
+}
+
+std::string onLine(const char* doing, const std::string& peer) {
+    return std::string(doing) + (peer.empty() ? "a station not known by name" : peer);
+}
+
+// A byte inside a UTF-8 character, not its first.
+bool continues(char byte) {
+    return (static_cast<unsigned char>(byte) & 0xC0U) == 0x80U;
+}
+
+}  // namespace
+
+Headline headlineOf(const StationSnapshot& snapshot, bool takes_calls) {
+    const CallStatus& call = snapshot.call;
+    if (snapshot.power == Power::Off) return {StationState::Off, "Off", {}};
+    std::string with;
+    if (call.phase == CallPhase::Calling) with = onLine("Calling ", call.peer);
+    if (call.phase == CallPhase::Connected) with = onLine("In contact with ", call.peer);
+    const bool stopping = snapshot.power == Power::Stopping;
+    if (snapshot.transmitting)
+        return {StationState::Transmitting, "TRANSMITTING",
+                stopping ? "The station stops after its last transmission" : with};
+    if (stopping)
+        return {StationState::Stopping, "Stopping", "Ending the call and its last transmission"};
+    if (call.phase == CallPhase::Calling) return {StationState::Calling, with, {}};
+    if (call.phase == CallPhase::Connected) return {StationState::InContact, with, {}};
+    return {StationState::Listening, "Listening",
+            takes_calls ? "Answers a station that calls" : "Does not answer calls"};
+}
+
+std::string rungText(RungCode code) {
+    const Rung* rung = rungOfCode(code);
+    if (rung == nullptr) return "none";
+    return (isOfdm(*rung) ? "OFDM " : "Robust ") + std::string(modulationText(rung->modulation)) +
+           ", rate " + std::to_string(rung->rate.numerator) + "/" +
+           std::to_string(rung->rate.denominator);
+}
+
+std::string sizeText(std::size_t bytes) {
+    if (bytes == 1) return "1 byte";
+    if (bytes < 1000) return std::to_string(bytes) + " bytes";
+    return numberText(static_cast<double>(bytes) / 1000.0, 1) + " kB";
+}
+
+std::string timeText(std::chrono::system_clock::time_point at) {
+    using namespace std::chrono;
+    const auto day = floor<days>(at);
+    const hh_mm_ss time{floor<minutes>(at - day)};
+    std::array<char, 16> text{};
+    static_cast<void>(std::snprintf(text.data(), text.size(), "%02d:%02d",
+                                    static_cast<int>(time.hours().count()),
+                                    static_cast<int>(time.minutes().count())));
+    return text.data();
+}
+
+std::string numberText(double value, int decimals, bool signed_value) {
+    const double unit = std::pow(10.0, -decimals);
+    // What rounds to nothing has no sign of its own.
+    if (std::abs(value) < 0.5 * unit) value = 0.0;
+    std::array<char, 64> text{};
+    static_cast<void>(
+        std::snprintf(text.data(), text.size(), signed_value ? "%+.*f" : "%.*f", decimals, value));
+    return text.data();
+}
+
+std::string sentence(std::string text) {
+    if (text.empty()) return text;
+    if (text.front() >= 'a' && text.front() <= 'z')
+        text.front() = static_cast<char>(text.front() - 'a' + 'A');
+    if (text.back() != '.') text += '.';
+    return text;
+}
+
+std::string peerText(const LogEntry& entry) {
+    return entry.peer.empty() ? "unknown" : entry.peer;
+}
+
+std::string progressText(const LogEntry& entry) {
+    switch (entry.progress) {
+        case Progress::Queued:
+            return "Queued";
+        case Progress::Sending:
+            return "Sending";
+        case Progress::Delivered:
+            return entry.direction == Direction::Sent ? "Delivered" : "Received";
+        case Progress::Failed:
+            return entry.why.empty() ? "Failed" : "Failed: " + entry.why;
+    }
+    return "?";
+}
+
+std::string summaryText(const LogEntry& entry, std::size_t limit) {
+    std::string text;
+    if (entry.content.type == link::ContentType::Message)
+        text.assign(entry.bytes.begin(), entry.bytes.begin() + static_cast<std::ptrdiff_t>(std::min(
+                                                                   entry.bytes.size(), limit + 1)));
+    else
+        text = entry.content.name.empty() ? "Data" : entry.content.name;
+    std::ranges::replace_if(
+        text, [](char c) { return static_cast<unsigned char>(c) < 0x20U; }, ' ');
+    if (text.size() <= limit) return text;
+    std::size_t end = limit;
+    while (end > 0 && continues(text[end]))
+        --end;
+    return text.substr(0, end) + "...";
+}
+
+}  // namespace ultra::app

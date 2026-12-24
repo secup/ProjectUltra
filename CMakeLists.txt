@@ -12,6 +12,7 @@ include(cmake/Modules.cmake)
 enable_testing()
 add_subdirectory(thirdparty)
 ultra_add_modules()
+add_subdirectory(src/app/gui)
 add_subdirectory(tests)
 add_subdirectory(tools)
 

@@ -1,0 +1,85 @@
+// What the window's fields and buttons do, without a window.
+
+#include <string>
+#include <string_view>
+
+#include "app/gui/desk.hpp"
+#include "app/settings_file.hpp"
+#include "check.hpp"
+#include "scratch.hpp"
+#include "simulated_stations.hpp"
+
+namespace ultra::app::gui {
+
+ULTRA_TEST(whatIsQueuedLeavesItsFieldAndARefusalKeepsIt) {
+    SimulatedStations on;
+    Desk desk(on.a, {});
+    desk.form.text = "hello";
+    desk.queueText();
+    CHECK(!desk.refusal().empty() && desk.form.text == "hello");  // no station to send it to
+    desk.form.to = "w1aw";
+    desk.queueText();
+    CHECK(desk.refusal().empty() && desk.form.text.empty() && desk.queuedForCall() == 1);
+
+    const ScratchFile file("ultra_desk_note.txt");
+    desk.form.file = pathText(file.path());
+    desk.queueFile();
+    CHECK(desk.refusal().starts_with("there is no file at") && !desk.form.file.empty());
+    file.write("a note");
+    desk.queueFile();
+    CHECK(desk.refusal().empty() && desk.form.file.empty() && desk.queuedForCall() == 2);
+    CHECK(on.a.log().entry(1).content.name == "ultra_desk_note.txt");
+    desk.form.to = "VE3XYZ";
+    CHECK(desk.queuedForCall() == 0);
+}
+
+ULTRA_TEST(acceptedSettingsAreKeptAndRefusedOnesAreNot) {
+    const ScratchFile file("ultra_desk.settings");
+    SimulatedComputer computer(1);
+    StationController station(operatorOf("VE2ABC"), computer.machine());
+    Desk desk(station, file.path());
+    std::string error;
+    desk.setBand(Band::Narrow);
+    desk.setTakeCalls(false);
+    auto kept = loadSettings(file.path(), error);
+    CHECK(kept && kept->band == Band::Narrow && !kept->take_calls);
+    OperatorSettings wrong = station.settings();
+    wrong.tx_level = 7.0;
+    CHECK(!desk.apply(wrong, error) && !error.empty());
+    kept = loadSettings(file.path(), error);
+    CHECK(kept && *kept == station.settings());
+}
+
+ULTRA_TEST(theFirstStartHasTheDefaultsAndADamagedFileSaysSo) {
+    const ScratchFile file("ultra_start.settings");
+    std::string error;
+    CHECK(settingsAtStart(file.path(), error) == OperatorSettings{} && error.empty());
+    file.write("callsign = VE2ABC\n");
+    CHECK(settingsAtStart(file.path(), error).callsign == "VE2ABC" && error.empty());
+    file.write("nonsense\n");
+    CHECK(settingsAtStart(file.path(), error) == OperatorSettings{} && !error.empty());
+}
+
+ULTRA_TEST(closingLetsTheStationEndItsCallAndClosingAgainCutsIt) {
+    SimulatedStations on;
+    Desk desk(on.a, {});
+    desk.form.to = "W1AW";
+    desk.call();
+    CHECK(on.runUntil(60.0, [&on] { return on.a.snapshot().call.phase == CallPhase::Connected; }));
+    desk.close();
+    CHECK(desk.closing() && !desk.closed());
+    CHECK(on.runUntil(300.0, [&desk] { return desk.closed(); }));
+
+    CHECK(on.runUntilIdle(300.0));
+    desk.turnOn();
+    CHECK(desk.refusal().empty());
+    Desk hurried(on.a, {});
+    hurried.form.to = "W1AW";
+    hurried.call();
+    hurried.close();
+    CHECK(!hurried.closed());
+    hurried.close();
+    CHECK(hurried.closed());
+}
+
+}  // namespace ultra::app::gui

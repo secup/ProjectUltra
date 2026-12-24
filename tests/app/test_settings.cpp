@@ -11,28 +11,11 @@
 #include "base/parse_number.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
+#include "scratch.hpp"
 
 namespace ultra::app {
 
 namespace {
-
-// A file in the system's temporary directory, gone with the test.
-class ScratchFile {
-   public:
-    explicit ScratchFile(const std::string& name)
-        : path_(std::filesystem::temp_directory_path() / name) {}
-    ~ScratchFile() {
-        std::error_code ignored;
-        std::filesystem::remove(path_, ignored);
-    }
-    ScratchFile(const ScratchFile&) = delete;
-    ScratchFile& operator=(const ScratchFile&) = delete;
-    const std::filesystem::path& path() const { return path_; }
-    void write(const std::string& text) const { std::ofstream(path_) << text; }
-
-   private:
-    std::filesystem::path path_;
-};
 
 OperatorSettings plain() {
     OperatorSettings settings;

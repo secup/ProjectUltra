@@ -1,0 +1,52 @@
+#pragma once
+
+// What a station's state and its log say in an operator's words and units: every frontend shows
+// them alike.
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+#include "app/contact_log.hpp"
+#include "app/station_controller.hpp"
+#include "base/rung.hpp"
+
+namespace ultra::app {
+
+enum class StationState : std::uint8_t {
+    Off,
+    Listening,
+    Calling,
+    InContact,
+    Transmitting,  // whatever else it is doing
+    Stopping,
+};
+
+struct Headline {
+    StationState state;
+    std::string text;    // the state, and the station it concerns
+    std::string detail;  // what goes with it; empty: nothing
+};
+
+Headline headlineOf(const StationSnapshot& snapshot, bool takes_calls);
+
+// "OFDM 16QAM, rate 2/3".
+std::string rungText(RungCode rung);
+// "820 bytes", "14.2 kB".
+std::string sizeText(std::size_t bytes);
+// "14:05", UTC.
+std::string timeText(std::chrono::system_clock::time_point at);
+// `value` with `decimals` digits after the point, and its sign when `signed_value`.
+std::string numberText(double value, int decimals, bool signed_value = false);
+
+// `text`, one of the app layer's reasons or notices, as a sentence: "The station is off.".
+std::string sentence(std::string text);
+
+// An entry's other station, or "unknown" when the engine gave no name for it.
+std::string peerText(const LogEntry& entry);
+std::string progressText(const LogEntry& entry);
+// A message's text or a file's name on one line, cut to `limit` bytes at a character's edge.
+std::string summaryText(const LogEntry& entry, std::size_t limit);
+
+}  // namespace ultra::app

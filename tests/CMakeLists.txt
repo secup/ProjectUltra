@@ -111,6 +111,8 @@ set(ULTRA_TEST_SOURCES_rx tx)
 # sync's chirp-gap test reads tx's key-down (its band filter's tails in the gaps) through rx's
 # analytic filter; its LTS search tests add sim's portable noise.
 set(ULTRA_TEST_SOURCES_sync tx rx sim)
+# app's test what its window does, without one.
+set(ULTRA_TEST_SOURCES_app desk)
 
 foreach(module IN LISTS ULTRA_MODULE_ORDER)
   if(TARGET ultra_${module})
@@ -124,6 +126,15 @@ foreach(threaded IN ITEMS phy tx)
     target_link_libraries(test_${threaded} PRIVATE Threads::Threads)
   endif()
 endforeach()
+
+# The window's main states, drawn in memory over simulated stations.
+if(TARGET ultra_window)
+  add_executable(gui_pictures ${CMAKE_CURRENT_SOURCE_DIR}/gui/pictures.cpp)
+  target_include_directories(gui_pictures PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(gui_pictures PRIVATE ultra_window ultra_sim)
+  ultra_apply_standards(gui_pictures)
+  add_test(NAME gui_pictures COMMAND gui_pictures)
+endif()
 
 # The runner's selection on its own fixture (tests/runner): which tests each mode runs, how often,
 # and that a misspelt --only name, a malformed shard or a wrong isolated list fails.

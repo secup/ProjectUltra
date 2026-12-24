@@ -51,6 +51,23 @@ time limit: the operator's `stopAtOnce()` cuts it. A card fault turns the statio
 nothing more can go out. A receiver that dropped samples hears no more but still transmits, so the
 call is closed first.
 
+## The window
+
+`src/app/gui`, over the controller like any frontend; `app` itself never sees SDL or ImGui, and
+without SDL2 only the window is not built.
+
+- **`Desk`** is what the fields hold and the buttons do, with no window (`ultra_desk`, tested in
+  `tests/app`). Every accepted change of settings goes to the settings file at once.
+- **`View`** draws the snapshot, the log and the notices anew each frame and keeps nothing of the
+  station's. A value the app layer has not got is not shown.
+- **`Window`** is SDL2's: it draws at rest every 40 ms and never waits for the display's refresh. A
+  hidden window is not drawn, and `update()` still runs. While the station is on, the computer is
+  kept from sleeping.
+- **Closing** it stops the station first; closing again stops it at once.
+- **Words and files** (`app/words.hpp`, `app/files.hpp`) are every frontend's: the state in words,
+  the settings' folder, a received file saved only where the operator says, never over another
+  unasked.
+
 ## Open
 
 - The operator's PTT (CAT, RTS/DTR): `audio` has none yet, so a station keys by VOX.
@@ -63,3 +80,6 @@ call is closed first.
 files each way in separate calls, a call nobody takes, crossed calls, a hang-up mid-transfer, a stop,
 a lost card, refused commands, a file whose receiver raises the speed; the settings' refusals and their file. `thisMachine()` opens real
 devices and is not run in a test.
+`gui_pictures` draws the window's main states in memory over two simulated stations, and leaves
+their pictures in a folder when given one; `ultra_gui --self-test` draws a few frames over a computer
+with no sound card.

@@ -1,0 +1,23 @@
+# The window over the shared app layer (docs/design/app.md, The window).
+
+# What it does, without one: always built, so it is tested wherever app is.
+add_library(ultra_desk STATIC desk.cpp)
+target_link_libraries(ultra_desk PUBLIC ultra_app)
+ultra_apply_standards(ultra_desk)
+
+if(NOT TARGET ultra_imgui)
+  message(STATUS "SDL2 not found: the window, ultra_gui, is not built")
+  return()
+endif()
+
+add_library(ultra_window STATIC log_panel.cpp settings_panel.cpp style.cpp view.cpp window.cpp)
+target_link_libraries(ultra_window PUBLIC ultra_desk ultra_imgui)
+ultra_apply_standards(ultra_window)
+
+add_executable(ultra_gui main.cpp)
+target_link_libraries(ultra_gui PRIVATE ultra_window)
+ultra_apply_standards(ultra_gui)
+if(MSVC)  # a window, with no console behind it, entered at main all the same
+  target_link_options(ultra_gui PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+endif()
+add_test(NAME ultra_gui_self_test COMMAND ultra_gui --self-test)
