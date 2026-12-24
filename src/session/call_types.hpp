@@ -128,6 +128,7 @@ struct CallEvent {
     std::optional<wire::ControlCode> short_code;
     bool by_burst = false;  // the caller's first burst opened it (session.md, A first burst)
     std::optional<IncomingCall> incoming = std::nullopt;  // IncomingCall's and IncomingGone's
+    bool dialled = false;  // Connected's: this station called, and its peer answered
 };
 
 // The control frames session keys, one job each.

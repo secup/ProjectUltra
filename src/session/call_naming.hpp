@@ -15,6 +15,10 @@ namespace ultra::session {
 // lost the link by then. Both ends count it from their own setup, the callee's the earlier.
 inline constexpr SampleTime kNamingAfter = samplesFromMs(180'000);
 
+// A station's callsign is on the air at least this often while it keys, one interval for every
+// station. The two of a call then need no word of each other's.
+inline constexpr SampleTime kNamingEvery = samplesFromMs(600'000);
+
 class CallNaming {
    public:
     // A key-down's frames left the air, reported in air order; `named`: whole, with this
@@ -38,9 +42,9 @@ class CallNaming {
     // until it surely has another chance. The interval counts from its first unnamed key-down.
     // While the callee's answer has not been heard it goes ahead of every burst, but only while
     // the callee answers those (`answered`: the last one): a fade's time is the data's.
-    bool due(SampleTime next, SampleTime room, SampleTime every, bool answered) const {
-        if (every == 0 || !unnamed_since_ || next < up_at_ + kNamingAfter) return false;
-        return (asking_ && answered) || next + room > *unnamed_since_ + every;
+    bool due(SampleTime next, SampleTime room, bool answered) const {
+        if (!unnamed_since_ || next < up_at_ + kNamingAfter) return false;
+        return (asking_ && answered) || next + room > *unnamed_since_ + kNamingEvery;
     }
     // The sender's Ident is queued, its answer over by `bound` at the latest.
     void ask(SampleTime bound) {

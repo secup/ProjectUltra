@@ -82,11 +82,6 @@ struct DutyLimit {
 // N minutes"); a rating over another window sets its own.
 inline constexpr SampleTime kDefaultDutyWindow = SampleTime{300} * 48'000;
 
-inline constexpr SampleTime kDefaultIdentifyEvery = SampleTime{600} * 48'000;
-// The shortest interval: an Ident goes some turns ahead of its due time, and the callee answers
-// one only session::kNamingAfter into the call.
-inline constexpr SampleTime kMinIdentifyEvery = SampleTime{300} * 48'000;
-
 struct StationSettings {
     wire::Callsign callsign;
     double peak = 0.5;  // the transmit analytic envelope's largest value, in full scale
@@ -131,9 +126,6 @@ struct StationSettings {
     // covers it: a machine slower than its declaration is the fault this models, unlike
     // decode_costs, where a bound below the costs is the configuration's own error.
     RenderCosts render_costs{};
-    // The longest this station keys inside a call without its callsign on the air: ten minutes, the
-    // common rule; the operator sets the one that holds where they are. 0: only at a call's ends.
-    SampleTime identify_every = kDefaultIdentifyEvery;
     // What a call to this station gets.
     session::Answering answering = session::Answering::Automatic;
     // The session's back-off and seq draws: a simulated run replays exactly. A real station seeds

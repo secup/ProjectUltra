@@ -61,6 +61,8 @@ ULTRA_TEST(aFirstBurstOpensTheCallAndDeliversInIt) {
     CHECK(dataSent(a) == 1);
     CHECK(a.connected.size() == 1 && a.connected.front().short_call);
     CHECK(b.connected.size() == 1 && b.connected.front().short_call);
+    CHECK(a.connected.size() == 1 && a.connected.front().dialled);
+    CHECK(b.connected.size() == 1 && !b.connected.front().dialled);
     CHECK(b.identified.size() == 1);
     const auto before = [](const Station& s, StationEventKind first, StationEventKind then) {
         const auto at = std::ranges::find(s.events, first);

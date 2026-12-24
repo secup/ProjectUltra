@@ -145,6 +145,9 @@ struct StationEvent {
     std::uint32_t item_end = 0;
     // IncomingCall's and IncomingGone's.
     std::optional<session::IncomingCall> incoming = std::nullopt;
+    // Connected's: this station called, so its queued items go out first. A crossed call can turn a
+    // station that called into the one that answers.
+    bool dialled = false;
 };
 
 struct ReceivedItem {

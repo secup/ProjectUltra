@@ -127,8 +127,7 @@ bool validStationSettings(const StationSettings& settings) {
         settings.frame_render_bound <= 0 || settings.short_attempts < 0 ||
         settings.render_costs.frame < 0 ||
         (settings.render_costs.stall && settings.render_costs.stall->cost < 0) ||
-        !validDuty(settings) ||
-        (settings.identify_every != 0 && settings.identify_every < kMinIdentifyEvery))
+        !validDuty(settings))
         return false;
     if (!validScriptedWishes(settings.scripted_ofdm_wishes)) return false;
     // The pick (kNoRung) or a rung the band carries: a session publishes its call's first rung.

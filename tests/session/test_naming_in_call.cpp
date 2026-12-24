@@ -18,7 +18,6 @@ using namespace harness;
 
 namespace {
 
-constexpr SampleTime kEvery = samplesFromMs(600'000);
 constexpr SampleTime kRoom = samplesFromMs(60'000);
 
 struct LongCall {
@@ -27,9 +26,8 @@ struct LongCall {
     SampleTime up = 0;  // when A may key its first burst
 };
 
-LongCall longCall(SampleTime every = kEvery) {
-    CallSettings settings = settingsFor("VE2ABC", 1);
-    settings.identify_every = every;
+LongCall longCall() {
+    const CallSettings settings = settingsFor("VE2ABC", 1);
     LongCall c{.a = Station{CallControl(settings), wire::hashCallsign(settings.me)}};
     c.b.control.takeCalls(Answering::Automatic);
     c.a.control.call(callsignOf("W1AW"));
@@ -53,17 +51,12 @@ bool named(const std::optional<OnAir>& air, const char* station) {
 ULTRA_TEST(theSenderNamesItselfWhenItsNextChanceWouldBeTooLate) {
     LongCall c = longCall();
     const SampleTime first = c.up + samplesFromMs(10'000);
-    CHECK(!c.a.control.nameDue(first + kEvery, kRoom, true));  // nothing keyed since its Connect
+    CHECK(!c.a.control.nameDue(first + kNamingEvery, kRoom,
+                               true));  // nothing keyed since its Connect
     c.a.control.keyedWithoutCallsign(first);
-    c.a.control.keyedWithoutCallsign(first + kEvery / 2);
-    CHECK(!c.a.control.nameDue(first + kEvery - kRoom, kRoom, true));
-    CHECK(c.a.control.nameDue(first + kEvery - kRoom + 1, kRoom, true));
-}
-
-ULTRA_TEST(noIdentGoesInsideACallWithoutAnInterval) {
-    LongCall c = longCall(0);
-    c.a.control.keyedWithoutCallsign(c.up);
-    CHECK(!c.a.control.nameDue(c.up + 10 * kEvery, kRoom, true));
+    c.a.control.keyedWithoutCallsign(first + kNamingEvery / 2);
+    CHECK(!c.a.control.nameDue(first + kNamingEvery - kRoom, kRoom, true));
+    CHECK(c.a.control.nameDue(first + kNamingEvery - kRoom + 1, kRoom, true));
 }
 
 // One Ident each way, and the sender's next burst follows the callee's recovery.
@@ -71,7 +64,7 @@ ULTRA_TEST(theCalleeNamesItselfInAnswer) {
     LongCall c = longCall();
     c.a.control.keyedWithoutCallsign(c.up);
     c.b.control.keyedWithoutCallsign(c.up);
-    const SampleTime next = c.up + kEvery;
+    const SampleTime next = c.up + kNamingEvery;
     CHECK(c.a.control.nameDue(next, kRoom, true));
     c.a.control.nameInCall(next);
     const std::optional<OnAir> mine = c.a.transmit(next, c.b.hash);
@@ -101,7 +94,7 @@ ULTRA_TEST(theCalleeNamesItselfInAnswer) {
 ULTRA_TEST(anUnansweredIdentGoesAheadOfEveryBurst) {
     LongCall c = longCall();
     c.a.control.keyedWithoutCallsign(c.up);
-    SampleTime next = c.up + kEvery;
+    SampleTime next = c.up + kNamingEvery;
     std::optional<OnAir> last;
     for (int ask = 0; ask < 4; ++ask) {
         CHECK(c.a.control.nameDue(next, kRoom, true));
@@ -141,7 +134,7 @@ ULTRA_TEST(anEarlyIdentIsNotAnswered) {
 ULTRA_TEST(aHangUpLeavesRoomForTheCalleesIdent) {
     LongCall c = longCall();
     c.a.control.keyedWithoutCallsign(c.up);
-    const SampleTime next = c.up + kEvery;
+    const SampleTime next = c.up + kNamingEvery;
     c.a.control.nameInCall(next);
     CHECK(c.a.control.takeJob().has_value());
     c.a.control.hangUp();  // the Ident is on the air, unreported

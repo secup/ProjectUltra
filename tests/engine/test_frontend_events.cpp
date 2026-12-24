@@ -25,6 +25,7 @@ StationEvent result(Kind kind, std::uint32_t end = 0) {
         event.data_rung = RungCode{5};
         event.short_code = wire::ControlCode::Bits224;
         event.short_call = true;
+        event.dialled = true;
     }
     return event;
 }
@@ -50,7 +51,8 @@ ULTRA_TEST(aFullEventQueueRetainsEveryReceiptBeforeTheCallEnds) {
     events.emit(result(Kind::Disconnected));
     events.flush();
     CHECK(events.poll(got) == 2);
-    CHECK(got[0].kind == Kind::Connected && got[0].short_call && got[0].data_rung == RungCode{5});
+    CHECK(got[0].kind == Kind::Connected && got[0].short_call && got[0].dialled &&
+          got[0].data_rung == RungCode{5});
     CHECK(got[0].short_code == wire::ControlCode::Bits224);
     CHECK(got[1].kind == Kind::FileSent && got[1].item_end == 18);
     events.flush();

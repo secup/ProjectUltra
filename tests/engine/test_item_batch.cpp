@@ -37,6 +37,7 @@ void verifyGroup(Station& a, Station& b, const std::vector<Message>& group, bool
     if (a.connected.empty() || a.items.size() != group.size() || b.items.size() != group.size())
         return;
     CHECK(a.connected.front().short_call == short_call);
+    CHECK(a.connected.front().dialled && !b.connected.front().dialled);
     const auto seq = a.connected.front().seq;
     std::uint32_t end = short_call ? link::kCallsignItemBytes : 0;
     ReceivedItem got;

@@ -24,7 +24,6 @@ using Job = session::ControlJob;
 
 StationSettings naming(const char* name, std::uint64_t seed, RungCode rung) {
     StationSettings settings = ofdmSettingsFor(name, seed, rung);
-    settings.identify_every = kMinIdentifyEvery;
     settings.receiver_commands = false;  // the rung holds: the transfer outlasts the interval
     return settings;
 }
@@ -42,15 +41,15 @@ void longTransfer(RungCode rung, std::size_t bytes) {
     Station b(naming("W1AW", 22, rung));
     CHECK(a.core.sendFile(fileOf(bytes, 6)));
     CHECK(a.core.call(callsignOf("W1AW")));
-    const double seconds = run(a, b, 560);
-    CHECK(seconds > 300);  // longer than the interval
+    const double seconds = run(a, b, 1'150);
+    CHECK(seconds > 600);  // longer than the interval
     CHECK(a.count(StationEventKind::FileSent) == 1);
     CHECK(b.count(StationEventKind::FileReceived) == 1);
     CHECK((controlsOf(a) == std::vector{Job::Connect, Job::Ident, Job::Disconnect}));
     CHECK((controlsOf(b) == std::vector{Job::ConnectAck, Job::Ident, Job::Ident}));
     if (a.controls_sent.size() != 3 || b.controls_sent.size() != 3) return;
     for (const Station* station : {&a, &b})
-        CHECK(station->controls_sent[1].at - station->controls_sent[0].at < kMinIdentifyEvery);
+        CHECK(station->controls_sent[1].at - station->controls_sent[0].at < session::kNamingEvery);
     CHECK(simultaneous(a, b) == 0);
     CHECK(a.answered + 3 == a.sent);  // no burst was lost to the Idents
 }
@@ -58,11 +57,11 @@ void longTransfer(RungCode rung, std::size_t bytes) {
 }  // namespace
 
 ULTRA_TEST(bothStationsNameThemselvesInsideALongRobustTransfer) {
-    longTransfer(RungCode{3}, 4'000);
+    longTransfer(RungCode{3}, 8'000);
 }
 
 ULTRA_TEST(bothStationsNameThemselvesInsideALongOfdmTransfer) {
-    longTransfer(RungCode{5}, 26'000);
+    longTransfer(RungCode{5}, 52'000);
 }
 
 // On every rung of both bands, at the longest announced recovery: an Ident is no longer on the air
@@ -79,18 +78,8 @@ ULTRA_TEST(anIdentExchangeFitsTheCallsClocks) {
             const SampleTime turn = missedTurnSamples(band, rung.code, kDeaf, kDeaf);
             CHECK(ident <= kMaxBurstSamples);
             CHECK(exchange + 2 * turn < kLinkLost);
-            CHECK(3 * turn + session::kNamingAfter <= kMinIdentifyEvery);
+            CHECK(3 * turn + session::kNamingAfter <= session::kNamingEvery);
         }
-    }
-}
-
-ULTRA_TEST(anIntervalTooShortToMeetIsRefused) {
-    StationSettings settings = settingsFor("VE2ABC", 1);
-    settings.identify_every = kMinIdentifyEvery - 1;
-    CHECK(!validStationSettings(settings));
-    for (const SampleTime every : {SampleTime{0}, kMinIdentifyEvery}) {
-        settings.identify_every = every;
-        CHECK(validStationSettings(settings));
     }
 }
 

@@ -61,7 +61,8 @@ class FrontendEvents {
               code(e.short_code),
               short_call(e.short_call),
               end(e.item_end),
-              incoming(e.incoming) {}
+              incoming(e.incoming),
+              dialled(e.dialled) {}
 
         StationEvent event() const {
             StationEvent e{};
@@ -75,6 +76,7 @@ class FrontendEvents {
             e.short_call = short_call;
             e.item_end = end;
             e.incoming = incoming;
+            e.dialled = dialled;
             return e;
         }
 
@@ -88,6 +90,7 @@ class FrontendEvents {
         bool short_call;
         std::uint32_t end;
         std::optional<session::IncomingCall> incoming;
+        bool dialled;
     };
 
     audio::SpscQueue<StationEvent> ready_;

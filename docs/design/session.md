@@ -673,15 +673,17 @@ DisconnectAck heard or its retries spent; nothing waits on it), and the responde
 first DisconnectAck's key-down, once a call (a repeated DisconnectAck carries none). Each
 station still identifies once, at its last transmission of the call.
 
-**Inside a long contact** a station's callsign goes out at least once per
-`StationSettings::identify_every` of its transmissions (ten minutes by default, the common rule;
-five at least; 0: only at a contact's ends). The operator sets the one that holds where they are.
+**Inside a long contact** a station's callsign goes out at least every ten minutes of its
+transmissions (`kNamingEvery`). The interval is the same for every station and has no setting, so
+neither end needs to know the other's. A station bound to name itself more often than that is not
+served.
 
 - The interval counts from the end of the station's first key-down since its callsign was last on
   the air. The DATA's sender keys a public Ident ahead of a burst when its next chance could come
   too late: three turns ahead of the due time, for this burst's turn and one more unanswered.
 - The callee keys its own Ident in answer, in the reply window (link.md, Periodic
-  identification), so the caller's interval serves both stations.
+  identification). Its interval began no earlier than the caller's: it keys only in reply, and
+  both ends of a full call are named as it opens. So the caller's due time holds for both.
 - **An answer not heard.** The callee may have missed the Ident, and would go on keying ACKs
   unnamed. The caller asks again ahead of every burst until it hears the answer. It asks only
   while its bursts are answered: in a fade the time to link loss belongs to the data, and a callee
@@ -694,8 +696,6 @@ five at least; 0: only at a contact's ends). The operator sets the one that hold
   be the Ident of a caller whose first burst went unanswered, which expects an ACK. A caller still
   unanswered by then has lost the link.
 - Cost: two long frames and their turnarounds per interval, some 15 s in ten minutes.
-- The operator's settings offer five minutes and up. 0 is for tests: naming a station is a legal
-  duty in most countries.
 
 ## Duty: the operator's, with a meter and an optional warning
 

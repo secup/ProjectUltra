@@ -151,7 +151,8 @@ void CallControl::identify(const wire::Callsign& peer) {
 }
 
 void CallControl::emit(CallEventKind kind) {
-    events_.push_back(CallEvent{kind, peer_, seq_, first_rung_, setup_code_, by_burst_});
+    events_.push_back(CallEvent{kind, peer_, seq_, first_rung_, setup_code_, by_burst_,
+                                std::nullopt, called_.has_value()});
 }
 
 std::optional<CallEvent> CallControl::takeEvent() {

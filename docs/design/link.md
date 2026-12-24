@@ -1368,9 +1368,7 @@ things: the transfer's identity, the held prefix's agreement, and the content's 
 
 ### Periodic identification (M7)
 
-Each station identifies at least once per `T_id` of its own transmissions in a contact: an
-operator setting, ten minutes by default, the rule where the user operates. Only the mechanism is
-ours.
+Each station identifies at least every ten minutes of its own transmissions in a contact.
 - **The DATA's sender** keys a public Ident ahead of a burst, in its own turn, after the peer's
   recovery and guard: never into the stream, never while a burst awaits its answer. The answer
   before it named the next burst's chirp and anchor for its own reply window, which has passed:
