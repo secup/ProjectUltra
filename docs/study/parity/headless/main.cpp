@@ -53,15 +53,16 @@ Case parse(char** argv) {
     const std::string_view kind = argv[2];
     const auto bytes = number<std::size_t>(argv[3]);
     const auto seed = number<std::uint64_t>(argv[4]);
-    const auto fading = sweep::fadingOf(argv[5]);
-    const double snr = number<double>(argv[6]);
-    const double dial = number<double>(argv[7]);
-    const auto* costs = costProfile(argv[9]);
-    const auto timeout = number<unsigned>(argv[10]);
+    const auto band = bandOf(argv[5]);
+    const auto fading = sweep::fadingOf(argv[6]);
+    const double snr = number<double>(argv[7]);
+    const double dial = number<double>(argv[8]);
+    const auto* costs = costProfile(argv[10]);
+    const auto timeout = number<unsigned>(argv[11]);
     const bool mixed = generation == "v2-first" || generation == "v2-last";
     if ((mixed ? kind != "file" && kind != "log" : generation != "v1" && generation != "v2") ||
-        !seed || (seed >= 54201 && seed <= 55400) || !fading || snr < -30.0 || snr > 40.0 ||
-        std::abs(dial) > 100.0 || !costs || !timeout || timeout > 86400)
+        !seed || (seed >= 54201 && seed <= 55400) || !band || !fading || snr < -30.0 ||
+        snr > 40.0 || std::abs(dial) > 100.0 || !costs || !timeout || timeout > 86400)
         throw std::invalid_argument("unsupported comparison cell");
     Case request{};
     request.seed = seed;
@@ -70,17 +71,18 @@ Case parse(char** argv) {
     request.file = payload.file;
     request.payload = std::move(payload.bytes);
     auto& cell = request.cell;
+    cell.band = *band;
     cell.paths[0].snr_db = cell.paths[1].snr_db = snr;
     cell.fading = *fading;
     cell.radios.dial_hz = dial;
-    cell.radios.if_filter = filterOf(argv[8]);
-    request.if_filter = argv[8];
+    cell.radios.if_filter = filterOf(argv[9]);
+    request.if_filter = argv[9];
     cell.file_bytes = bytes;
     cell.timeout_s = static_cast<double>(timeout);
     cell.first_rung = kNoRung;
     cell.short_attempts = {1, 1};
     cell.ofdm_rate = sweep::provisionalOfdmPolicy(cell.band);
-    request.directory = std::filesystem::absolute(argv[11]);
+    request.directory = std::filesystem::absolute(argv[12]);
     if (!std::filesystem::create_directory(request.directory))
         throw std::runtime_error("require a new output directory");
     return request;
@@ -92,7 +94,8 @@ void writeSetup(const Case& c, const V2Evidence& v2, Verdict verdict, std::strin
     const auto bounds = boundsOf(c.cell, v2, verdict);
     const auto pending = c.directory / "v2.partial";
     std::ofstream out(pending);
-    out << "seed,kind,bytes,policy,costs,setup,fallback,stream_bytes,picked_rung,first_sent_rung";
+    out << "seed,kind,bytes,band,policy,costs,setup,fallback,stream_bytes,picked_rung,first_sent_"
+           "rung";
     for (const auto& rung : kRungs)
         out << ",bursts_r" << static_cast<unsigned>(rung.code.value);
     out << ",occupied_hz,shannon_bps,capacity_bytes";
@@ -102,9 +105,9 @@ void writeSetup(const Case& c, const V2Evidence& v2, Verdict verdict, std::strin
         out << ",raw_bps_r" << static_cast<unsigned>(rung.code.value);
     out.precision(17);
     out << '\n'
-        << c.seed << ',' << kind << ',' << c.payload.size() << ',' << v2.policy << ',' << v2.costs
-        << ',' << v2.setup << ',' << v2.fallback << ',' << v2.stream_bytes << ','
-        << static_cast<unsigned>(v2.picked_rung.value) << ','
+        << c.seed << ',' << kind << ',' << c.payload.size() << ',' << bandName(c.cell.band) << ','
+        << v2.policy << ',' << v2.costs << ',' << v2.setup << ',' << v2.fallback << ','
+        << v2.stream_bytes << ',' << static_cast<unsigned>(v2.picked_rung.value) << ','
         << static_cast<unsigned>(v2.first_sent_rung.value);
     for (const auto& rung : kRungs)
         out << ',' << v2.bursts.at(rung.code.value);
@@ -128,19 +131,21 @@ void report(const Case& c, const Result& r, char** argv) {
     const auto pending = c.directory / "call.partial";
     std::ofstream out(pending);
     out.precision(17);
-    out << "generation,kind,bytes,seed,fading,snr_db,dial_hz,if_filter,costs,limit,caller_up,peer_"
+    out << "generation,kind,bytes,seed,band,fading,snr_db,dial_hz,if_filter,costs,limit,caller_up,"
+           "peer_"
            "up,caller_down,peer_down,"
            "confirmed,received,caller_failed,peer_failed,confirmations,receipts,matches,elapsed,"
            "timeout,delivered,filter_outside_a,filter_outside_b,first_data\n"
         << argv[1] << ',' << argv[2] << ',' << c.payload.size() << ',' << c.seed << ',' << argv[5]
-        << ',' << c.cell.paths[0].snr_db << ',' << c.cell.radios.dial_hz << ',' << c.if_filter
-        << ',' << (r.v2 ? r.v2->costs : "none") << ',' << timeoutSamples(c.cell.timeout_s) << ','
-        << r.sender.connected << ',' << r.receiver.connected << ',' << r.sender.disconnected << ','
-        << r.receiver.disconnected << ',' << r.sender.success << ',' << r.receiver.success << ','
-        << r.sender.failed << ',' << r.receiver.failed << ',' << r.sender.successes << ','
-        << r.receiver.successes << ',' << r.matches << ',' << r.verdict.elapsed << ','
-        << r.verdict.timeout << ',' << r.verdict.delivered << ',' << r.outside_a << ','
-        << r.outside_b << ',' << (r.v2 ? r.v2->first_data : -1) << '\n';
+        << ',' << argv[6] << ',' << c.cell.paths[0].snr_db << ',' << c.cell.radios.dial_hz << ','
+        << c.if_filter << ',' << (r.v2 ? r.v2->costs : "none") << ','
+        << timeoutSamples(c.cell.timeout_s) << ',' << r.sender.connected << ','
+        << r.receiver.connected << ',' << r.sender.disconnected << ',' << r.receiver.disconnected
+        << ',' << r.sender.success << ',' << r.receiver.success << ',' << r.sender.failed << ','
+        << r.receiver.failed << ',' << r.sender.successes << ',' << r.receiver.successes << ','
+        << r.matches << ',' << r.verdict.elapsed << ',' << r.verdict.timeout << ','
+        << r.verdict.delivered << ',' << r.outside_a << ',' << r.outside_b << ','
+        << (r.v2 ? r.v2->first_data : -1) << '\n';
     out.close();
     if (!out) throw std::runtime_error("cannot write call record");
     std::filesystem::rename(pending, c.directory / "call.csv");
@@ -154,7 +159,7 @@ int execute(char** argv) {
     if (generation == "v2-first" || generation == "v2-last") {
         const auto order =
             generation == "v2-first" ? QueueOrder::StatusFirst : QueueOrder::StatusLast;
-        runBatch(scenario, order, argv[2], argv[5]);
+        runBatch(scenario, order, argv[2], argv[6]);
         return 0;
     }
     const auto result = std::string_view(argv[1]) == "v1" ? runV1(scenario) : runV2(scenario);
@@ -166,11 +171,12 @@ int execute(char** argv) {
 }  // namespace ultra::parity
 
 int main(int argc, char** argv, char** environment) {
-    if (argc != 12) {
+    if (argc != 13) {
         std::fputs(
-            "parity_call v1|v2 file|message|status|log BYTES SEED awgn|good|moderate|poor "
+            "parity_call v1|v2 file|message|status|log BYTES SEED wide|narrow "
+            "awgn|good|moderate|poor "
             "SNR_DB DIAL_HZ IF_FILTER slowest|free TIMEOUT_S FRESH_DIR\n"
-            "parity_call v2-first|v2-last file|log BYTES SEED awgn|good|moderate|poor "
+            "parity_call v2-first|v2-last file|log BYTES SEED wide|narrow awgn|good|moderate|poor "
             "SNR_DB DIAL_HZ IF_FILTER slowest|free TIMEOUT_S FRESH_DIR\n",
             stderr);
         return 2;

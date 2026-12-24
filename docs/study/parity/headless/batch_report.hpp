@@ -33,7 +33,8 @@ inline void writeBatch(std::ostream& out, const Case& c, std::span<const BatchIt
     const auto bursts = std::accumulate(v2.bursts.begin(), v2.bursts.end(), std::uint64_t{0});
     const auto members = std::accumulate(v2.members.begin(), v2.members.end(), std::uint64_t{0});
     out.precision(17);
-    out << "seed,fading,snr_db,dial_hz,if_filter,costs,limit,setup,fallback,picked_rung,first_sent_"
+    out << "seed,band,fading,snr_db,dial_hz,if_filter,costs,limit,setup,fallback,picked_rung,first_"
+           "sent_"
            "rung,"
            "bursts,members,elapsed,timeout,delivered,index,kind,bytes,encoded,received,confirmed\n";
     std::uint32_t previous = 0;
@@ -41,10 +42,10 @@ inline void writeBatch(std::ostream& out, const Case& c, std::span<const BatchIt
         const auto& item = items[i];
         const auto& times = result.times[i];
         const bool file = item.metadata.type == link::ContentType::File;
-        out << c.seed << ',' << labels.fading << ',' << c.cell.paths[0].snr_db << ','
-            << c.cell.radios.dial_hz << ',' << c.if_filter << ',' << v2.costs << ','
-            << timeoutSamples(c.cell.timeout_s) << ',' << v2.setup << ',' << v2.fallback << ','
-            << static_cast<unsigned>(v2.picked_rung.value) << ','
+        out << c.seed << ',' << bandName(c.cell.band) << ',' << labels.fading << ','
+            << c.cell.paths[0].snr_db << ',' << c.cell.radios.dial_hz << ',' << c.if_filter << ','
+            << v2.costs << ',' << timeoutSamples(c.cell.timeout_s) << ',' << v2.setup << ','
+            << v2.fallback << ',' << static_cast<unsigned>(v2.picked_rung.value) << ','
             << static_cast<unsigned>(v2.first_sent_rung.value) << ',' << bursts << ',' << members
             << ',' << verdict.elapsed << ',' << verdict.timeout << ',' << verdict.delivered << ','
             << i << ',' << (file ? labels.kind : "status") << ',' << item.payload.size() << ','

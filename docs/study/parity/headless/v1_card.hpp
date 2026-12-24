@@ -27,7 +27,7 @@ struct KeyLevel {
 class V1Card final : public sim::CardClient {
    public:
     V1Card(const sim::StationConfig& radio, const char* local, const char* peer,
-           const char* receive_dir);
+           const char* receive_dir, bool call_narrow = false);
     V1Card(const V1Card&) = delete;
     V1Card& operator=(const V1Card&) = delete;
 

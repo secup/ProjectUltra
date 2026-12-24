@@ -30,6 +30,9 @@ struct V1Config {
     const char* peer;
     const char* receive_dir;
     V1Radio radio;
+    // The operator chose 500 Hz before calling. An answerer needs no choice. It
+    // follows the chirp it hears.
+    int call_narrow;
 };
 
 // Sample zero is the common origin before connect. A negative stamp is absent.

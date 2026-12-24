@@ -100,6 +100,11 @@ bool namedFileBoundary() {
            named->bytes.size() == 151 && named->bytes.size() + kPrefix == 169;
 }
 
+bool bands() {
+    return bandOf("wide") == ultra::Band::Wide && bandOf("narrow") == ultra::Band::Narrow &&
+           !bandOf("") && !bandOf("500") && !bandOf("Wide");
+}
+
 bool environment() {
     const char* clean[] = {"PATH=test", "OTHER=ULTRA_CFO=1", nullptr};
     const char* forced[] = {"PATH=test", "ULTRA_DIAG_FORCE_SYNC_CFO=12", nullptr};
@@ -116,9 +121,11 @@ int main() {
     const bool size = payloadBounds() && namedFileBoundary();
     const bool content = originalContent() && statusContent() && logContent();
     const bool settings = environment();
+    const bool band = bands();
     if (!time) std::fputs("timeout conversion failed\n", stderr);
     if (!size) std::fputs("payload bounds failed\n", stderr);
     if (!content) std::fputs("payload fixtures failed\n", stderr);
     if (!settings) std::fputs("experiment environment failed\n", stderr);
-    return time && size && content && settings ? 0 : 1;
+    if (!band) std::fputs("band names failed\n", stderr);
+    return time && size && content && settings && band ? 0 : 1;
 }

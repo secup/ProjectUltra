@@ -87,7 +87,8 @@ ULTRA_TEST(mixedEvidenceKeepsTheConfirmedPrefixAndTheUnconfirmedReceipt) {
     const auto items = prepareQueue(c, QueueOrder::StatusFirst);
     std::ostringstream out;
     writeBatch(out, c, items, partialCall(), {"file", "good"});
-    const std::string details = "7,good,20,0,100/2900,slowest,2880000,short,0,2,2,2,2,2880000,1,0,";
+    const std::string details =
+        "7,wide,good,20,0,100/2900,slowest,2880000,short,0,2,2,2,2,2880000,1,0,";
     const auto expected =
         details + "0,status,20,28,1000000,1200000\n" + details + "1,file,1,29,2860000,-1\n";
     CHECK(out.str().ends_with(expected));

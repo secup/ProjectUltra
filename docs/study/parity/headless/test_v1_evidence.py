@@ -42,7 +42,7 @@ class RecordedTest(unittest.TestCase):
 
     def test_lone_and_compact(self):
         files(self.root, [level()], [frame()])
-        data = v1.ledger(self.root, 175000, True)
+        data = v1.ledger(self.root, 175000, True, "wide")
         self.assertEqual((data.turns, data.members, data.capacity), (1, 1, 312))
         self.assertEqual(data.modes[0][2], "R1/2")
         for edit in (dict(raw_bps=48000*59/1152), dict(symbol_samples=1152),
@@ -52,15 +52,34 @@ class RecordedTest(unittest.TestCase):
                      dict(key_down=1), dict(station="B"), dict(queued=0)):
             with self.subTest(edit=edit), self.assertRaises(ValueError):
                 files(self.root, [level()], [frame(**edit)])
-                v1.ledger(self.root, 175000, True)
+                v1.ledger(self.root, 175000, True, "wide")
+
+    def test_each_band_has_its_own_waveform(self):
+        # 8PSK R2/3 on 21 carriers, three of them pilots: 96 symbols of 2240 samples.
+        narrow = dict(waveform="OFDM-NARROW", modulation="8PSK", rate="R2/3", session_rate="R2/3",
+                      symbol_samples=2240, coded_bits_per_symbol=63, info_bits=3456,
+                      capacity_bytes=424, data_samples=96*2240, raw_bps=900,
+                      block_bps=48000*3456/(96*2240), samples=250000, frame_end=275000)
+        files(self.root, [level(samples=250000)], [frame(**narrow)])
+        self.assertEqual(v1.ledger(self.root, 275000, True, "narrow").modes[0][0], "OFDM-NARROW")
+        # Only the wide band lowers a lone frame's rate under its session's.
+        files(self.root, [level(samples=250000)], [frame(**dict(narrow, session_rate="R3/4"))])
+        with self.assertRaisesRegex(ValueError, "unexpected lone code"):
+            v1.ledger(self.root, 275000, True, "narrow")
+        files(self.root, [level(samples=250000)], [frame(**narrow)])
+        with self.assertRaises(ValueError):
+            v1.ledger(self.root, 275000, True, "wide")
+        files(self.root, [level()], [frame()])
+        with self.assertRaises(ValueError):
+            v1.ledger(self.root, 175000, True, "narrow")
 
     def test_data_cannot_play_before_queueing(self):
         for queued in (25001, 180000):
             with self.subTest(queued=queued), self.assertRaisesRegex(ValueError, "key span"):
                 files(self.root, [level(queued=queued)], [frame(queued=queued)])
-                v1.ledger(self.root, 175000, True)
+                v1.ledger(self.root, 175000, True, "wide")
         files(self.root, [level(queued=25000)], [frame(queued=25000)])
-        self.assertEqual(v1.ledger(self.root, 175000, True).turns, 1)
+        self.assertEqual(v1.ledger(self.root, 175000, True, "wide").turns, 1)
 
     def test_played_data_keys_are_serial_per_station(self):
         # The next transmission can queue before the first finishes playing.
@@ -71,9 +90,9 @@ class RecordedTest(unittest.TestCase):
             files(self.root, keys, [frame(), b])
             if who == "A" and start < 175000:
                 with self.assertRaisesRegex(ValueError, "overlap"):
-                    v1.ledger(self.root, 325000, True)
+                    v1.ledger(self.root, 325000, True, "wide")
             else:
-                self.assertEqual(v1.ledger(self.root, 325000, True).turns, 1 + int(who == "A"))
+                self.assertEqual(v1.ledger(self.root, 325000, True, "wide").turns, 1 + int(who == "A"))
 
     def test_pad_and_repeat(self):
         a = frame(members=2, session_rate="R1/2")
@@ -81,32 +100,32 @@ class RecordedTest(unittest.TestCase):
         c = frame(key_down=1, queued=180000, frame_start=181000, frame_end=331000)
         keys = [level(), level(queued=180000)]
         files(self.root, keys, [a, b, c])
-        good = v1.ledger(self.root, 331000, True)
+        good = v1.ledger(self.root, 331000, True, "wide")
         self.assertEqual((good.turns, good.members, good.pads, good.capacity), (2, 3, 1, 624))
         for rows in ([a], [a, b, c, a, b], [a, a], [b, a], [a, dict(b, capacity_bytes=312)]):
             with self.subTest(rows=rows), self.assertRaises(ValueError):
                 files(self.root, keys, rows)
-                v1.ledger(self.root, 331000, True)
+                v1.ledger(self.root, 331000, True, "wide")
 
     def test_unplayed_and_after_cutoff(self):
         for key, row in [(level(), frame(completed=0)),
                          (level(played=0), frame(frame_start=-1, frame_end=-1, completed=0))]:
             files(self.root, [key], [row])
-            data = v1.ledger(self.root, 174999, False)
+            data = v1.ledger(self.root, 174999, False, "wide")
             self.assertEqual((data.members, data.capacity, data.incomplete), (0, 0, 1))
             with self.assertRaises(ValueError):
-                v1.ledger(self.root, 174999, True)
+                v1.ledger(self.root, 174999, True, "wide")
         files(self.root, [level()], [frame()])
         with self.assertRaises(ValueError):
-            v1.ledger(self.root, 174999, True)
+            v1.ledger(self.root, 174999, True, "wide")
 
     def test_full_header_and_missing_data(self):
         files(self.root, [level()], [frame(session_rate="R1/2", compact=0, capacity_bytes=301)])
-        self.assertEqual(v1.ledger(self.root, 175000, True).capacity, 301)
+        self.assertEqual(v1.ledger(self.root, 175000, True, "wide").capacity, 301)
         files(self.root, [level()], [])
         with self.assertRaises(ValueError):
-            v1.ledger(self.root, 175000, True)
-        self.assertEqual(v1.ledger(self.root, 175000, False).modes, ())
+            v1.ledger(self.root, 175000, True, "wide")
+        self.assertEqual(v1.ledger(self.root, 175000, False, "wide").modes, ())
 
     def test_fast_preserves_information_with_fewer_symbols(self):
         for mod, bits in [("16FSK", 1944), ("16FSK-F", 976)]:
@@ -117,10 +136,10 @@ class RecordedTest(unittest.TestCase):
                       samples=600000, frame_end=625000, session_rate="R1/4",
                       raw_bps=48000*4*486/(1024*bits), block_bps=48000*448/samples)
             files(self.root, [level(samples=600000)], [r])
-            self.assertEqual(v1.ledger(self.root, 625000, True).capacity, 52)
+            self.assertEqual(v1.ledger(self.root, 625000, True, "wide").capacity, 52)
             files(self.root, [level(samples=600000)], [dict(r, air_bits=972)])
             with self.assertRaises(ValueError):
-                v1.ledger(self.root, 625000, True)
+                v1.ledger(self.root, 625000, True, "wide")
 
 
 if __name__ == "__main__":

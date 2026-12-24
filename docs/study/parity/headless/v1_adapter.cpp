@@ -58,6 +58,11 @@ struct V1Station {
         protocol.setSoftCombiningHARQ(true);
         modem.setSoftCombineBuffer(protocol.softCombineBuffer());
         protocol.setReceiveDirectory(config.receive_dir);
+        // What the GUI's Bandwidth selector and the TNC's BW500 both set, and all they set.
+        if (config.call_narrow) {
+            protocol.setPreferredMode(ultra::protocol::WaveformMode::OFDM_NARROW);
+            modem.setNarrowbandControl(true);
+        }
         ultra::gui::StationFrontend front;
         front.queue_tx = [this](const auto& audio, const char* context, bool data, bool) {
             const bool ok = ledger.queue(radio, modem, audio, context, data);

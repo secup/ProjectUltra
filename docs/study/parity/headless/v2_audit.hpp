@@ -1,6 +1,6 @@
 #pragma once
 
-// Evidence for one finite item on a two-station wideband call. The station events
+// Evidence for one finite item on a two-station call. The station events
 // and completed key-downs describe what happened, independently of the verdict.
 #include <algorithm>
 #include <cstdint>
@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/band.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
 #include "link/callsign_item.hpp"
@@ -22,11 +23,11 @@ namespace ultra::parity {
 // Identify the comparison's actual settings, including all direction costs
 // and bounds. Refuse a different policy instead of giving it this label.
 inline std::string_view checkedPolicy(const engine::StationSettings& caller,
-                                      const engine::StationSettings& peer) {
-    const auto expected = sweep::provisionalOfdmPolicy(Band::Wide);
+                                      const engine::StationSettings& peer, Band band) {
+    const auto expected = sweep::provisionalOfdmPolicy(band);
     for (const auto* station : {&caller, &peer}) {
         if (!station->receiver_commands || !station->ofdm_rate ||
-            !station->scripted_ofdm_wishes.empty() || station->band != Band::Wide ||
+            !station->scripted_ofdm_wishes.empty() || station->band != band ||
             station->data_rung != kNoRung)
             throw std::runtime_error("unexpected v2 station policy");
         const auto& actual = *station->ofdm_rate;
@@ -42,6 +43,7 @@ struct StationAudit {
     bool sender;
     wire::StationHash peer;
     std::uint32_t bytes;
+    Band band = Band::Wide;
     std::uint16_t seq = 0;
     std::uint32_t expected_end = 0;
     RungCode rung = kNoRung;
@@ -122,7 +124,7 @@ struct StationAudit {
                 if (sender && by(event.at, limit)) request(event);
                 break;
             case Kind::Connected:
-                if (event.peer != peer || !carries(Band::Wide, event.data_rung) ||
+                if (event.peer != peer || !carries(band, event.data_rung) ||
                     (event.short_code && !event.short_call))
                     throw std::runtime_error("wrong v2 connection");
                 // A lost frame 4 can renew the answerer's setup under a different seq.
@@ -200,12 +202,12 @@ struct StationAudit {
         }
         if (row.kind == TraceKind::DataKeyDown) {
             if (!span || span->at != row.at || span->call != row.call || span->begin < 0 ||
-                row.at < span->begin || row.count == 0 || !carries(Band::Wide, row.rung) ||
-                row.count > engine::dataWindow(Band::Wide, row.rung))
+                row.at < span->begin || row.count == 0 || !carries(band, row.rung) ||
+                row.count > engine::dataWindow(band, row.rung))
                 throw std::runtime_error("missing or inconsistent v2 DATA span");
             const bool anchored = row.anchor != engine::TraceAnchor::Omitted;
             if (row.at - span->begin !=
-                engine::dataBurstSamples(Band::Wide, row.rung, row.count, anchored, row.chirp))
+                engine::dataBurstSamples(band, row.rung, row.count, anchored, row.chirp))
                 throw std::runtime_error("partial v2 DATA burst");
             countBurst(row, span->begin);
             span.reset();

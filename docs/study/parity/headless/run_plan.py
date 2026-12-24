@@ -89,7 +89,7 @@ def inventory(folder):
 def command(args, index, case, generation):
     mode = "v2-" + generation if args.batch else generation
     return [str(args.binary), mode, case.kind, str(case.size), str(case.seed),
-            case.fading, str(case.snr_db), str(case.dial_hz), case.if_filter, case.costs,
+            case.band, case.fading, str(case.snr_db), str(case.dial_hz), case.if_filter, case.costs,
             str(case.limit // HZ),
             str(args.results / str(index) / generation)]
 
@@ -162,7 +162,8 @@ def run_pair(args, index, case, failed):
             elif generation == "v1":
                 # Stop before launching the second process on bad baseline evidence.
                 first = read(folder / "v1", "v1", case)
-                ledger(folder / "v1", round(first.elapsed_s * HZ), first.delivered)
+                ledger(folder / "v1", round(first.elapsed_s * HZ), first.delivered,
+                       case.band)
         pins(args)
         record_pair(args, index, case, verify=False)
     except Exception as error:

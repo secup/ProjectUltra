@@ -17,7 +17,7 @@ from typing import Optional
 from v1_evidence import Ledger, ledger
 
 HZ = 48_000
-HEADER = """generation kind bytes seed fading snr_db dial_hz if_filter costs limit caller_up
+HEADER = """generation kind bytes seed band fading snr_db dial_hz if_filter costs limit caller_up
 peer_up caller_down peer_down confirmed received caller_failed peer_failed
 confirmations receipts matches elapsed timeout delivered filter_outside_a
 filter_outside_b first_data""".split()
@@ -53,11 +53,42 @@ def one_filter(text):
             high + skirt / 2 < HZ / 2 and abs(tilt) <= 12)
 
 
+# Independent physical figures for each band's fixed geometry. OFDM: every
+# carrier counted, one symbol with its prefix. The robust modems carry 480
+# information bits a frame: spread's 160 or 80 blocks of 16 slots, DQPSK's 121
+# symbols, wideband only. Each OFDM member has 2592 cells. Each frame spends
+# ten bytes on the DATA header and CRC before carrying any stream bytes. The
+# channel is as wide as the band's OFDM. Its spread is narrower on either band.
+@dataclass(frozen=True)
+class Air:
+    occupied_hz: float
+    raw: tuple  # bit/s per rung, zero for one the band lacks
+    members: tuple  # the most in one burst, per rung
+
+    def shannon(self, snr_db):
+        return self.occupied_hz * math.log2(1 + 10 ** (snr_db / 10) * 3000 / self.occupied_hz)
+
+
+BITS = (1/2, 1, 4/3, 3/2, 2, 8/3, 3, 10/3, 4, 9/2)
+CAPACITY = (50, 50, 50) + tuple(int(2592 * b / 8) - 10 for b in BITS)
+AIR = {
+    "wide": Air(59 * HZ / 1024,
+                (480 * HZ / (160 * 16 * 8 * 24), 480 * HZ / (80 * 16 * 8 * 24),
+                 480 * HZ / (121 * 1024)) + tuple(59 * HZ / 1152 * b for b in BITS),
+                (16,) * 13),
+    "narrow": Air(21 * HZ / 2048,
+                  (480 * HZ / (160 * 16 * 2 * 128), 480 * HZ / (80 * 16 * 2 * 128), 0.0) +
+                  tuple(21 * HZ / 2240 * b for b in BITS),
+                  (1, 2, 0) + (2,) * 10),
+}
+
+
 @dataclass(frozen=True)
 class Case:
     kind: str
     size: int
     seed: int
+    band: str
     fading: str
     snr_db: float
     dial_hz: float
@@ -69,11 +100,16 @@ class Case:
         require(self.kind in ("message", "status", "file", "log"), "unknown item")
         require(0 < self.size <= (2**24 - 28 if self.is_file else 256), "size")
         require(0 < self.seed < 2**64 and not 54201 <= self.seed <= 55400, "seed")
+        require(self.band in AIR, "band")
         require(self.fading in ("awgn", "good", "moderate", "poor"), "fading")
         require(-30 <= self.snr_db <= 40 and abs(self.dial_hz) <= 100, "channel")
         require(self.if_filter == "none" or one_filter(self.if_filter), "IF filter")
         require(self.costs in ("slowest", "free"), "costs")
         require(0 < self.limit <= 86400 * HZ and self.limit % HZ == 0, "cutoff")
+
+    @property
+    def air(self):
+        return AIR[self.band]
 
     @property
     def is_file(self):
@@ -118,31 +154,16 @@ FALLBACKS = ("fallback", "burst-fallback")
 EARLY = ("burst", "burst-short", "burst-fallback")
 PREFIXED = ("short",) + EARLY  # the stream begins with the caller's 18-byte identity
 MODES = ("none", "full", "fallback") + PREFIXED
-SETUP = ("seed kind bytes policy costs setup fallback stream_bytes picked_rung "
+SETUP = ("seed kind bytes band policy costs setup fallback stream_bytes picked_rung "
          "first_sent_rung").split() + [f"bursts_r{r}" for r in RUNGS]
 SETUP += ["occupied_hz", "shannon_bps", "capacity_bytes"]
 SETUP += [f"members_r{r}" for r in RUNGS] + [f"raw_bps_r{r}" for r in RUNGS]
 
-# Independent wideband calculation for the fixed geometry. All 59 OFDM
-# carriers at 46.875 Hz spacing, one 1152-sample symbol including its prefix.
-# The robust modems carry 480 information bits per 10.24, 5.12 or 121*1024/HZ
-# seconds. Each OFDM member has 2592 cells. Each frame spends ten bytes on
-# the DATA header and CRC before carrying any stream bytes.
-BAND = 59 * HZ / 1024
-BITS = (1/2, 1, 4/3, 3/2, 2, 8/3, 3, 10/3, 4, 9/2)
-RAW = (46.875, 93.75, 480 * HZ / (121 * 1024)) + tuple(59 * HZ / 1152 * b for b in BITS)
-MOST_MEMBERS = 16  # of one burst
-CAPACITY = (50, 50, 50) + tuple(int(2592 * b / 8) - 10 for b in BITS)
 
-
-def shannon(snr_db):
-    return BAND * math.log2(1 + 10 ** (snr_db / 10) * 3000 / BAND)
-
-
-def raw_rates(row, members, counts):
+def raw_rates(row, members, counts, air):
     raw = []
-    for r, n, turns, rate in zip(RUNGS, members, counts, RAW):
-        require(turns <= n <= MOST_MEMBERS * turns, "wrong member count")
+    for r, n, turns, rate, most in zip(RUNGS, members, counts, air.raw, air.members):
+        require(turns <= n <= most * turns, "wrong member count")
         field = row[f"raw_bps_r{r}"]
         if n:
             require(math.isclose(float(field), rate, rel_tol=1e-12), "raw bound")
@@ -160,6 +181,7 @@ def setup(row, case, result):
 
     require((number("seed"), row["kind"], number("bytes")) ==
             (case.seed, case.kind, case.size), "mismatched setup record")
+    require(row["band"] == case.band, "wrong band in the setup record")
     require(row["policy"] == "provisional", "wrong adaptive policy")
     require(row["costs"] == case.costs, "wrong station costs")
     mode = row["setup"]
@@ -179,7 +201,8 @@ def setup(row, case, result):
     else:
         require(mode != "none" and fallback == int(mode in FALLBACKS), "setup conflict")
         require((mode in EARLY) == result.early, "first burst disagrees with setup")
-        require(picked in RUNGS, "missing or invalid negotiated rung")
+        require(picked in RUNGS and case.air.members[picked - 1],
+                "missing or invalid negotiated rung")
         # One 8-byte item header, a 20-byte metadata item for sample.bin,
         # and the 18-byte caller identity on a short handshake or after a first burst.
         payload = stream - 8 - (20 if case.is_file else 0) - (18 if mode in PREFIXED else 0)
@@ -188,11 +211,11 @@ def setup(row, case, result):
         saved = case.size - payload
     require(sent in (0,) + RUNGS and bool(sent) == any(counts), "first DATA rung")
     require(not sent or counts[sent - 1] > 0, "missing first DATA turn")
-    bound = shannon(case.snr_db)
-    require(float(row["occupied_hz"]) == BAND and
+    bound = case.air.shannon(case.snr_db)
+    require(float(row["occupied_hz"]) == case.air.occupied_hz and
             math.isclose(float(row["shannon_bps"]), bound, rel_tol=1e-12), "channel bound")
     members = tuple(number(f"members_r{r}") for r in RUNGS)
-    raw = raw_rates(row, members, counts)
+    raw = raw_rates(row, members, counts, case.air)
     capacity = sum(n * size for n, size in zip(members, CAPACITY))
     require(number("capacity_bytes") == capacity, "capacity disagrees with frames")
     if result.received:
@@ -201,7 +224,7 @@ def setup(row, case, result):
         if mode == "burst-short":
             # Frame 4 answers a caller whose first burst was not read: none of its members carried
             # anything. It had at least those its rung's other bursts cannot hold.
-            others = MOST_MEMBERS * (counts[sent - 1] - 1)
+            others = case.air.members[sent - 1] * (counts[sent - 1] - 1)
             missed = max(1, members[sent - 1] - others) * CAPACITY[sent - 1]
         require(stream <= capacity - missed, "received stream exceeds completed DATA")
     if result.delivered:
@@ -231,8 +254,8 @@ def endpoint(number, limit, side, event, count, early):
 
 def check(row, generation, case):
     require(generation in ("v1", "v2") and row["generation"] == generation, "generation")
-    require((row["kind"], row["fading"], row["if_filter"]) ==
-            (case.kind, case.fading, case.if_filter), "scene")
+    require((row["kind"], row["band"], row["fading"], row["if_filter"]) ==
+            (case.kind, case.band, case.fading, case.if_filter), "scene")
     for field, value in (("snr_db", case.snr_db), ("dial_hz", case.dial_hz)):
         measured = float(row[field])
         require(math.isfinite(measured) and measured == value, field)
@@ -306,7 +329,8 @@ def read_pair(first, second, case):
     require(not any((second / name).exists() for name in ("v1_data.csv", "levels.csv")),
             "v1 evidence in candidate")
     baseline = read(first, "v1", case)
-    air = ledger(first, round(baseline.elapsed_s * HZ), baseline.delivered)
+    air = ledger(first, round(baseline.elapsed_s * HZ), baseline.delivered,
+                 case.band)
     baseline = replace(baseline, v1=air)
     candidate = read(second, "v2", case)
     return baseline, candidate, setup(record(second, "v2", SETUP), case, candidate)

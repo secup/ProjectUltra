@@ -13,7 +13,7 @@ from compare_batch import compare
 from evidence import HZ
 from test_compare import save
 
-HEADER = """seed fading snr_db dial_hz if_filter costs limit setup fallback picked_rung first_sent_rung
+HEADER = """seed band fading snr_db dial_hz if_filter costs limit setup fallback picked_rung first_sent_rung
 bursts members elapsed timeout delivered index kind bytes encoded received confirmed""".split()
 LIMIT = 30 * HZ
 
@@ -30,7 +30,7 @@ class BatchTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name)
         self.plan, self.root, self.out = base / "plan.csv", base / "results", base / "stats.csv"
-        self.cases = [["file", 100, "good", 5, -1, "100/2900", "slowest", 30, seed] for seed in range(21, 26)]
+        self.cases = [["file", 100, "wide", "good", 5, -1, "100/2900", "slowest", 30, seed] for seed in range(21, 26)]
         save(self.plan, PLAN, self.cases)
         for i in range(5):
             self.write(i, "first", 10, 20)
@@ -38,8 +38,8 @@ class BatchTest(unittest.TestCase):
 
     def write(self, i, arm, a, b, **changes):
         # a and b are confirmation seconds in transmission order.
-        kind, size, fading, snr, dial, if_filter, costs, _, seed = self.cases[i]
-        call = dict(seed=seed, fading=fading, snr_db=snr, dial_hz=dial, if_filter=if_filter,
+        kind, size, band, fading, snr, dial, if_filter, costs, _, seed = self.cases[i]
+        call = dict(seed=seed, band=band, fading=fading, snr_db=snr, dial_hz=dial, if_filter=if_filter,
                     costs=costs,
                     limit=LIMIT,
                     setup="short", fallback=0, picked_rung=4, first_sent_rung=4,
@@ -174,7 +174,7 @@ class BatchTest(unittest.TestCase):
 
     def test_call_must_back_both_items_and_the_plan(self):
         for change in (
-            dict(seed=21), dict(costs="free"), dict(fading="poor"), dict(dial_hz=1), dict(if_filter="none"), dict(snr_db="nan"),
+            dict(seed=21), dict(costs="free"), dict(band="narrow"), dict(fading="poor"), dict(dial_hz=1), dict(if_filter="none"), dict(snr_db="nan"),
             dict(limit=LIMIT + 1), dict(elapsed=22 * HZ), dict(timeout=1), dict(delivered=0),
             dict(fallback=1), dict(setup="fallback"), dict(picked_rung=14),
             dict(first_sent_rung=0), dict(first_sent_rung=14), dict(bursts=0),

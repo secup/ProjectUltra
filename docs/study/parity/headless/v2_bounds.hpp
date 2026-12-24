@@ -11,8 +11,6 @@
 #include "base/units.hpp"
 #include "engine/data_geometry.hpp"
 #include "parity_call.hpp"
-#include "rx/data_shape.hpp"
-#include "rx/frame_span.hpp"
 #include "transfer_sweep/accounting.hpp"
 #include "transfer_sweep/cells.hpp"
 #include "wire/data_frame.hpp"
@@ -27,24 +25,23 @@ struct V2Bounds {
     std::array<double, kMaxRungCode + 1> raw_bps{};
 };
 
-// Use the whole-call sweep's optimistic all-carrier convention for OFDM.
+// The whole-call sweep's convention. OFDM optimistically counts every carrier.
 // A robust frame includes its pilots or differential reference, without its
 // burst chirp. The information block includes the DATA header and CRC.
-inline double rawRate(const Rung& rung) {
-    if (!isOfdm(rung)) {
-        const auto samples = rx::frameSamples(Band::Wide, rx::robustDataShape(rung));
-        return kSampleRateHz * rx::kDataInfoBits / static_cast<double>(samples);
-    }
-    const auto bound = sweep::ceilings(Band::Wide, rung.code, 0.0);
-    if (!bound || !bound->raw_bps) throw std::runtime_error("missing OFDM ceiling");
+inline double rawRate(Band band, const Rung& rung) {
+    const auto bound = sweep::ceilings(band, rung.code, 0.0);
+    if (!bound || !bound->raw_bps) throw std::runtime_error("no ceiling for the rung");
     return *bound->raw_bps;
 }
 
+// The channel is as wide as the band's OFDM. Its spread waveform is narrower
+// on either band (2360 of 2766 Hz, 442.5 of 492 Hz), so the bound covers a
+// call on either waveform or both.
 inline V2Bounds boundsOf(const sweep::TransferCell& cell, const V2Evidence& sent, Verdict verdict) {
-    const auto wide = sweep::ceilingsOf(cell);
-    if (!wide || wide->raw_bps || verdict.elapsed <= 0)
-        throw std::runtime_error("invalid wideband comparison");
-    V2Bounds result{wide->occupied_hz, wide->shannon_bps};
+    const auto channel = sweep::ceilingsOf(cell);
+    if (!channel || channel->raw_bps || verdict.elapsed <= 0)
+        throw std::runtime_error("invalid comparison channel");
+    V2Bounds result{channel->occupied_hz, channel->shannon_bps};
     double fastest = 0.0;
     // Count complete members even on a repeat. Capacity is a bound, not a
     // measurement of distinct bytes. An unsent or partial turn earns nothing.
@@ -52,14 +49,14 @@ inline V2Bounds boundsOf(const sweep::TransferCell& cell, const V2Evidence& sent
         const auto i = rung.code.value;
         const auto n = sent.members.at(i);
         const auto turns = sent.bursts.at(i);
-        if (n < turns ||
-            n > static_cast<std::uint64_t>(turns) * engine::dataWindow(Band::Wide, rung.code))
+        if (n == 0 && turns == 0) continue;
+        if (!carries(cell.band, rung) || n < turns ||
+            n > static_cast<std::uint64_t>(turns) * engine::dataWindow(cell.band, rung.code))
             throw std::runtime_error("invalid completed member count");
-        if (n == 0) continue;
-        const auto bytes = engine::dataBlockBytes(Band::Wide, rung.code);
+        const auto bytes = engine::dataBlockBytes(cell.band, rung.code);
         result.capacity_bytes +=
             static_cast<std::uint64_t>(n) * wire::dataCapacityBytes(wire::contentBytes(bytes));
-        result.raw_bps.at(i) = rawRate(rung);
+        result.raw_bps.at(i) = rawRate(cell.band, rung);
         fastest = std::max(fastest, result.raw_bps.at(i));
     }
     if (verdict.delivered) {

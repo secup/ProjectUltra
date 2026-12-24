@@ -9,12 +9,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import evidence
 
 
-CASE = evidence.Case("file", 100, 21, "good", 5, 0, "none", "slowest", evidence.HZ)
-HEADER = ("generation,kind,bytes,seed,fading,snr_db,dial_hz,if_filter,costs,limit,caller_up,peer_up,"
+CASE = evidence.Case("file", 100, 21, "wide", "good", 5, 0, "none", "slowest", evidence.HZ)
+HEADER = ("generation,kind,bytes,seed,band,fading,snr_db,dial_hz,if_filter,costs,limit,caller_up,peer_up,"
           "caller_down,peer_down,confirmed,received,caller_failed,peer_failed,"
           "confirmations,receipts,matches,elapsed,timeout,delivered,filter_outside_a,"
           "filter_outside_b,first_data").split(",")
-ROW = dict(zip(HEADER, ("v1,file,100,21,good,5,0,none,none,48000,20,25,-1,-1,"
+ROW = dict(zip(HEADER, ("v1,file,100,21,wide,good,5,0,none,none,48000,20,25,-1,-1,"
                         "80,100,-1,-1,1,1,1,100,0,1,0,0,-1").split(",")))
 
 
@@ -26,8 +26,8 @@ def result(**changes):
 def empty_setup():
     row = dict.fromkeys(evidence.SETUP, "0")
     row.update({f"raw_bps_r{r}": "" for r in evidence.RUNGS})
-    row.update(costs="slowest", occupied_hz="2765.625",
-               shannon_bps=str(evidence.shannon(5)))
+    row.update(band="wide", costs="slowest", occupied_hz="2765.625",
+               shannon_bps=str(evidence.AIR["wide"].shannon(5)))
     return row
 
 
@@ -80,6 +80,33 @@ class EvidenceTest(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 replace(CASE, if_filter=text)
 
+    def test_the_records_name_the_planned_band(self):
+        narrow = replace(CASE, band="narrow")
+        evidence.check(dict(ROW, band="narrow"), "v1", narrow)
+        for row, case in ((ROW, narrow), (dict(ROW, band="narrow"), CASE)):
+            with self.assertRaisesRegex(ValueError, "scene"):
+                evidence.check(row, "v1", case)
+        with self.assertRaisesRegex(ValueError, "band"):
+            replace(CASE, band="500")
+        # Two bursts at QPSK R1/4, two members and one: 21 carriers, 2240-sample symbols.
+        call = replace(result(), elapsed_s=30)
+        air = evidence.AIR["narrow"]
+        sent = dict(example(), band="narrow", first_sent_rung="4", bursts_r3="0", members_r3="0",
+                    raw_bps_r3="", bursts_r4="2", members_r4="3", raw_bps_r4="225",
+                    capacity_bytes="456", occupied_hz="492.1875", shannon_bps=str(air.shannon(5)))
+        self.assertEqual(evidence.setup(sent, narrow, call).capacity, 456)
+        for change in (dict(band="wide"), dict(members_r4="5", capacity_bytes="760"),
+                       dict(picked_rung="3"), dict(occupied_hz="2765.625"),
+                       dict(raw_bps_r4=str(evidence.AIR["wide"].raw[3])),
+                       dict(shannon_bps=str(evidence.AIR["wide"].shannon(5))),
+                       dict(bursts_r3="1", members_r3="1", raw_bps_r3="0", capacity_bytes="506")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                evidence.setup(dict(sent, **change), narrow, call)
+        for wrong in (sent, dict(sent, band="wide")):
+            with self.assertRaises(ValueError):
+                evidence.setup(wrong, CASE, call)
+        self.assertEqual((air.raw[0], air.raw[1]), (35.15625, 70.3125))
+
     def test_a_first_burst_starts_the_transfer_before_the_connection(self):
         v2 = dict(ROW, generation="v2", costs="slowest", first_data="30", caller_up="100",
                   received="80", confirmed="100")
@@ -101,7 +128,7 @@ class EvidenceTest(unittest.TestCase):
                 evidence.setup(dict(example(), setup=mode), CASE,
                                replace(result(), elapsed_s=20, early=early))
         # Frame 4 after a first burst: the answerer read none of it, so its member carries nothing.
-        rate = dict(raw_bps_r3="", raw_bps_r4=str(evidence.RAW[3]))
+        rate = dict(raw_bps_r3="", raw_bps_r4=str(evidence.AIR["wide"].raw[3]))
         again = dict(example(), setup="burst-short", stream_bytes="126", first_sent_rung="4",
                      bursts_r3="0", members_r3="0", bursts_r4="2", members_r4="2",
                      capacity_bytes="304", **rate)
@@ -110,10 +137,10 @@ class EvidenceTest(unittest.TestCase):
             self.assertEqual(evidence.setup(again, CASE, early).mode, "burst-short")
             for change in (dict(bursts_r4="1", members_r4="1", capacity_bytes="152"),
                            dict(bursts_r4="1", members_r4="1", bursts_r1="1", members_r1="1",
-                                raw_bps_r1=str(evidence.RAW[0]), capacity_bytes="202"),
+                                raw_bps_r1=str(evidence.AIR["wide"].raw[0]), capacity_bytes="202"),
                            dict(bursts_r4="1"),  # both members in the burst nobody read
                            dict(bursts_r4="1", bursts_r1="1", members_r1="1",
-                                raw_bps_r1=str(evidence.RAW[0]), capacity_bytes="354")):
+                                raw_bps_r1=str(evidence.AIR["wide"].raw[0]), capacity_bytes="354")):
                 with self.subTest(change), self.assertRaisesRegex(ValueError, "exceeds completed"):
                     evidence.setup(dict(again, **change), CASE, early)
             # Of 18 members in two bursts the unread one had at least two.
@@ -190,7 +217,7 @@ class EvidenceTest(unittest.TestCase):
         low = replace(CASE, snr_db=-12)
         mixed = dict(example(), bursts_r4="1", members_r4="1", capacity_bytes="302",
                      raw_bps_r4=str(59 * 0.5 * 48000 / 1152),
-                     shannon_bps=str(evidence.shannon(-12)))
+                     shannon_bps=str(evidence.AIR["wide"].shannon(-12)))
         self.assertEqual(evidence.setup(mixed, low, call).capacity, 302)
         with self.assertRaises(ValueError):
             evidence.setup(mixed, low, replace(call, elapsed_s=2))
@@ -264,7 +291,7 @@ class EvidenceTest(unittest.TestCase):
         setup = dict(empty_setup(), seed="21", kind="file", bytes="100", policy="provisional",
                      setup="fallback", fallback="1", stream_bytes="128", picked_rung="1",
                      first_sent_rung="1", raw_bps_r1="46.875",
-                     shannon_bps=str(evidence.shannon(-12)))
+                     shannon_bps=str(evidence.AIR["wide"].shannon(-12)))
         timeout = dict(ROW, generation="v2", fading="awgn", snr_db="-12", costs="slowest",
                        limit=str(case.limit),
                        caller_up=str(50 * hz), peer_up=str(49 * hz), received=str(119 * hz),

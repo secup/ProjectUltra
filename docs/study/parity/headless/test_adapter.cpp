@@ -35,9 +35,9 @@ int active(void* context) noexcept {
     return static_cast<Radio*>(context)->keyed ? 1 : 0;
 }
 
-bool checkClock(bool caller) {
+bool checkClock(bool caller, bool narrow = false) {
     Radio radio;
-    const V1Config config{"ALPHA", "BRAVO", ".", {&radio, queue, active}};
+    const V1Config config{"ALPHA", "BRAVO", ".", {&radio, queue, active}, narrow ? 1 : 0};
     std::unique_ptr<V1Station, decltype(&pu_v1_destroy)> station(pu_v1_create(&config),
                                                                  pu_v1_destroy);
     if (!station) return false;
@@ -69,7 +69,8 @@ bool checkClock(bool caller) {
 }  // namespace
 
 int main() {
-    if (pu_v1_create(nullptr) || !checkClock(false) || !checkClock(true)) {
+    if (pu_v1_create(nullptr) || !checkClock(false) || !checkClock(true) ||
+        !checkClock(true, true)) {
         std::fprintf(stderr, "v1 adapter clock or callback failure\n");
         return 1;
     }
