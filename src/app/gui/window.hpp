@@ -12,15 +12,18 @@ namespace ultra::app::gui {
 
 class View;
 
-enum class Screen : std::uint8_t {
-    Shown,
-    None,  // drawn in memory: no display is touched (a test)
+// A window drawn in memory, that touches no display: a test's.
+struct Canvas {
+    int width = 1180;
+    int height = 860;
+    float scale = 1.0F;  // the display's: the picture is this much larger each way
 };
 
 class Window {
    public:
     // None, and `error`, when the system gives no window.
-    static std::unique_ptr<Window> open(Screen screen, std::string& error);
+    static std::unique_ptr<Window> open(std::string& error);
+    static std::unique_ptr<Window> open(const Canvas& canvas, std::string& error);
     ~Window();
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;
@@ -32,11 +35,12 @@ class Window {
     void draw(View& view);
     // Keeps this computer from falling asleep, or lets it.
     void keepAwake(bool awake);
-    // The last frame drawn, as a BMP; Screen::None's alone.
+    // The last frame drawn, as a BMP; a canvas's alone.
     bool savePicture(const std::filesystem::path& file) const;
 
    private:
     struct Impl;
+    static std::unique_ptr<Window> open(const Canvas& canvas, bool shown, std::string& error);
     explicit Window(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> impl_;
 };

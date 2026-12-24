@@ -1,5 +1,6 @@
 #include "app/call_tracker.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -118,7 +119,14 @@ void CallTracker::connected(const engine::StationEvent& event) {
     status_.peer = nameOf(event.peer);
     status_.rung = event.data_rung == kNoRung ? std::nullopt : std::optional(event.data_rung);
     notice("connected to " + shown(status_.peer));
-    if (!answering_) batchTaken();
+    if (answering_)
+        dial_.reset();
+    else
+        batchTaken();
+}
+
+bool CallTracker::carries(std::uint64_t id) const {
+    return dial_ && std::ranges::find(dial_->batch, id) != dial_->batch.end();
 }
 
 // Only a caller sends data, and its sender takes the dial's batch as the call comes up, or with a

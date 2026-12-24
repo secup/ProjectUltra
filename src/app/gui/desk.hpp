@@ -7,8 +7,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "app/files.hpp"
+#include "app/input_level.hpp"
+#include "app/spectrum.hpp"
 #include "app/station_controller.hpp"
 
 namespace ultra::app::gui {
@@ -42,6 +45,14 @@ class Desk {
     // Clears the field it took from.
     void queueText();
     void queueFile();
+    void remove(const std::vector<std::uint64_t>& ids);
+    void removeQueued();  // every station's
+    // Those of `ids` that were sent, delivered or not.
+    void sendAgain(const std::vector<std::uint64_t>& ids);
+    std::vector<std::uint64_t> sentOf(const std::vector<std::uint64_t>& ids) const;
+    // What to ask before removing `ids`; empty when nothing is lost that a click cannot restore,
+    // or only one queued entry.
+    std::string questionBefore(const std::vector<std::uint64_t>& ids) const;
     // False when they are refused, `error` saying why. The reason goes to the caller, not to
     // refusal(): the settings form shows it itself.
     bool apply(const OperatorSettings& settings, std::string& error);
@@ -59,7 +70,10 @@ class Desk {
     bool closing() const { return closing_; }
     bool closed() const { return closing_ && station_.snapshot().power == Power::Off; }
 
-    void update() { station_.update(); }
+    // The station, and what it heard since.
+    void update();
+    const Spectrum& spectrum() const { return spectrum_; }
+    const InputLevel& level() const { return level_; }
 
    private:
     bool took(bool accepted, const std::string& error);
@@ -67,6 +81,8 @@ class Desk {
 
     StationController& station_;
     std::filesystem::path settings_file_;
+    Spectrum spectrum_;
+    InputLevel level_;
     std::string refusal_;
     bool closing_ = false;
 };

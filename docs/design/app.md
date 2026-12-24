@@ -45,6 +45,23 @@ never waits for a look (engine.md, Threads). A lost card is seen at the next `up
   turned off loses its core's copy; the next one is handed the entry anew.
 - A failed entry may still have arrived: only the receipt was lost.
 
+## Deleting and sending again
+
+- **`remove`** takes entries off the log, any that nothing is happening to. An entry a call carries, or
+  is about to take, is refused, and all those asked for with it: the operator hangs up first.
+  `removeQueued` takes every queued entry, or one station's, and a notice says how many the call
+  under way kept.
+- **A deleted entry is never sent.** Where the core holds it from a call that never took it, the core
+  drops all it holds for that station (`StationCore::dropItems`), and the entries that stay are
+  handed anew at its next call, in the log's order. Commands are carried out in order, so no later
+  call can overtake the drop. The tracker lets go of a dial's entries only on the engine's own word
+  that it is over, or as this station is up as the answerer, or with a hang-up queued ahead of the
+  drop: no dial still counts on them.
+- **A full command queue removes nothing.** The log changes only once the core has every drop. A
+  station whose drop went through before another's was refused has its entries handed anew.
+- **`sendAgain`** queues a copy of what was sent, delivered or not, as a new entry; the old one stays.
+- An entry's id is never given again, so a frontend may keep ids across a deletion.
+
 ## The constellation
 
 `ReceivedConstellation` turns the engine's `MemberPoints` (engine.md, The constellation) into what a
@@ -62,8 +79,8 @@ phy's table and the points.
   blur widens a drawn cloud by 6 % (QPSK) to 14 % (64QAM): the raw points and the EVM are the
   measure.
 - **Time** is the station's clock. A member comes up over 0.25 s and fades by e in two of its own
-  lengths, so 500 Hz members, over five times as long, stay as many members as wideband ones. Members in
-  sequence average; only when none comes does the picture darken, and at 1/256 it is gone. Another
+  lengths, so 500 Hz members, over five times as long, stay as many members as wideband ones. Members
+  in sequence average; only when none comes does the picture darken, and at 1/256 it is gone. Another
   modulation starts afresh.
 - **Cost, on the frontend's thread:** 0.25 to 1.2 ms a member, 7 to 25 us a look (Apple M4).
 
@@ -87,10 +104,56 @@ without SDL2 only the window is not built.
 - **`Window`** is SDL2's: it draws at rest every 40 ms and never waits for the display's refresh. A
   hidden window is not drawn, and `update()` still runs. While the station is on, the computer is
   kept from sleeping.
+- **The log's entries** are marked by click, Shift and Ctrl or Cmd, and deleted by button or key. One
+  queued entry, or what was sent and is done, goes unasked; several queued, or anything received, is
+  asked about once.
 - **Closing** it stops the station first; closing again stops it at once.
 - **Words and files** (`app/words.hpp`, `app/files.hpp`) are every frontend's: the state in words,
   the settings' folder, a received file saved only where the operator says, never over another
   unasked.
+
+## The waterfall
+
+A picture for the operator to tune the radio and judge the band by. Nothing in the station decides on
+it, or on anything computed for it.
+
+- **The way there.** The card's callback copies each period into a queue (`HeardTap`, `SpscQueue`)
+  and never waits: when nobody has taken audio for two seconds, more is dropped, and the next block
+  says so (`HeardBlock::gap`). The station's own work is the same whether anybody looks
+  (`aStationNobodyLooksAtDoesTheSame`). `StationController::takeHeard()` is any frontend's.
+- **`Spectrum`** runs on the frontend's thread. A transform sees 85 ms through a Kaiser window
+  whose leakage 35 Hz away is under -60 dB, every 17 ms, and is padded to twice its length: bins
+  5.9 Hz apart, a carrier about 23 Hz wide. A line, twenty a second, averages six transforms and
+  follows a connect chirp to within 110 Hz. The drawn spectrum averages 0.3 s more, and each bin a
+  little with its neighbours.
+- **`SpeckleFilter`** takes the grain off. Six transforms leave noise, and OFDM that sounds like it,
+  with a spread of 2.4 dB. Where the levels within 0.15 s and 59 Hz vary by no more than noise
+  must (computed from the window and the hop), a level gives way to their average; a steady carrier
+  is averaged over the lines alone, and what moves is kept as it is. Measured before and after: a
+  wideband OFDM burst at 20 dB 2.36 and 0.53 dB; a carrier 10 dB over its own bandwidth's noise
+  21 Hz wide at -3 dB both times, its level within 0.1 dB; a chirp's peak where it was, one that
+  stands 38 dB over the noise 269 and 291 Hz wide at -6 dB in a line, one of 10.6 dB lowered to 9.5.
+  Fainter chirps lose more: one of 5.6 dB shows at 3.2, over a background that spreads 0.6 dB, not
+  2.5. A line is drawn 0.15 s later for it.
+- **The floor** every level is over is the median power of the station's band in the quietest
+  hundredth of the last 30 s of lines, longer than the longest burst, so a signal that fills the band
+  does not become its own floor. No level is absolute: the picture is the same at any input gain. A
+  radio turned up in mid-session shows a bright picture until the old floor is 30 s past.
+- **The band** is marked at the outer edges of its first and last OFDM carriers (`carriedSpan`, from
+  `phy::ofdmOf`).
+- **The station's own transmission**, and the time its radio takes to hear again (`deafAfter`), is a
+  plain dark red, and counts for neither the floor nor the level.
+- **`InputLevel`** is the one absolute reading: the peak against the card's full scale, a warning
+  for two seconds once a sample reaches it, and one after a second of exact zeros.
+- **The pixels** (`paintRow`, `WaterfallPanel`): the texture has one pixel for each of the
+  display's, a row painted once from the levels between two lines and two bins, before they become
+  colours. The picture moves a pixel at a time with the audio, one line behind it, at 12 pixels a
+  second at the usual text size: slow enough for a burst and its answer together, some 13 s in the
+  usual window. The panel fills whatever width it is given.
+- **Its height** is what the log with a message open and four entries over it (`logRoom`) and the
+  readings leave; in a small window it gives way first. The operator drags the edge under it, and a
+  double click there undoes that. The height is not kept past the window. The header over it has one
+  height in every state, so the picture never moves by itself.
 
 ## Open
 
@@ -103,8 +166,12 @@ without SDL2 only the window is not built.
 `tests/app`: two controllers over `sim::Air`, VOX both ways, run in simulated time: messages and
 files each way in separate calls, a call nobody takes, crossed calls, a hang-up mid-transfer, a stop,
 a lost card, refused commands, a file whose receiver raises the speed, the constellation a file
-comes on; the settings' refusals and their file. `thisMachine()` opens real
-devices and is not run in a test.
-`gui_pictures` draws the window's main states in memory over two simulated stations, and leaves
-their pictures in a folder when given one; `ultra_gui --self-test` draws a few frames over a computer
-with no sound card.
+comes on; the settings' refusals and their file. `thisMachine()` opens real devices and is not run in a test.
+`test_spectrum`: a carrier's bin and leakage, a chirp followed, one picture from -40 to +10 dB of
+gain, noise calmed while a weak carrier and a weak chirp stay. `test_heard_audio`: a full queue,
+clipping, silence.
+`gui_pictures` draws the window's main states in memory over two simulated stations, at its usual
+and its least size and at two pixels a point, drags the waterfall's edge and double-clicks it back,
+and leaves its pictures in a folder when given one; `ultra_gui --self-test` draws a few frames over
+a computer with no sound card. `gui_clicks` marks and deletes log entries by mouse and key, with no
+window.

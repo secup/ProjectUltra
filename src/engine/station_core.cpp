@@ -165,6 +165,9 @@ void StationCore::Impl::takeCommands() {
             case Command::Kind::QueueItem:
                 appendItem(command.to, std::move(command.file));
                 break;
+            case Command::Kind::DropItems:
+                dropQueued(command.to);
+                break;
             case Command::Kind::HangUp:
                 hangUpCall(true);
                 break;

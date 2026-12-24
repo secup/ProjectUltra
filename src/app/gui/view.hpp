@@ -3,9 +3,13 @@
 // What the window shows, drawn anew each frame from the desk: no state of the station's is kept
 // here (docs/design/app.md, The window).
 
+#include <optional>
+#include <string>
+
 #include "app/gui/desk.hpp"
 #include "app/gui/log_panel.hpp"
 #include "app/gui/settings_panel.hpp"
+#include "app/gui/waterfall_panel.hpp"
 
 namespace ultra::app::gui {
 
@@ -13,16 +17,20 @@ class View {
    public:
     View(Desk& desk, DeviceLister devices);
 
-    void draw();
+    // `renderer`: the window's, which outlives the view.
+    void draw(SDL_Renderer* renderer);
 
     // A file dropped on the window: its path, to be queued or not.
     void dropped(const std::string& path) { desk_.form.file = path; }
     LogPanel& log() { return log_; }
+    WaterfallPanel& waterfall() { return waterfall_; }
     void openSettings() { settings_.open(desk_.station().settings()); }
 
    private:
     void warnings();
     void header();
+    void heard(SDL_Renderer* renderer);
+    void heardEdge(float height);
     void controls();
     void call();
     void compose();
@@ -30,6 +38,8 @@ class View {
     void happened();
 
     Desk& desk_;
+    WaterfallPanel waterfall_;
+    std::optional<float> heard_em_;  // the height the operator gave the picture
     LogPanel log_;
     SettingsPanel settings_;
 };

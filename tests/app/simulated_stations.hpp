@@ -70,8 +70,9 @@ class SimulatedComputer final : public sim::CardClient {
     std::uint64_t seed_;
 };
 
-inline OperatorSettings operatorOf(const std::string& callsign) {
+inline OperatorSettings operatorOf(const std::string& callsign, Band band = Band::Wide) {
     OperatorSettings settings;
+    settings.band = band;
     settings.callsign = callsign;
     settings.take_calls = true;
     settings.input_latency_ms = 20.0;  // the simulated card's two periods
@@ -90,13 +91,14 @@ inline std::vector<std::uint8_t> incompressible(std::size_t bytes) {
 
 // VE2ABC and W1AW hearing each other at 20 dB, both on.
 struct SimulatedStations {
+    Band band = Band::Wide;
     SimulatedComputer a_computer{1};
     SimulatedComputer b_computer{1001};
-    StationController a{operatorOf("VE2ABC"), a_computer.machine()};
-    StationController b{operatorOf("W1AW"), b_computer.machine()};
+    StationController a{operatorOf("VE2ABC", band), a_computer.machine()};
+    StationController b{operatorOf("W1AW", band), b_computer.machine()};
     sim::Air air = makeAir();
 
-    SimulatedStations() {
+    explicit SimulatedStations(Band on_band = Band::Wide) : band(on_band) {
         std::string error;
         CHECK(a.start(error) && b.start(error));
     }

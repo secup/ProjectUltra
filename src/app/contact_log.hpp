@@ -30,6 +30,9 @@ struct LogEntry {
     std::chrono::system_clock::time_point at{};  // when it was queued, or received
 };
 
+// Delivered, failed or received.
+bool isFinished(const LogEntry& entry);
+
 // A callsign as it is written: "K1ABC-10".
 std::string callsignText(const wire::Callsign& callsign);
 
@@ -37,14 +40,22 @@ class ContactLog {
    public:
     // Its id. The log sets it, and the time.
     std::uint64_t add(LogEntry entry);
-    // The entry of `id`; the ids are add's.
-    const LogEntry& entry(std::uint64_t id) const { return entries_.at(id); }
+    // The entry of `id`; none when it was removed.
+    const LogEntry* find(std::uint64_t id) const;
+    // One that is still here.
+    const LogEntry& entry(std::uint64_t id) const;
     void progress(std::uint64_t id, Progress now, const std::string& why = {});
+    void remove(std::uint64_t id);
 
     const std::deque<LogEntry>& entries() const { return entries_; }
+    // The ids of the entries still to be sent: `to`'s, or with none every station's.
+    std::vector<std::uint64_t> queued(const std::string& to = {}) const;
+    // The ids of those nothing more happens to: delivered, failed or received.
+    std::vector<std::uint64_t> finished() const;
 
    private:
-    std::deque<LogEntry> entries_;  // entry `id` at index id: none is ever removed
+    std::deque<LogEntry> entries_;  // by id, ascending
+    std::uint64_t next_id_ = 0;
 };
 
 }  // namespace ultra::app

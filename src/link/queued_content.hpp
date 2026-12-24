@@ -40,6 +40,8 @@ class ContentQueue {
     std::size_t plannedItems() const;
     PreparedBatch take() { return take(plannedItems()); }
     PreparedBatch take(std::size_t items);
+    // Drops all but the first `items`.
+    void keep(std::size_t items);
 
    private:
     std::deque<FileStream> items_;

@@ -31,7 +31,7 @@ int run() {
     Desk desk(station, file);
     if (!error.empty())
         desk.refuse("The settings file was not taken, and saving replaces it: " + error);
-    const std::unique_ptr<Window> window = Window::open(Screen::Shown, error);
+    const std::unique_ptr<Window> window = Window::open(error);
     if (!window) {
         std::cerr << "ultra_gui: " << error << "\n";
         return 1;
@@ -59,7 +59,7 @@ int selfTest() {
     StationController station(settings, std::move(no_card));
     Desk desk(station, {});
     std::string error;
-    const std::unique_ptr<Window> window = Window::open(Screen::None, error);
+    const std::unique_ptr<Window> window = Window::open(Canvas{}, error);
     if (!window) {
         std::cerr << "ultra_gui: " << error << "\n";
         return 1;

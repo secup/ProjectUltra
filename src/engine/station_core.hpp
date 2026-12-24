@@ -193,6 +193,9 @@ class StationCore {
     // many as fit, in order. Preparation runs here on the frontend, before any dial.
     bool queueItem(const wire::Callsign& to, const link::ItemMetadata& metadata,
                    std::span<const std::uint8_t> bytes);
+    // Drops what is queued for this exact callsign and no call has taken, but for the batch a
+    // dial under way has announced: that dial still sends it whole.
+    bool dropItems(const wire::Callsign& to);
     // The oldest received item, with its metadata, peer, call sequence and receipt offset.
     bool takeItem(ReceivedItem& item);
 

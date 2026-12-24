@@ -46,10 +46,27 @@ void reading(const char* name, const std::string& value, const ImVec4* colour = 
     if (colour != nullptr) ImGui::PopStyleColor();
 }
 
-bool beginPanel(const char* id, float height) {
-    return ImGui::BeginChild(id, {0.0F, height},
+bool beginPanel(const char* id, float height, float width = 0.0F) {
+    return ImGui::BeginChild(id, {width, height},
                              ImGuiChildFlags_AlwaysUseWindowPadding |
                                  (height == 0.0F ? ImGuiChildFlags_AutoResizeY : 0));
+}
+
+// The log with a message open and four entries over it.
+float logRoom() {
+    return em(16.5F);
+}
+// The signal's four readings with one on two lines, or three where the window is short.
+constexpr float kReadings = 10.2F;
+constexpr float kReadingsLeast = 7.0F;
+
+// Text on one line, as large as `most` times the usual size and no wider than `room`.
+void fitted(const std::string& text, float most, float room) {
+    const float usual = ImGui::GetStyle().FontSizeBase;
+    const float wide = ImGui::CalcTextSize(text.c_str()).x;
+    ImGui::PushFont(nullptr, usual * std::min(most, room / std::max(wide, 1.0F)));
+    ImGui::TextUnformatted(text.c_str());
+    ImGui::PopFont();
 }
 
 }  // namespace
@@ -58,7 +75,7 @@ View::View(Desk& desk, DeviceLister devices) : desk_(desk), settings_(std::move(
     if (desk_.station().settings().callsign.empty()) openSettings();
 }
 
-void View::draw() {
+void View::draw(SDL_Renderer* renderer) {
     const ImGuiViewport* const view = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(view->WorkPos);
     ImGui::SetNextWindowSize(view->WorkSize);
@@ -68,18 +85,21 @@ void View::draw() {
     if (ImGui::Begin("station", nullptr, kFlags)) {
         warnings();
         header();
+        heard(renderer);
         const float left = std::min(em(21.0F), ImGui::GetContentRegionAvail().x * 0.45F);
         ImGui::BeginChild("left", {left, 0.0F}, 0, ImGuiWindowFlags_NoBackground);
         call();
         compose();
-        signal();
         ImGui::EndChild();
         ImGui::SameLine();
         ImGui::BeginChild("right", {0.0F, 0.0F}, 0, ImGuiWindowFlags_NoBackground);
-        const float below = em(8.5F);
-        if (beginPanel("log", ImGui::GetContentRegionAvail().y - below))
-            log_.draw(desk_.station().log());
+        const float room = ImGui::GetContentRegionAvail().y;
+        const float below = std::clamp(room - logRoom() - ImGui::GetStyle().ItemSpacing.y,
+                                       em(kReadingsLeast), em(kReadings));
+        if (beginPanel("log", room - below - ImGui::GetStyle().ItemSpacing.y)) log_.draw(desk_);
         ImGui::EndChild();
+        signal();
+        ImGui::SameLine();
         happened();
         ImGui::EndChild();
         settings_.draw(desk_);
@@ -105,22 +125,60 @@ void View::header() {
     const Headline headline =
         headlineOf(desk_.station().snapshot(), desk_.station().settings().take_calls);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, backOf(headline.state));
-    if (beginPanel("state", 0.0F)) {
+    // As high in every state: what is under it must not move.
+    const ImGuiStyle& style = ImGui::GetStyle();
+    if (beginPanel("state", 2.0F * (ImGui::GetFrameHeight() + style.WindowPadding.y) +
+                                style.ItemSpacing.y)) {
         const float controls_at = rightEdge() - em(25.0F);
         ImGui::BeginGroup();
-        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.9F);
-        ImGui::PushTextWrapPos(controls_at - em(1.0F));
-        ImGui::TextUnformatted(headline.text.c_str());
-        ImGui::PopTextWrapPos();
-        ImGui::PopFont();
-        // Kept when empty: the header's height must not move with the state.
-        ImGui::TextUnformatted(headline.detail.empty() ? " " : headline.detail.c_str());
+        const float room = controls_at - ImGui::GetCursorPosX() - em(1.0F);
+        fitted(headline.text, 1.9F, room);
+        fitted(headline.detail, 1.0F, room);
         ImGui::EndGroup();
         ImGui::SameLine(controls_at);
         controls();
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
+}
+
+// The picture has what the log and the readings leave, or what the operator dragged it to; hidden,
+// its title's height.
+void View::heard(SDL_Renderer* renderer) {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float gap = style.ItemSpacing.y;
+    const float room = ImGui::GetContentRegionAvail().y;
+    const float least = em(8.0F);
+    const float most = std::max(least, room - em(11.0F + kReadingsLeast) - 2.0F * gap);
+    const float usual = room - logRoom() - em(kReadings) - 2.0F * gap;
+    const float height = std::clamp(heard_em_ ? em(*heard_em_) : usual, least, most);
+    ImGui::PushStyleVarY(ImGuiStyleVar_WindowPadding, style.WindowPadding.y / 2.0F);
+    if (beginPanel("heard", waterfall_.shown() ? height : 0.0F)) waterfall_.draw(desk_, renderer);
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    if (waterfall_.shown()) heardEdge(height);
+}
+
+// The gap under the picture: dragged, it moves; clicked twice, it goes back.
+void View::heardEdge(float height) {
+    const float gap = ImGui::GetStyle().ItemSpacing.y;
+    const ImVec2 under = ImGui::GetCursorPos();
+    ImGui::SetCursorPosY(under.y - gap);
+    ImGui::InvisibleButton("heard edge", {-1.0F, gap});
+    const bool held = ImGui::IsItemActive();
+    const float moved = ImGui::GetIO().MouseDelta.y;
+    if (held && moved != 0.0F) heard_em_ = (height + moved) / em(1.0F);
+    if (held || ImGui::IsItemHovered()) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) heard_em_.reset();
+    }
+    const ImVec2 from = ImGui::GetItemRectMin();
+    const ImVec2 to = ImGui::GetItemRectMax();
+    const float middle = (from.x + to.x) / 2.0F;
+    ImGui::GetWindowDrawList()->AddRectFilled(
+        {middle - em(1.5F), from.y + gap * 0.35F}, {middle + em(1.5F), from.y + gap * 0.65F},
+        ImGui::GetColorU32(held || ImGui::IsItemHovered() ? ImGuiCol_Text : ImGuiCol_Border));
+    ImGui::SetCursorPos(under);
 }
 
 void View::controls() {
@@ -158,11 +216,11 @@ void View::call() {
     const StationSnapshot& now = desk_.station().snapshot();
     if (beginPanel("call", 0.0F)) {
         heading("Call");
-        fieldLabel("Station");
-        const bool entered =
-            ImGui::InputText("##to", &desk_.form.to,
-                             ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_CharsNoBlank |
-                                 ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SetNextItemWidth(-1.0F);
+        const bool entered = ImGui::InputTextWithHint(
+            "##to", "The station's callsign", &desk_.form.to,
+            ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_CharsNoBlank |
+                ImGuiInputTextFlags_EnterReturnsTrue);
         const std::size_t queued = desk_.queuedForCall();
         if (queued != 0)
             quietText(std::to_string(queued) + (queued == 1 ? " item goes" : " items go") +
@@ -189,17 +247,22 @@ void View::call() {
 }
 
 void View::compose() {
+    // The message has what the panel's other lines leave of the column.
+    const float others = 2.0F * ImGui::GetStyle().WindowPadding.y +
+                         3.0F * ImGui::GetFrameHeightWithSpacing() +
+                         2.0F * ImGui::GetTextLineHeightWithSpacing() + em(0.5F);
+    const float text = std::clamp(ImGui::GetContentRegionAvail().y - others, em(3.0F), em(12.0F));
     if (beginPanel("compose", 0.0F)) {
         heading("Send");
         fieldLabel(ImGui::GetIO().ConfigMacOSXBehaviors ? "Message (Cmd+Enter queues it)"
                                                         : "Message (Ctrl+Enter queues it)");
         // Enter alone starts a new line.
         const bool queue = ImGui::InputTextMultiline(
-            "##text", &desk_.form.text, {-1.0F, em(5.5F)},
+            "##text", &desk_.form.text, {-1.0F, text},
             ImGuiInputTextFlags_WordWrap | ImGuiInputTextFlags_EnterReturnsTrue);
         if (ImGui::Button("Queue message", {-1.0F, 0.0F}) || queue) desk_.queueText();
-        fieldLabel("File (or drop one on this window)");
-        ImGui::InputText("##file", &desk_.form.file);
+        ImGui::SetNextItemWidth(-1.0F);
+        ImGui::InputTextWithHint("##file", "A file: its path, or drop one", &desk_.form.file);
         if (ImGui::Button("Queue file", {-1.0F, 0.0F})) desk_.queueFile();
     }
     ImGui::EndChild();
@@ -207,23 +270,30 @@ void View::compose() {
 
 void View::signal() {
     const StationSnapshot& now = desk_.station().snapshot();
-    if (beginPanel("signal", 0.0F)) {
+    if (beginPanel("signal", ImGui::GetContentRegionAvail().y,
+                   ImGui::GetContentRegionAvail().x * 0.56F)) {
         heading("Signal");
         if (ImGui::BeginTable("readings", 2)) {
-            ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed, em(10.5F));
+            ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed, em(4.0F));
             ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
-            if (now.call.snr_db) reading("SNR heard here", numberText(*now.call.snr_db, 1) + " dB");
+            std::string here;
+            if (now.call.snr_db) here = "SNR " + numberText(*now.call.snr_db, 1) + " dB";
             if (now.call.cfo_hz)
-                reading("Offset heard here", numberText(*now.call.cfo_hz, 1, true) + " Hz");
+                here +=
+                    (here.empty() ? "" : ", ") + numberText(*now.call.cfo_hz, 1, true) + " Hz off";
+            if (!here.empty()) reading("Heard", here);
             if (now.call.rung) reading("Speed", rungText(*now.call.rung));
             const std::string duty = numberText(now.duty * 100.0, 0) + " %";
             reading("Duty", now.call.duty_exceeded ? duty + ", past the radio's limit" : duty,
                     now.call.duty_exceeded ? &colour::kBad : nullptr);
             if (now.underruns != 0)
-                reading("Transmissions cut", std::to_string(now.underruns), &colour::kBad);
+                reading("Cut", std::to_string(now.underruns) + " transmissions", &colour::kBad);
+            if (now.power != Power::Off)
+                reading("Sound", now.capture == now.playback
+                                     ? now.capture
+                                     : now.capture + " in, " + now.playback + " out");
             ImGui::EndTable();
         }
-        if (now.power != Power::Off) quietText("In: " + now.capture + "\nOut: " + now.playback);
     }
     ImGui::EndChild();
 }

@@ -44,6 +44,8 @@ class CallTracker {
     // The station is no more: a call still up is over.
     void stationGone();
 
+    // Whether the call under way carries queued entry `id`, or may yet.
+    bool carries(std::uint64_t id) const;
     const CallStatus& status() const { return status_; }
     // What happened, in plain words, oldest first.
     const std::vector<std::string>& notices() const { return notices_; }

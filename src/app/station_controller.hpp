@@ -7,12 +7,14 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "app/call_tracker.hpp"
 #include "app/card.hpp"
 #include "app/contact_log.hpp"
+#include "app/heard_audio.hpp"
 #include "app/operator_settings.hpp"
 #include "app/received_constellation.hpp"
 #include "engine/station_core.hpp"
@@ -60,6 +62,16 @@ class StationController {
     bool sendText(const std::string& to, const std::string& text, std::string& error);
     bool sendFile(const std::string& to, const std::string& name, std::vector<std::uint8_t> bytes,
                   std::string& error);
+    // Whether a call under way has `entry` still to deliver, or is about to take it.
+    bool underWay(const LogEntry& entry) const;
+    // Takes entries off the log. One still queued is never sent; one a call under way carries is
+    // refused, and all of `ids` with it.
+    bool remove(std::span<const std::uint64_t> ids, std::string& error);
+    // Every queued entry, or `to`'s alone, but for those a call under way carries: a notice says
+    // how many went and how many stayed. Refused when none can go.
+    bool removeQueued(const std::string& to, std::string& error);
+    // Queues what was sent, delivered or not, once more, as a new entry.
+    bool sendAgain(std::uint64_t id, std::string& error);
     // Calls `to`, with what is queued for it.
     bool call(const std::string& to, std::string& error);
     bool hangUp(std::string& error);
@@ -68,6 +80,9 @@ class StationController {
     // Takes what the station did since the last look. Often, and at least twenty times a second to
     // see a lost card soon; the station itself never waits for it.
     void update();
+    // The oldest audio the station heard and nobody took: false when there is none. What a frontend
+    // leaves for two seconds is lost to it.
+    bool takeHeard(HeardBlock& block) { return heard_.tryPop(block); }
     const StationSnapshot& snapshot() const { return snapshot_; }
     const ContactLog& log() const { return log_; }
     // What happened since the controller was made, in plain words, oldest first.
@@ -79,6 +94,9 @@ class StationController {
     class Station;
 
     bool queue(const std::string& to, LogEntry entry, std::string& error);
+    // The core forgets what it holds queued for these entries' stations, so that none of them is
+    // sent. False when it cannot be told now.
+    bool takeBack(std::span<const std::uint64_t> ids);
     std::vector<std::uint64_t> handBatch(const wire::Callsign& to);
     void collect();
     void turnOff();
@@ -92,6 +110,7 @@ class StationController {
     ReceivedConstellation constellation_;
     std::set<std::uint64_t> handed_;  // the log's queued entries this station's core holds
     bool hung_up_ = false;            // Stopping: the core has the commands to end
+    HeardQueue heard_;                // the station's card fills it
     std::unique_ptr<Station> station_;
     std::unique_ptr<Card> card_;  // after the station it calls: destroyed first
 };
