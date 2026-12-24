@@ -151,6 +151,7 @@ struct ReceivedItem {
     wire::StationHash peer{};
     std::uint16_t seq = 0;
     link::DeliveredItem content{};
+    wire::Callsign from{};  // the peer's, proven in that call: an item may be taken long after it
 };
 
 // Control's completed work and the targets it sees. The pairs are sampled independently.

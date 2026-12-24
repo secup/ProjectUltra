@@ -887,7 +887,8 @@ At the receiver the entire burst must pass before any new item
 is released. `FileReceived` accompanies each insertion into the frontend queue. If that queue
 fills, control keeps the remaining accepted items in order. An ACK confirms acceptance even
 when the frontend has yet to read the content. Match the two events by call seq and `item_end`,
-the exclusive stream offset. `takeItem` returns the content, metadata, offset, peer and seq.
+the exclusive stream offset. `takeItem` returns the content, metadata, offset, seq,
+the peer and the callsign it proved, which holds after the call has ended.
 `takeFile` consumes the same oldest item and returns only its bytes.
 
 The frontend event queue has 4,096 slots. When it fills, control keeps call transitions,

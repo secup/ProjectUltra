@@ -283,11 +283,14 @@ void StationCore::Impl::deliverIdentified(SampleTime at) {
     // Only its own call's identification releases it: a later call's Connect proves another
     // exchange.
     const bool own_call = data_generation && calls->setupGeneration() == data_generation;
-    if (!file_unidentified || !own_call || !calls->peerIdentified()) return;
+    const std::optional<wire::Callsign>& from = calls->peerCallsign();
+    if (!file_unidentified || !own_call || !calls->peerIdentified() || !from) return;
     // Kept until the frontend's queue has room: FileReceived means takeFile() has it.
     for (auto& item : *file_unidentified)
-        files_waiting.push_back(
-            {.peer = data_peer, .seq = calls->callSeq(), .content = std::move(item)});
+        files_waiting.push_back({.peer = data_peer,
+                                 .seq = calls->callSeq(),
+                                 .content = std::move(item),
+                                 .from = *from});
     file_unidentified.reset();
     file_received = data_rx->status() == link::FileAssembler::Status::Complete;
     flushFiles(at);

@@ -49,6 +49,7 @@ void verifyGroup(Station& a, Station& b, const std::vector<Message>& group, bool
         CHECK(a.items[i].peer == wire::hashCallsign(callsignOf("W1AW")));
         CHECK(b.items[i].peer == wire::hashCallsign(callsignOf("VE2ABC")));
         CHECK(b.core.takeItem(got) && got.seq == seq && got.peer == b.items[i].peer);
+        CHECK(got.from == callsignOf("VE2ABC"));
         CHECK(got.content.end == end && got.content.bytes == message.body);
         CHECK(got.content.metadata.name == message.meta.name);
         CHECK(got.content.metadata.type == message.meta.type);
