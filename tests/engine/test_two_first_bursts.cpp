@@ -43,7 +43,7 @@ StationSettings autoSettings(const char* callsign, std::uint64_t seed) {
 std::vector<float> firstBurstOf(const char* caller) {
     const auto callee = callsignOf("W1AW");
     session::DataSetup setup{};
-    setup.role = session::CallRole::Caller;
+    setup.role = session::DataRole::Sender;
     setup.peer = wire::hashCallsign(callee);
     setup.keys = {wire::callsignKey(callsignOf(caller)), wire::callsignKey(callee)};
     setup.seq = 999;

@@ -258,8 +258,8 @@ ULTRA_TEST(theFullRateIsTheBytesOfAFullBurstOverItsTurnOnBothSides) {
 // A full wideband window fits exactly. One more byte costs another burst.
 ULTRA_TEST(theSenderReceiverAndRateUseTheSameFullOfdmWindow) {
     for (const RungCode rung : kOfdmRungCodes) {
-        const auto caller = call_fixture::setupAt(session::CallRole::Caller, rung);
-        auto peer = call_fixture::setupAt(session::CallRole::Answerer, rung);
+        const auto caller = call_fixture::setupAt(session::DataRole::Sender, rung);
+        auto peer = call_fixture::setupAt(session::DataRole::Receiver, rung);
         std::swap(peer.deaf_after, peer.peer_deaf_after);
         const auto window = engine::dataWindow(caller.band, rung);
         const auto payload =

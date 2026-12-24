@@ -270,7 +270,7 @@ class CallControl {
     void notePeer(const Heard& heard, std::uint16_t deaf_after_ms);
     void timeOut(SampleTime deadline, SampleTime decided_through);  // the deadline that ran out
     void emit(CallEventKind kind);
-    void publishSetup(CallRole role, std::uint16_t payload_bytes);
+    void publishSetup(DataRole role, std::uint16_t payload_bytes);
     void encodingFailed();
     // A job of `bodies`' frames, in order, on one key-down. False ends the exchange.
     bool queue(ControlJob kind, std::initializer_list<wire::FrameBody> bodies,

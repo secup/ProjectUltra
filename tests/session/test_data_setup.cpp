@@ -28,7 +28,7 @@ ULTRA_TEST(theAnswererPublishesItsSetupWhenItsAnswerIsTaken) {
     const std::optional<DataSetup> setup = b.control.takeSetup();
     CHECK(setup.has_value());
     if (!setup) return;
-    CHECK(setup->role == CallRole::Answerer && setup->peer == a.hash);
+    CHECK(setup->role == DataRole::Receiver && setup->peer == a.hash);
     CHECK(setup->payload_bytes == 0);
     CHECK(setup->seq == connect.frame.seq && setup->first_rung == kFirstDataRung);
     CHECK(setup->deaf_after == kDeafAfter && setup->peer_deaf_after == kDeafAfter);
@@ -50,7 +50,7 @@ ULTRA_TEST(theCallerPublishesItsSetupWhenItAcceptsTheAnswer) {
     const std::optional<DataSetup> setup = a.control.takeSetup();
     CHECK(setup.has_value());
     if (!setup) return;
-    CHECK(setup->role == CallRole::Caller && setup->peer == b.hash);
+    CHECK(setup->role == DataRole::Sender && setup->peer == b.hash);
     CHECK(setup->payload_bytes == 1234);
     CHECK(setup->seq == connect.frame.seq && setup->first_rung == kFirstDataRung);
     CHECK(setup->peer_frame_start == ack.start);
@@ -181,8 +181,8 @@ ULTRA_TEST(crossedCallsPublishBothRolesUnderTheHigherSeq) {
     const std::optional<DataSetup> caller = higher.control.takeSetup();
     CHECK(answerer.has_value() && caller.has_value());
     if (!answerer || !caller) return;
-    CHECK(answerer->role == CallRole::Answerer && answerer->peer == higher.hash);
-    CHECK(caller->role == CallRole::Caller && caller->peer == lower.hash);
+    CHECK(answerer->role == DataRole::Receiver && answerer->peer == higher.hash);
+    CHECK(caller->role == DataRole::Sender && caller->peer == lower.hash);
     CHECK(answerer->seq == from_higher.frame.seq && caller->seq == from_higher.frame.seq);
     CHECK(answerer->payload_bytes == 1234 && caller->payload_bytes == 1234);
     CHECK(answerer->peer_frame_start == from_higher.start && caller->peer_frame_start == ack.start);

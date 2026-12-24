@@ -38,7 +38,7 @@ constexpr SampleTime kTurn = 1'700'000;
 constexpr std::uint8_t kFar = wire::kFarFromOrigin;
 
 session::DataSetup owedSetup() {
-    auto setup = call_fixture::setupAt(session::CallRole::Answerer, kRung);
+    auto setup = call_fixture::setupAt(session::DataRole::Receiver, kRung);
     setup.callsign_item = true;
     return setup;
 }
@@ -129,7 +129,7 @@ ULTRA_TEST(aBurstOfWhichNothingDecodedIsNotAnsweredWhileTheNameIsOwed) {
     engine::DataReceiver receiver(owedSetup(), call_fixture::kB);
     CHECK(!answerTo(receiver, kTurn, {}));
     // The same burst is answered once no name is owed: its rung's shape is the only one there.
-    engine::DataReceiver named(call_fixture::setupAt(session::CallRole::Answerer, kRung),
+    engine::DataReceiver named(call_fixture::setupAt(session::DataRole::Receiver, kRung),
                                call_fixture::kB);
     CHECK(!named.namesCaller());
     checkOwns(answerTo(named, kTurn, {.head = headAt(0, 0)}), 0, 0, 0);
@@ -145,7 +145,7 @@ ULTRA_TEST(anEarlierCallsDescriptorDrawsAnAnswerThatCallRefuses) {
     if (!ack) return;
     const auto block = wire::sealAck(ack->word, ack->key);
     for (const bool earlier : {true, false}) {
-        auto setup = call_fixture::setupAt(session::CallRole::Caller, kRung);
+        auto setup = call_fixture::setupAt(session::DataRole::Sender, kRung);
         if (earlier) --setup.seq;
         engine::DataSender sender(setup, call_fixture::kA, call_fixture::streamOf(16));
         const auto job = sender.nextJob(0);
@@ -202,7 +202,7 @@ ULTRA_TEST(aMemberNamesItsEpochsOriginAsADescriptorDoes) {
 // A member that contradicts what the receiver holds is refused: it proves nothing, is neither held
 // nor staged, and no ACK claims it. A repeat of a held one still proves its burst.
 ULTRA_TEST(aMemberOfAnotherStreamIsRefused) {
-    engine::DataReceiver receiver(call_fixture::setupAt(session::CallRole::Answerer, kRung),
+    engine::DataReceiver receiver(call_fixture::setupAt(session::DataRole::Receiver, kRung),
                                   call_fixture::kB);
     checkOwns(answerTo(receiver, kTurn, {.second = Member{11, 152, 1}, .epoch = 2}), 2, 10, 2);
     // A frame waits for epoch 3, whose start it is too far from to name.

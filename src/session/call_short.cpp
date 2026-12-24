@@ -225,7 +225,7 @@ void CallControl::onShortConnectAck(const Heard& heard) {
     callsign_item_ = bytes != 0;
     if (!callsign_item_ && !queue(ControlJob::Ident, {ident()}, peer_free_at_)) return;
     state_ = CallState::Connected;
-    publishSetup(CallRole::Caller, bytes);
+    publishSetup(DataRole::Sender, bytes);
     emit(CallEventKind::Connected);
     ident_unconfirmed_ = !callsign_item_;
 }

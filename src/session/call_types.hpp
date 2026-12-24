@@ -12,7 +12,9 @@
 #include "base/sample_time.hpp"
 #include "session/control_check.hpp"
 #include "sync/chirp.hpp"
+#include "wire/ack_word.hpp"
 #include "wire/control_frame.hpp"
+#include "wire/data_frame.hpp"
 #include "wire/signature.hpp"
 #include "wire/station.hpp"
 
@@ -154,7 +156,9 @@ struct ControlJobInfo {
     std::optional<wire::ControlCode> code;
 };
 
-enum class CallRole : std::uint8_t { Caller, Answerer };
+// Which end of a transfer this station is. The caller sends the call's first; the roles swap with
+// every turn (link.md, Turn hand-over).
+enum class DataRole : std::uint8_t { Sender, Receiver };
 
 // The first data rung where neither the operator nor the pick names one: the catalog's most
 // robust.
@@ -167,7 +171,7 @@ inline constexpr RungCode kFirstDataRung{1};
 // it accepts the ConnectAck. A take is the irrevocable hand-off to the transmitter: exactly one
 // report follows it, in order (nothing revokes a taken job).
 struct DataSetup {
-    CallRole role;
+    DataRole role;
     wire::StationHash peer;
     std::uint16_t seq;
     // Changes with every exchange: a later setup, or an event of a later call, supersedes this.
@@ -187,6 +191,8 @@ struct DataSetup {
     double peer_snr_db = -std::numeric_limits<double>::infinity();
     // The call's keys (CallControl::keys): its DATA and ACKs are sealed to the callee's callsign.
     CallKeys keys;
+    // This transfer's turn of the call (link.md, Turn hand-over): in its DATA's and ACKs' keys.
+    std::uint16_t turn = 0;
     // A short call with content starts the caller's stream with its callsign item on every rung.
     bool callsign_item = false;
     // The request's complete stream count, including any callsign item. Zero means unknown,
@@ -202,6 +208,19 @@ struct DataSetup {
     // The caller's: a full Connect made the call after unanswered first bursts, so its stream and
     // its seqs start over at a callee that may hold what those bursts carried.
     bool restarts = false;
+
+    // The keys of this transfer's DATA and ACKs from `from` to `to`, its two stations.
+    std::uint32_t dataKey(wire::StationHash from, wire::StationHash to) const {
+        return wire::dataKey(turnPair(from, to), seq);
+    }
+    std::uint32_t ackKey(wire::StationHash from, wire::StationHash to) const {
+        return wire::ackKey(turnPair(from, to), seq);
+    }
+
+   private:
+    std::uint32_t turnPair(wire::StationHash from, wire::StationHash to) const {
+        return wire::turnPairKey(wire::callPairKey(from, to, keys.callee), turn);
+    }
 };
 
 }  // namespace ultra::session

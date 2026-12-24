@@ -214,7 +214,7 @@ std::vector<float> wrongStream(const Transfer& pair, bool conflict) {
     const auto caller = wire::hashCallsign(callsignOf(kCaller));
     const auto peer = callsignOf(kCallee);
     session::DataSetup setup{};
-    setup.role = session::CallRole::Caller;
+    setup.role = session::DataRole::Sender;
     setup.peer = wire::hashCallsign(peer);
     setup.seq = pair.a.connected.front().seq;
     setup.band = Band::Wide;

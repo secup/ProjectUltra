@@ -104,7 +104,7 @@ void StationCore::Impl::installSetups(SampleTime from, rx::FirstBurstId first) {
         data_generation = setup->generation;
         data_band = setup->band;
         data_peer = setup->peer;
-        data_dial = setup->role == session::CallRole::Caller && dialled ? dialled->number : 0;
+        data_dial = setup->role == session::DataRole::Sender && dialled ? dialled->number : 0;
         file_received = false;
         file_unidentified.reset();
         data_heard = false;
@@ -120,7 +120,7 @@ void StationCore::Impl::installSetups(SampleTime from, rx::FirstBurstId first) {
         if (setup->first_chirp == sync::ChirpLength::Short && frame != control_cfo.end())
             named_data_short = namedChirpPrior(*frame, from);
         last_evidence = setup->peer_frame_start;
-        if (setup->role == session::CallRole::Caller) {
+        if (setup->role == session::DataRole::Sender) {
             installSender(*setup, from);
             continue;
         }

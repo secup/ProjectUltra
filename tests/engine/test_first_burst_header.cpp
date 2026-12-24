@@ -57,7 +57,7 @@ bool mayBeAsked(const engine::DataReceiver& receiver) {
 }  // namespace
 
 ULTRA_TEST(aFirstBurstsCalleeReadsFrame3UntilASecondBurst) {
-    session::DataSetup setup = setupAt(session::CallRole::Answerer, kFirst);
+    session::DataSetup setup = setupAt(session::DataRole::Receiver, kFirst);
     CHECK(!mayBeAsked(engine::DataReceiver(setup, kB)));
     setup.by_burst = true;
     engine::DataReceiver receiver(setup, kB);
@@ -83,7 +83,7 @@ ULTRA_TEST(aFirstBurstsCalleeReadsFrame3UntilASecondBurst) {
 // burst, so a burst that opens a call waits for no later answer.
 ULTRA_TEST(oneFrameGoesAloneOnlyBehindAShortChirp) {
     using enum sync::ChirpLength;
-    session::DataSetup setup = setupAt(session::CallRole::Caller, kFirst);
+    session::DataSetup setup = setupAt(session::DataRole::Sender, kFirst);
     setup.first_chirp = Short;
     engine::DataSender sender(setup, kA, streamOf(20));
     const auto first = sender.nextJob(0);

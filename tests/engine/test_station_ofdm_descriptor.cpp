@@ -66,7 +66,7 @@ std::vector<float> otherEpochAudio(const StationSettings& a, const wire::Callsig
     call.call(peer);
     const wire::StationHash me = wire::hashCallsign(a.callsign);
     session::DataSetup setup{};
-    setup.role = session::CallRole::Caller;
+    setup.role = session::DataRole::Sender;
     setup.peer = wire::hashCallsign(peer);
     setup.seq = call.callSeq();
     setup.first_rung = kSettled;

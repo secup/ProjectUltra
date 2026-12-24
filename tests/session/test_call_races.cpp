@@ -69,7 +69,7 @@ ULTRA_TEST(aShortAnswerAndItsRequestReportConnectOnceInEitherOrder) {
         CHECK((eventsOf(caller.control) ==
                std::vector{CallEventKind::Calling, CallEventKind::Connected}));
         const auto setup = caller.control.takeSetup();
-        CHECK(setup && setup->role == CallRole::Caller && setup->peer == peer.hash &&
+        CHECK(setup && setup->role == DataRole::Sender && setup->peer == peer.hash &&
               setup->seq == x.request.frame.seq && setup->peer_frame_start == x.accept.start);
         CHECK(setup && setup->generation == caller.control.setupGeneration());
         CHECK(!generation || generation == caller.control.setupGeneration());

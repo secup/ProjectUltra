@@ -32,9 +32,9 @@ inline constexpr std::uint16_t kSeq = 77;
 inline constexpr session::CallKeys kKeys{0x5EA1ED01U, 0x5EA1ED01U};
 inline constexpr RungCode kRung5{5};  // QPSK R1/2
 
-inline session::DataSetup setupAt(session::CallRole role, RungCode rung) {
+inline session::DataSetup setupAt(session::DataRole role, RungCode rung) {
     return session::DataSetup{.role = role,
-                              .peer = role == session::CallRole::Caller ? kB : kA,
+                              .peer = role == session::DataRole::Sender ? kB : kA,
                               .seq = kSeq,
                               .generation = 1,
                               .band = Band::Wide,

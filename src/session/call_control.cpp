@@ -273,7 +273,7 @@ void CallControl::onConnectAck(const Heard& heard) {
     first_rung_ = rungOfCode(ack.rung) != nullptr ? ack.rung : configuredRung();
     identify(ack.answerer);  // a ConnectAck carries the answerer's callsign
     state_ = CallState::Connected;
-    publishSetup(CallRole::Caller, bytes);
+    publishSetup(DataRole::Sender, bytes);
     if (setup_) setup_->restarts = named;
     emit(CallEventKind::Connected);
 }

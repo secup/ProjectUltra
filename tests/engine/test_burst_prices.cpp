@@ -32,7 +32,7 @@ rate::LadderRate fullRates() {
 
 session::DataSetup setupFor(RungCode rung, std::size_t stream_bytes) {
     session::DataSetup setup{};
-    setup.role = session::CallRole::Caller;
+    setup.role = session::DataRole::Sender;
     setup.peer = wire::StationHash{2};
     setup.keys = {.own = 1, .callee = 2};
     setup.seq = 7;

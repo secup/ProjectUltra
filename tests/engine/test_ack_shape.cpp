@@ -47,8 +47,8 @@ constexpr SampleTime kPeerDeaf = 9600;
 constexpr RungCode kLower{5};
 constexpr RungCode kUpper{6};
 
-session::DataSetup setupFor(RungCode rung, session::CallRole role) {
-    const bool sender = role == session::CallRole::Caller;
+session::DataSetup setupFor(RungCode rung, session::DataRole role) {
+    const bool sender = role == session::DataRole::Sender;
     return {.role = role,
             .peer = sender ? kPeer : kSender,
             .seq = kSeq,
@@ -145,7 +145,7 @@ rx::AckEvent hearAck(rx::AckWindow window, const AckJob& ack) {
 
 void checkMove(RungCode sent, RungCode command, bool closing) {
     const auto& shape = tx::ackShapeFor(Band::Wide, sent);
-    DataReceiver receiver(setupFor(sent, session::CallRole::Answerer), kPeer, nullptr,
+    DataReceiver receiver(setupFor(sent, session::DataRole::Receiver), kPeer, nullptr,
                           requestMove(command));
     if (closing) receiver.closeCall();
     const auto ack = reportBurst(receiver, sent, 100000, Proof::Descriptor).ack;
@@ -153,7 +153,7 @@ void checkMove(RungCode sent, RungCode command, bool closing) {
     if (!ack || !ack->shape) return;
     CHECK(ack->shape->code == shape.code);
     CHECK(ack->word.rung == command);
-    DataSender sender(setupFor(sent, session::CallRole::Caller), kSender,
+    DataSender sender(setupFor(sent, session::DataRole::Sender), kSender,
                       call_fixture::streamOf(100000));
     const auto job = sender.nextJob(0);
     CHECK(job && job->rung == sent);
@@ -186,7 +186,7 @@ void checkMove(RungCode sent, RungCode command, bool closing) {
 // descriptor start after the latest legal ACK, even when the receiver could have keyed sooner.
 ULTRA_TEST(theAckCertifiesTheLastStartAfterItsLatestKeyUp) {
     constexpr SampleTime kStart = 100000;
-    const auto setup = setupFor(kLower, session::CallRole::Answerer);
+    const auto setup = setupFor(kLower, session::DataRole::Receiver);
     const SampleTime end = kStart - kLatency + chirpToEndSamples(setup.band, kLower);
     const SampleTime due = link::replyNotBefore(end, setup.peer_deaf_after);
     const SampleTime earliest = due + tx::ackShapeFor(Band::Wide, kLower).rendered_samples;
@@ -232,7 +232,7 @@ ULTRA_TEST(aSilentAckWindowExpiresOnceAtTheLastPossibleWordEndPlusLag) {
     rx::AckReceiver reader{Band::Wide};
     SampleTime at = 0;
     for (const auto rung : {kLower, kUpper, kLower}) {
-        DataSender sender(setupFor(rung, session::CallRole::Caller), kSender,
+        DataSender sender(setupFor(rung, session::DataRole::Sender), kSender,
                           link_fixture::encodedFile(std::vector<std::uint8_t>(16)));
         const auto job = sender.nextJob(0);
         CHECK(job && job->rung == rung);
@@ -263,7 +263,7 @@ ULTRA_TEST(aSilentAckWindowExpiresOnceAtTheLastPossibleWordEndPlusLag) {
 // carries no length. A single accepted member proves it even when the last member fails.
 ULTRA_TEST(aLostCommandCannotSelectTheShapeOfTheNextReply) {
     const auto& original = tx::ackShapeFor(Band::Wide, kUpper);
-    DataReceiver receiver(setupFor(kUpper, session::CallRole::Answerer), kPeer, nullptr,
+    DataReceiver receiver(setupFor(kUpper, session::DataRole::Receiver), kPeer, nullptr,
                           requestMove(kLower));
     const auto lost = reportBurst(receiver, kUpper, 100000, Proof::Descriptor).ack;
     CHECK(lost && lost->word.rung == kLower);
@@ -333,7 +333,7 @@ void answer(DataSender& sender, RungCode sent, const wire::AckWord& word) {
 ULTRA_TEST(aHeardAckBreaksTheStreakAndTheNextTwoMissesStepDownOnce) {
     // One short file fits in one member on both rungs. A re-cut abandons seq 0 and
     // gives the bytes seq 1 in epoch 1. The receiver confirms both with next = 2.
-    DataSender sender(setupFor(kUpper, session::CallRole::Caller), kSender,
+    DataSender sender(setupFor(kUpper, session::DataRole::Sender), kSender,
                       link_fixture::encodedFile(std::vector<std::uint8_t>(16)));
     miss(sender, kUpper);
     answer(sender, kUpper, link::ArqReceiver{}.ack(kNoRung, wire::DriveAdvice::Hold));
@@ -355,7 +355,7 @@ ULTRA_TEST(aHeardAckBreaksTheStreakAndTheNextTwoMissesStepDownOnce) {
 ULTRA_TEST(aBlockedRecutKeepsTheUnconfirmedBurstsAckLength) {
     // Commanded 9 -> 8 -> 7 -> 6 by words that confirm no epoch, the sender cannot open another:
     // neither its own step nor a command moves it.
-    DataSender sender(setupFor(RungCode{9}, session::CallRole::Caller), kSender,
+    DataSender sender(setupFor(RungCode{9}, session::DataRole::Sender), kSender,
                       call_fixture::streamOf(100000));
     for (const RungCode rung : {RungCode{9}, RungCode{8}, RungCode{7}}) {
         const RungCode below{static_cast<std::uint8_t>(rung.value - 1)};
@@ -378,13 +378,13 @@ ULTRA_TEST(aBlockedRecutKeepsTheUnconfirmedBurstsAckLength) {
 // turn waits for its own rung's reply.
 ULTRA_TEST(aLostMultiRungDropWaitsForEachRungsOwnReply) {
     constexpr RungCode kDropped{4};
-    DataReceiver receiver(setupFor(kUpper, session::CallRole::Answerer), kPeer, nullptr,
+    DataReceiver receiver(setupFor(kUpper, session::DataRole::Receiver), kPeer, nullptr,
                           requestMove(kDropped));
     const auto dropped = reportBurst(receiver, kUpper, 100000, Proof::Descriptor).ack;
     CHECK(dropped && dropped->word.rung == kDropped);
     CHECK(dropped && dropped->shape &&
           dropped->shape->code == tx::ackShapeFor(Band::Wide, kUpper).code);
-    DataSender sender(setupFor(kUpper, session::CallRole::Caller), kSender,
+    DataSender sender(setupFor(kUpper, session::DataRole::Sender), kSender,
                       link_fixture::encodedFile(std::vector<std::uint8_t>(16)));
     for (const RungCode rung : {kUpper, kLower, RungCode{3}, RungCode{2}})
         for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n)

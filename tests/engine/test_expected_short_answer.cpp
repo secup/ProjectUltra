@@ -186,7 +186,7 @@ ULTRA_TEST(aSessionReadsNoSetupFrame) {
     const std::vector<rx::RobustShape> ordinary = controlShapes();
     CHECK(ordinary.size() == 2);
     for (const RungCode first : {session::kFirstDataRung, kOfdmRungCodes.front()}) {
-        const session::DataSetup setup = call_fixture::setupAt(session::CallRole::Answerer, first);
+        const session::DataSetup setup = call_fixture::setupAt(session::DataRole::Receiver, first);
         const rx::Expectation expected = DataReceiver(setup, call_fixture::kB).expectation();
         for (const rx::RobustShape& shape : stationShapes(Band::Wide))
             CHECK(rx::decodable(expected, shape.code) ==

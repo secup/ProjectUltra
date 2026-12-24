@@ -116,7 +116,7 @@ struct Call {
 std::vector<rx::RxEvent> readBurst(const Call& call, std::span<const float> audio,
                                    sync::ChirpLength chirp) {
     session::DataSetup setup{};
-    setup.role = session::CallRole::Answerer;
+    setup.role = session::DataRole::Receiver;
     setup.first_rung = kFirst;
     setup.peer = call.from;
     setup.seq = call.seq;

@@ -96,7 +96,7 @@ std::optional<tx::TxJob> CallControl::takeJob() {
     // Taken is on the air: the caller may key DATA as soon as it ends.
     const bool answer =
         queued.kind == ControlJob::ConnectAck || queued.kind == ControlJob::ShortConnectAck;
-    if (answer && queued.exchange == exchange_) publishSetup(CallRole::Answerer, accepted_bytes_);
+    if (answer && queued.exchange == exchange_) publishSetup(DataRole::Receiver, accepted_bytes_);
     return std::move(queued.job);
 }
 
@@ -105,7 +105,7 @@ std::optional<std::uint32_t> CallControl::setupGeneration() const {
     return exchange_;
 }
 
-void CallControl::publishSetup(CallRole role, std::uint16_t payload_bytes) {
+void CallControl::publishSetup(DataRole role, std::uint16_t payload_bytes) {
     if (setup_published_) return;  // a repeated answer, same call
     setup_published_ = true;
     naming_.callUp(peer_free_at_);

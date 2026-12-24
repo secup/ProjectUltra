@@ -56,7 +56,7 @@ ULTRA_TEST(aStreamThatStartsOverFillsItsWindow) {
     const std::size_t window = engine::dataWindow(Band::Wide, kFirst);
     for (const bool restarts : {false, true}) {
         session::DataSetup setup{};
-        setup.role = session::CallRole::Caller;
+        setup.role = session::DataRole::Sender;
         setup.peer = wire::StationHash{2};
         setup.keys = {.own = 1, .callee = 2};
         setup.seq = 7;
@@ -78,7 +78,7 @@ ULTRA_TEST(aLongStreamsFirstBurstWaitsForNoLateAnswer) {
     constexpr RungCode kFirst{5};
     const link::FileStream stream = call_fixture::streamOf(20'000);
     session::DataSetup setup{};
-    setup.role = session::CallRole::Caller;
+    setup.role = session::DataRole::Sender;
     setup.peer = wire::StationHash{2};
     setup.keys = {.own = 1, .callee = 2};
     setup.seq = 7;

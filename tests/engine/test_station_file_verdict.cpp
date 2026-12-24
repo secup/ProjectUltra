@@ -57,7 +57,7 @@ std::vector<float> corruptBurst(const StationSettings& caller, const wire::Calls
                                 std::size_t member) {
     const auto me = wire::hashCallsign(caller.callsign);
     session::DataSetup setup{};
-    setup.role = session::CallRole::Caller;
+    setup.role = session::DataRole::Sender;
     setup.peer = wire::hashCallsign(peer);
     setup.seq = seq;
     setup.band = Band::Wide;

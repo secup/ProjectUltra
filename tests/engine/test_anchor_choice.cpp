@@ -86,7 +86,7 @@ double operatingSnrDb(RungCode rung) {
 }  // namespace
 
 ULTRA_TEST(allThreeMetTheBurstGoesWithoutItsAnchor) {
-    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung5), kA, streamOf(100000),
+    engine::DataSender sender(setupAt(session::DataRole::Sender, kRung5), kA, streamOf(100000),
                               kEveryRung);
     const tx::TxJob first = sendBurst(sender, ackOf(13, true));
     CHECK(first.anchored && fullAnchorOf(first) == true);  // a call's first: no answer before it
@@ -96,7 +96,7 @@ ULTRA_TEST(allThreeMetTheBurstGoesWithoutItsAnchor) {
 }
 
 ULTRA_TEST(theFlagClearTheAnchorGoes) {
-    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung5), kA, streamOf(100000),
+    engine::DataSender sender(setupAt(session::DataRole::Sender, kRung5), kA, streamOf(100000),
                               kEveryRung);
     (void)sendBurst(sender, ackOf(13, false));
     const tx::TxJob second = sendBurst(sender, ackOf(26, false));
@@ -105,7 +105,7 @@ ULTRA_TEST(theFlagClearTheAnchorGoes) {
 }
 
 ULTRA_TEST(aMissingAckAnchorsTheResend) {
-    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung5), kA, streamOf(100000),
+    engine::DataSender sender(setupAt(session::DataRole::Sender, kRung5), kA, streamOf(100000),
                               kEveryRung);
     (void)sendBurst(sender, ackOf(13, true));
     (void)sendBurst(sender, std::nullopt);  // its answer lost
@@ -119,7 +119,7 @@ ULTRA_TEST(aFloorAboveTheRungKeepsTheAnchor) {
     CHECK(std::isfinite(rung));
     for (const double floor :
          {std::nextafter(rung, 1e9), engine::StationSettings{}.chirpless_floor_db}) {
-        engine::DataSender sender(setupAt(session::CallRole::Caller, kRung5), kA, streamOf(100000),
+        engine::DataSender sender(setupAt(session::DataRole::Sender, kRung5), kA, streamOf(100000),
                                   floor);
         (void)sendBurst(sender, ackOf(13, true));
         const tx::TxJob second = sendBurst(sender, ackOf(26, false));
@@ -127,7 +127,7 @@ ULTRA_TEST(aFloorAboveTheRungKeepsTheAnchor) {
         CHECK(sender.lastBurst().anchor == engine::TraceAnchor::BelowFloor);
     }
     // At the floor exactly, the rung clears it.
-    engine::DataSender at(setupAt(session::CallRole::Caller, kRung5), kA, streamOf(100000), rung);
+    engine::DataSender at(setupAt(session::DataRole::Sender, kRung5), kA, streamOf(100000), rung);
     (void)sendBurst(at, ackOf(13, true));
     CHECK(!sendBurst(at, ackOf(26, false)).anchored);
 }
@@ -139,7 +139,7 @@ ULTRA_TEST(aBurstThatCouldStartPastTheSearchKeepsItsAnchor) {
     SampleTime ack_end = 0;
     SampleTime deadline = 0;
     {
-        engine::DataSender probe(setupAt(session::CallRole::Caller, kRung5), kA, streamOf(100000),
+        engine::DataSender probe(setupAt(session::DataRole::Sender, kRung5), kA, streamOf(100000),
                                  kEveryRung);
         (void)sendBurst(probe, ackOf(13, true), 0, &ack_end);
         deadline = link::replyNotBefore(ack_end, probe.timing().peer_deaf_after) +
@@ -147,7 +147,7 @@ ULTRA_TEST(aBurstThatCouldStartPastTheSearchKeepsItsAnchor) {
         CHECK(!sendBurst(probe, ackOf(26, false)).anchored);  // planned at once: in time
     }
     for (const SampleTime late : {deadline, deadline + 1}) {
-        engine::DataSender sender(setupAt(session::CallRole::Caller, kRung5), kA, streamOf(100000),
+        engine::DataSender sender(setupAt(session::DataRole::Sender, kRung5), kA, streamOf(100000),
                                   kEveryRung);
         (void)sendBurst(sender, ackOf(13, true));
         const tx::TxJob second = sendBurst(sender, ackOf(26, false), late);

@@ -42,10 +42,10 @@ constexpr wire::StationHash kCaller{0x1234};
 constexpr wire::StationHash kAnswerer{0x5678};
 constexpr std::uint16_t kSeq = 11;
 
-session::DataSetup setup(session::CallRole role, RungCode rung, std::uint16_t seq) {
+session::DataSetup setup(session::DataRole role, RungCode rung, std::uint16_t seq) {
     session::DataSetup call{};
     call.role = role;
-    call.peer = role == session::CallRole::Caller ? kAnswerer : kCaller;
+    call.peer = role == session::DataRole::Sender ? kAnswerer : kCaller;
     call.seq = seq;
     call.first_rung = rung;
     return call;
@@ -55,7 +55,7 @@ session::DataSetup setup(session::CallRole role, RungCode rung, std::uint16_t se
 constexpr std::size_t kSlots = kWideOfdmLastFrameFloor;
 
 std::vector<float> trainingBurst() {
-    DataSender sender(setup(session::CallRole::Caller, kFirst, kSeq), kCaller,
+    DataSender sender(setup(session::DataRole::Sender, kFirst, kSeq), kCaller,
                       link_fixture::encodedFile(station_pair::fileOf(100, 7)));
     const auto job = sender.nextJob(0);
     CHECK(job && job->frames.size() == kSlots);
@@ -69,7 +69,7 @@ std::vector<float> trainingBurst() {
 }
 
 ReceiverRequest listen(RungCode rung, std::uint16_t seq, SampleTime at) {
-    const DataReceiver data(setup(session::CallRole::Answerer, rung, seq), kAnswerer);
+    const DataReceiver data(setup(session::DataRole::Receiver, rung, seq), kAnswerer);
     ReceiverRequest request{};
     request.kind = ReceiverRequest::Kind::Expectation;
     request.expectation = data.expectation();
