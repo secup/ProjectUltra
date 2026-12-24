@@ -622,6 +622,11 @@ call addresses and the sequence. The public frame does not authenticate its send
   (`Sent::whole`: no sample missing, no stop short): a Disconnect whose key-down was cut, its
   Ident perhaps lost, keys the Ident once more alone; a closing Ident cut short is not retried (a
   fault that persists would loop), and the station owes it at its next end.
+- **An aborted call** (design, not built) keys nothing more, its Ident included. The operator stops
+  the transmitter because something is wrong, or the frequency is in use, and a station that keys
+  again by itself a moment later has not stopped. It still owes the Ident: the status says so, the
+  operator can send it (`sendOwedIdent()`) or name the station by voice or key, and the station's
+  next Connect, ConnectAck or Ident clears it as always.
 - A closing Ident is a teardown, like a Disconnect: it survives its exchange's end. A Connect or a
   ConnectAck queued while one waits replaces it (it carries the callsign, and the Ident ahead of
   an answer would push it past the caller's reply window), and one already queued means none is
