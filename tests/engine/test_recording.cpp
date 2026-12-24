@@ -128,9 +128,9 @@ void writeStereo(const ScratchWav& file, std::span<const float> samples) {
 // Nothing before the first chirp or after the last tail. The file has the station's exact
 // frame length, and the reader drains its filters on both bands.
 ULTRA_TEST(anIdentFillsTheRecording) {
-    const ScratchWav file;
     std::string error;
     for (const Band band : kBands) {
+        const ScratchWav file;
         const IdentRecording sent{.band = band, .station = "ve2abc-10"};
         CHECK(writeIdent(file.path, sent, error));
         const auto wav = audio::readWav(file.path, 0, error);
@@ -154,7 +154,7 @@ ULTRA_TEST(onlyOneIdentExportCanClaimAName) {
     std::latch ready(2);
     const auto save = [&](const IdentRecording& ident, std::string& error) {
         ready.arrive_and_wait();
-        return writeIdent(file.path, ident, error, ExistingRecording::Refuse);
+        return writeIdent(file.path, ident, error);
     };
     std::string left_error;
     std::string right_error;
@@ -166,7 +166,7 @@ ULTRA_TEST(onlyOneIdentExportCanClaimAName) {
     CHECK(left_error.empty() == left);
     CHECK(right_error.empty() == right);
     std::string error;
-    CHECK(!writeIdent(file.path, left ? second : first, error, ExistingRecording::Refuse));
+    CHECK(!writeIdent(file.path, left ? second : first, error));
     CHECK(!error.empty());
     const auto heard = readRecording(file.path, 0, error);
     CHECK(heard && heard->size() == 1);
@@ -220,13 +220,14 @@ ULTRA_TEST(aRecordingCutAfterTheChirpKeepsTheFailedRead) {
 // The second band in kBands goes first. The second Ident starts as soon as the first tail ends.
 ULTRA_TEST(twoConsecutiveIdentsHaveFileTimesAndNames) {
     const ScratchWav file;
+    const ScratchWav tail_file;
     const IdentRecording first{.band = Band::Narrow, .station = "VE2ABC", .peer = "K1ABC-15"};
     const IdentRecording second{.band = Band::Wide, .station = "k1abc-15", .peer = "ve2abc"};
     std::string error;
     CHECK(writeIdent(file.path, first, error));
     auto both = audio::readWav(file.path, 0, error);
-    CHECK(writeIdent(file.path, second, error));
-    const auto tail = audio::readWav(file.path, 0, error);
+    CHECK(writeIdent(tail_file.path, second, error));
+    const auto tail = audio::readWav(tail_file.path, 0, error);
     CHECK(both && tail);
     if (!both || !tail) return;
     const auto start = static_cast<SampleTime>(both->samples.size());

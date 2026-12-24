@@ -152,8 +152,8 @@ std::vector<RecordedFrame> hearRecording(std::span<const float> samples,
 
 }  // namespace
 
-bool writeIdent(const std::filesystem::path& path, const IdentRecording& ident, std::string& error,
-                ExistingRecording existing) {
+bool writeIdent(const std::filesystem::path& path, const IdentRecording& ident,
+                std::string& error) {
     error.clear();
     const auto frame = standaloneIdent(ident);
     if (!frame || indexOf(ident.band) >= kBands.size()) {
@@ -171,10 +171,7 @@ bool writeIdent(const std::filesystem::path& path, const IdentRecording& ident, 
     job.frames.push_back(std::move(*encoded));
     const audio::WavAudio wav{.sample_rate_hz = kSampleRateHz,
                               .samples = tx::renderJob(job, StationSettings{}.peak, 0)};
-    if (existing == ExistingRecording::Refuse) return audio::createWav(path, wav, error);
-    if (audio::writeWav(path, wav)) return true;
-    error = "could not write WAV";
-    return false;
+    return audio::createWav(path, wav, error);
 }
 
 std::optional<std::vector<RecordedFrame>> readRecording(const std::filesystem::path& path,

@@ -53,8 +53,7 @@ int encode(Arguments args) {
     engine::IdentRecording ident{.band = *band, .station = args[3]};
     if (args.size() == 5) ident.peer = args[4];
     std::string error;
-    if (!engine::writeIdent(args[2], ident, error, engine::ExistingRecording::Refuse))
-        return failed(error);
+    if (!engine::writeIdent(args[2], ident, error)) return failed(error);
     return 0;
 }
 
