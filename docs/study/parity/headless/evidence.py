@@ -329,7 +329,7 @@ def read_pair(first, second, case):
     require(not any((second / name).exists() for name in ("v1_data.csv", "levels.csv")),
             "v1 evidence in candidate")
     baseline = read(first, "v1", case)
-    air = ledger(first, round(baseline.elapsed_s * HZ), baseline.delivered,
+    air = ledger(first, round(baseline.elapsed_s * HZ), baseline.received,
                  case.band)
     baseline = replace(baseline, v1=air)
     candidate = read(second, "v2", case)

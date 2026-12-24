@@ -107,17 +107,18 @@ def geometry(row, band):
     return (row["waveform"], mod, rate, n, raw, block)
 
 
-def session_band(row, band, delivered):
+def session_band(row, band, received):
     """The band whose profiles the row's session uses. v1 can take noise for its call's tone answer,
     and at 500 Hz it enters whatever session that names, a wideband one too. Its peer is in no such
-    session, so the call delivers nothing."""
+    session, so it receives nothing."""
     if band == "wide" or row["waveform"] == BANDS[band][0]:
         return band
-    require(not delivered, "delivery in another band's mode")
+    require(not received, "a receipt in another band's mode")
     return "wide"
 
 
-def ledger(folder, elapsed, delivered, band):
+def ledger(folder, elapsed, received, band):
+    """received: the peer's matching receipt by the cutoff, confirmed or not."""
     levels = {"A": [], "B": []}
     for row in records(folder / "levels.csv", LEVELS):
         who = row["station"]
@@ -159,7 +160,7 @@ def ledger(folder, elapsed, delivered, band):
                     and flag(row, "completed") == complete, "playout mismatch")
             require(number(row, "member") == i and number(row, "members") == len(frames)
                     and number(row, "seq") < 65536, "member order")
-            used = session_band(row, band, delivered)
+            used = session_band(row, band, received)
             require(session.setdefault(who, used) == used, "a session in two bands")
             profile = geometry(row, used)
             data_samples += number(row, "data_samples")
@@ -172,5 +173,5 @@ def ledger(folder, elapsed, delivered, band):
         if who == "A":
             turns += int(complete)
             incomplete += int(not complete)
-    require(not delivered or capacity > 0, "delivery without completed v1 DATA")
+    require(not received or capacity > 0, "a receipt without completed v1 DATA")
     return Ledger(turns, members, pads, capacity, tuple(sorted(modes)), incomplete)

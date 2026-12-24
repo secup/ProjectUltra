@@ -76,9 +76,9 @@ class RecordedTest(unittest.TestCase):
     def test_a_false_answer_can_open_a_wideband_session_at_500_hz(self):
         files(self.root, [level()], [frame()])
         self.assertEqual(v1.ledger(self.root, 175000, False, "narrow").modes[0][0], "OFDM-CHIRP")
-        # A delivering call never does, the row still holds the wideband's numbers, and a station
+        # A call whose peer received never does, the row still holds the wideband's numbers, and a station
         # keeps to one session.
-        with self.assertRaisesRegex(ValueError, "delivery in another band's mode"):
+        with self.assertRaisesRegex(ValueError, "a receipt in another band's mode"):
             v1.ledger(self.root, 175000, True, "narrow")
         files(self.root, [level()], [frame(symbol_samples=2240)])
         with self.assertRaisesRegex(ValueError, "symbol_samples"):
