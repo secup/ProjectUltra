@@ -1246,8 +1246,13 @@ A Disconnect heard ends the call from every state.
 - **An answer committed ends the grants of its turn.** Once an ACK to a burst of turn k is handed
   over, the granter is the receiver, whatever becomes of that ACK and even if it claims no new byte.
 - **Whoever does not hold the turn starts nothing**, link loss included: from the first Grant on it
-  ends such a call without a Disconnect. An Ident it still owes goes once the holder's longest
-  silence between two bursts has passed as well, and the channel is quiet.
+  ends such a call without a Disconnect. An Ident it still owes goes on a quiet channel, once the
+  holder's longest silence between two bursts has passed as well.
+- **Two ends that both lost the call** (both answers to a first burst lost) may both owe an Ident.
+  The grantee, Silent, counts its link-lost time from the Grant, the last it heard. The granter,
+  Receiving, counts from a burst that began after that Grant, so never from earlier, and adds the
+  longest Ident, both paths, the deaf-after, the guard and the clocks' worst ratio over the wait:
+  its Ident starts after the other's has ended. A redial waits as long as the Ident would.
 - **Only a usable ACK of this turn lifts the bound.** A stale one, a duplicate Grant, or carrier
   sense never does.
 
