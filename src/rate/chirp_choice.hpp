@@ -75,6 +75,16 @@ inline constexpr std::array<ExtraMiss, 3> kNarrowOfdmAnchorExtraMiss{{
     {.reading_db = 3.0, .share = 0.005},
 }};
 
+// Spread's DATA frames at 500 Hz: robust_fer's paired --chirp arms at the prior a station keeps
+// from the frame before, behind a 1250-1750 Hz IF filter, 200 seeds a point from 27940001, dial 7.3
+// Hz; the worst of the two rungs and of ITU Good, Moderate and Poor at each SNR (10 of 200 at -6
+// dB, 2 at -3; none of 200 at 0 is taken as one). The longer sweep finds what wideband's misses.
+inline constexpr std::array<ExtraMiss, 3> kNarrowSpreadDataExtraMiss{{
+    {.reading_db = -6.0, .share = 0.05},
+    {.reading_db = -3.0, .share = 0.01},
+    {.reading_db = 0.0, .share = 0.005},
+}};
+
 // The short call's frames 3 and 4, whose shape their code gives: 160 information bits in 224 or 336
 // (16 or 24 spread blocks). robust_fer --control short-chirp: frame 3 at first contact, behind each
 // chirp on one draw, at the prior the station keeps from the call signature it decoded before; 200
@@ -90,6 +100,17 @@ inline constexpr std::array<ExtraMiss, 3> kShortCall336ExtraMiss{{
     {.reading_db = -3.0, .share = 0.0602},
     {.reading_db = 0.0, .share = 0.0153},
     {.reading_db = 3.0, .share = 0.005},
+}};
+
+// The same at 500 Hz, whose short call takes the 336-bit code alone (rate::shortControlCode): 200
+// seeds a point from 27950001 behind a 1250-1750 Hz IF filter, rounded up (15 of 187 at -3 dB and 5
+// of 191 at 0; at +3 the worst of +3 and +10 dB, 2 of 198). Most of these are the fades' luck,
+// which the next frame's other start draws again: net of the frames only the short chirp delivers,
+// no channel loses.
+inline constexpr std::array<ExtraMiss, 3> kNarrowShortCall336ExtraMiss{{
+    {.reading_db = -3.0, .share = 0.0803},
+    {.reading_db = 0.0, .share = 0.0262},
+    {.reading_db = 3.0, .share = 0.0102},
 }};
 
 // The frame shapes behind the short chirp, each with its table: one row per DATA rung
@@ -125,13 +146,19 @@ inline constexpr std::array<ShortChirpLoss, kRungs.size() + 2> kWideShortChirpLo
     return rows;
 }();
 
-// 500 Hz's: OFDM's rungs. A robust frame there, unmeasured, keeps the full chirp.
-inline constexpr std::array<ShortChirpLoss, kOfdmRungCodes.size()> kNarrowShortChirpLosses = [] {
-    std::array<ShortChirpLoss, kOfdmRungCodes.size()> rows{};
+// 500 Hz's: one row per DATA rung the band carries, then the short call's one code.
+inline constexpr std::array<ShortChirpLoss, kRungs.size()> kNarrowShortChirpLosses = [] {
+    std::array<ShortChirpLoss, kRungs.size()> rows{};
     std::size_t k = 0;
     for (const Rung& rung : kRungs)
-        if (isOfdm(rung))
-            rows[k++] = {.shape = rx::dataShapeOf(rung), .table = kNarrowOfdmAnchorExtraMiss};
+        if (carries(Band::Narrow, rung.code))
+            rows[k++] = {.shape = rx::dataShapeOf(rung),
+                         .table = isOfdm(rung)
+                                      ? std::span<const ExtraMiss>(kNarrowOfdmAnchorExtraMiss)
+                                      : std::span<const ExtraMiss>(kNarrowSpreadDataExtraMiss)};
+    rows[k] = {
+        .shape = {.modulation = Modulation::Spread, .code = {.info_bits = 160, .air_bits = 336}},
+        .table = kNarrowShortCall336ExtraMiss};
     return rows;
 }();
 

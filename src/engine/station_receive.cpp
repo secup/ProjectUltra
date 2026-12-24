@@ -13,8 +13,8 @@
 
 #include "engine/closed_burst.hpp"
 #include "engine/data_geometry.hpp"
+#include "engine/first_burst.hpp"
 #include "engine/station_impl.hpp"
-#include "rate/short_answer.hpp"
 #include "sync/chirp.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/signature_tx.hpp"
@@ -25,17 +25,6 @@
 namespace ultra::engine {
 
 namespace {
-
-// The code a signature names for the peer's next frame: the shortest of the short call's codes
-// its reading assures (rate::shortControlCode), the most robust when none does.
-wire::ControlCode namedCode(const rx::RxEvent& event) {
-    std::array<rate::CodeOption, tx::kShortCallCodes.size()> options{};
-    for (std::size_t i = 0; i < options.size(); ++i)
-        options[i] = {.info_bits = tx::kShortCallCodes[i].spec.info_bits,
-                      .air_bits = tx::kShortCallCodes[i].spec.air_bits};
-    const std::size_t index = rate::shortControlCode(event.evidence.bit_information, options);
-    return tx::kShortCallCodes.at(index).choice;
-}
 
 // The signature kind whose code rx decoded `event` at: a call's or an answer's, none for any other
 // frame. The one test of whether a frame is a signature.
@@ -168,7 +157,8 @@ bool StationCore::Impl::deliverSignature(const rx::RxEvent& event,
     const HeardChirp chirp = heardChirpOf(event);
     noteControlCfo(chirp);
     const SampleTime samples = spanOf(chirp, event);
-    calls->heardSignature({*signature, chirp.band, chirp.start, samples, namedCode(event),
+    calls->heardSignature({*signature, chirp.band, chirp.start, samples,
+                           shortCodeAt(chirp.band, event.evidence.bit_information).choice,
                            event.evidence.channel_snr_db, namedPriorBound(chirp, samples)});
     return true;
 }
