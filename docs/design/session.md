@@ -671,7 +671,20 @@ DisconnectAck heard or its retries spent; nothing waits on it), and the responde
 first DisconnectAck's key-down, once a call (a repeated DisconnectAck carries none). Each
 station still identifies once, at its last transmission of the call.
 
-Not built yet: the periodic Ident inside a long contact; the M3 rule above.
+**Inside a long contact** a station's callsign goes out at least once per
+`StationSettings::identify_every` of its transmissions (ten minutes by default, the common rule;
+five at least; 0: only at a contact's ends). The operator sets the one that holds where they are.
+
+- The interval counts from the end of the station's first key-down since its callsign was last on
+  the air. The DATA's sender keys a public Ident ahead of a burst when its next chance could come
+  too late: three turns ahead of the due time, for this burst's turn and one more unanswered.
+- The callee keys its own Ident in answer, in the reply window (link.md, Periodic
+  identification), so the caller's interval serves both stations. If the caller does not hear it,
+  it asks once more behind its next burst: the callee may have missed the first.
+- The callee answers only an Ident heard `kNamingAfter` (180 s) into the call. Before that one may
+  be the Ident of a caller whose first burst went unanswered, which expects an ACK. A caller still
+  unanswered by then has lost the link.
+- Cost: two long frames and their turnarounds per interval, some 15 s in ten minutes.
 
 ## Duty: the operator's, with a meter and an optional warning
 

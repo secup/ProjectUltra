@@ -217,6 +217,14 @@ inline std::vector<std::pair<SampleTime, SampleTime>> transmissions(const Statio
     return spans;
 }
 
+// Count actual radiated samples. A short gap between jobs can make two jobs look like one.
+inline std::size_t simultaneous(const Station& a, const Station& b) {
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < std::min(a.air.size(), b.air.size()); ++i)
+        count += a.air[i] != 0.0F && b.air[i] != 0.0F;
+    return count;
+}
+
 inline std::vector<std::uint8_t> fileOf(std::size_t bytes, std::uint64_t seed) {
     std::vector<std::uint8_t> file(bytes);
     for (std::uint8_t& byte : file)

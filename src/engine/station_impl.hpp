@@ -93,6 +93,7 @@ struct StationCore::Impl {
     void repeatAck(SampleTime asked_at, SampleTime not_before);
     std::optional<audio::KeyDown> ackKeyDown(const AckJob& ack, SampleTime take_until) const;
     void submitData(SampleTime from, SampleTime take_until);
+    bool namesFirst(SampleTime next);
     void renderStep(SampleTime now);
     void checkLinkLost(SampleTime decided_through);
     void linkLost(SampleTime at);

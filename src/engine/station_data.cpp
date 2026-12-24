@@ -252,7 +252,7 @@ void StationCore::Impl::takeReports(SampleTime from) {
                 if (job.control->kind == session::ControlJob::ShortConnect) reportAsk(report);
             }
         } else {
-            calls->keyedWithoutCallsign();  // DATA and ACKs carry no callsign
+            calls->keyedWithoutCallsign(report.frame_end);  // DATA and ACKs carry no callsign
             releaseTeardown(job, report);
             reportData(job, report, from);
             reportAck(job, report);
@@ -310,6 +310,18 @@ std::optional<audio::KeyDown> StationCore::Impl::ackKeyDown(const AckJob& ack,
     return key_down;
 }
 
+// In a long call the sender names itself before the burst due at `next` when its callsign could
+// otherwise come too late: with this burst's turn and one more unanswered ahead of the next chance.
+bool StationCore::Impl::namesFirst(SampleTime next) {
+    const link::PeerTiming& timing = data_tx->timing();
+    const SampleTime turn =
+        missedTurnSamples(data_band, data_tx->rung(), timing.my_deaf_after, timing.peer_deaf_after);
+    if (!calls->nameDue(next, 3 * turn)) return false;
+    data_tx->paused();
+    calls->nameInCall(next);
+    return true;
+}
+
 // After session's jobs: the answerer's ACKs, then the sender's next burst, each when Playout would
 // key it (nextJob charges sends, so it is planned only then).
 void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
@@ -333,7 +345,9 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
         } else if (data_tx) {
             if (calls->askingAfterBurst() || senderEnded(from)) return;
             const std::optional<SampleTime> ready = data_tx->readyAt();
-            if (!ready || !keysNow(std::max(*ready, from), take_until)) return;
+            if (!ready) return;
+            const SampleTime next = std::max({*ready, from, calls->namingOver()});
+            if (!keysNow(next, take_until) || namesFirst(next)) return;
             // Its frames reach the air by this period's decision plus the render allowance
             // (streamedStart's cap), a period of keying rounding and one in hand, and the card's
             // output latency: what the anchor rule charges. Capture and decoding are spent.
@@ -341,7 +355,8 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
             const SampleTime on_air =
                 decision + render_allowance + 2 * period_size + settings.keying.output_latency;
             const std::optional<tx::TxJob> job =
-                data_tx->nextJob(from, std::max<SampleTime>(0, on_air - from), renderRoom());
+                data_tx->nextJob(std::max(from, calls->namingOver()),
+                                 std::max<SampleTime>(0, on_air - from), renderRoom());
             if (!job) {
                 (void)senderEnded(from);  // planning found a frame's sends spent
                 return;

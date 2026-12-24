@@ -144,7 +144,7 @@ ULTRA_TEST(aDisconnectCarriesItsSendersIdent) {
 ULTRA_TEST(theStationHearingADisconnectIdentifiesIfItKeyedSince) {
     for (const bool keyed : {false, true}) {
         Call c = connected();
-        if (keyed) c.b.control.keyedWithoutCallsign();
+        if (keyed) c.b.control.keyedWithoutCallsign(c.ack.end);
         c.a.control.hangUp();
         const OnAir bye = c.a.transmit(c.ack.end, c.b.hash).value_or(OnAir{});
         c.b.control.heard(heardOf(bye));
@@ -242,7 +242,7 @@ ULTRA_TEST(anIdentFromAHashTwinDoesNotRenewTheCall) {
 // replaces it (the Ident would push the answer past the caller's reply window).
 ULTRA_TEST(aClosingIdentGivesWayToAFrameCarryingTheCallsign) {
     Call c = connected();
-    c.b.control.keyedWithoutCallsign();
+    c.b.control.keyedWithoutCallsign(c.ack.end);
     c.a.control.hangUp();
     const OnAir bye = c.a.transmit(c.ack.end, c.b.hash).value_or(OnAir{});
     c.b.control.heard(heardOf(bye));
@@ -260,7 +260,7 @@ ULTRA_TEST(aClosingIdentGivesWayToAFrameCarryingTheCallsign) {
 // closing Ident is queued at all.
 ULTRA_TEST(aRedialQueuedOwesNoClosingIdent) {
     Call c = connected();
-    c.b.control.keyedWithoutCallsign();
+    c.b.control.keyedWithoutCallsign(c.ack.end);
     c.b.control.hangUp();
     c.b.control.call(callsignOf("VE2ABC"));
     c.b.control.dropDisconnect();

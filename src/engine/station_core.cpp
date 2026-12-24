@@ -118,6 +118,7 @@ void StationCore::Impl::startSession(SampleTime period) {
     call.reply_slack = session::kMaxAnswerLateness;
     call.data_rung = settings.data_rung;
     call.short_attempts = settings.short_attempts;
+    call.identify_every = settings.identify_every;
     call.named_chirp = settings.named_chirp;
     // Both ends time DATA from the whole ticks announced on air. Price the reference
     // with those same times, including this station's recovery after its ACK.

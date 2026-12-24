@@ -958,7 +958,7 @@ field zero means "none". The parse rule stays: unused bytes are zero.
 | ShortConnect | 14 of 16 | 2 | `payload_bytes` (2) |
 | ShortConnectAck | 14 of 16 | 2 | `payload_bytes` (2, the answerer's own queue) |
 | Descriptor | 15 of 16; flags bits 1-7 | 1 byte, 7 bits | none: kept spare |
-| TurnOver | 9 of 16 (no fields today) | 7 | `return_rung` (1), `grant` (1, Turn, Identify or Idle), turn and attempt identifiers (M7 proposal) |
+| TurnOver | 9 of 16 (no fields today) | 7 | `return_rung` (1), `grant` (1, Turn or Idle), turn and attempt identifiers (M7 proposal) |
 | Tone ACK | 32 of 32 bits | none | the frame mask's bit 0, false by definition, names the next anchor's chirp length (v3, wire.md Chirp length requests) |
 | Stream header | 8 bytes: length, CRC-32C | length bits 24-31 (`kStreamLimit` is 2^24) | the item flags and kind |
 
@@ -1212,8 +1212,8 @@ holding the turn).
     frame's chirp as `connectPick` reads it, then its tone ACKs if rx can read a usable SNR from
     them). Every Turn, including the first reverse turn and every retry, names a nonzero
     permitted rung. Without a reading choose the most robust common rung in the call's band.
-    Decline a Turn with zero or an unsupported rung. Idle and Identify use zero.
-  - `grant` names Turn, Identify or Idle. Bind each to this call, turn number and grant attempt.
+    Decline a Turn with zero or an unsupported rung. Idle uses zero.
+  - `grant` names Turn or Idle. Bind each to this call, turn number and grant attempt.
   The grant's rung wins (Mac): on every Turn grant, a re-sent one included, the grantee's first
   burst goes at `return_rung`, whatever its own sender stepped to in an earlier
   span (the receiver commands the rung), so both ends agree on the shape of the next first burst.
@@ -1236,8 +1236,7 @@ holding the turn).
   retry it autonomously. On receiving a matching Idle, the original granter cancels its scheduled
   re-grant, waits through peer recovery and the guard, and retains the turn. A lost Idle costs
   the normal bounded grant span. A duplicate attempt cannot renew permission.
-  The holder sends queued data or polls with a fresh Turn on a bounded idle timer independent of
-  the Identify grant. An Identify grant permits only identification. Set the polling interval
+  The holder sends queued data or polls with a fresh Turn on a bounded idle timer. Set the polling interval
   below the idle timeout and the identification interval, and measure reply latency and duty
   before choosing it. On expiry only the holder may close, outside any outstanding grant.
 - **The granter listens.** From its TurnOver's end the granter holds a data receiver for the peer's
@@ -1298,7 +1297,7 @@ holding the turn).
     it is a guard only until it integrates longer or uses the grantee's chirp. To measure (Mac,
     sync and rx), not to assume.
   - Only a Turn for the pending call and turn with a fresh attempt can authorize a new span
-    after the previous one has expired. A duplicate, an old attempt, Idle and Identify never
+    after the previous one has expired. A duplicate, an old attempt and Idle never
     reopen a DATA grant. Scope ACK searches to the active direction, turn and transmitted
     burst. Drain or retire pending decisions before reusing a group. A delayed decode from
     an earlier turn cannot claim a new burst even if its group and epoch match.
@@ -1372,27 +1371,17 @@ things: the transfer's identity, the held prefix's agreement, and the content's 
 Each station identifies at least once per `T_id` of its own transmissions in a contact: an
 operator setting, ten minutes by default, the rule where the user operates. Only the mechanism is
 ours.
-- **The holder** can identify between complete messages with a callsign item. While a content
-  is open or a resumable stream is frozen, send a separate public Ident in the holder's own
-  turn at a settled burst boundary, after the peer's recovery and guard. Never insert bytes
-  into the stream. The receiver stays in DATA receive state. This Ident needs no reply, grants
-  no turn and is distinct from a closing Ident answering Turn. Wait for its actual transmit end
-  and local recovery before continuing. Defer it during bounded grants and outstanding retries.
-- **A station that only keys ACKs** cannot key an Ident on its own clock: that lands in the
-  sender's retry (the same hole as P1-a). It identifies only when granted. The sender keeps the
-  peer's due time: it knows when the peer first keyed. When the peer's identification falls due,
-  the sender's next turn boundary is a TurnOver with `grant` Identify: after the burst's Ack,
-  mid-transfer. The peer keys its Ident and nothing else, once, with no retry. The sender holds
-  the turn again at the heard Ident's verified end plus dB and the guard, or, heard or missed, at
-  `afterLatestAnswer(replyWindow(end, dA), Ident, dB)` from its grant's end (440,320 samples at
-  zero deaf terms), with the reclaiming safeguards above; never on detection alone. A peer
-  discards a grant too late to key inside its envelope, and binds its Ident to this call and grant.
-  A lost grant is no identification: the sender grants again at its next boundary, early enough
-  that one missed chance still meets the due time.
-- **One mechanism.** The same frame and rules serve robust and OFDM calls alike. A descriptor flag
-  ("ID slot after this answer") would save the TurnOver's air on OFDM, but it would give OFDM and
-  robust calls two paths. The TurnOver costs one short robust frame per `T_id`: priced on the
-  probe before M7, and the flag is taken only if that price matters.
+- **The DATA's sender** keys a public Ident ahead of a burst, in its own turn, after the peer's
+  recovery and guard: never into the stream, never while a burst awaits its answer. The answer
+  before it named the next burst's chirp and anchor for its own reply window, which has passed:
+  that burst goes behind the Full chirp.
+- **The callee** keys only ACKs, so it cannot name itself on its own clock without landing in the
+  sender's retry. The sender's Ident asks for it: the callee keys its own once, in the reply
+  window. The sender goes on once that Ident's sender hears again, or, unheard, at
+  `afterLatestAnswer(replyWindow(end, dA), Ident, dB)`.
+- No grant frame, no wire change, and one mechanism on every rung. A TurnOver with `grant`
+  Identify, the earlier proposal, would add a frame to say what the Ident itself says.
+  When it is due and what a lost one costs: session.md, Inside a long contact.
 
 ### Expected time and giving up (M8)
 

@@ -157,23 +157,6 @@ void CallControl::heard(const Heard& heard) {
     if (std::holds_alternative<wire::ShortConnectAck>(frame.body)) onShortConnectAck(heard);
 }
 
-// The peer's Ident within its exchange: its callsign hashes to its address (wire's parse). An
-// accepted Ident is the peer heard, like any of its control frames: the latest frame start the
-// engine's link-lost timer reads (engine.md, Activity is not progress).
-void CallControl::onIdent(const Heard& heard) {
-    const bool in_call = state_ == CallState::Answered || state_ == CallState::Connected;
-    if (!in_call || heard.frame.from != peer_ || heard.frame.seq != seq_) return;
-    const auto& proof = std::get<wire::Ident>(heard.frame.body);
-    if (peer_callsign_ && proof.station != *peer_callsign_) return;
-    if (proof.peer && *proof.peer != settings_.me) return;
-    // A public name constrains a required callsign item. Only the item releases provisional DATA.
-    if (short_ == ShortStep::Accepting && callsign_item_)
-        peer_callsign_ = proof.station;
-    else
-        identify(proof.station);
-    last_peer_start_ = std::max(last_peer_start_, heard.start);
-}
-
 void CallControl::notePeer(const Heard& heard, std::uint16_t deaf_after_ms) {
     last_peer_start_ = std::max(last_peer_start_, heard.start);
     last_peer_snr_db_ = heard.channel_snr_db;
@@ -313,7 +296,7 @@ void CallControl::sent(const Sent& sent) {
     const bool names_me = taken.kind == ControlJob::Connect ||
                           taken.kind == ControlJob::ConnectAck || taken.kind == ControlJob::Ident ||
                           taken.kind == ControlJob::Disconnect;
-    owes_ident_ = !names_me || !sent.whole;
+    naming_.keyed(names_me && sent.whole, sent.frame_end);
     // A Disconnect cut short may have lost its Ident: it goes once more, alone. A closing Ident
     // cut short is not retried (a fault that persists would loop): the next end owes it.
     if (taken.kind == ControlJob::Disconnect) {
@@ -322,6 +305,8 @@ void CallControl::sent(const Sent& sent) {
         return;
     }
     shortSent(taken, sent);
+    if (taken.kind == ControlJob::Ident && taken.exchange == exchange_)
+        naming_.askEnds(namingAnswerOver(replyLatest(sent, announced_)));
     if (taken.exchange != exchange_) {
         if (taken.kind == ControlJob::Connect && !taken.answered)
             holdJobsUntil(missedAnswerOver(taken.band, replyLatest(sent, announced_)));

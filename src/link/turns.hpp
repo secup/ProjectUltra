@@ -159,6 +159,9 @@ class SenderTurns {
     std::optional<BurstPlan> next(SampleTime now, bool alone_short = true);
     // The call's setup named the first burst's anchor Short (session's DataSetup::first_chirp).
     void nameFirstChirp(bool short_chirp) { short_chirp_ = short_chirp; }
+    // The next burst does not follow the last answer in its reply window (an Ident goes first):
+    // what that answer named of its acquisition has expired, and it goes behind the Full chirp.
+    void paused() { anchor_optional_ = short_chirp_ = false; }
     // When the next burst may key, if one is due (none awaits its answer, frames wait, the
     // transfer has not failed): what next() would plan, without charging a send.
     std::optional<SampleTime> readyAt() const;

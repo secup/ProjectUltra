@@ -66,12 +66,13 @@ void CallControl::identifyAtEnd(SampleTime not_before) {
     const bool queued = std::ranges::any_of(jobs_, [](const Queued& q) {
         return q.teardown || q.kind == ControlJob::Connect || q.kind == ControlJob::ConnectAck;
     });
-    if (!owes_ident_ || queued || state_ == CallState::Calling) return;
+    if (!naming_.owed() || queued || state_ == CallState::Calling) return;
     if (queue(ControlJob::Ident, {ident()}, not_before)) jobs_.back().teardown = true;
 }
 
 bool CallControl::closingWork() const {
-    return owes_ident_ || std::ranges::any_of(jobs_, [](const Queued& q) { return !q.teardown; });
+    return naming_.owed() ||
+           std::ranges::any_of(jobs_, [](const Queued& q) { return !q.teardown; });
 }
 
 std::optional<SampleTime> CallControl::nextJobAt() const {
@@ -107,6 +108,7 @@ std::optional<std::uint32_t> CallControl::setupGeneration() const {
 void CallControl::publishSetup(CallRole role, std::uint16_t payload_bytes) {
     if (setup_published_) return;  // a repeated answer, same call
     setup_published_ = true;
+    naming_.callUp(peer_free_at_);
     setup_ = DataSetup{.role = role,
                        .peer = peer_,
                        .seq = seq_,

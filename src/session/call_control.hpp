@@ -16,6 +16,7 @@
 #include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "session/call_naming.hpp"
 #include "session/call_settings.hpp"
 #include "session/call_types.hpp"
 #include "session/chirp_naming.hpp"
@@ -70,9 +71,13 @@ class CallControl {
     // The queued Disconnect is not needed (the peer's own Disconnect ended its call, or the peer
     // gave it up): it goes, and with it its Ident, so this station identifies alone if it owes it.
     void dropDisconnect();
-    // A key-down of the engine's (DATA, an ACK) reached the air: it carried no callsign, so this
-    // station owes an Ident at the end of the call.
-    void keyedWithoutCallsign() { owes_ident_ = true; }
+    // A key-down of the engine's (DATA, an ACK) reached the air: it carried no callsign.
+    void keyedWithoutCallsign(SampleTime frame_end) { naming_.keyed(false, frame_end); }
+    // The DATA's sender in a long call (CallNaming): whether its Ident goes before the burst due at
+    // `next`, that Ident, and when the callee's in answer is over.
+    bool nameDue(SampleTime next, SampleTime room) const;
+    void nameInCall(SampleTime next);
+    SampleTime namingOver() const { return naming_.over(); }
     // Air still owed to a previous turn, even across a redial to another station.
     void holdJobsUntil(SampleTime free_at) { air_free_at_ = std::max(air_free_at_, free_at); }
     // A held Disconnect never keys, but dropping it may release an Ident or a redial.
@@ -299,6 +304,7 @@ class CallControl {
     void endShort();
     void becomeAnswerer(Band band);
     void identify(const wire::Callsign& peer);
+    SampleTime namingAnswerOver(SampleTime latest) const;
     wire::Ident ident() const { return wire::Ident{settings_.me, peer_callsign_}; }
     void drawSeq();
     void shortSent(const Taken& taken, const Sent& sent);
@@ -332,10 +338,7 @@ class CallControl {
     std::optional<wire::Callsign> called_;  // the callsign this station called, while it calls
     std::size_t stream_bytes_ = 0;          // frozen at dial, before any callsign item
     std::uint16_t accepted_bytes_ = 0;      // the first request this answerer accepted
-    // This station keyed since its callsign was last on the air (a signature, a short frame, a
-    // Disconnect alone, DATA, an ACK): it identifies when its call ends. Read from the reports,
-    // in air order.
-    bool owes_ident_ = false;
+    CallNaming naming_;                     // the callsign this station owes the air
     // The name dialled or heard. A public Ident can constrain a required callsign item.
     std::optional<wire::Callsign> peer_callsign_;
     SampleTime announced_;  // the deaf-after as the frames carry it (whole 10 ms)

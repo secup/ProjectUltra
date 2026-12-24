@@ -88,6 +88,8 @@ class DataSender {
         if (done()) return std::nullopt;
         return turns_->readyAt();
     }
+    void paused() { turns_->paused(); }
+    RungCode rung() const { return turns_->rung(); }  // the next burst's
     SampleTime peerFreeAt() const { return turns_->peerFreeAt(); }
     // When the peer surely hears again, an answer still on its way included.
     SampleTime peerFreeBound() const;

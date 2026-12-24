@@ -44,6 +44,9 @@ struct CallSettings {
     // kNoRung, the default: the answerer picks (rate's connect pick), kFirstDataRung where it
     // cannot.
     RungCode data_rung = kNoRung;
+    // The longest a station keys in a call without its callsign (session.md, Inside a long
+    // contact): 0, no Ident inside a call.
+    SampleTime identify_every = 0;
     // Short calls tried before the full Connect series (session.md, A short call): 0 here, full
     // only, for session's own tests; a station's default is one (engine::StationSettings). Any
     // short step that fails goes straight to the full Connect.
