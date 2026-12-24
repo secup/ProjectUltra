@@ -17,7 +17,7 @@ namespace ultra::rate {
 struct ReadingLaw {
     OfdmAnchor member;  // against one member's reading, its noise included
     OfdmAnchor steady;  // against the mean reading of a steady channel
-    double noise_db2;   // the variance of a reading there; 0: not known, the member curve alone
+    double noise_db2;   // the variance of a reading there
 };
 
 using OfdmReadingLaws = std::array<ReadingLaw, kOfdmRungCodes.size()>;

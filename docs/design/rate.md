@@ -885,7 +885,33 @@ anchors are therefore fitted to the readings themselves:
 * The mean log loss falls on every rung and channel (rung 5: AWGN 1.007 to 0.420, Good 0.252 to
   0.065, Moderate 0.181 to 0.056, Poor 0.431 to 0.102). Fitted alone, the channels' 50 % points lie
   within 0.5 dB at rungs 4 to 9 and 0.9 at 10: Poor's lowest, AWGN's highest.
-* 500 Hz is not fitted and keeps its AWGN table.
+
+At 500 Hz the same, behind a 1,250-1,750 Hz filter:
+
+| Rung | 50% | 10% | 50% moved | Steady 50% | 10% | v (dB²) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | −2.824 | −2.025 | −0.69 | −2.65 | −2.34 | 0.20 |
+| 5 | 0.641 | 1.204 | −0.49 | 0.78 | 0.98 | 0.08 |
+| 6 | 2.591 | 3.056 | −0.62 | 2.82 | 3.01 | 0.07 |
+| 7 | 3.496 | 4.081 | −0.79 | 3.91 | 4.12 | 0.06 |
+| 8 | 6.324 | 6.805 | −0.69 | 6.57 | 6.74 | 0.06 |
+| 9 | 8.353 | 8.884 | −0.80 | 8.66 | 8.82 | 0.05 |
+| 10 | 9.565 | 10.178 | −0.93 | 9.96 | 10.10 | 0.04 |
+| 11 | 11.627 | 12.419 | −1.05 | 11.99 | 12.18 | 0.06 |
+| 12 | 13.082 | 14.110 | −1.11 | 13.54 | 13.71 | 0.05 |
+| 13 | 14.771 | 15.779 | −1.03 | 15.15 | 15.41 | 0.08 |
+
+* 1,035 calls of 400 s held at their rung (`fit_rung_curves.py run --band narrow`, seeds
+  27300001-005): nine AWGN levels a rung, four each on Good, Moderate and Poor where the sweep's
+  25 dB allows; 17,194 members, each its burst's first (a burst has two, and its last member is
+  left out). As many calls of seeds 27400001-005 gave the same 50 % points within 0.07 dB.
+* On those other seeds, the share of the next four members from the last four, squared error with
+  the AWGN table and with this one: AWGN 0.175 to 0.044, Good 0.074 to 0.073, Moderate 0.113 to
+  0.038, Poor 0.157 to 0.058. The AWGN table called 27 points too few on AWGN, 21 and 26 on Moderate
+  and Poor; this one 5 too many on AWGN and Good, 5 and 8 too few on Moderate and Poor. Worst: rung
+  10 on AWGN, 14 too many.
+* From eight members on Good it is a little worse (0.069 to 0.078). The controller holds two
+  bursts, four members.
 
 ### The share of a window that decodes
 
@@ -921,7 +947,6 @@ a mean of n. A pair of joined copies reads its power sum through the same law an
   share falls from 0.061 to 0.024 on AWGN and stays 0.056 on the fading three; from the last 39,
   0.065 to 0.025 and 0.051; from the last 2, 0.069 to 0.060 and 0.086 to 0.089.
 * The same calls gave the curves and the score. Calls of other seeds are the test of the choice.
-* 500 Hz is not measured this way: v = 0 leaves its member curve alone.
 * A single dB of the grid can sit on the tie of two rungs, where two readings' noise picks and half
   the picks lose. Rungs 5 and 6 on AWGN against the rule before the anchors moved, 12 paired calls a
   point, change in seconds a call (exploratory, seeds 23000801-812):

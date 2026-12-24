@@ -1,18 +1,13 @@
 #pragma once
 
 // The OFDM rungs' anchors (docs/design/rate.md): per rung, the equivalent SNR in dB a member reads
-// where its error rate crosses 50 % (a) and 10 % (b). Wideband's are fitted to what calls read and
-// decoded (The reading's own anchors). 500 Hz still has a lone frame's AWGN thresholds against the
-// true Es/N0 (AWGN anchors and the low-error tail; tests/ofdm_awgn_thresholds.hpp), 0.5 to 0.8 dB
-// high for a reading if wideband is a guide. Re-measured on any change of geometry, estimator or
-// code.
+// where its error rate crosses 50 % (a) and 10 % (b), fitted to what calls read and decoded (The
+// reading's own anchors). Re-measured on any change of geometry, estimator or code.
 
 #include <array>
 #include <cmath>
-#include <optional>
 
 #include "base/rung.hpp"
-#include "phy/ofdm.hpp"
 #include "phy/ofdm_evidence.hpp"
 
 namespace ultra::rate {
@@ -39,16 +34,16 @@ inline constexpr OfdmAnchors kWideOfdmAnchors = {{
 }};
 
 inline constexpr OfdmAnchors kNarrowOfdmAnchors = {{
-    {-2.137463, -1.7433},
-    {1.135333, 1.3879},
-    {3.211149, 3.4333},
-    {4.281124, 4.5285},
-    {7.014946, 7.2191},
-    {9.151835, 9.3341},
-    {10.491553, 10.6892},
-    {12.676195, 12.8471},
-    {14.190325, 14.3527},
-    {15.799231, 15.9692},
+    {-2.824, -2.025},
+    {0.641, 1.204},
+    {2.591, 3.056},
+    {3.496, 4.081},
+    {6.324, 6.805},
+    {8.353, 8.884},
+    {9.565, 10.178},
+    {11.627, 12.419},
+    {13.082, 14.110},
+    {14.771, 15.779},
 }};
 
 // The same against the mean reading of a steady channel, and one reading's variance there in dB^2.
@@ -67,12 +62,20 @@ inline constexpr OfdmAnchors kWideSteadyAnchors = {{
 inline constexpr std::array<double, kOfdmRungCodes.size()> kWideReadingNoiseDb2 = {
     0.22, 0.12, 0.09, 0.07, 0.05, 0.05, 0.07, 0.04, 0.05, 0.04};
 
-// A geometry's anchors; nullopt for a geometry they were not measured on.
-inline std::optional<OfdmAnchors> ofdmAnchors(const phy::OfdmGeometry& geometry) {
-    if (geometry == phy::kWideOfdm) return kWideOfdmAnchors;
-    if (geometry == phy::kNarrowOfdm) return kNarrowOfdmAnchors;
-    return std::nullopt;
-}
+inline constexpr OfdmAnchors kNarrowSteadyAnchors = {{
+    {-2.65, -2.34},
+    {0.78, 0.98},
+    {2.82, 3.01},
+    {3.91, 4.12},
+    {6.57, 6.74},
+    {8.66, 8.82},
+    {9.96, 10.10},
+    {11.99, 12.18},
+    {13.54, 13.71},
+    {15.15, 15.41},
+}};
+inline constexpr std::array<double, kOfdmRungCodes.size()> kNarrowReadingNoiseDb2 = {
+    0.20, 0.08, 0.07, 0.06, 0.06, 0.05, 0.04, 0.06, 0.05, 0.08};
 
 // The decode log odds at AWGN-equivalent x dB through a rung's two anchors with margin m dB:
 // 0 at a + m and ln 9 at b + m (rate.md, From a received frame to a candidate rung, step 3).

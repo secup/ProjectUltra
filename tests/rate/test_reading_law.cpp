@@ -57,9 +57,11 @@ ULTRA_TEST(twoReadingsSayLessThanForty) {
     CHECK(fadingShare(rungSix(), std::vector{3.2}) > 0.5);
 }
 
-// 500 Hz is not measured this way yet: the member curve alone.
-ULTRA_TEST(anUnmeasuredNoiseLeavesTheMembersCurve) {
-    const ReadingLaw narrow = lawsOf(phy::kNarrowOfdm)[2];
+// A law without a noise of its own is the member curve alone.
+ULTRA_TEST(aLawWithoutNoiseIsTheMembersCurve) {
+    ReadingLaw narrow = lawsOf(phy::kNarrowOfdm)[2];
+    narrow.steady = narrow.member;
+    narrow.noise_db2 = 0.0;
     CHECK_NEAR(share(narrow, std::vector(40, 3.3)), decodeProbability(narrow.member, 3.3), 1e-12);
 }
 

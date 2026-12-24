@@ -26,18 +26,22 @@ double widened(double logit, double logit_variance) {
     return logit / std::sqrt(1.0 + logit_variance / kProbit2);
 }
 
+OfdmReadingLaws lawsOf(const OfdmAnchors& member, const OfdmAnchors& steady,
+                       std::span<const double, kOfdmRungCodes.size()> noise_db2) {
+    OfdmReadingLaws laws{};
+    for (std::size_t i = 0; i < laws.size(); ++i)
+        laws[i] = {.member = member[i], .steady = steady[i], .noise_db2 = noise_db2[i]};
+    return laws;
+}
+
 }  // namespace
 
 std::optional<OfdmReadingLaws> ofdmReadingLaws(const phy::OfdmGeometry& geometry) {
-    const std::optional<OfdmAnchors> member = ofdmAnchors(geometry);
-    if (!member) return std::nullopt;
-    const bool wide = geometry == phy::kWideOfdm;
-    OfdmReadingLaws laws{};
-    for (std::size_t i = 0; i < laws.size(); ++i)
-        laws[i] = {.member = (*member)[i],
-                   .steady = wide ? kWideSteadyAnchors[i] : (*member)[i],
-                   .noise_db2 = wide ? kWideReadingNoiseDb2[i] : 0.0};
-    return laws;
+    if (geometry == phy::kWideOfdm)
+        return lawsOf(kWideOfdmAnchors, kWideSteadyAnchors, kWideReadingNoiseDb2);
+    if (geometry == phy::kNarrowOfdm)
+        return lawsOf(kNarrowOfdmAnchors, kNarrowSteadyAnchors, kNarrowReadingNoiseDb2);
+    return std::nullopt;
 }
 
 double fadingShare(const ReadingLaw& law, std::span<const double> readings_db) {
