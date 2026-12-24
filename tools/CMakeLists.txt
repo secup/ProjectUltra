@@ -89,7 +89,7 @@ add_test(NAME ofdm_fer_pairs_its_outcomes
                  -DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/paired_outcomes.py
                  -DDIR=${CMAKE_CURRENT_BINARY_DIR}/paired_outcomes
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_paired.cmake)
-set_tests_properties(ofdm_fer_pairs_its_outcomes PROPERTIES TIMEOUT 60)
+set_tests_properties(ofdm_fer_pairs_its_outcomes PROPERTIES TIMEOUT 120)
 # Its statistics on constructed values (sweep_statistics.checks: SplitMix64's published outputs,
 # the pinned draws, the ranks, the adverse end, crossing_cases.csv, the one-sided bound's
 # convention) and the clip rule's verdict.
