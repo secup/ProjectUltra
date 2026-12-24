@@ -316,7 +316,7 @@ bool StationCore::Impl::namesFirst(SampleTime next) {
     const link::PeerTiming& timing = data_tx->timing();
     const SampleTime turn =
         missedTurnSamples(data_band, data_tx->rung(), timing.my_deaf_after, timing.peer_deaf_after);
-    if (!calls->nameDue(next, 3 * turn)) return false;
+    if (!calls->nameDue(next, 3 * turn, data_tx->answeredLast())) return false;
     data_tx->paused();
     calls->nameInCall(next);
     return true;

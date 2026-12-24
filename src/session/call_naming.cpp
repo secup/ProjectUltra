@@ -35,8 +35,9 @@ void CallControl::onIdent(const Heard& heard) {
     }
 }
 
-bool CallControl::nameDue(SampleTime next, SampleTime room) const {
-    return state_ == CallState::Connected && naming_.due(next, room, settings_.identify_every);
+bool CallControl::nameDue(SampleTime next, SampleTime room, bool answered) const {
+    return state_ == CallState::Connected &&
+           naming_.due(next, room, settings_.identify_every, answered);
 }
 
 void CallControl::nameInCall(SampleTime next) {

@@ -75,7 +75,7 @@ class CallControl {
     void keyedWithoutCallsign(SampleTime frame_end) { naming_.keyed(false, frame_end); }
     // The DATA's sender in a long call (CallNaming): whether its Ident goes before the burst due at
     // `next`, that Ident, and when the callee's in answer is over.
-    bool nameDue(SampleTime next, SampleTime room) const;
+    bool nameDue(SampleTime next, SampleTime room, bool answered) const;
     void nameInCall(SampleTime next);
     SampleTime namingOver() const { return naming_.over(); }
     // Air still owed to a previous turn, even across a redial to another station.

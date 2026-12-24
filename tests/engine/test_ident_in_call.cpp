@@ -5,12 +5,16 @@
 #include <cstdint>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
+#include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
+#include "link/turn_timing.hpp"
 #include "session/call_control.hpp"
+#include "session/call_naming.hpp"
 
 namespace ultra::engine {
 namespace {
@@ -59,6 +63,25 @@ ULTRA_TEST(bothStationsNameThemselvesInsideALongRobustTransfer) {
 
 ULTRA_TEST(bothStationsNameThemselvesInsideALongOfdmTransfer) {
     longTransfer(RungCode{5}, 26'000);
+}
+
+// On every rung of both bands, at the longest announced recovery: an Ident is no longer on the air
+// than a burst, and the interval's turns fit. An unheard Ident exchange and two lost bursts, each
+// at its longest, still leave the link-lost timer running.
+ULTRA_TEST(anIdentExchangeFitsTheCallsClocks) {
+    constexpr SampleTime kDeaf = session::kMaxDeafAfter;
+    for (const Band band : kBands) {
+        const SampleTime ident = session::CallControl::longFrameSamples(band);
+        const auto window = link::replyWindow(ident, kDeaf);
+        const SampleTime exchange = link::afterLatestAnswer(window, ident, kDeaf);
+        for (const Rung& rung : kRungs) {
+            if (!carries(band, rung)) continue;
+            const SampleTime turn = missedTurnSamples(band, rung.code, kDeaf, kDeaf);
+            CHECK(ident <= kMaxBurstSamples);
+            CHECK(exchange + 2 * turn < kLinkLost);
+            CHECK(3 * turn + session::kNamingAfter <= kMinIdentifyEvery);
+        }
+    }
 }
 
 ULTRA_TEST(anIntervalTooShortToMeetIsRefused) {

@@ -53,17 +53,17 @@ bool named(const std::optional<OnAir>& air, const char* station) {
 ULTRA_TEST(theSenderNamesItselfWhenItsNextChanceWouldBeTooLate) {
     LongCall c = longCall();
     const SampleTime first = c.up + samplesFromMs(10'000);
-    CHECK(!c.a.control.nameDue(first + kEvery, kRoom));  // nothing keyed since its Connect
+    CHECK(!c.a.control.nameDue(first + kEvery, kRoom, true));  // nothing keyed since its Connect
     c.a.control.keyedWithoutCallsign(first);
     c.a.control.keyedWithoutCallsign(first + kEvery / 2);
-    CHECK(!c.a.control.nameDue(first + kEvery - kRoom, kRoom));
-    CHECK(c.a.control.nameDue(first + kEvery - kRoom + 1, kRoom));
+    CHECK(!c.a.control.nameDue(first + kEvery - kRoom, kRoom, true));
+    CHECK(c.a.control.nameDue(first + kEvery - kRoom + 1, kRoom, true));
 }
 
 ULTRA_TEST(noIdentGoesInsideACallWithoutAnInterval) {
     LongCall c = longCall(0);
     c.a.control.keyedWithoutCallsign(c.up);
-    CHECK(!c.a.control.nameDue(c.up + 10 * kEvery, kRoom));
+    CHECK(!c.a.control.nameDue(c.up + 10 * kEvery, kRoom, true));
 }
 
 // One Ident each way, and the sender's next burst follows the callee's recovery.
@@ -72,7 +72,7 @@ ULTRA_TEST(theCalleeNamesItselfInAnswer) {
     c.a.control.keyedWithoutCallsign(c.up);
     c.b.control.keyedWithoutCallsign(c.up);
     const SampleTime next = c.up + kEvery;
-    CHECK(c.a.control.nameDue(next, kRoom));
+    CHECK(c.a.control.nameDue(next, kRoom, true));
     c.a.control.nameInCall(next);
     const std::optional<OnAir> mine = c.a.transmit(next, c.b.hash);
     CHECK(named(mine, "VE2ABC"));
@@ -92,27 +92,35 @@ ULTRA_TEST(theCalleeNamesItselfInAnswer) {
     CHECK(c.a.control.namingOver() == link::replyNotBefore(theirs->end, kDeafAfter));
     // Answered: a burst later nothing is due, and neither keys an answer to the answer.
     c.a.control.keyedWithoutCallsign(theirs->end + kRoom);
-    CHECK(!c.a.control.nameDue(theirs->end + 2 * kRoom, kRoom));
+    CHECK(!c.a.control.nameDue(theirs->end + 2 * kRoom, kRoom, true));
     CHECK(!c.a.control.nextJob() && !c.b.control.nextJob());
 }
 
-// The callee may have missed the Ident: the sender asks once more behind its next burst, then
-// waits for its next interval.
-ULTRA_TEST(anUnansweredIdentGoesOnceMore) {
+// The callee may have missed the Ident, and would go on keying ACKs unnamed: the sender asks ahead
+// of every burst until it is answered. While its bursts go unanswered they come first.
+ULTRA_TEST(anUnansweredIdentGoesAheadOfEveryBurst) {
     LongCall c = longCall();
     c.a.control.keyedWithoutCallsign(c.up);
     SampleTime next = c.up + kEvery;
-    for (const bool again : {false, true}) {
-        CHECK(c.a.control.nameDue(next, 0) || !again);
+    std::optional<OnAir> last;
+    for (int ask = 0; ask < 4; ++ask) {
+        CHECK(c.a.control.nameDue(next, kRoom, true));
+        CHECK(c.a.control.nameDue(next, kRoom, false) == (ask == 0));
         c.a.control.nameInCall(next);
-        CHECK(named(c.a.transmit(next, c.b.hash), "VE2ABC"));
+        last = c.a.transmit(next, c.b.hash);
+        CHECK(named(last, "VE2ABC"));
         next = c.a.control.namingOver();
-        CHECK(!c.a.control.nameDue(next, kRoom));  // its next burst goes first
+        CHECK(!c.a.control.nameDue(next, kRoom, true));  // a burst goes in between
         c.a.control.keyedWithoutCallsign(next + kRoom);
         next += 2 * kRoom;
     }
-    CHECK(!c.a.control.nameDue(next, kRoom));
-    CHECK(c.a.control.nameDue(next + kEvery, kRoom));
+    if (!last) return;
+    c.b.control.heard(heardOf(*last));
+    const std::optional<OnAir> theirs = c.b.transmit(last->end, c.a.hash);
+    CHECK(named(theirs, "W1AW"));
+    if (!theirs) return;
+    c.a.control.heard(heardOf(*theirs));
+    CHECK(!c.a.control.nameDue(next, kRoom, true));
 }
 
 // Early in a call an Ident is one whose sender expects an ACK behind its next burst.

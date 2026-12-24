@@ -679,12 +679,21 @@ five at least; 0: only at a contact's ends). The operator sets the one that hold
   the air. The DATA's sender keys a public Ident ahead of a burst when its next chance could come
   too late: three turns ahead of the due time, for this burst's turn and one more unanswered.
 - The callee keys its own Ident in answer, in the reply window (link.md, Periodic
-  identification), so the caller's interval serves both stations. If the caller does not hear it,
-  it asks once more behind its next burst: the callee may have missed the first.
+  identification), so the caller's interval serves both stations.
+- **An answer not heard.** The callee may have missed the Ident, and would go on keying ACKs
+  unnamed. The caller asks again ahead of every burst until it hears the answer. It asks only
+  while its bursts are answered: in a fade the time to link loss belongs to the data, and a callee
+  that hears nothing keys nothing. So a callee is past its interval only for as long as it reads
+  bursts and misses every Ident between them. Its Disconnect or closing Ident names it at the end.
+- **The call's clocks.** An Ident is shorter than the longest burst. An unheard exchange and two
+  lost bursts, at the longest recoveries, fit inside the 180 s to link loss on every rung of both
+  bands. The duty meter counts an Ident as any key-down.
 - The callee answers only an Ident heard `kNamingAfter` (180 s) into the call. Before that one may
   be the Ident of a caller whose first burst went unanswered, which expects an ACK. A caller still
   unanswered by then has lost the link.
 - Cost: two long frames and their turnarounds per interval, some 15 s in ten minutes.
+- The operator's settings offer five minutes and up. 0 is for tests: naming a station is a legal
+  duty in most countries.
 
 ## Duty: the operator's, with a meter and an optional warning
 

@@ -31,34 +31,30 @@ class CallNaming {
     void callUp(SampleTime at) {
         up_at_ = at;
         over_ = 0;
-        asked_ = Asked::No;
-        open_ = false;
+        asking_ = false;
     }
 
     // The sender, its next burst due at `next`: whether it names itself first. `room`: the air
-    // until it surely has another chance. The interval counts from its first unnamed key-down. If
-    // the callee's answer was not heard, once more behind the next burst.
-    bool due(SampleTime next, SampleTime room, SampleTime every) const {
+    // until it surely has another chance. The interval counts from its first unnamed key-down.
+    // While the callee's answer has not been heard it goes ahead of every burst, but only while
+    // the callee answers those (`answered`: the last one): a fade's time is the data's.
+    bool due(SampleTime next, SampleTime room, SampleTime every, bool answered) const {
         if (every == 0 || !unnamed_since_ || next < up_at_ + kNamingAfter) return false;
-        return asked_ == Asked::Once || next + room > *unnamed_since_ + every;
+        return (asking_ && answered) || next + room > *unnamed_since_ + every;
     }
     // The sender's Ident is queued, its answer over by `bound` at the latest.
     void ask(SampleTime bound) {
         over_ = bound;
-        // The second goes unanswered at worst: the next interval starts over.
-        asked_ = asked_ == Asked::Once ? Asked::No : Asked::Once;
-        open_ = true;
+        asking_ = true;
     }
     // Its Ident left the air (`over`: when its latest answer is over), or the answer was heard
     // (when its sender hears again).
     void askEnds(SampleTime over) {
-        if (open_) over_ = over;
+        if (asking_) over_ = over;
     }
     void answered(SampleTime over) {
-        if (!open_) return;
-        over_ = over;
-        open_ = false;
-        asked_ = Asked::No;
+        askEnds(over);
+        asking_ = false;
     }
     // Nothing else of the call keys before it.
     SampleTime over() const { return over_; }
@@ -67,12 +63,10 @@ class CallNaming {
     bool answers(SampleTime start) const { return start >= up_at_ + kNamingAfter; }
 
    private:
-    enum class Asked : unsigned char { No, Once };
     std::optional<SampleTime> unnamed_since_;
     SampleTime up_at_ = 0;
     SampleTime over_ = 0;
-    Asked asked_ = Asked::No;
-    bool open_ = false;
+    bool asking_ = false;  // the callee's answer has not been heard
 };
 
 }  // namespace ultra::session

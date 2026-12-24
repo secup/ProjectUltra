@@ -89,6 +89,7 @@ class DataSender {
         return turns_->readyAt();
     }
     void paused() { turns_->paused(); }
+    bool answeredLast() const { return turns_->answeredLast(); }
     RungCode rung() const { return turns_->rung(); }  // the next burst's
     SampleTime peerFreeAt() const { return turns_->peerFreeAt(); }
     // When the peer surely hears again, an answer still on its way included.
