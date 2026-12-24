@@ -66,13 +66,14 @@ ULTRA_TEST(bothEndsTellTheCallAndTheTransferToItsEnd) {
     CHECK(took > 0.0);
     CHECK(caller.sending && !answerer.sending);
     for (const Told* told : {&caller, &answerer}) {
-        CHECK(told->rose_only && told->steps.size() > 1);
-        CHECK(told->total > 4000 && told->done == told->total);
+        CHECK(told->rose_only && !told->steps.empty() && told->total > 4000);
         CHECK(told->last_connected.band == Band::Wide);
         CHECK(told->last_connected.rung != kNoRung);
         CHECK(told->last_connected.heard_snr_db.value_or(-99.0) > 0.0);
     }
     CHECK(caller.total == answerer.total);
+    CHECK(answerer.done == answerer.total && answerer.steps.size() > 1);
+    CHECK(caller.done < caller.total);  // the last receipt ended the call
     CHECK(caller.last_connected.seq == answerer.last_connected.seq);
     CHECK(caller.last_connected.callsign == callsignOf("K1ABC"));
     CHECK(answerer.last_connected.callsign == callsignOf("VE2ABC"));

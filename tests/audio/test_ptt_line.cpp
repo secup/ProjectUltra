@@ -130,6 +130,7 @@ ULTRA_TEST(aKeyDownPastTheLongestReleasesTheRadioForGood) {
 ULTRA_TEST(aReleaseBetweenTwoLooksReachesTheRadio) {
     FakeRadio radio;
     PttDriver driver(radio, kLimits);
+    CHECK(driver.release());  // as the line's thread first does
     driver.step(1, 1, 480);
     CHECK(driver.answered() == 2);
     driver.step(3, 2, kLimits.longest);

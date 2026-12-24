@@ -184,8 +184,8 @@ CallControl::NextConnect CallControl::nextConnect(Band band, SampleTime heard_en
     const SampleTime deadline =
         link::replyWindow(heard_end, deaf_after, settings_.reply_slack).latest;
     const SampleTime first = missedAnswerOver(band, deadline);
-    return {first,
-            first + static_cast<SampleTime>(kBackoffSlots - 1) * exchangeSamples(band, deaf_after)};
+    const auto last_slot = static_cast<SampleTime>(kBackoffSlots - 1);
+    return {first, first + last_slot * exchangeSamples(band, deaf_after) + settings_.reply_slack};
 }
 
 }  // namespace ultra::session
