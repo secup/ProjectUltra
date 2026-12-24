@@ -919,7 +919,22 @@ At 500 Hz the same, behind a 1,250-1,750 Hz filter:
 
   After one burst it is better on all four (Good 0.126 to 0.113). Worst on AWGN: rung 10, 11 points
   too many. The cells share their five seeds, so the intervals may be a little narrow. This is the
-  error of a prediction; what it does to a call's time is a test of whole calls.
+  error of a prediction.
+* Whole calls with it and with the AWGN table (`transfer_sweep`, automatic rung, seeds 27700001-012,
+  8,192 and 24,000 bytes, -3, 0, 3, 6, 10, 15 and 20 dB; 1,344 calls, none lost). The change in a
+  call's time, each seed's averaged over its points, Student's t over the 12 seeds:
+
+  | Channel | Time | 95 % interval |
+  | --- | ---: | ---: |
+  | AWGN | −0.8 % | −2.1 to +0.5 |
+  | Good | −1.4 % | −3.3 to +0.4 |
+  | Moderate | −3.9 % | −5.3 to −2.5 |
+  | Poor | −5.4 % | −7.5 to −3.3 |
+  | All | −2.9 % | −3.7 to −2.1 |
+
+  The gain is on Moderate and Poor from 6 dB up; on AWGN and Good none is shown. AWGN at 6 dB took
+  6 % longer at 8,192 bytes and 2 % at 24,000 (standard errors 3 and 2 %): the largest loss of 56
+  points, neither shown to be real nor ruled out.
 
 ### The share of a window that decodes
 
