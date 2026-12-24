@@ -14,13 +14,21 @@
 
 namespace ultra::engine {
 
-void StationCore::Impl::installSender(const session::DataSetup& setup) {
+void StationCore::Impl::installSender(const session::DataSetup& setup, SampleTime at) {
     if (!dialled) return;
     if (!dialled->batch) {
         const auto queue = std::ranges::find(queues, dialled->peer, &PeerQueue::peer);
         if (queue == queues.end()) return;
-        dialled->batch = queue->items.take(dialled->items);
+        const std::size_t items = dialled->items;
+        dialled->batch = queue->items.take(items);
         if (queue->items.empty()) queues.erase(queue);
+        StationEvent event{};
+        event.kind = StationEventKind::ItemsTaken;
+        event.at = at;
+        event.peer = setup.peer;
+        event.seq = setup.seq;
+        event.items = static_cast<std::uint32_t>(items);
+        emit(event);
     }
     const link::PreparedBatch batch = *dialled->batch;
     // A first burst may still give way to a Connect, whose sender sends it all again.

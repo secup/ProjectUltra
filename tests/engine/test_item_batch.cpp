@@ -33,6 +33,7 @@ std::uint32_t sizeOf(const Message& message) {
 void verifyGroup(Station& a, Station& b, const std::vector<Message>& group, bool short_call) {
     CHECK(a.connected.size() == 1 && b.connected.size() == 1);
     CHECK(a.failed_why.empty() && b.failed_why.empty());
+    CHECK(a.taken == std::vector{static_cast<std::uint32_t>(group.size())} && b.taken.empty());
     CHECK(a.items.size() == group.size() && b.items.size() == group.size());
     if (a.connected.empty() || a.items.size() != group.size() || b.items.size() != group.size())
         return;
@@ -136,7 +137,7 @@ ULTRA_TEST(aBatchTakenByAnAbandonedDialNeverReachesTheNextPeer) {
     // The call carries nothing: within a minute B connects and receives no item.
     CHECK(runUntil(a, b, air, 60.0, [&] { return !b.items.empty(); }) < 0.0);
     CHECK(a.connected.size() == 1 && b.connected.size() == 1);
-    CHECK(a.items.empty() && b.items.empty());
+    CHECK(a.items.empty() && b.items.empty() && a.taken.empty());
     ReceivedItem none;
     CHECK(!b.core.takeItem(none));
 }
@@ -167,6 +168,8 @@ ULTRA_TEST(aCrossedCallKeepsTheAnswerersBatchQueuedInOrder) {
     Station& caller = received(a) == 1 ? b : a;
     const Bytes answerer_first = &answerer == &a ? Bytes{'a'} : Bytes{'b'};
     const Bytes answerer_later = &answerer == &a ? Bytes{'A'} : Bytes{'B'};
+    CHECK(caller.taken == std::vector<std::uint32_t>{1} && answerer.taken.empty());
+    CHECK(caller.connected.back().dialled && !answerer.connected.back().dialled);
     ReceivedItem got;
     CHECK(answerer.core.takeItem(got) &&
           got.content.bytes == (&answerer == &a ? Bytes{'b'} : Bytes{'a'}));

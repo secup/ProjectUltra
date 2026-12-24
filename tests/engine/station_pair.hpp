@@ -85,6 +85,7 @@ struct Station {
     double noise_floor = 0.0;                     // it hears no less noise than this RMS
     std::optional<sim::Receiver> radio;           // its receiving radio; none: the air as it is
     std::vector<TransferEnd> failed_why;          // each TransferFailed's reason
+    std::vector<std::uint32_t> taken;             // ItemsTaken's counts
     int decoded = 0;                              // frames heard and decoded (FrameHeard)
     std::vector<StationEvent> frames_heard;       // every FrameHeard, decoded or failed
     std::vector<StationEvent> work;               // DecodeWork, kept apart from `events`
@@ -142,6 +143,7 @@ struct Station {
             answered += buffer[i].kind == StationEventKind::AckHeard && buffer[i].ack_answered;
             if (buffer[i].kind == StationEventKind::TransferFailed)
                 failed_why.push_back(buffer[i].transfer_end);
+            if (buffer[i].kind == StationEventKind::ItemsTaken) taken.push_back(buffer[i].items);
             decoded += buffer[i].kind == StationEventKind::FrameHeard &&
                        buffer[i].frame_kind == rx::RxEventKind::FrameDecoded;
             if (buffer[i].kind == StationEventKind::FrameHeard) frames_heard.push_back(buffer[i]);

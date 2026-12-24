@@ -95,6 +95,8 @@ ULTRA_TEST(aFirstBurstsItemsNeverGoOutOnTheNextDial) {
         CHECK(runUntil(a, b, air, 60, [&] { return dataSent(a) == 1; }) >= 0);
         a.deaf_to_peer = true;
         CHECK(runUntil(a, b, air, 30, [&] { return b.saw(StationEventKind::FileReceived); }) >= 0);
+        CHECK(a.taken == std::vector<std::uint32_t>{1});  // told with no Connected seen
+        CHECK(a.connected.empty());
         if (hangs_up) CHECK(a.core.hangUp());
         CHECK(runUntil(a, b, air, 400, [&] {
                   return a.saw(StationEventKind::TransferFailed) &&

@@ -878,6 +878,9 @@ same batch again, kept with the dial until an answer. If that fails too, the bat
 queued again: it may have arrived. Items that did not
 fit remain queued for their original peer.
 
+`ItemsTaken` says when a call's sender took the peer's first items from the queue, and how many. They
+are never queued again. A dial that ends without it leaves the queue as it was.
+
 The sender reports `FileSent` once for each end covered by bytes the ACK proves have reached
 the peer's assembler (link.md, The receipt). A single ACK can report several. The batch ends
 when that prefix reaches the entire encoded stream, including any callsign item. The sender
