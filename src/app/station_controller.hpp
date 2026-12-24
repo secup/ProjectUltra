@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "app/call_tracker.hpp"
+#include "app/callers.hpp"
 #include "app/card.hpp"
 #include "app/contact_log.hpp"
 #include "app/heard_audio.hpp"
@@ -75,7 +76,13 @@ class StationController {
     // Calls `to`, with what waits for it (Outbox::nextBatch).
     bool call(const std::string& to, std::string& error);
     bool hangUp(std::string& error);
-    bool takeCalls(bool on, std::string& error);
+    // What a station that calls gets, from now on.
+    bool setAnswering(session::Answering answering, std::string& error);
+    // The stations that call and wait for the operator (session::Answering::Ask), and the
+    // operator's word on one of them. An accepted one is answered when it calls again.
+    const std::vector<Caller>& callers() const { return callers_.waiting(); }
+    bool acceptCall(const std::string& caller, std::string& error);
+    bool refuseCall(const std::string& caller, std::string& error);
 
     // Takes what the station did since the last look. Often, and at least twenty times a second to
     // see a lost card soon; the station itself never waits for it.
@@ -103,6 +110,7 @@ class StationController {
     ContactLog log_;
     CallTracker tracker_{log_};
     Outbox outbox_{log_, tracker_};
+    Callers callers_;
     std::uint32_t next_dial_ = 1;  // a number is never used again
     StationSnapshot snapshot_;
     ReceivedConstellation constellation_;

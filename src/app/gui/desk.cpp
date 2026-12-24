@@ -72,9 +72,19 @@ void Desk::hangUp() {
     took(station_.hangUp(error), error);
 }
 
-void Desk::setTakeCalls(bool on) {
+void Desk::setAnswering(session::Answering answering) {
     std::string error;
-    if (took(station_.takeCalls(on, error), error)) keepSettings();
+    if (took(station_.setAnswering(answering, error), error)) keepSettings();
+}
+
+void Desk::accept(const std::string& caller) {
+    std::string error;
+    took(station_.acceptCall(caller, error), error);
+}
+
+void Desk::refuseCaller(const std::string& caller) {
+    std::string error;
+    took(station_.refuseCall(caller, error), error);
 }
 
 void Desk::setBand(Band band) {

@@ -40,7 +40,9 @@ class Desk {
     void stopAtOnce();
     void call();
     void hangUp();
-    void setTakeCalls(bool on);
+    void setAnswering(session::Answering answering);
+    void accept(const std::string& caller);
+    void refuseCaller(const std::string& caller);
     void setBand(Band band);
     // Clears the field it took from.
     void queueText();

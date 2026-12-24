@@ -65,7 +65,7 @@ ULTRA_TEST(settingsComeBackFromTheirFileAsTheyWere) {
     settings.vox_hang_ms = 0.1 + 0.2;
     settings.output_latency_ms = 41.7;
     settings.band = Band::Narrow;
-    settings.take_calls = true;
+    settings.answering = session::Answering::Ask;
     settings.duty_limit_pct = 50.0;
     std::string error;
     CHECK(saveSettings(settings, file.path(), error));
@@ -95,12 +95,24 @@ ULTRA_TEST(aSettingsFileWithAnythingUnreadableIsRefusedWhole) {
     CHECK(!loadSettings(file.path(), error) && !error.empty());  // no such file
     for (const char* text :
          {"callsign VE2ABC\n", "colour = red\n", "tx_level = loud\n", "take_calls = maybe\n",
-          "bandwidth_hz = 300\n", "vox_hang_ms = 5s\n", "tx_level = 0.5\ntx_level = 0.6\n"}) {
+          "answering = maybe\n", "answering = ask\ntake_calls = yes\n", "bandwidth_hz = 300\n",
+          "vox_hang_ms = 5s\n", "tx_level = 0.5\ntx_level = 0.6\n"}) {
         file.write(text);
         CHECK(!loadSettings(file.path(), error) && error.find("line ") != std::string::npos);
     }
     file.write("\n  callsign=VE2ABC \r\n");
     CHECK(loadSettings(file.path(), error) == plain());
+}
+
+ULTRA_TEST(anOldSettingsFileStillSaysWhetherToAnswer) {
+    const ScratchFile file("ultra_settings_old.txt");
+    std::string error;
+    file.write("callsign = VE2ABC\ntake_calls = yes\n");
+    auto settings = loadSettings(file.path(), error);
+    CHECK(settings && settings->answering == session::Answering::Automatic);
+    file.write("callsign = VE2ABC\ntake_calls = no\n");
+    settings = loadSettings(file.path(), error);
+    CHECK(settings && settings->answering == session::Answering::Off);
 }
 
 ULTRA_TEST(aNumberParsesWholeOrNotAtAll) {

@@ -183,6 +183,7 @@ bool StationController::hangUp(std::string& error) {
     }
     if (station_->core.hangUp()) {
         tracker_.hungUp();
+        callers_.hungUp();
         refresh();
         return true;
     }
@@ -190,18 +191,43 @@ bool StationController::hangUp(std::string& error) {
     return false;
 }
 
-bool StationController::takeCalls(bool on, std::string& error) {
+bool StationController::setAnswering(session::Answering answering, std::string& error) {
     if (snapshot_.power == Power::Stopping) {
         error = "the station is stopping";
         return false;
     }
-    if (station_ &&
-        !station_->core.takeCalls(on ? session::Answering::Automatic : session::Answering::Off)) {
+    if (station_ && !station_->core.takeCalls(answering)) {
         error = kBusy;
         return false;
     }
-    settings_.take_calls = on;
+    settings_.answering = answering;
     return true;
+}
+
+bool StationController::acceptCall(const std::string& caller, std::string& error) {
+    const Caller* const waiting = callers_.find(caller);
+    if (waiting == nullptr)
+        error = caller + " is not calling any more";
+    else if (!station_->core.acceptCall(waiting->callsign, waiting->seq, waiting->band))
+        error = kBusy;
+    else {
+        callers_.accept(caller);
+        return true;
+    }
+    return false;
+}
+
+bool StationController::refuseCall(const std::string& caller, std::string& error) {
+    const Caller* const waiting = callers_.find(caller);
+    if (waiting == nullptr)
+        error = caller + " is not calling any more";
+    else if (!station_->core.refuseCall(waiting->callsign, waiting->seq, waiting->band))
+        error = kBusy;
+    else {
+        callers_.forget(caller);
+        return true;
+    }
+    return false;
 }
 
 void StationController::update() {
@@ -240,9 +266,11 @@ void StationController::collect() {
                 outbox_.dropped(event.items);
             else
                 tracker_.take(event);
+            if (const std::string call = callers_.take(event); !call.empty()) tracker_.notice(call);
             constellation_.heard(event);
         }
     tracker_.look(station_->core.status());
+    callers_.look(station_->core.now());
     engine::ReceivedItem item;
     while (station_->core.takeItem(item))
         tracker_.received(std::move(item));
@@ -263,6 +291,7 @@ void StationController::turnOff() {
     card_.reset();
     station_.reset();
     outbox_.stationGone();
+    callers_.clear();
     tracker_.stationGone();
     constellation_.clear();
     snapshot_.call = tracker_.status();

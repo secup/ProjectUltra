@@ -71,7 +71,7 @@ bool watch(SimulatedStations& on, Desk& desk, double seconds, Done done) {
 }
 
 StationState stateOf(const StationController& station) {
-    return headlineOf(station.snapshot(), station.settings().take_calls).state;
+    return headlineOf(station.snapshot(), station.settings().answering).state;
 }
 
 void theCaller(SimulatedStations& on, Pictures& pictures) {
@@ -129,6 +129,21 @@ void theLog(Pictures& pictures) {
     view.log().remove(desk, all);
     pictures.take(view, "24-asked");
     CHECK(on.a.log().entries().size() == 5);
+}
+
+// A station that asks its operator, as another calls it.
+void theAsked(Pictures& pictures) {
+    SimulatedStations on;
+    Desk desk(on.b, {});
+    View view(desk, twoCards);
+    desk.setAnswering(session::Answering::Ask);
+    std::string error;
+    CHECK(on.a.sendText("W1AW", "Are you there?", error) && on.a.call("W1AW", error));
+    CHECK(watch(on, desk, 60.0, [&on] { return !on.b.callers().empty(); }));
+    pictures.take(view, "40-asked-to-answer");
+    desk.accept("VE2ABC");
+    pictures.take(view, "41-accepted");
+    CHECK(watch(on, desk, 120.0, [&on] { return !on.b.log().entries().empty(); }));
 }
 
 void theCalled(SimulatedStations& on, Pictures& pictures) {
@@ -331,6 +346,7 @@ int run(const Canvas& canvas, const std::filesystem::path& folder) {
     }
     Pictures pictures(*window, folder);
     theLog(pictures);
+    theAsked(pictures);
     SimulatedStations on;
     theCaller(on, pictures);
     theReceiver(Band::Wide, pictures, "10-receiving");

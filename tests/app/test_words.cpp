@@ -28,23 +28,28 @@ LogEntry entryOf(const std::string& text) {
 }  // namespace
 
 ULTRA_TEST(aStationsHeadlineIsWhatItDoesNow) {
-    CHECK(headlineOf(stationThat(Power::Off, CallPhase::Idle), true).state == StationState::Off);
-    const Headline listening = headlineOf(stationThat(Power::On, CallPhase::Idle), false);
+    constexpr auto kAnswers = session::Answering::Automatic;
+    CHECK(headlineOf(stationThat(Power::Off, CallPhase::Idle), kAnswers).state ==
+          StationState::Off);
+    const Headline listening =
+        headlineOf(stationThat(Power::On, CallPhase::Idle), session::Answering::Off);
     CHECK(listening.state == StationState::Listening &&
           listening.detail == "Does not answer calls");
-    CHECK(headlineOf(stationThat(Power::On, CallPhase::Calling), true).text == "Calling W1AW");
-    const Headline contact = headlineOf(stationThat(Power::On, CallPhase::Connected), true);
+    CHECK(headlineOf(stationThat(Power::On, CallPhase::Idle), session::Answering::Ask).detail ==
+          "Asks you before it answers a call");
+    CHECK(headlineOf(stationThat(Power::On, CallPhase::Calling), kAnswers).text == "Calling W1AW");
+    const Headline contact = headlineOf(stationThat(Power::On, CallPhase::Connected), kAnswers);
     CHECK(contact.state == StationState::InContact && contact.text == "In contact with W1AW");
     // On the air comes before all else, and says with whom.
-    const Headline keyed = headlineOf(stationThat(Power::On, CallPhase::Connected, true), true);
+    const Headline keyed = headlineOf(stationThat(Power::On, CallPhase::Connected, true), kAnswers);
     CHECK(keyed.state == StationState::Transmitting && keyed.detail == contact.text);
-    CHECK(headlineOf(stationThat(Power::Stopping, CallPhase::Connected, true), true).state ==
+    CHECK(headlineOf(stationThat(Power::Stopping, CallPhase::Connected, true), kAnswers).state ==
           StationState::Transmitting);
-    CHECK(headlineOf(stationThat(Power::Stopping, CallPhase::Connected), true).state ==
+    CHECK(headlineOf(stationThat(Power::Stopping, CallPhase::Connected), kAnswers).state ==
           StationState::Stopping);
     StationSnapshot unnamed = stationThat(Power::On, CallPhase::Connected);
     unnamed.call.peer.clear();
-    CHECK(headlineOf(unnamed, true).text == "In contact with a station not known by name");
+    CHECK(headlineOf(unnamed, kAnswers).text == "In contact with a station not known by name");
 }
 
 ULTRA_TEST(aRungReadsAsItsWaveformAndRate) {

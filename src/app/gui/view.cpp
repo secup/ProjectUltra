@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/gui/callers_panel.hpp"
 #include "app/gui/style.hpp"
 #include "app/words.hpp"
 
@@ -85,6 +86,7 @@ void View::draw(SDL_Renderer* renderer) {
     if (ImGui::Begin("station", nullptr, kFlags)) {
         warnings();
         header();
+        drawCallers(desk_);
         heardAudio(renderer);
         const float left = std::min(em(21.0F), ImGui::GetContentRegionAvail().x * 0.45F);
         ImGui::BeginChild("left", {left, 0.0F}, 0, ImGuiWindowFlags_NoBackground);
@@ -123,7 +125,7 @@ void View::warnings() {
 
 void View::header() {
     const Headline headline =
-        headlineOf(desk_.station().snapshot(), desk_.station().settings().take_calls);
+        headlineOf(desk_.station().snapshot(), desk_.station().settings().answering);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, backOf(headline.state));
     // As high in every state: what is under it must not move.
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -199,9 +201,8 @@ void View::controls() {
     ImGui::SameLine(em(17.0F));
     if (ImGui::Button("Settings", {em(8.0F), 0.0F})) openSettings();
     ImGui::EndDisabled();
-    bool takes_calls = settings.take_calls;
     ImGui::BeginDisabled(power == Power::Stopping);
-    if (ImGui::Checkbox("Answer calls", &takes_calls)) desk_.setTakeCalls(takes_calls);
+    drawAnswering(desk_, em(16.0F));
     ImGui::SameLine(em(17.0F));
     if (power == Power::Off) {
         if (ImGui::Button("Turn on", {em(8.0F), 0.0F})) desk_.turnOn();

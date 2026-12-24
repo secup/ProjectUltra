@@ -171,7 +171,7 @@ ULTRA_TEST(aFullCommandQueueRemovesNothing) {
     const std::uint64_t held = queueText(station, "W1AW", "held");
     CHECK(station.call("W1AW", error) && station.hangUp(error));
     int given = 0;  // no period runs, so nothing takes them
-    while (station.takeCalls(true, error) && given < 1000)
+    while (station.setAnswering(session::Answering::Automatic, error) && given < 1000)
         ++given;
     CHECK(given < 1000);
     CHECK(!removed(station, {held}) && station.log().find(held) != nullptr);

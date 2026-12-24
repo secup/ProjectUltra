@@ -111,7 +111,8 @@ std::optional<Plan> planOf(const std::vector<std::string>& args, std::string& er
         error = "--take-calls must be 0 or 1";
         return std::nullopt;
     }
-    settings.take_calls = take != options->end() && take->second == "1";
+    if (take != options->end() && take->second == "1")
+        settings.answering = session::Answering::Automatic;
     if (const auto c = options->find("capture"); c != options->end()) settings.capture = c->second;
     if (const auto p = options->find("playback"); p != options->end())
         settings.playback = p->second;

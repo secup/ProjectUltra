@@ -33,6 +33,18 @@ std::string onLine(const char* doing, const std::string& peer) {
     return std::string(doing) + (peer.empty() ? "a station not known by name" : peer);
 }
 
+const char* whenCalled(session::Answering answering) {
+    switch (answering) {
+        case session::Answering::Off:
+            return "Does not answer calls";
+        case session::Answering::Ask:
+            return "Asks you before it answers a call";
+        case session::Answering::Automatic:
+            return "Answers a station that calls";
+    }
+    return "";
+}
+
 // A byte inside a UTF-8 character, not its first.
 bool continues(char byte) {
     return (static_cast<unsigned char>(byte) & 0xC0U) == 0x80U;
@@ -40,7 +52,7 @@ bool continues(char byte) {
 
 }  // namespace
 
-Headline headlineOf(const StationSnapshot& snapshot, bool takes_calls) {
+Headline headlineOf(const StationSnapshot& snapshot, session::Answering answering) {
     const CallStatus& call = snapshot.call;
     if (snapshot.power == Power::Off) return {StationState::Off, "Off", {}};
     std::string with;
@@ -54,8 +66,28 @@ Headline headlineOf(const StationSnapshot& snapshot, bool takes_calls) {
         return {StationState::Stopping, "Stopping", "Ending the call and its last transmission"};
     if (call.phase == CallPhase::Calling) return {StationState::Calling, with, {}};
     if (call.phase == CallPhase::Connected) return {StationState::InContact, with, {}};
-    return {StationState::Listening, "Listening",
-            takes_calls ? "Answers a station that calls" : "Does not answer calls"};
+    return {StationState::Listening, "Listening", whenCalled(answering)};
+}
+
+std::string answeringText(session::Answering answering) {
+    switch (answering) {
+        case session::Answering::Off:
+            return "Answer no calls";
+        case session::Answering::Ask:
+            return "Ask me first";
+        case session::Answering::Automatic:
+            return "Answer calls";
+    }
+    return "?";
+}
+
+std::string callerText(const Caller& caller) {
+    std::string text;
+    if (caller.snr_db) text = "SNR " + numberText(*caller.snr_db, 0) + " dB, ";
+    text += caller.band == Band::Narrow ? "500 Hz. " : "2.8 kHz. ";
+    if (caller.accepted) return text + "Accepted: answered when it calls again";
+    if (caller.seconds_left < 1.0) return text + "It may call again at any moment";
+    return text + "At least " + numberText(caller.seconds_left, 0) + " s left to accept";
 }
 
 std::string rungText(RungCode code) {

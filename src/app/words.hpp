@@ -29,8 +29,12 @@ struct Headline {
     std::string detail;  // what goes with it; empty: nothing
 };
 
-Headline headlineOf(const StationSnapshot& snapshot, bool takes_calls);
+Headline headlineOf(const StationSnapshot& snapshot, session::Answering answering);
 
+// The operator's choice: "Answer calls".
+std::string answeringText(session::Answering answering);
+// How a caller is heard and how long there is to accept it.
+std::string callerText(const Caller& caller);
 // "OFDM 16QAM, rate 2/3".
 std::string rungText(RungCode rung);
 // An OFDM member as it was received: "16QAM, error -18 dB, decoded". The error is its symbols'

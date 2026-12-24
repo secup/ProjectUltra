@@ -8,7 +8,7 @@ one library, so a change here reaches all of them. It holds no modem logic and n
 ## Interface
 
 - **`app/operator_settings.hpp`:** `OperatorSettings`, in an operator's units (callsign, sound card
-  names, VOX times, transmit level, band, whether to take calls and to keep one open, the duty rating).
+  names, VOX times, transmit level, band, how calls are answered, the duty rating).
   `planStation` turns them into the engine's settings and the card's, or refuses them in plain
   words. It is the only such check: `station_live` runs it too.
 - **`app/settings_file.hpp`:** the settings on disk, one `name = value` a line. A file with an
@@ -16,8 +16,8 @@ one library, so a change here reaches all of them. It holds no modem logic and n
   `planStation` refuses it.
 - **`app/station_controller.hpp`:** `StationController` owns the settings, the sound card and the
   `StationCore`. Commands: `configure`, `start`, `stop`, `stopAtOnce`, `sendText`, `sendFile`,
-  `call`, `hangUp`, `takeCalls`. `update()` takes what the station did; `snapshot()`, `log()` and
-  `notices()` show it.
+  `call`, `hangUp`, `setAnswering`, `acceptCall`, `refuseCall`. `update()` takes what the station
+  did; `snapshot()`, `callers()`, `log()` and `notices()` show it.
 - **`app/contact_log.hpp`:** every message and file, sent or received, and what became of it:
   queued, sending, delivered, or failed and why.
 - **`app/outbox.hpp`:** `Outbox`, what waits to be sent and what of it a call has a hold on
@@ -105,6 +105,18 @@ phy's table and the points.
   same pixels so that they are round on any renderer.
 - **The caption** over it (`memberText`) gives the modulation, the EVM as "error -18 dB", and whether
   the member decoded. A warning about the input's level goes first where there is no room for both.
+
+## Answering
+
+A station answers nobody until its operator says so: Off, Ask or Automatic (session.md). Asked,
+`callers()` lists every station that calls, with its callsign, how it is heard, its band and the
+least time left before it calls again. No operator can answer inside the reply window, so an accepted
+caller is answered at its next call, and stays listed until then. The operator's word goes to the
+engine with the call's seq and band, so it never answers a later call of the same station. A refused
+caller is not shown again while it goes on calling.
+
+A settings file written before a station could ask says `take_calls = yes` or `no`: read as
+Automatic and Off, and saved in the new form.
 
 ## Stopping
 

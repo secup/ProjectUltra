@@ -23,6 +23,14 @@ std::string numberText(double value) {
     return {text.data(), result.ptr};
 }
 
+struct AnsweringName {
+    session::Answering answering;
+    const char* name;
+};
+constexpr std::array kAnswering{AnsweringName{session::Answering::Off, "off"},
+                                AnsweringName{session::Answering::Ask, "ask"},
+                                AnsweringName{session::Answering::Automatic, "automatic"}};
+
 bool read(const std::string& text, std::string& value) {
     value = text;
     return true;
@@ -39,6 +47,12 @@ bool read(const std::string& text, std::optional<double>& value) {
 bool read(const std::string& text, bool& value) {
     value = text == "yes";
     return value || text == "no";
+}
+bool read(const std::string& text, session::Answering& value) {
+    const auto found = std::ranges::find(kAnswering, text, &AnsweringName::name);
+    if (found == kAnswering.end()) return false;
+    value = found->answering;
+    return true;
 }
 bool read(const std::string& text, Band& value) {
     value = text == "500" ? Band::Narrow : Band::Wide;
@@ -57,6 +71,9 @@ std::optional<std::string> written(const std::optional<double>& value) {
 std::optional<std::string> written(bool value) {
     return value ? "yes" : "no";
 }
+std::optional<std::string> written(session::Answering value) {
+    return std::ranges::find(kAnswering, value, &AnsweringName::answering)->name;
+}
 std::optional<std::string> written(Band value) {
     return value == Band::Narrow ? "500" : "2800";
 }
@@ -74,7 +91,7 @@ void eachSetting(Settings& s, const Visit& visit) {
     visit("output_latency_ms", s.output_latency_ms);
     visit("tx_level", s.tx_level);
     visit("bandwidth_hz", s.band);
-    visit("take_calls", s.take_calls);
+    visit("answering", s.answering);
     visit("keep_open", s.keep_open);
     visit("duty_window_min", s.duty_window_min);
     visit("duty_limit_pct", s.duty_limit_pct);
@@ -112,6 +129,17 @@ std::map<std::string, Line> linesOf(std::istream& in, std::string& error) {
     return lines;
 }
 
+// Files from before a station could ask first: `take_calls = yes` answered by itself.
+void readOldNames(std::map<std::string, Line>& lines) {
+    const auto old = lines.find("take_calls");
+    if (old == lines.end() || lines.contains("answering")) return;
+    bool takes = false;
+    if (!read(old->second.value, takes)) return;
+    lines.emplace("answering",
+                  Line{.number = old->second.number, .value = takes ? "automatic" : "off"});
+    lines.erase(old);
+}
+
 }  // namespace
 
 std::optional<OperatorSettings> loadSettings(const std::filesystem::path& file,
@@ -124,6 +152,7 @@ std::optional<OperatorSettings> loadSettings(const std::filesystem::path& file,
     }
     std::map<std::string, Line> lines = linesOf(in, error);
     if (in.bad()) error = "cannot read " + pathText(file);
+    readOldNames(lines);
     OperatorSettings settings;
     eachSetting(settings, [&lines, &error](const char* name, auto& value) {
         const auto line = lines.find(name);

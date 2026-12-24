@@ -10,7 +10,7 @@ if(NOT TARGET ultra_imgui)
   return()
 endif()
 
-add_library(ultra_window STATIC constellation_panel.cpp heard_panel.cpp log_panel.cpp settings_panel.cpp
+add_library(ultra_window STATIC callers_panel.cpp constellation_panel.cpp heard_panel.cpp log_panel.cpp settings_panel.cpp
                                  style.cpp texture.cpp view.cpp waterfall_panel.cpp window.cpp)
 target_link_libraries(ultra_window PUBLIC ultra_desk ultra_imgui)
 ultra_apply_standards(ultra_window)

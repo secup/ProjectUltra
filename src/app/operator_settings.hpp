@@ -27,7 +27,8 @@ struct OperatorSettings {
     std::optional<double> output_latency_ms;
     double tx_level = 0.5;  // the transmit envelope's peak, as a fraction of full scale
     Band band = Band::Wide;
-    bool take_calls = false;  // answer callers: only when the operator says so
+    // What a station that calls gets: only when the operator says so is it answered.
+    session::Answering answering = session::Answering::Off;
     // A call this station places stays up once its items are received, and the turn passes between
     // the stations until one of them hangs up (link.md, Turn hand-over).
     bool keep_open = false;

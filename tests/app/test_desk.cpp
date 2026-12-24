@@ -91,9 +91,9 @@ ULTRA_TEST(acceptedSettingsAreKeptAndRefusedOnesAreNot) {
     Desk desk(station, file.path());
     std::string error;
     desk.setBand(Band::Narrow);
-    desk.setTakeCalls(false);
+    desk.setAnswering(session::Answering::Off);
     auto kept = loadSettings(file.path(), error);
-    CHECK(kept && kept->band == Band::Narrow && !kept->take_calls);
+    CHECK(kept && kept->band == Band::Narrow && kept->answering == session::Answering::Off);
     OperatorSettings wrong = station.settings();
     wrong.tx_level = 7.0;
     CHECK(!desk.apply(wrong, error) && !error.empty());
@@ -115,7 +115,7 @@ ULTRA_TEST(settingsInUseButNotSavedSaySo) {
     std::string error;
     desk.setBand(Band::Narrow);
     CHECK(station.settings().band == Band::Narrow && warned());
-    desk.setTakeCalls(false);
+    desk.setAnswering(session::Answering::Off);
     CHECK(warned());
     CHECK(desk.apply(station.settings(), error) && warned());
 }
