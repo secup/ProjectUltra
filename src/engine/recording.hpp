@@ -4,6 +4,7 @@
 // its call and is not decoded here. Following a live call belongs to the monitor.
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -22,9 +23,13 @@ struct IdentRecording {
     std::optional<std::string_view> peer{};
 };
 
+enum class ExistingRecording : std::uint8_t { Replace, Refuse };
+
 // A standalone public Ident from the station's transmitter, through the last sample of its
 // filter tail. Writes mono 16-bit PCM at the modem rate. A named peer must be a distinct station.
-bool writeIdent(const std::filesystem::path& path, const IdentRecording& ident, std::string& error);
+// Refuse claims the output name in one step, even with concurrent exports.
+bool writeIdent(const std::filesystem::path& path, const IdentRecording& ident, std::string& error,
+                ExistingRecording existing = ExistingRecording::Replace);
 
 // A directional filter for call traffic. Public Idents from any station remain visible.
 struct RecordingCall {

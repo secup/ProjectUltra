@@ -2,14 +2,21 @@
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
+#include <latch>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
+
+#if !defined(_WIN32)
+#include <csignal>
+#include <sys/resource.h>
+#endif
 
 #include "audio/wav_file.hpp"
 #include "base/band.hpp"
@@ -139,6 +146,58 @@ ULTRA_TEST(anIdentFillsTheRecording) {
         }
     }
 }
+
+ULTRA_TEST(onlyOneIdentExportCanClaimAName) {
+    const ScratchWav file;
+    const IdentRecording first{.band = Band::Wide, .station = "VE2ABC"};
+    const IdentRecording second{.band = Band::Narrow, .station = "K1ABC"};
+    std::latch ready(2);
+    const auto save = [&](const IdentRecording& ident, std::string& error) {
+        ready.arrive_and_wait();
+        return writeIdent(file.path, ident, error, ExistingRecording::Refuse);
+    };
+    std::string left_error;
+    std::string right_error;
+    bool left = false;
+    std::thread other([&] { left = save(first, left_error); });
+    const bool right = save(second, right_error);
+    other.join();
+    CHECK(left != right);
+    CHECK(left_error.empty() == left);
+    CHECK(right_error.empty() == right);
+    std::string error;
+    CHECK(!writeIdent(file.path, left ? second : first, error, ExistingRecording::Refuse));
+    CHECK(!error.empty());
+    const auto heard = readRecording(file.path, 0, error);
+    CHECK(heard && heard->size() == 1);
+    if (heard && heard->size() == 1) checkIdent(heard->front(), left ? first : second, 0);
+}
+
+#if !defined(_WIN32)
+// A file size limit can fail either the write itself or the buffered tail at close.
+ULTRA_TEST(aFailedWavExportReleasesItsName) {
+    const ScratchWav file;
+    const audio::WavAudio wav{.sample_rate_hz = kSampleRateHz, .samples = {0.25F}};
+    rlimit before{};
+    const bool read = getrlimit(RLIMIT_FSIZE, &before) == 0;
+    CHECK(read);
+    if (!read) return;
+    auto small = before;
+    small.rlim_cur = 1;
+    auto* const previous = std::signal(SIGXFSZ, SIG_IGN);
+    CHECK(previous != SIG_ERR);
+    if (previous == SIG_ERR) return;
+    std::string error;
+    const bool limited = setrlimit(RLIMIT_FSIZE, &small) == 0;
+    const bool saved = limited && audio::createWav(file.path, wav, error);
+    const bool restored = setrlimit(RLIMIT_FSIZE, &before) == 0;
+    std::signal(SIGXFSZ, previous);
+    CHECK(limited && restored);
+    CHECK(!saved && error == "could not write WAV file");
+    CHECK(!std::filesystem::exists(file.path));
+    CHECK(audio::createWav(file.path, wav, error));
+}
+#endif
 
 ULTRA_TEST(aRecordingCutAfterTheChirpKeepsTheFailedRead) {
     const ScratchWav file;

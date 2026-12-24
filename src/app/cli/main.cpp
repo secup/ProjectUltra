@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <cstdio>
 #include <exception>
-#include <filesystem>
 #include <iostream>
 #include <optional>
 #include <span>
@@ -51,13 +50,11 @@ int encode(Arguments args) {
     if (args.size() < 4 || args.size() > 5 || std::string_view(args[0]) != "ident") return usage();
     const auto band = bandOf(args[1]);
     if (!band) return usage();
-    const std::filesystem::path path(args[2]);
-    if (std::filesystem::symlink_status(path).type() != std::filesystem::file_type::not_found)
-        return failed("choose a new WAV file for output");
     engine::IdentRecording ident{.band = *band, .station = args[3]};
     if (args.size() == 5) ident.peer = args[4];
     std::string error;
-    if (!engine::writeIdent(path, ident, error)) return failed(error);
+    if (!engine::writeIdent(args[2], ident, error, engine::ExistingRecording::Refuse))
+        return failed(error);
     return 0;
 }
 
