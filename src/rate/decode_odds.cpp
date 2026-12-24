@@ -91,9 +91,12 @@ Margin marginOn(const DecodeCurve& curve, double reading_db) {
     return {.db = reading_db - curve.x50, .width_db = curve.width};
 }
 
-Margin joined(const Margin& a, const Margin& b) {
+double jointOdds(const Margin& a, const Margin& b) {
+    const double either = 1.0 - (1.0 - a.odds()) * (1.0 - b.odds());
     const double power = std::pow(10.0, a.db / 10.0) + std::pow(10.0, b.db / 10.0);
-    return {.db = 10.0 * std::log10(power), .width_db = std::max(a.width_db, b.width_db)};
+    const Margin joined{.db = 10.0 * std::log10(power),
+                        .width_db = std::max(a.width_db, b.width_db)};
+    return std::max(either, joined.odds());
 }
 
 namespace {
@@ -132,12 +135,8 @@ double decodeOdds(const FrameReading& frame, RungCode target) {
 }
 
 double joinedOdds(const FrameReading& a, const FrameReading& b, RungCode target) {
-    const std::optional<Margin> at_a = marginAt(a, target);
-    const std::optional<Margin> at_b = marginAt(b, target);
-    const double either =
-        1.0 - (1.0 - at_a.value_or(Margin{}).odds()) * (1.0 - at_b.value_or(Margin{}).odds());
-    if (!at_a || !at_b) return either;
-    return std::max(either, joined(*at_a, *at_b).odds());
+    return jointOdds(marginAt(a, target).value_or(Margin{}),
+                     marginAt(b, target).value_or(Margin{}));
 }
 
 }  // namespace ultra::rate

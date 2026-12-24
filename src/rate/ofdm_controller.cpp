@@ -175,7 +175,7 @@ FrameSends OfdmController::robustSends(std::size_t index) const {
     for (std::size_t a = 0; a < margins.size(); ++a) {
         once.add(margins[a].odds());
         for (std::size_t b = a; b < margins.size(); ++b)
-            twice.add(joined(margins[a], margins[b]).odds());
+            twice.add(jointOdds(margins[a], margins[b]));
     }
     return frameSends(1.0 - once.value(), 1.0 - twice.value());
 }

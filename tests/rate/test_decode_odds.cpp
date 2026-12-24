@@ -227,15 +227,17 @@ ULTRA_TEST(twoCopiesReadAsTheOneDoesWithTwiceThePower) {
     }
 }
 
-// Copies read on two curves join as surely as the less sure of them, in either order.
-ULTRA_TEST(twoUnlikeCopiesJoinOnTheWiderCurve) {
+// Copies read on two curves join as surely as the less sure of them, in either order, and never
+// decode less often than two tries: 3 dB is less than a width of a wide curve.
+ULTRA_TEST(twoUnlikeCopiesJoinOnTheWiderCurveOrAsTwoTries) {
     const Margin sure{.db = -1.0, .width_db = 0.7};
     const Margin unsure{.db = 1.0, .width_db = 2.0};
-    const Margin both = joined(sure, unsure);
-    CHECK_NEAR(both.db, 3.124, 1e-3);
-    CHECK(both.width_db == 2.0 && joined(unsure, sure).odds() == both.odds());
-    CHECK_NEAR(joined(unsure, Margin{}).odds(), unsure.odds(), 1e-12);
-    CHECK(joined(Margin{}, Margin{}).odds() == 0.0);
+    CHECK_NEAR(jointOdds(sure, unsure), 1.0 / (1.0 + std::exp(-3.1244 / 2.0)), 1e-4);
+    CHECK(jointOdds(unsure, sure) == jointOdds(sure, unsure));
+    const Margin wide{.db = 0.0, .width_db = 3.0};  // joined it reads 0.732
+    CHECK_NEAR(jointOdds(wide, wide), 0.75, 1e-12);
+    CHECK_NEAR(jointOdds(unsure, Margin{}), unsure.odds(), 1e-12);
+    CHECK(jointOdds(Margin{}, Margin{}) == 0.0);
 }
 
 // A copy of which nothing was heard adds no power: with it a frame is worth what it is alone, in

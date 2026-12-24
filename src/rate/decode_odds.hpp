@@ -170,16 +170,16 @@ struct Margin {
 // The margin of a carrier SNR on one of the curves above.
 Margin marginOn(const DecodeCurve& curve, double reading_db);
 
-// Two copies joined: the sum of their powers, read as surely as the less sure of the two.
-Margin joined(const Margin& a, const Margin& b);
+// The chance that two copies joined decode: the sum of their powers, read as surely as the less
+// sure of the two, and never less than two tries apart.
+double jointOdds(const Margin& a, const Margin& b);
 
 // The chance `frame` would have decoded at `target`; 0 where the pair has no curve or the frame
 // lacks the reading.
 double decodeOdds(const FrameReading& frame, RungCode target);
 
 // The chance that two copies of one codeword, heard like `a` and `b`, decode at `target` when the
-// second is joined with the first: never less than two tries apart, which is all a pair without
-// such a reading has.
+// second is joined with the first (jointOdds); a copy without a reading there adds nothing.
 double joinedOdds(const FrameReading& a, const FrameReading& b, RungCode target);
 
 }  // namespace ultra::rate
