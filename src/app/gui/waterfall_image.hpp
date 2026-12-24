@@ -3,15 +3,12 @@
 // The waterfall's pixels, with no window: a spectrum's levels between its lines and bins, in
 // colours that grow lighter at every step (docs/design/app.md, The waterfall).
 
-#include <array>
-#include <cstdint>
 #include <span>
 
+#include "app/gui/colour_map.hpp"
 #include "app/spectrum.hpp"
 
 namespace ultra::app::gui {
-
-using Rgba = std::array<std::uint8_t, 4>;
 
 // The levels the colours run over, in dB over the noise floor; past either end they stay.
 inline constexpr float kDarkestDb = -3.0F;
@@ -19,7 +16,6 @@ inline constexpr float kLightestDb = 33.0F;
 // Where a level lies between them, 0 to 1.
 float brightnessOf(float level_db);
 
-// Dark blue through grey to yellow: the order reads without telling red from green.
 Rgba levelColour(float level_db);
 
 // The station's own transmission: a colour no level has.

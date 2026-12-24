@@ -145,6 +145,7 @@ void theCalled(SimulatedStations& on, Pictures& pictures) {
     CHECK(on.runUntilIdle(300.0));
     Desk desk(on.b, {});
     View view(desk, twoCards);
+    view.log().offerFolder("received");  // not this computer's own, which names its user
     const std::uint64_t file = on.b.log().entries().back().id;
     CHECK(file != 0);
     view.log().choose(file);
@@ -166,7 +167,8 @@ void theReceiver(Band band, Pictures& pictures, const std::string& name) {
     Desk desk(on.b, {});
     View view(desk, twoCards);
     std::string error;
-    CHECK(on.a.sendFile("W1AW", "log.txt", incompressible(band == Band::Wide ? 24'000 : 6'000), error));
+    CHECK(on.a.sendFile("W1AW", "log.txt", incompressible(band == Band::Wide ? 24'000 : 6'000),
+                        error));
     CHECK(on.a.call("W1AW", error));
     CHECK(watch(on, desk, 60.0, [&on] { return stateOf(on.b) == StationState::InContact; }));
     // Until a burst has filled the last three seconds.
@@ -182,8 +184,61 @@ void theReceiver(Band band, Pictures& pictures, const std::string& name) {
         return true;
     }));
     pictures.take(view, name);
-    view.waterfall().show(false);
+    view.heard().show(false);
     pictures.take(view, name + "-hidden");
+}
+
+// What the called station shows once `wanted` holds of the newest OFDM member, others before it.
+struct Received {
+    const char* name;
+    Between between;
+    Band band = Band::Wide;
+    bool (*wanted)(const engine::MemberPoints& member);
+};
+
+void theConstellation(Pictures& pictures, const Received& picture) {
+    SimulatedStations on(picture.band, picture.between);
+    Desk desk(on.b, {});
+    View view(desk, twoCards);
+    std::string error;
+    CHECK(on.a.sendFile("W1AW", "log.txt", incompressible(24'000), error));
+    CHECK(on.a.call("W1AW", error));
+    constexpr int kOthers = 3;
+    int members = 0;
+    SampleTime last = 0;
+    CHECK(watch(on, desk, 300.0, [&] {
+        const engine::MemberPoints* const member = on.b.constellation().latest();
+        if (member == nullptr || member->end == last) return false;
+        last = member->end;
+        return ++members > kOthers && picture.wanted(*member);
+    }));
+    CHECK(!watch(on, desk, 0.3, [] { return false; }));  // until it has come up
+    pictures.take(view, picture.name);
+}
+
+template <Modulation kModulation>
+bool decodedOn(const engine::MemberPoints& member) {
+    return member.decoded && member.modulation == kModulation;
+}
+
+void theConstellations(Pictures& pictures) {
+    const Received all[]{
+        {.name = "30-qpsk", .between = {.snr_db = 9.0}, .wanted = decodedOn<Modulation::Qpsk>},
+        {.name = "31-8psk", .between = {.snr_db = 12.0}, .wanted = decodedOn<Modulation::Psk8>},
+        {.name = "32-16qam", .between = {.snr_db = 19.0}, .wanted = decodedOn<Modulation::Qam16>},
+        {.name = "33-64qam", .between = {.snr_db = 28.0}, .wanted = decodedOn<Modulation::Qam64>},
+        {.name = "34-fading",
+         .between = {.snr_db = 12.0, .fading = sim::kItuGood},
+         .wanted = [](const engine::MemberPoints& member) { return member.decoded; }},
+        {.name = "35-500-hz",
+         .between = {.snr_db = 20.0},
+         .band = Band::Narrow,
+         .wanted = [](const engine::MemberPoints& member) { return member.decoded; }},
+        {.name = "36-not-decoded",
+         .between = {.snr_db = 12.0, .fading = sim::kItuModerate},
+         .wanted = [](const engine::MemberPoints& member) { return !member.decoded; }}};
+    for (const Received& picture : all)
+        theConstellation(pictures, picture);
 }
 
 // Where the mouse finds the edge under the received audio; none, 0.
@@ -280,6 +335,7 @@ int run(const Canvas& canvas, const std::filesystem::path& folder) {
     theCaller(on, pictures);
     theReceiver(Band::Wide, pictures, "10-receiving");
     theReceiver(Band::Narrow, pictures, "11-receiving-500-hz");
+    theConstellations(pictures);
     theAir(pictures);
     theDrag(pictures);
     theCalled(on, pictures);  // last: it leaves the settings open

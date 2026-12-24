@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -89,16 +90,24 @@ inline std::vector<std::uint8_t> incompressible(std::size_t bytes) {
     return file;
 }
 
-// VE2ABC and W1AW hearing each other at 20 dB, both on.
+// How two stations hear each other.
+struct Between {
+    double snr_db = 20.0;
+    std::optional<sim::FadingProfile> fading = std::nullopt;
+};
+
+// VE2ABC and W1AW hearing each other, both on.
 struct SimulatedStations {
     Band band = Band::Wide;
+    Between between;
     SimulatedComputer a_computer{1};
     SimulatedComputer b_computer{1001};
     StationController a{operatorOf("VE2ABC", band), a_computer.machine()};
     StationController b{operatorOf("W1AW", band), b_computer.machine()};
     sim::Air air = makeAir();
 
-    explicit SimulatedStations(Band on_band = Band::Wide) : band(on_band) {
+    explicit SimulatedStations(Band on_band = Band::Wide, const Between& heard = {})
+        : band(on_band), between(heard) {
         std::string error;
         CHECK(a.start(error) && b.start(error));
     }
@@ -131,8 +140,11 @@ struct SimulatedStations {
         radio.transmitter.pep_amplitude = operatorOf("VE2ABC").tx_level;
         radio.receiver.noise_sigma = 0.01;
         const std::array radios{radio, radio};
-        const std::array pairs{sim::PairConfig{.from = 0, .to = 1, .snr_db = 20.0},
-                               sim::PairConfig{.from = 1, .to = 0, .snr_db = 20.0}};
+        const auto pair = [this](std::size_t from, std::size_t to) {
+            return sim::PairConfig{
+                .from = from, .to = to, .snr_db = between.snr_db, .fading = between.fading};
+        };
+        const std::array pairs{pair(0, 1), pair(1, 0)};
         const std::array<sim::CardClient*, 2> clients{&a_computer, &b_computer};
         return {radios, pairs, clients, 7};
     }

@@ -85,7 +85,7 @@ void View::draw(SDL_Renderer* renderer) {
     if (ImGui::Begin("station", nullptr, kFlags)) {
         warnings();
         header();
-        heard(renderer);
+        heardAudio(renderer);
         const float left = std::min(em(21.0F), ImGui::GetContentRegionAvail().x * 0.45F);
         ImGui::BeginChild("left", {left, 0.0F}, 0, ImGuiWindowFlags_NoBackground);
         call();
@@ -142,9 +142,9 @@ void View::header() {
     ImGui::PopStyleColor();
 }
 
-// The picture has what the log and the readings leave, or what the operator dragged it to; hidden,
-// its title's height.
-void View::heard(SDL_Renderer* renderer) {
+// The pictures have what the log and the readings leave, or what the operator dragged them to;
+// hidden, their title's height.
+void View::heardAudio(SDL_Renderer* renderer) {
     const ImGuiStyle& style = ImGui::GetStyle();
     const float gap = style.ItemSpacing.y;
     const float room = ImGui::GetContentRegionAvail().y;
@@ -153,13 +153,13 @@ void View::heard(SDL_Renderer* renderer) {
     const float usual = room - logRoom() - em(kReadings) - 2.0F * gap;
     const float height = std::clamp(heard_em_ ? em(*heard_em_) : usual, least, most);
     ImGui::PushStyleVarY(ImGuiStyleVar_WindowPadding, style.WindowPadding.y / 2.0F);
-    if (beginPanel("heard", waterfall_.shown() ? height : 0.0F)) waterfall_.draw(desk_, renderer);
+    if (beginPanel("heard", heard_.shown() ? height : 0.0F)) heard_.draw(desk_, renderer);
     ImGui::EndChild();
     ImGui::PopStyleVar();
-    if (waterfall_.shown()) heardEdge(height);
+    if (heard_.shown()) heardEdge(height);
 }
 
-// The gap under the picture: dragged, it moves; clicked twice, it goes back.
+// The gap under the pictures: dragged, it moves; clicked twice, it goes back.
 void View::heardEdge(float height) {
     const float gap = ImGui::GetStyle().ItemSpacing.y;
     const ImVec2 under = ImGui::GetCursorPos();
@@ -286,10 +286,7 @@ void View::signal() {
                     now.call.duty_exceeded ? &colour::kBad : nullptr);
             if (now.underruns != 0)
                 reading("Cut", std::to_string(now.underruns) + " transmissions", &colour::kBad);
-            if (now.power != Power::Off)
-                reading("Sound", now.capture == now.playback
-                                     ? now.capture
-                                     : now.capture + " in, " + now.playback + " out");
+            if (now.power != Power::Off) reading("Sound", soundText(now));
             ImGui::EndTable();
         }
     }

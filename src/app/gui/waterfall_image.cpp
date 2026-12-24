@@ -6,32 +6,12 @@
 
 namespace ultra::app::gui {
 
-namespace {
-
-constexpr std::array<std::array<float, 3>, 6> kStops{{
-    {8, 12, 32},
-    {12, 42, 98},
-    {72, 84, 118},
-    {134, 130, 118},
-    {212, 186, 92},
-    {255, 240, 150},
-}};
-
-}  // namespace
-
 float brightnessOf(float level_db) {
     return std::clamp((level_db - kDarkestDb) / (kLightestDb - kDarkestDb), 0.0F, 1.0F);
 }
 
 Rgba levelColour(float level_db) {
-    const float at = brightnessOf(level_db) * static_cast<float>(kStops.size() - 1);
-    const auto below = std::min(static_cast<std::size_t>(at), kStops.size() - 2);
-    const float part = at - static_cast<float>(below);
-    Rgba colour{0, 0, 0, 255};
-    for (std::size_t c = 0; c < 3; ++c)
-        colour.at(c) = static_cast<std::uint8_t>(
-            std::lround(std::lerp(kStops.at(below).at(c), kStops.at(below + 1).at(c), part)));
-    return colour;
+    return colourOf(brightnessOf(level_db));
 }
 
 void paintRow(const Spectrum& spectrum, double line, std::span<Rgba> pixels) {

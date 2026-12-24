@@ -66,6 +66,17 @@ std::string rungText(RungCode code) {
            std::to_string(rung->rate.denominator);
 }
 
+std::string memberText(const engine::MemberPoints& member) {
+    std::string text = modulationText(member.modulation);
+    if (std::isfinite(member.evm_db)) text += ", error " + numberText(member.evm_db, 0) + " dB";
+    return text + (member.decoded ? ", decoded" : ", not decoded");
+}
+
+std::string soundText(const StationSnapshot& snapshot) {
+    if (snapshot.capture == snapshot.playback) return snapshot.capture;
+    return "In: " + snapshot.capture + "\nOut: " + snapshot.playback;
+}
+
 std::string sizeText(std::size_t bytes) {
     if (bytes == 1) return "1 byte";
     if (bytes < 1000) return std::to_string(bytes) + " bytes";

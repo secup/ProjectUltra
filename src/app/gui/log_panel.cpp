@@ -258,7 +258,7 @@ void LogPanel::whole(const LogEntry& entry) {
 
 void LogPanel::saving(const LogEntry& entry) {
     if (save_to_.empty())
-        save_to_ = pathText(homeFolder() / pathOf(safeFileName(entry.content.name)));
+        save_to_ = pathText(save_folder_ / pathOf(safeFileName(entry.content.name)));
     const float button = em(4.0F);
     ImGui::AlignTextToFramePadding();
     quietText("Save it as");

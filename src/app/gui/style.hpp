@@ -15,6 +15,9 @@ inline constexpr ImVec4 kWaiting{0.93F, 0.74F, 0.35F, 1.0F};
 inline constexpr ImVec4 kBad{0.96F, 0.50F, 0.46F, 1.0F};
 inline constexpr ImVec4 kFaultBack{0.55F, 0.13F, 0.12F, 1.0F};
 inline constexpr ImVec4 kRefusalBack{0.30F, 0.24F, 0.12F, 1.0F};
+// A picture's: where nothing is heard, the colour map's darkest, and the lines that measure it.
+inline constexpr ImU32 kPictureBack = IM_COL32(8, 12, 32, 255);
+inline constexpr ImU32 kPictureGrid = IM_COL32(150, 160, 175, 40);
 }  // namespace colour
 
 // `scale`: the display's, where the system leaves scaling to the program.

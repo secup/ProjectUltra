@@ -4,14 +4,17 @@
 // chosen one whole, and a received file's saving.
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <imgui.h>
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "app/contact_log.hpp"
+#include "app/files.hpp"
 #include "app/gui/desk.hpp"
 
 namespace ultra::app::gui {
@@ -26,6 +29,9 @@ class LogPanel {
     std::vector<std::uint64_t> chosen() const { return {chosen_.begin(), chosen_.end()}; }
     // Asks first where something would be lost.
     void remove(Desk& desk, const std::vector<std::uint64_t>& ids);
+
+    // The folder offered for a received file: the operator's own, unless another is given.
+    void offerFolder(std::filesystem::path folder) { save_folder_ = std::move(folder); }
 
    private:
     struct Question {
@@ -49,8 +55,9 @@ class LogPanel {
     std::optional<std::uint64_t> newest_;       // at the last look: the table follows a newer one
     std::optional<std::uint64_t> shown_whole_;  // what the fields below are of
     std::string shown_text_;                    // the message, for the field that shows it
-    std::string save_to_;                       // the path a received file goes to
-    std::string save_result_;                   // what came of the last save
+    std::filesystem::path save_folder_ = homeFolder();
+    std::string save_to_;      // the path a received file goes to
+    std::string save_result_;  // what came of the last save
     bool offer_replace_ = false;
 };
 

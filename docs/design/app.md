@@ -82,7 +82,17 @@ phy's table and the points.
   lengths, so 500 Hz members, over five times as long, stay as many members as wideband ones. Members
   in sequence average; only when none comes does the picture darken, and at 1/256 it is gone. Another
   modulation starts afresh.
-- **Cost, on the frontend's thread:** 0.25 to 1.2 ms a member, 7 to 25 us a look (Apple M4).
+- **In the window** it is a square right of the waterfall, as high as that and dragged with it
+  (`HeardPanel`); Hide hides both. It takes at most two fifths of the width. Where fewer than eight
+  text heights are left for it, 128 pixels at the usual size, the points of a dense constellation
+  run together: the waterfall then has the whole width, as in the smallest window until its edge is
+  dragged down. Without a member the same square says "No OFDM signal".
+- **Its pixels** (`ConstellationImage`) are the display's own, one density value each, from a cubic
+  B-spline between the cells, and only then a colour: the waterfall's map over the density's square
+  root, which lifts the outliers out of the dark. The ideal points are thin rings, painted into the
+  same pixels so that they are round on any renderer.
+- **The caption** over it (`memberText`) gives the modulation, the EVM as "error -18 dB", and whether
+  the member decoded. A warning about the input's level goes first where there is no room for both.
 
 ## Stopping
 
@@ -157,6 +167,20 @@ it, or on anything computed for it.
   double click there undoes that. The height is not kept past the window. The header over it has one
   height in every state, so the picture never moves by itself.
 
+## What a look costs
+
+On the frontend's thread, an Apple M4, Release, 25 frames a second, without the renderer:
+
+| ms of processor a second | usual window | two pixels a point |
+|---|---|---|
+| spectrum, of it the speckle filter 1.1 | 1.9 | 1.9 |
+| constellation's pixels, while it shows | 2.1 | 6.4 |
+| the whole window, a 64QAM file coming in | 5.1 | 10.3 |
+| the whole window, nobody calling | 2.5 | |
+
+A constellation's member costs 0.25 to 1.2 ms besides, once, when it comes. The most is 1 % of a core; with
+the computer slowed on an empty battery everything took three to four times as long, 5 % at the most.
+
 ## Open
 
 - **Two dials before the core's first step.** The engine's events do not say which dial they are of,
@@ -176,7 +200,10 @@ a test.
 `test_spectrum`: a carrier's bin and leakage, a chirp followed, one picture from -40 to +10 dB of
 gain, noise calmed while a weak carrier and a weak chirp stay. `test_heard_audio`: a full queue,
 clipping, silence.
-`gui_pictures` draws the window's main states in memory over two simulated stations, at its usual
+`test_constellation_image`: a dot where it belongs at any size, no trace of the
+cells, a ring as light wherever it falls.
+`gui_pictures` draws the window's main states in memory over two simulated stations, among them each
+constellation, one on a fading path, one at 500 Hz and a member that did not decode, at its usual
 and its least size and at two pixels a point, drags the waterfall's edge and double-clicks it back,
 and leaves its pictures in a folder when given one; `ultra_gui --self-test` draws a few frames over
 a computer with no sound card. `gui_clicks` marks and deletes log entries by mouse and key, with no

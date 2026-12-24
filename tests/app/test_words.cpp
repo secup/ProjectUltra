@@ -63,6 +63,23 @@ ULTRA_TEST(sizesTimesAndNumbersReadPlainly) {
     CHECK(sentence("the station is off") == "The station is off." && sentence("").empty());
 }
 
+ULTRA_TEST(aMemberTellsHowItWasReceived) {
+    engine::MemberPoints member;
+    member.modulation = Modulation::Qam16;
+    CHECK(memberText(member) == "16QAM, not decoded");
+    member.evm_db = -17.6;
+    member.decoded = true;
+    CHECK(memberText(member) == "16QAM, error -18 dB, decoded");
+}
+
+ULTRA_TEST(theSoundCardsAreNamedOnceOrEachOnItsLine) {
+    StationSnapshot on = stationThat(Power::On, CallPhase::Idle);
+    on.capture = on.playback = "USB Audio CODEC";
+    CHECK(soundText(on) == "USB Audio CODEC");
+    on.playback = "Speakers (USB Audio CODEC)";
+    CHECK(soundText(on) == "In: USB Audio CODEC\nOut: Speakers (USB Audio CODEC)");
+}
+
 ULTRA_TEST(aSummaryIsOneLineCutBetweenCharacters) {
     CHECK(summaryText(entryOf("two\nlines"), 40) == "two lines");
     // The cut falls inside the accented letter's two bytes: the letter goes whole.

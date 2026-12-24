@@ -46,6 +46,8 @@ class Spectrum {
     // (speckle.hpp). The last kKept of them can be read, line `n` for n < count().
     std::uint64_t count() const { return count_; }
     const SpectrumLine& line(std::uint64_t n) const { return lines_.at(n % kKept); }
+    // Whether the newest line is the station's own transmission.
+    bool deaf() const { return count_ != 0 && line(count_ - 1).deaf; }
     // How much of the next line's audio is in, 0 to 1: what lets a picture move between lines.
     double nextLine() const;
     // The last moments' levels, averaged.
