@@ -447,6 +447,13 @@ signature. On both bands, each at its own burst lengths and `rate`'s rows for it
   In whole calls (10 paired seeds a point, AWGN, Good and Poor, 1 and 8 KB) it saved 15 % at 500 Hz,
   AWGN -3 dB, 1 KB, and cost 3-11 % on Poor at -3 to 3 dB and 17-30 % wideband on AWGN at 12-20 dB,
   8 KB: the call climbs past the pick after its first answer, sooner with a first burst.
+- **Measured** at 500 Hz on 8,192 bytes, the short setup with its first burst against the long
+  connect (`--short-attempts 1,1` against `0,0`): 5.3 % less call time, standard error 1.1 over ten
+  seeds; AWGN 6.1, Good 4.5, Moderate 7.2, Poor 3.2. The mean of the paired log ratios, 240 pairs,
+  every call complete, 224 with a first burst. It is the whole setup's worth, not the first burst's
+  alone. Commit f386079b, each channel: `transfer_sweep --arm commands --rung auto --geometry narrow
+  --if-filter 1250,1750 --snr-db -3,0,5,10,15,20 --dial-hz 7.3 --clock-ppm 50 --file-bytes 8192
+  --seeds 10 --seed 27200001 --timeout-s 2400`.
 - **The burst.** Its descriptor's place carries a CallBurst (wire.md): both stations, the call's
   seq, the members, the rung, the caller's deaf-after and the bytes it announces, sealed to the
   callee's callsign as a Connect is. The members are ordinary DATA under the call's key, and the
