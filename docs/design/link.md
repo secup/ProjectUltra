@@ -587,7 +587,12 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   `theSlowestFullCallOnlyStationAnswersAShortTailInTime`). The sender drops to one only where it
   can render that burst in time and keeps the anchor (`DataSender::aloneShort`); every resend goes
   behind a Full chirp, so it takes two. The answerer prices the rungs with the Full chirp's floor.
-  Lowering f for two to four frames measured level on 1,500 bytes, so it stays. The copies go round-robin, oldest
+  The 500 Hz floor of one was measured against two slots always: 640 pairs behind a 1250-1750 Hz
+  filter at the slowest costs, AWGN, Good, Moderate and Poor at -3, 3, 10 and 20 dB, seeds 13700001
+  to 13700160 (ten a channel and level), `parity_call v2` at f386079b and bdcd45d3, every call
+  delivered. Messages of 40 and 200 bytes took 23.6 % less time (95 % interval 21.4 to 25.8, over
+  channel realisations), files of 1,000 and 4,000 bytes 3.4 % less (1.4 to 5.4).
+  Lowering f for two to four wideband frames measured level on 1,500 bytes, so it stays. The copies go round-robin, oldest
   first (A B C A B C ...), so a piece's copies sit as far apart as the burst allows.
 - **n.** The one minimising B(n) + P(n) x R (`link::tailSlots`; ties go to fewer slots): B the
   burst's air at n slots, R another round (a burst at the Full chirp's floor, the ACK at the rung, both

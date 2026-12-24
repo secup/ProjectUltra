@@ -260,6 +260,8 @@ configuration of the same code; the narrow chirp is 2.2 s (session.md, Open).
 - Built: the short chirp at 500 Hz, 0.63 s for 2.2 s (sync.md and rate.md, Short chirps): 4,000-byte
   calls 3.7 % faster (se 1.2, eight seeds a cell) with it on OFDM's bursts alone. On robust
   bursts and setup frames, with the 336-bit code always taken there, calls showed no gain.
+- Built: a lone frame goes alone at 500 Hz (link.md, The tail): messages 23.6 % faster (95 % interval
+  21.4 to 25.8), files 3.4 % (1.4 to 5.4).
 - Left: that timing; the first burst's worth on 8 KB; one strong chirp reported as two, 10 ms apart
   (Mac, sync; the engine answers such a burst once); the app's band setting; the matrix.
 - Gate test: a whole 500 Hz contact through the filter, both ways, with a deep fade at the lowest
