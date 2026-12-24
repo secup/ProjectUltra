@@ -65,7 +65,9 @@ class CallControl {
               bool keep_open = false);
     // Ends the call: if connected, a Disconnect once the peer hears again, this station's Ident
     // behind it; else an Ident if owed (session.md, Identification). Work not yet taken is dropped.
-    void hangUp();
+    // `receiving`: the engine still answers the peer's bursts and holds the Disconnect
+    // (retimeDisconnect), whoever has the turn.
+    void hangUp(bool receiving = false);
     // The queued Disconnect (one a hang-up left, not yet taken) keys no earlier than `not_before`.
     // The engine holds it while a DATA burst it committed is on the air and its end unknown, then
     // sets the peer's latest possible answer's end. Jobs behind it wait.
@@ -149,12 +151,18 @@ class CallControl {
     // The turn hand-over (call_turns.cpp; link.md): whether this station keeps the call open, and
     // whose turn it is, meaningful from the first setup on. The engine notes its bursts and answers
     // there.
-    bool keepsOpen() const { return keep_open_; }
+    bool keepsOpen() const { return keep_open_ && dial_ != 0; }
+    std::uint32_t dialNumber() const { return dial_; }  // call()'s; 0 on a call that came in
     TurnKeeper& turns() { return turns_; }
     // A Grant (keeper: mayGrant) or the Empty that answers one (mayDecline), once the peer hears
     // again; `rung`: the peer's next first burst's. Taken, it publishes the setup this station
     // then listens under.
     void queueWord(wire::TurnWord word, RungCode rung);
+    bool wordQueued() const;  // not yet taken
+    void dropWord();
+    // The rung a word sent now names: the first-rung pick on the peer's latest control chirp.
+    RungCode peerRung() const;
+    RungCode turnRung() const { return turn_rung_; }  // the latest word's, either way
     // This station's batch goes in the turn it was granted, or in the next one behind the peer's
     // Empty: its setup, at the rung that word named.
     void takeTurn();
@@ -230,12 +238,6 @@ class CallControl {
     void tellGone(const WaitingCall& waiting);  // unless refused
     void endWaiting();
     void expireWaiting(SampleTime through);
-    // The first and last start of the next Connect of a caller whose last one ended unanswered at
-    // `heard_end` (timeOut): its back-off counts from `held` if later, and it may key late.
-    struct NextConnect {
-        SampleTime first;
-        SampleTime last;
-    };
     NextConnect nextConnect(Band b, SampleTime heard_end, SampleTime deaf, SampleTime held) const;
     bool canAnswerCrossed(const Heard& heard) const;
     bool callUnsent() const;  // Calling: its first frame is still queued
@@ -359,11 +361,6 @@ class CallControl {
         -std::numeric_limits<double>::infinity();  // and its chirp's channel SNR
     SampleTime peer_free_at_ = 0;  // the peer hears again (its last frame + deaf-after)
     SampleTime air_free_at_ = 0;   // independent of the current peer, exchange and queue
-    // The Ident a station sent a Disconnect may still owe, and by when it is over.
-    struct ReturnIdent {
-        std::optional<wire::Callsign> from;  // unknown: no Connect ends the wait
-        SampleTime until = 0;
-    };
     ReturnIdent return_ident_;
     SampleTime callee_ident_until_ = 0;      // only if abandoning a short attempt
     SampleTime peer_deaf_after_ = 0;         // as the peer's latest frame announced it

@@ -228,6 +228,15 @@ void StationCore::Impl::identifyPrefix(DataOutcome& outcome, SampleTime at) {
     if (outcome.ack) closeAck(*outcome.ack);
 }
 
+// The call's evidence, and whose turn it is: a burst read, or one an answer is due to.
+void StationCore::Impl::noteBurst(const DataOutcome& outcome, SampleTime air) {
+    if (outcome.evidence || outcome.ack) calls->turns().burstHeard();
+    if (!outcome.evidence) return;
+    noteEvidence(air);
+    data_heard = true;
+    content_at = std::max(content_at, air);
+}
+
 void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     // Past the deadline it is no evidence and has no effect: an earlier burst rx has not yet
     // decided may still refresh the timer, so only decided progress ends the call (a failed late
@@ -247,10 +256,7 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     // Timed when control decided it, as FrameHeard and FileReceived are: `air` is the burst's
     // anchor, which Settled carries apart as chirp_at.
     traceReceived(outcome, at);
-    if (outcome.evidence) {
-        noteEvidence(air);
-        data_heard = true;
-    }
+    noteBurst(outcome, air);
     // A stream that names its caller owes its offset zero until that arrived, so its ACK claims no
     // identification and asks for the name again. A separate Ident has only the ACK to confirm it.
     // A Close proves nothing and ends the peer's transfer: it always goes (a hang-up has already
@@ -290,6 +296,7 @@ void StationCore::Impl::deliverIdentified(SampleTime at) {
         files_waiting.push_back({.peer = data_peer,
                                  .seq = calls->callSeq(),
                                  .content = std::move(item),
+                                 .turn = data_turn,
                                  .from = *from});
     file_unidentified.reset();
     file_received = data_rx->status() == link::FileAssembler::Status::Complete;
@@ -303,6 +310,7 @@ void StationCore::Impl::flushFiles(SampleTime at) {
         event.at = at;
         event.peer = files_waiting.front().peer;
         event.seq = files_waiting.front().seq;
+        event.turn = files_waiting.front().turn;
         event.item_end = files_waiting.front().content.end;
         if (!files_out.tryPush(std::move(files_waiting.front()))) return;
         emit(event);

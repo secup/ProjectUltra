@@ -159,12 +159,17 @@ struct StationEvent {
     // ItemsTaken, FileSent, TransferFailed, and Connected, then one end: CallFailed, Disconnected
     // or Yielded. 0 on a call that came in, and on every other event.
     std::uint32_t dial = 0;
+    // The transfer's turn in its call, on ItemsTaken, FileSent, FileReceived and TransferFailed: 0
+    // the caller's first. A call kept open has one ItemsTaken for each batch this station sends,
+    // on either side of it, and seq and turn name that batch.
+    std::uint16_t turn = 0;
 };
 
 struct ReceivedItem {
     wire::StationHash peer{};
     std::uint16_t seq = 0;
     link::DeliveredItem content{};
+    std::uint16_t turn = 0;
     wire::Callsign from{};  // the peer's, proven in that call: an item may be taken long after it
 };
 
@@ -201,7 +206,10 @@ class StationCore {
     // Frontend commands, from one frontend thread; queued to the control thread. False when the
     // command queue is full.
     // `dial`: the frontend's own number for this call, never 0 (StationEvent::dial).
-    bool call(const wire::Callsign& to, std::uint32_t dial = 1);
+    // `keep_open`: once its items are received the call stays up and the turn passes between the
+    // stations, each sending what it has queued for the other, until either hangs up or both have
+    // been idle for ten minutes (link.md, Turn hand-over).
+    bool call(const wire::Callsign& to, std::uint32_t dial = 1, bool keep_open = false);
     bool hangUp();
     // What an incoming call gets (StationSettings::answering, until changed).
     bool takeCalls(session::Answering answering);

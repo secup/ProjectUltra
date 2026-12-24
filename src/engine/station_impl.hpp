@@ -71,7 +71,16 @@ struct StationCore::Impl {
 
     // The data path (station_data.cpp).
     void installSetups(SampleTime from, rx::FirstBurstId first = rx::kNoFirstBurst);
+    void retireSides(const session::DataSetup& next);
     void installSender(const session::DataSetup& setup, SampleTime at);
+    // The turn hand-over (station_turns.cpp).
+    bool itemsForPeer() const;
+    bool batchOver();
+    void driveTurn(SampleTime from);
+    void answerGrant(SampleTime from);
+    void holdTurn(SampleTime from);
+    void grantAgain();
+    bool mayKeyBurst(SampleTime on_air) const;
     void abandonDial(SampleTime at, TransferEnd why = TransferEnd::LinkLost);
     void emitCallEvents(SampleTime at);
     bool deliverFirstBurst(const rx::RxEvent& event);
@@ -85,6 +94,7 @@ struct StationCore::Impl {
     void emitIdentification(std::uint32_t before, SampleTime at);
     void identifyPrefix(DataOutcome& outcome, SampleTime at);
     void deliverData(const rx::RxEvent& event, SampleTime at);
+    void noteBurst(const DataOutcome& outcome, SampleTime air);
     void deliverAck(const rx::AckEvent& event, std::uint32_t turn, SampleTime at);
     bool senderEnded(SampleTime at);
     void flushFiles(SampleTime at);
@@ -96,6 +106,7 @@ struct StationCore::Impl {
     void repeatAck(SampleTime asked_at, SampleTime not_before);
     std::optional<audio::KeyDown> ackKeyDown(const AckJob& ack, SampleTime take_until) const;
     void submitData(SampleTime from, SampleTime take_until);
+    std::optional<tx::TxJob> nextBurst(SampleTime from, SampleTime take_until);
     bool namesFirst(SampleTime next);
     void renderStep(SampleTime now);
     void checkLinkLost(SampleTime decided_through);
@@ -155,7 +166,7 @@ struct StationCore::Impl {
     void traceLateAck(const rx::AckEvent& event, SampleTime at);
     bool command(Command given);  // frontend: queues it and wakes control
     void appendItem(const wire::Callsign& to, link::FileStream file);
-    void dial(const wire::Callsign& to, std::uint32_t number);
+    void dial(const wire::Callsign& to, std::uint32_t number, bool keep_open);
     SampleTime airOf(SampleTime stream) const { return stream - settings.keying.input_latency; }
 
     // Inline: the whole period.
@@ -226,6 +237,14 @@ struct StationCore::Impl {
         std::uint32_t number = 0;  // the frontend's
     };
     std::optional<Dialled> dialled;
+    // The batch of a later turn than the call's first, frozen when that turn began: each attempt
+    // of its grant sends it from its start.
+    std::optional<link::PreparedBatch> turn_batch;
+    std::uint16_t data_turn = 0;        // the transfer's turn
+    std::uint8_t taken_attempt = 0;     // Granted: the attempt this station's batch was set up for
+    SampleTime turn_decided = 0;        // everything on the air until then is decided
+    SampleTime content_at = 0;          // the call's last content either way, or its start
+    std::optional<SampleTime> poll_at;  // Holding behind an Empty: the next Grant with no items
     std::deque<AckJob> acks_due;
     // The answer to the call's first burst, until the caller goes on: it may ask for it again.
     std::optional<AckJob> first_burst_ack;

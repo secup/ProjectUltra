@@ -92,7 +92,8 @@ bool TurnKeeper::mayBurst(SampleTime burst_end) const {
 }
 
 void TurnKeeper::burstTaken() {
-    assert(state_ == TurnState::Granted && bursts_ < kMaxUnanswered);
+    if (state_ != TurnState::Granted) return;
+    assert(bursts_ < kMaxUnanswered);
     ++bursts_;
     begun_ = true;
 }

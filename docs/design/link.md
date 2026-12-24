@@ -1286,9 +1286,9 @@ for a stream of unknown length, so new input never changes the shape one end loo
   sender that did hear an ACK.
 
 **What a turn sends.** A finite batch: the items queued for the peer when the turn starts, taken
-once its callsign is proven, never by its address alone. A call kept open with nothing to send yet
-is made with the full Connect, which carries the caller's name, so no lost Ident can leave a grantee
-unable to choose its queue. Later input waits for the next turn. A grantee may use the answer
+once its callsign is proven, never by its address alone. A call kept open
+is always made with the full Connect: its two frames prove both callsigns, which each side needs to
+pick its queue and to deliver. Later input waits for the next turn. A grantee may use the answer
 envelope to let its host reply before it says Empty.
 
 **Idle.** The holder polls with a Grant at growing intervals, which a transfer resets, and closes

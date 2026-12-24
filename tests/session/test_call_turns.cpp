@@ -125,8 +125,8 @@ ULTRA_TEST(aLostGrantIsRepeatedInTheSameTurn) {
     CHECK(stateOf(call.b) == TurnState::Granted && call.b.control.turns().attempt() == 2);
 }
 
-// The holder's Disconnect waits out the span it gave away; the other station starts nothing, and
-// names itself alone.
+// The holder's Disconnect waits out the span it gave away. The station just granted may answer with
+// its own; once its burst went out it starts nothing, and names itself alone.
 ULTRA_TEST(aHangUpRespectsTheGrantedSpan) {
     for (const bool reported : {true, false}) {
         OpenCall call;
@@ -142,17 +142,22 @@ ULTRA_TEST(aHangUpRespectsTheGrantedSpan) {
         CHECK(next && next->kind == ControlJob::Disconnect);
         CHECK(call.a.control.nextJobAt().value_or(0) >= fence);
     }
-    OpenCall call;
-    call.a.control.queueWord(wire::TurnWord::Grant, kAsked);
-    call.pass(call.a, call.b);
-    call.b.control.hangUp();
-    const auto next = call.b.control.nextJob();
-    CHECK(!next || next->kind == ControlJob::Ident);
+    for (const bool begun : {false, true}) {
+        OpenCall call;
+        call.a.control.queueWord(wire::TurnWord::Grant, kAsked);
+        call.pass(call.a, call.b);
+        if (begun) call.b.control.turns().burstTaken();
+        call.b.control.hangUp();
+        const auto next = call.b.control.nextJob();
+        if (begun)
+            CHECK(!next || next->kind == ControlJob::Ident);
+        else
+            CHECK(next && next->kind == ControlJob::Disconnect);
+    }
 }
 
-// Nothing to send yet: the full Connect carries the caller's name, so no lost Ident leaves the
-// other station unable to pick what it has queued for it.
-ULTRA_TEST(aCallKeptOpenWithNothingToSendNamesItsCaller) {
+// The full exchange proves both callsigns, which a turn either way needs.
+ULTRA_TEST(aCallKeptOpenNamesBothStations) {
     CallSettings settings = settingsFor("VE2ABC", 1);
     settings.short_attempts = 1;
     const auto first_job = [&](std::size_t bytes, bool keep_open) {
@@ -164,7 +169,8 @@ ULTRA_TEST(aCallKeptOpenWithNothingToSendNamesItsCaller) {
     };
     CHECK(first_job(0, true) == ControlJob::Connect);
     CHECK(first_job(0, false) == ControlJob::CallSignature);
-    CHECK(first_job(100, true) == ControlJob::CallSignature);
+    CHECK(first_job(100, true) == ControlJob::Connect);
+    CHECK(first_job(100, false) == ControlJob::CallSignature);
 }
 
 }  // namespace ultra::session

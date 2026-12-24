@@ -15,16 +15,20 @@
 namespace ultra::engine {
 
 void StationCore::Impl::installSender(const session::DataSetup& setup, SampleTime at) {
-    if (!dialled) return;
+    const bool later = setup.turn != 0;
+    const std::optional<wire::Callsign>& named = calls->peerCallsign();
+    if (later ? !named : !dialled) return;
+    std::optional<link::PreparedBatch>& kept = later ? turn_batch : dialled->batch;
     std::size_t taken = 0;
-    if (!dialled->batch) {
-        const auto queue = std::ranges::find(queues, dialled->peer, &PeerQueue::peer);
+    if (!kept) {
+        const auto queue =
+            std::ranges::find(queues, later ? *named : dialled->peer, &PeerQueue::peer);
         if (queue == queues.end()) return;
-        taken = dialled->items;
-        dialled->batch = queue->items.take(taken);
+        taken = later ? queue->items.plannedItems() : dialled->items;
+        kept = queue->items.take(taken);
         if (queue->items.empty()) queues.erase(queue);
     }
-    const link::PreparedBatch batch = *dialled->batch;
+    const link::PreparedBatch batch = *kept;
     // A first burst may still give way to a Connect, whose sender sends it all again.
     if (!setup.by_burst) dialled.reset();
     link::CallsignItem item{};
@@ -44,6 +48,7 @@ void StationCore::Impl::installSender(const session::DataSetup& setup, SampleTim
     event.peer = setup.peer;
     event.seq = setup.seq;
     event.dial = data_dial;
+    event.turn = setup.turn;
     event.items = static_cast<std::uint32_t>(taken);
     emit(event);
 }
@@ -56,8 +61,10 @@ void StationCore::Impl::reportFailure(SampleTime at, TransferEnd why) {
     event.at = at;
     event.peer = data_peer;
     event.dial = data_dial;
+    event.turn = data_turn;
     emit(event);
     if (!data_tx) return;
+    turn_batch.reset();
     dialled.reset();  // a first burst's batch: reported
     outcome_due = false;
 }
@@ -138,6 +145,8 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
     if (heard.ack_answered) {
         dialled.reset();
         calls->dataAnswered();
+        calls->turns().acknowledged();
+        content_at = std::max(content_at, airOf(event.start));
         emitCallEvents(at);
     } else {
         calls->dataUnanswered(data_tx->peerFreeAt());
@@ -158,6 +167,7 @@ void StationCore::Impl::emitReceipts(SampleTime at) {
         receipt.peer = data_peer;
         receipt.seq = calls->callSeq();
         receipt.dial = data_dial;
+        receipt.turn = data_turn;
         receipt.item_end = end;
         emit(receipt);
     }
@@ -168,6 +178,7 @@ void StationCore::Impl::emitReceipts(SampleTime at) {
 bool StationCore::Impl::senderEnded(SampleTime at) {
     if (data_tx->done()) {
         outcome_due = false;
+        if (batchOver()) return true;
         hangUpCall(false);  // each item already has its own receipt
         return true;
     }

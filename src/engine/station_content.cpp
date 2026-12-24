@@ -51,7 +51,7 @@ void StationCore::Impl::appendItem(const wire::Callsign& to, link::FileStream fi
     (void)added;
 }
 
-void StationCore::Impl::dial(const wire::Callsign& to, std::uint32_t number) {
+void StationCore::Impl::dial(const wire::Callsign& to, std::uint32_t number, bool keep_open) {
     if (calls->state() != session::CallState::Idle) {
         StationEvent event{};
         event.kind = StationEventKind::CallFailed;
@@ -75,10 +75,10 @@ void StationCore::Impl::dial(const wire::Callsign& to, std::uint32_t number) {
     }
     const auto queue = std::ranges::find(queues, to, &PeerQueue::peer);
     if (queue == queues.end()) {
-        calls->call(to, 0, number);
+        calls->call(to, 0, number, keep_open);
         return;
     }
-    if (!calls->call(to, queue->items.plannedBytes(), number)) return;
+    if (!calls->call(to, queue->items.plannedBytes(), number, keep_open)) return;
     dialled = Dialled{.peer = to, .items = queue->items.plannedItems(), .number = number};
 }
 

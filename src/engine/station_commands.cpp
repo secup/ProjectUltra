@@ -15,9 +15,10 @@ bool StationCore::Impl::command(Command given) {
     return queued;
 }
 
-bool StationCore::call(const wire::Callsign& to, std::uint32_t dial) {
+bool StationCore::call(const wire::Callsign& to, std::uint32_t dial, bool keep_open) {
     assert(dial != 0);
-    return impl_->command({.kind = Command::Kind::Call, .to = to, .dial = dial});
+    return impl_->command(
+        {.kind = Command::Kind::Call, .to = to, .dial = dial, .keep_open = keep_open});
 }
 
 bool StationCore::hangUp() {

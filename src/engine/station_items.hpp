@@ -85,6 +85,7 @@ struct Command {
     std::uint16_t seq = 0;                                   // AcceptCall or RefuseCall: the call's
     Band band = Band::Wide;                                  // and its band
     std::uint32_t dial = 0;                                  // Call: the frontend's number
+    bool keep_open = false;                                  // and whether the turn passes
 };
 
 struct PeerQueue {

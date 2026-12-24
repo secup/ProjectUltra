@@ -76,7 +76,7 @@ class TurnKeeper {
     // The grantee. Whether a burst handed over now, its end planned at `burst_end`, leaves its
     // answer inside the span.
     bool mayBurst(SampleTime burst_end) const;
-    void burstTaken();
+    void burstTaken();  // no bound but a grantee's counts it
     // The span's end; no burst of it is unanswered later than that.
     SampleTime until() const { return until_; }
     // The end of the air a grant holds, while mayStart waits for it: known once it is reported.

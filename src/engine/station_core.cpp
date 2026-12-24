@@ -146,6 +146,7 @@ void StationCore::Impl::startSession(SampleTime period) {
         [acker](Band band, const session::FirstBurstOffer& offer) -> std::optional<RungCode> {
         return chosenFirstBurst(band, offer, acker);
     };
+    call.grant_timing = grantTiming;
     calls = std::make_unique<session::CallControl>(call);
     calls->takeCalls(settings.answering);
     followAcceptance(0);
@@ -162,7 +163,7 @@ void StationCore::Impl::takeCommands() {
     while (commands.tryPop(command)) {
         switch (command.kind) {
             case Command::Kind::Call:
-                dial(command.to, command.dial);
+                dial(command.to, command.dial, command.keep_open);
                 break;
             case Command::Kind::QueueItem:
                 appendItem(command.to, std::move(command.file));
@@ -204,6 +205,7 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
         if (!item.event && !item.ack) {
             receiving = item.receiving;
             calls->advance(item.decided_through);
+            turn_decided = item.decided_through;
             checkLinkLost(item.decided_through);
             if (item.work != rx::DecodeWork{}) {
                 StationEvent event{};
@@ -216,6 +218,7 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
     }
     dropStaleData();
     installSetups(from);
+    driveTurn(from);
     followAcceptance(from);
     renderStep(take_until - period_size);
     submitJobs(take_until);

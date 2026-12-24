@@ -180,8 +180,8 @@ SampleTime CallControl::exchangeSamples(Band band, SampleTime deaf_after) const 
            link::kRoundTrip;
 }
 
-CallControl::NextConnect CallControl::nextConnect(Band b, SampleTime heard_end, SampleTime deaf,
-                                                  SampleTime held) const {
+NextConnect CallControl::nextConnect(Band b, SampleTime heard_end, SampleTime deaf,
+                                     SampleTime held) const {
     const SampleTime deadline = link::replyWindow(heard_end, deaf, settings_.reply_slack).latest;
     const SampleTime first = missedAnswerOver(b, deadline);
     const auto last_slot = static_cast<SampleTime>(kBackoffSlots - 1);

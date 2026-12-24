@@ -27,6 +27,21 @@ void CallControl::queueWord(wire::TurnWord word, RungCode rung) {
     if (queue(ControlJob::TurnOver, {body}, peer_free_at_)) jobs_.back().word = body;
 }
 
+bool CallControl::wordQueued() const {
+    return std::ranges::any_of(jobs_, [](const QueuedJob& q) { return q.word.has_value(); });
+}
+
+void CallControl::dropWord() {
+    std::erase_if(jobs_, [](const QueuedJob& q) { return q.word.has_value(); });
+}
+
+RungCode CallControl::peerRung() const {
+    Heard latest{};
+    latest.band = band_;
+    latest.channel_snr_db = last_peer_snr_db_;
+    return connectRung(latest, catalogWaveformMask(band_), kNoRung, 0);
+}
+
 // The word is on its way: from here the peer may key, so this station listens under the setup of
 // the turn it may key in.
 void CallControl::turnTaken(const wire::TurnOver& word) {
@@ -65,6 +80,7 @@ void CallControl::onTurnOver(const Heard& heard) {
         turn_rung_ = before;
         return;
     }
+    dropWord();  // an answer to an earlier attempt
     notePeer(heard, word.deaf_after_ms);
 }
 

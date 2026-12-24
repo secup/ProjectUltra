@@ -98,17 +98,16 @@ bool CallControl::call(const wire::Callsign& peer, std::size_t stream_bytes, std
     short_attempt_ = 0;
     emit(CallEventKind::Calling);
     keep_open_ = keep_open;
-    // A call kept open with nothing to send yet names its caller in the call itself: the Ident
-    // behind frame 4 can be lost, and the peer picks its queue by the callsign.
-    const bool names_itself = keep_open && stream_bytes == 0;
-    if (settings_.short_attempts > 0 && !names_itself && link::fitsBehindCallsign(stream_bytes))
+    // Both ends of a call kept open pick their queue, and deliver, by the other's proven callsign:
+    // only the full exchange carries both.
+    if (settings_.short_attempts > 0 && !keep_open && link::fitsBehindCallsign(stream_bytes))
         sendCallSignature(0);
     else
         sendConnect(0);
     return state_ == CallState::Calling;  // encoding failure returns to Idle
 }
 
-void CallControl::hangUp() {
+void CallControl::hangUp(bool receiving) {
     if (state_ == CallState::Idle) return;
     // An answer already on the air will connect the caller: it gets a Disconnect, as a call that
     // is up does. An answer not yet taken dies with the exchange, unsent.
@@ -117,8 +116,10 @@ void CallControl::hangUp() {
         (onAir(ControlJob::ConnectAck) || onAir(ControlJob::ShortConnectAck));
     // A first burst may have connected its callee, whose answer was lost.
     const bool connected = state_ == CallState::Connected || answer_on_air || by_burst_;
-    // Past the first hand-over only the turn's holder may close, and not into a grant's span.
-    const bool closes = connected && (turns_.turn() == 0 || turns_.holds());
+    // Past the first hand-over only the turn's holder may close, and not into a grant's span; or
+    // the station just granted it, in place of an answer.
+    const bool closes = connected && (receiving || turns_.turn() == 0 || turns_.holds() ||
+                                      turns_.mayDecline(peer_free_at_));
     peerBusyUntil(turns_.fence().value_or(0));
     leaveReplyTurn();
     endExchange();

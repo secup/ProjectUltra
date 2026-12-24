@@ -47,4 +47,18 @@ struct WaitingCall {
     bool isCall(std::uint16_t s, Band band) const { return seq == s && call.band == band; }
 };
 
+// The first and last start of the next Connect of a caller whose last one ended unanswered at
+// `heard_end` (CallControl::timeOut): its back-off counts from `held` if later, and it may key
+// late.
+struct NextConnect {
+    SampleTime first;
+    SampleTime last;
+};
+
+// The Ident a station sent a Disconnect may still owe, and by when it is over.
+struct ReturnIdent {
+    std::optional<wire::Callsign> from;  // unknown: no Connect ends the wait
+    SampleTime until = 0;
+};
+
 }  // namespace ultra::session
