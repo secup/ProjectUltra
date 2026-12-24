@@ -7,6 +7,7 @@
 #include <map>
 #include <stdexcept>
 #include <tuple>
+#include <utility>
 
 #include "base/rung.hpp"
 #include "sweep_common/stations.hpp"
@@ -89,33 +90,51 @@ std::optional<std::size_t> slotOf(const AuditCall& call, const SentData& data,
     return first + read.slot;
 }
 
-// Settled follows the reads. Walk back only as far as slot zero. A chirp abandoned
-// before its last member can share an rx_burst number with the next one.
+// The burst a Settled closes, by its call and number, and where its first member lies in the sent
+// data; none for a burst that names none of them.
+struct ReadBurst {
+    const CallTrace* settled;
+    std::optional<std::size_t> first;
+};
+using ReadBursts = std::map<std::pair<std::uint32_t, std::uint32_t>, ReadBurst>;
+
+ReadBursts readBursts(const AuditCall& call, const SentData& data, const Anchors& anchors,
+                      std::size_t& wrong_rung_bursts) {
+    ReadBursts bursts;
+    for (const CallTrace& row : call.receiver.records) {
+        if (row.kind != TraceKind::Settled ||
+            airSeconds(row.at, call.receiver.clock_ppm) > call.elapsed_s)
+            continue;
+        auto first = firstMember(anchors, row, call.receiver.clock_ppm);
+        // A lost descriptor or an unheard step can leave the reader on a different
+        // layout. Its slot numbers then have no claim on the transmitted members.
+        if (first && row.read_rung != call.sender.records[data.members[*first].burst].rung) {
+            if (row.read_rung != kNoRung) ++wrong_rung_bursts;
+            first.reset();
+        }
+        bursts.insert_or_assign({row.call, row.rx_burst}, ReadBurst{&row, first});
+    }
+    return bursts;
+}
+
+// The sent member each MemberRead read. Bursts read side by side mix their rows, so each is
+// placed by its burst's number; an abandoned burst has no Settled, and its reads no member.
 std::vector<std::optional<std::size_t>> pairReads(const AuditCall& call, const SentData& data,
                                                   const Anchors& anchors,
                                                   std::size_t& wrong_rung_bursts) {
     const auto records = call.receiver.records;
+    const ReadBursts bursts = readBursts(call, data, anchors, wrong_rung_bursts);
     std::vector<std::optional<std::size_t>> slots(records.size());
-    std::optional<std::size_t> first;
-    const CallTrace* settled = nullptr;
-    for (std::size_t i = records.size(); i > 0; --i) {
-        const auto& row = records[i - 1];
-        if (airSeconds(row.at, call.receiver.clock_ppm) > call.elapsed_s) continue;
-        if (row.kind == TraceKind::Settled) {
-            first = firstMember(anchors, row, call.receiver.clock_ppm);
-            // A lost descriptor or an unheard step can leave the reader on a different
-            // layout. Its slot numbers then have no claim on the transmitted members.
-            if (first && row.read_rung != call.sender.records[data.members[*first].burst].rung) {
-                if (row.read_rung != kNoRung) ++wrong_rung_bursts;
-                first.reset();
-            }
-            settled = &row;
-        }
-        if (row.kind != TraceKind::MemberRead || !first || !settled) continue;
-        if (row.call == settled->call && row.rx_burst == settled->rx_burst &&
-            row.slot < settled->count + settled->failed)
-            slots[i - 1] = slotOf(call, data, row, *first);
-        if (row.slot == 0) first.reset();
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        const auto& row = records[i];
+        if (row.kind != TraceKind::MemberRead ||
+            airSeconds(row.at, call.receiver.clock_ppm) > call.elapsed_s)
+            continue;
+        const auto burst = bursts.find({row.call, row.rx_burst});
+        if (burst == bursts.end()) continue;
+        const auto& [settled, first] = burst->second;
+        if (first && row.slot < settled->count + settled->failed)
+            slots[i] = slotOf(call, data, row, *first);
     }
     return slots;
 }

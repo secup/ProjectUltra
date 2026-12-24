@@ -62,14 +62,22 @@ ULTRA_TEST(readingsAreTheMembersOfBurstsWithADescriptor) {
     CHECK(text.find("\n3,17,1,6,0,0,1,") != std::string::npos);
 }
 
-// Two members of an abandoned burst, then one of the burst that took its number.
-ULTRA_TEST(anAbandonedBurstsMembersAreNotTheNextOnes) {
-    const std::vector<CallTrace> trace{member(1, 0, true), member(1, 1, true), member(1, 0, true),
-                                       settled(1, RungCode{8}, RungCode{8}, 1, 0)};
+// Two bursts read side by side, their rows mixed, and one abandoned: each member goes with its own
+// burst, the abandoned one's with none.
+ULTRA_TEST(membersGoWithTheirOwnBurstHoweverTheirRowsMix) {
+    const std::vector<CallTrace> trace{member(1, 0, true),
+                                       member(2, 0, true),
+                                       member(3, 0, false),
+                                       member(2, 1, true),
+                                       settled(2, RungCode{8}, RungCode{8}, 2, 0),
+                                       member(3, 1, true),
+                                       settled(3, RungCode{9}, RungCode{9}, 2, 0)};
     std::ostringstream out;
     CHECK(writeReadings(out, "0,1,", Band::Wide, trace));
-    CHECK(std::ranges::count(out.str(), '\n') == 1);
-    CHECK(out.str().starts_with("0,1,1,8,0,1,1,"));
+    const std::string text = "\n" + out.str();
+    CHECK(std::ranges::count(out.str(), '\n') == 4);
+    for (const char* row : {"0,1,2,8,0,0,1,", "0,1,2,8,1,1,1,", "0,1,3,9,0,0,0,", "0,1,3,9,1,1,1,"})
+        CHECK(text.find("\n" + std::string(row)) != std::string::npos);
 }
 
 // A member that never decoded, and what each band's own noise model makes of one reading.

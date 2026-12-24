@@ -232,6 +232,8 @@ ULTRA_TEST(ambiguousOrAbandonedChirpsCannotStealAnAcceptance) {
     link.send(0, 1);
     link.read(1300, 0, TraceRead::Decoded);
     link.accept(1300, 9);
+    for (CallTrace& row : link.receiver)  // a burst abandoned: its number has no Settled
+        ++row.rx_burst;
     link.read(1500, 0, TraceRead::Refused);
     link.settle(0, 1);
     const auto result = link.outcomes();

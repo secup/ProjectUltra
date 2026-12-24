@@ -2,12 +2,14 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <iomanip>
+#include <map>
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
-#include <vector>
+#include <utility>
 
 #include "base/rung.hpp"
 #include "engine/data_reducers.hpp"
@@ -30,19 +32,15 @@ bool equivalents(const rate::OfdmReducer& reducer, const phy::MemberInformation&
     return true;
 }
 
-// For each member read, the Settled of its burst, which follows it; null where the descriptor was
-// lost, since its members may have been read in the wrong shape. A burst abandoned for the next
-// chirp has the next one's number, so the walk back from a Settled ends at its slot 0.
-std::vector<const engine::CallTrace*> burstsOf(std::span<const engine::CallTrace> receiver) {
-    std::vector<const engine::CallTrace*> bursts(receiver.size(), nullptr);
-    const engine::CallTrace* settled = nullptr;
-    for (std::size_t i = receiver.size(); i > 0; --i) {
-        const auto& row = receiver[i - 1];
-        if (row.kind == TraceKind::Settled) settled = row.rung == row.read_rung ? &row : nullptr;
-        if (row.kind != TraceKind::MemberRead || settled == nullptr) continue;
-        if (row.call == settled->call && row.rx_burst == settled->rx_burst) bursts[i - 1] = settled;
-        if (row.slot == 0) settled = nullptr;
-    }
+// The Settled of each burst whose descriptor was read, by its call and number. Without it a
+// burst's members may have been read in the wrong shape; an abandoned burst has none.
+using Bursts = std::map<std::pair<std::uint32_t, std::uint32_t>, const engine::CallTrace*>;
+
+Bursts burstsOf(std::span<const engine::CallTrace> receiver) {
+    Bursts bursts;
+    for (const engine::CallTrace& row : receiver)
+        if (row.kind == TraceKind::Settled && row.rung == row.read_rung)
+            bursts.insert_or_assign({row.call, row.rx_burst}, &row);
     return bursts;
 }
 
@@ -59,14 +57,14 @@ bool writeReadings(std::ostream& out, std::string_view call, Band band,
                    std::span<const engine::CallTrace> receiver) {
     const rate::OfdmReducer* reducer = engine::DataReducers::shared().reducerFor(phy::ofdmOf(band));
     if (reducer == nullptr) return false;
-    const std::vector<const engine::CallTrace*> bursts = burstsOf(receiver);
-    for (std::size_t i = 0; i < receiver.size(); ++i) {
-        const engine::CallTrace* burst = bursts[i];
+    const Bursts bursts = burstsOf(receiver);
+    for (const engine::CallTrace& row : receiver) {
+        if (row.kind != TraceKind::MemberRead) continue;
+        const auto found = bursts.find({row.call, row.rx_burst});
+        if (found == bursts.end()) continue;
+        const engine::CallTrace* burst = found->second;
         std::array<double, kOfdmRungCodes.size()> db{};
-        if (burst == nullptr || !isOfdm(burst->rung) ||
-            !equivalents(*reducer, receiver[i].information, db))
-            continue;
-        const auto& row = receiver[i];
+        if (!isOfdm(burst->rung) || !equivalents(*reducer, row.information, db)) continue;
         out << call << row.rx_burst << ',' << static_cast<unsigned>(burst->rung.value) << ','
             << row.slot << ',' << (row.slot + 1 == burst->count + burst->failed) << ','
             << (row.read == engine::TraceRead::Decoded && row.count == 1);
