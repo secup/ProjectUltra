@@ -1007,6 +1007,8 @@ takes on the connect pick's odds.
   transfers of 1,000 and 20,000 bytes at 0 to 20 dB (medians of five), the transfer took 0.88 to
   1.16 of the estimate on ITU Moderate, 0.52 to 1.16 on ITU Good and 0.44 to 1.16 on a steady
   channel. A frontend shows it as "about". 500 Hz was not compared.
+- **The setup** counts all four frames of a short call. A first burst straight behind the answer
+  saves two of them. A stream too long for a short call is priced with the full one.
 - **What it leaves out:** a failed short call and the full call behind it, another station's
   traffic, and a channel that changes.
 

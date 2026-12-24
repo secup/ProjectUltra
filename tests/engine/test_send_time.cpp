@@ -10,7 +10,9 @@
 #include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/send_time.hpp"
+#include "link/callsign_item.hpp"
 #include "link/turns.hpp"
+#include "wire/data_frame.hpp"
 
 namespace ultra::engine {
 
@@ -59,6 +61,23 @@ ULTRA_TEST(theExpectedTimeIsNearWhatTransfersTook) {
         CHECK(estimate && estimate->data_s < took.data_s * 4 / 3 &&
               estimate->data_s > took.data_s * 2 / 3);
     }
+}
+
+// A short call's stream starts with the caller's callsign item, so 33 bytes no longer fit one
+// 50-byte robust frame; a stream too long for a short call goes without it.
+ULTRA_TEST(theCallsignItemCounts) {
+    const auto estimate_of = [](std::size_t bytes) {
+        const auto estimate = expectedSend(Band::Wide, -8.0, bytes, kTiming);
+        CHECK(estimate && !isOfdm(estimate->rung));
+        return estimate ? *estimate : SendEstimate{};
+    };
+    constexpr std::size_t kOneFrame = 50 - link::kCallsignItemBytes;
+    CHECK(estimate_of(1).data_s == estimate_of(kOneFrame).data_s);
+    CHECK(estimate_of(kOneFrame + 1).data_s > estimate_of(kOneFrame).data_s);
+    constexpr std::size_t kLongestShort = wire::kStreamLimit - link::kCallsignItemBytes;
+    CHECK(estimate_of(kLongestShort + 1).setup_s != estimate_of(kLongestShort).setup_s);
+    CHECK(estimate_of(kLongestShort + 1).data_s <= estimate_of(kLongestShort).data_s);
+    CHECK(!expectedSend(Band::Wide, -8.0, wire::kStreamLimit + 1, kTiming));
 }
 
 ULTRA_TEST(nothingIsPromisedWithoutAReadingOrBelowTheLastRung) {

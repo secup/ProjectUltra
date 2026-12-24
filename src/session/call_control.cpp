@@ -95,8 +95,7 @@ bool CallControl::call(const wire::Callsign& peer, std::size_t stream_bytes, std
     attempt_ = 0;
     short_attempt_ = 0;
     emit(CallEventKind::Calling);
-    if (settings_.short_attempts > 0 &&
-        stream_bytes <= wire::kStreamLimit - link::kCallsignItemBytes)
+    if (settings_.short_attempts > 0 && link::fitsBehindCallsign(stream_bytes))
         sendCallSignature(0);
     else
         sendConnect(0);

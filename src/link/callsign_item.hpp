@@ -10,11 +10,16 @@
 #include <span>
 
 #include "link/item_header.hpp"
+#include "wire/data_frame.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::link {
 
 inline constexpr std::size_t kCallsignItemBytes = kFileHeaderBytes + wire::kCallsignBytes;
+// Whether a stream still fits behind the caller's callsign item, as a short call sends it.
+constexpr bool fitsBehindCallsign(std::size_t stream_bytes) {
+    return stream_bytes <= wire::kStreamLimit - kCallsignItemBytes;
+}
 
 using CallsignItem = std::array<std::uint8_t, kCallsignItemBytes>;
 

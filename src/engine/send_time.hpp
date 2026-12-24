@@ -20,7 +20,8 @@ struct SendEstimate {
 // What a call that carries `stream_bytes` should take on a channel that reads `channel_snr_db`
 // (rx::FrameEvidence::channel_snr_db: StationStatus::heard_snr_db, of an earlier call or of this
 // one). None without a reading or bytes, or where no rung's frame ever gets through. The
-// size is that of the encoded stream (link::encodeItem).
+// size is that of the encoded stream (link::encodeItem); a short call's callsign item is added
+// here.
 std::optional<SendEstimate> expectedSend(Band band, double channel_snr_db, std::size_t stream_bytes,
                                          link::PeerTiming timing);
 
