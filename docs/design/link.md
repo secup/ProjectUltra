@@ -190,10 +190,9 @@ Poor 5 +13.3 (2.6), AWGN 0 and 5 identical; every call delivered in both arms.
   (`CallControl::holdJobsUntil`). A call to another station also waits behind the held
   Disconnect, up to the closing's end (rx decided past the 237 s cutoff and every Close planned
   by then handed to playout, with the confirmation lost), then for playout to be free: the
-  channel is the closing call's until then. A Close is not expired once its turn has passed
-  (known gap: a reply delayed past `kMaxAnswerLateness` by a busy transmitter still keys, for
-  every ACK alike); nor does a station whose capture has stopped end its closing, as nothing
-  decides past the cutoff.
+  channel is the closing call's until then. An ACK, a Close too, that can no longer start within
+  `kMaxAnswerLateness` is dropped: its turn has passed. A station whose capture has stopped does
+  not end its closing, as nothing decides past the cutoff.
 - Close exists where the ACK is the sealed block; the bottom rung's tone ACK (rx, to come)
   reserves its own word for it.
 

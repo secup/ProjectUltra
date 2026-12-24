@@ -44,26 +44,30 @@ class Reader final : public RobustReader {
     SpreadDemodulator demodulator_;
 };
 
+// At namespace scope, so that the lambdas below name it without a capture on every compiler.
+template <Band kBand>
+constexpr const SpreadGeometry& kGeometryOf = spreadOf(kBand);
+
 // The table's operations at one band's geometry: plain functions, as every entry's.
 template <Band kBand>
 RobustModem modemOf() {
-    constexpr const SpreadGeometry& kGeometry = spreadOf(kBand);
-    return {.modulation = Modulation::Spread,
-            .air_bits = spreadAirBits,
-            .frame_samples =
-                [](std::size_t air_bits) { return spreadFrameSamples(kGeometry, air_bits); },
-            .modulate =
-                [](std::span<const std::uint8_t> air, std::size_t air_bits, double amplitude,
-                   std::vector<float>& audio) {
-                    spreadModulate(kGeometry, air, air_bits, amplitude, audio);
-                },
-            .low_hz = kChannelCentreHz - kGeometry.bandHz() / 2.0,
-            .high_hz = kChannelCentreHz + kGeometry.bandHz() / 2.0,
-            .shaped = std::nullopt,
-            .decode = {.rereads = true, .residual_rule = false},
-            .make_reader = [](std::size_t air_bits) -> std::unique_ptr<RobustReader> {
-                return std::make_unique<Reader>(kGeometry, air_bits);
-            }};
+    return {
+        .modulation = Modulation::Spread,
+        .air_bits = spreadAirBits,
+        .frame_samples =
+            [](std::size_t air_bits) { return spreadFrameSamples(kGeometryOf<kBand>, air_bits); },
+        .modulate =
+            [](std::span<const std::uint8_t> air, std::size_t air_bits, double amplitude,
+               std::vector<float>& audio) {
+                spreadModulate(kGeometryOf<kBand>, air, air_bits, amplitude, audio);
+            },
+        .low_hz = kChannelCentreHz - kGeometryOf<kBand>.bandHz() / 2.0,
+        .high_hz = kChannelCentreHz + kGeometryOf<kBand>.bandHz() / 2.0,
+        .shaped = std::nullopt,
+        .decode = {.rereads = true, .residual_rule = false},
+        .make_reader = [](std::size_t air_bits) -> std::unique_ptr<RobustReader> {
+            return std::make_unique<Reader>(kGeometryOf<kBand>, air_bits);
+        }};
 }
 
 }  // namespace

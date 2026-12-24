@@ -6,6 +6,7 @@
 #include <chrono>
 #include <deque>
 #include <limits>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -50,6 +51,17 @@ struct ReceiverGate {
              held.pop_front())
             out.push_back(std::move(held.front()));
         return out;
+    }
+
+    // Queues the call's first ACK once more, due `later`: a second answer to one burst. Gives its
+    // not_before.
+    static std::optional<SampleTime> answerAgain(StationCore& core, SampleTime later) {
+        auto& s = *core.impl_;
+        if (!s.first_burst_ack) return std::nullopt;
+        AckJob again = *s.first_burst_ack;
+        again.not_before += later;
+        s.acks_due.push_back(again);
+        return again.not_before;
     }
 
     // Control runs normally. The receiver either stays off or waits for the first queued
