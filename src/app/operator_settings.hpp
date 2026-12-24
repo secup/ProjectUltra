@@ -28,6 +28,9 @@ struct OperatorSettings {
     double tx_level = 0.5;  // the transmit envelope's peak, as a fraction of full scale
     Band band = Band::Wide;
     bool take_calls = false;  // answer callers: only when the operator says so
+    // A call this station places stays up once its items are received, and the turn passes between
+    // the stations until one of them hangs up (link.md, Turn hand-over).
+    bool keep_open = false;
     // The duty meter's window, and the rig's rating if either part of one is entered: no fraction
     // is 100 %, no longest key-down is the window.
     double duty_window_min = static_cast<double>(engine::kDefaultDutyWindow) / (60.0 * 48000.0);

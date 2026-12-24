@@ -910,7 +910,9 @@ commands. Only while session is Calling does a dial count on the queue's first i
 since the request has announced their size, and the rest go. In any other state nothing counts on
 them: a dial that answered a crossed call or was hung up earlier in the same step sends nothing more,
 so all go. A batch a sender holds has left the queue and is not touched. Dropping by callsign rather
-than by item needs no names for items: the frontend queues what it still wants anew.
+than by item needs no names for items: the frontend queues what it still wants anew. Each command is
+answered by one `ItemsDropped` with how many went, 0 included: until then the frontend cannot know
+whether a call was faster.
 
 **A call's number.** `call(to, dial)` takes a number of the frontend's own, never 0. Every call and
 transfer event of that call carries it as `dial`, so two calls placed in one control step cannot be

@@ -64,12 +64,18 @@ void StationCore::Impl::appendItem(const wire::Callsign& to, link::FileStream fi
 // While Calling, the dial holds its batch as a count of the queue's first items until its sender
 // takes them. In any other state no dial will send them, even one abandoned in this same step.
 void StationCore::Impl::dropQueued(const wire::Callsign& to) {
+    StationEvent event{};
+    event.kind = StationEventKind::ItemsDropped;
+    event.at = step_from;
+    event.peer = wire::hashCallsign(to);
     const auto queue = std::ranges::find(queues, to, &PeerQueue::peer);
-    if (queue == queues.end()) return;
-    const bool announced = calls->state() == session::CallState::Calling && dialled &&
-                           dialled->peer == to && !dialled->batch;
-    queue->items.keep(announced ? dialled->items : 0);
-    if (queue->items.empty()) queues.erase(queue);
+    if (queue != queues.end()) {
+        const bool announced = calls->state() == session::CallState::Calling && dialled &&
+                               dialled->peer == to && !dialled->batch;
+        event.items = static_cast<std::uint32_t>(queue->items.keep(announced ? dialled->items : 0));
+        if (queue->items.empty()) queues.erase(queue);
+    }
+    emit(event);
 }
 
 void StationCore::Impl::dial(const wire::Callsign& to, std::uint32_t number, bool keep_open) {

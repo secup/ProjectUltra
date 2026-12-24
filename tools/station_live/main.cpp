@@ -84,6 +84,8 @@ const char* kindName(engine::StationEventKind kind) {
             return "FrameSent";
         case engine::StationEventKind::ItemsTaken:
             return "ItemsTaken";
+        case engine::StationEventKind::ItemsDropped:
+            return "ItemsDropped";
         case engine::StationEventKind::FileSent:
             return "FileSent";
         case engine::StationEventKind::FileReceived:

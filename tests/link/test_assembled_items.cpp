@@ -198,7 +198,7 @@ ULTRA_TEST(aHoleInTheMiddleDefersJudgementOfTheLaterItem) {
     }
 }
 
-ULTRA_TEST(anExactPromiseBoundsEveryByteAndZeroAcceptsOnlyOneRecord) {
+ULTRA_TEST(anExactPromiseBoundsEveryByteAndZeroEndsAtEachItem) {
     const auto first = link_fixture::encodedFile(Bytes{'a'}).bytes;
     const auto both = join(first, first);
     FileAssembler too_short(wire::kNoStation, wire::announcedPayloadBytes(both.size() - 1));
@@ -214,11 +214,17 @@ ULTRA_TEST(anExactPromiseBoundsEveryByteAndZeroAcceptsOnlyOneRecord) {
     FileAssembler unknown(wire::kNoStation, 0);
     unknown.add(0, first);
     CHECK(unknown.finishBurst().size() == 1 && unknown.status() == Status::Complete);
+    unknown.observeEnd(both.size());
+    CHECK(unknown.status() == Status::Receiving);
     unknown.add(static_cast<std::uint32_t>(first.size()), first);
+    CHECK(unknown.finishBurst().size() == 1 && unknown.status() == Status::Complete);
+    unknown.add(0, first);
+    CHECK(unknown.finishBurst().empty() && unknown.status() == Status::Complete);
+    unknown.add(static_cast<std::uint32_t>(both.size()), Bytes(kFileHeaderBytes, 0xFF));
     CHECK(unknown.finishBurst().empty() && unknown.status() == Status::Corrupt);
     FileAssembler together(wire::kNoStation, 0);
     together.add(0, both);
-    CHECK(together.finishBurst().empty() && together.status() == Status::Corrupt);
+    CHECK(together.finishBurst().size() == 2 && together.status() == Status::Complete);
 }
 
 // A staged third item keeps the batch open even if the gap ends at the second

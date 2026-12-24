@@ -46,8 +46,9 @@ class FrontendEvents {
         return kind == Kind::Calling || kind == Kind::Connected || kind == Kind::CallFailed ||
                kind == Kind::Disconnected || kind == Kind::IncomingCall ||
                kind == Kind::IncomingGone || kind == Kind::Yielded ||
-               kind == Kind::PeerIdentified || kind == Kind::ItemsTaken || kind == Kind::FileSent ||
-               kind == Kind::FileReceived || kind == Kind::TransferFailed;
+               kind == Kind::PeerIdentified || kind == Kind::ItemsTaken ||
+               kind == Kind::ItemsDropped || kind == Kind::FileSent || kind == Kind::FileReceived ||
+               kind == Kind::TransferFailed;
     }
 
     // No frame evidence or decoder work is attached to a call or item result.
@@ -64,7 +65,8 @@ class FrontendEvents {
               end(e.item_end),
               items(e.items),
               incoming(e.incoming),
-              dial(e.dial) {}
+              dial(e.dial),
+              turn(e.turn) {}
 
         StationEvent event() const {
             StationEvent e{};
@@ -80,6 +82,7 @@ class FrontendEvents {
             e.items = items;
             e.incoming = incoming;
             e.dial = dial;
+            e.turn = turn;
             return e;
         }
 
@@ -95,6 +98,7 @@ class FrontendEvents {
         std::uint32_t items;
         std::optional<session::IncomingCall> incoming;
         std::uint32_t dial;
+        std::uint16_t turn;
     };
 
     audio::SpscQueue<StationEvent> ready_;

@@ -88,14 +88,15 @@ ULTRA_TEST(aReceiveNotificationSurvivesMonitoringOverflow) {
 
 // However late the frontend polls, a call's number reaches it with every outcome and the one end.
 ULTRA_TEST(aFullEventQueueKeepsTheCallsNumberToItsEnd) {
-    const std::array kinds{Kind::Calling,    Kind::ItemsTaken,     Kind::Connected,
-                           Kind::FileSent,   Kind::TransferFailed, Kind::Yielded,
-                           Kind::CallFailed, Kind::Disconnected};
+    const std::array kinds{Kind::Calling,   Kind::ItemsTaken, Kind::ItemsDropped,
+                           Kind::Connected, Kind::FileSent,   Kind::TransferFailed,
+                           Kind::Yielded,   Kind::CallFailed, Kind::Disconnected};
     FrontendEvents events(1);
     for (const Kind kind : kinds) {
         StationEvent event = result(kind);
         event.dial = 9;
         event.items = 3;
+        event.turn = 5;
         events.emit(result(Kind::FrameHeard));
         events.emit(std::move(event));
     }
@@ -104,7 +105,8 @@ ULTRA_TEST(aFullEventQueueKeepsTheCallsNumberToItsEnd) {
     for (std::size_t i = 0; i < 2 * kinds.size() && next < kinds.size(); ++i) {
         events.flush();
         if (events.poll(got) != 1 || got[0].kind == Kind::FrameHeard) continue;
-        CHECK(got[0].kind == kinds.at(next++) && got[0].dial == 9 && got[0].items == 3);
+        CHECK(got[0].kind == kinds.at(next++) && got[0].dial == 9 && got[0].items == 3 &&
+              got[0].turn == 5);
     }
     CHECK(next == kinds.size());
 }

@@ -51,8 +51,6 @@ std::string sentence(std::string text);
 // "2 items go with the next call, 1 with a later one"; empty when there are none.
 std::string queuedText(std::size_t next_call, std::size_t later);
 
-// An entry's other station, or "unknown" when the engine gave no name for it.
-std::string peerText(const LogEntry& entry);
 std::string progressText(const LogEntry& entry);
 // A message's text or a file's name on one line, cut to `limit` bytes at a character's edge.
 std::string summaryText(const LogEntry& entry, std::size_t limit);

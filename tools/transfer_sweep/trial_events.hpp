@@ -22,7 +22,9 @@ class TrialEvents {
     bool record(const engine::StationEvent& event, SampleTime limit, double clock_ppm) {
         using Kind = engine::StationEventKind;
         // The trace reads what goes on the air: receiver work and the station's queue are not.
-        if (event.kind == Kind::DecodeWork || event.kind == Kind::ItemsTaken) return false;
+        if (event.kind == Kind::DecodeWork || event.kind == Kind::ItemsTaken ||
+            event.kind == Kind::ItemsDropped)
+            return false;
         const bool timely = airEdge(event.at, clock_ppm) <= limit;
         if (event.kind == Kind::FileReceived) receipts_.push_back(timely);
         if (!timely && event.kind != Kind::FrameSent) return false;

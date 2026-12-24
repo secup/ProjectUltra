@@ -19,9 +19,21 @@ namespace ultra::sweep {
 
 namespace {
 
+Observation frameHeard(rx::RxEventKind frame) {
+    using Frame = rx::RxEventKind;
+    if (frame == Frame::DescriptorDecoded) return Observation::Descriptor;
+    if (frame == Frame::DescriptorLost) return Observation::LostDescriptor;
+    return frame == Frame::FrameDecoded ? Observation::Decoded : Observation::Failed;
+}
+
+Observation ackHeard(const engine::StationEvent& event) {
+    if (event.ack_answered) return Observation::Answered;
+    if (event.frame_kind == rx::RxEventKind::FrameDecoded) return Observation::Rejected;
+    return event.evidence.start == 0 ? Observation::Late : Observation::Missed;
+}
+
 Observation kindOf(const engine::StationEvent& event) {
     using Kind = engine::StationEventKind;
-    using Frame = rx::RxEventKind;
     switch (event.kind) {
         case Kind::Calling:
             return Observation::Calling;
@@ -40,16 +52,15 @@ Observation kindOf(const engine::StationEvent& event) {
         case Kind::TransferFailed:
             return Observation::TransferFailed;
         case Kind::FrameHeard:
-            if (event.frame_kind == Frame::DescriptorDecoded) return Observation::Descriptor;
-            if (event.frame_kind == Frame::DescriptorLost) return Observation::LostDescriptor;
-            return event.frame_kind == Frame::FrameDecoded ? Observation::Decoded
-                                                           : Observation::Failed;
+            return frameHeard(event.frame_kind);
         case Kind::DecodeWork:
         case Kind::ItemsTaken:
+        case Kind::ItemsDropped:
         case Kind::Yielded:
         case Kind::IncomingCall:
         case Kind::IncomingGone:
-            // The sweep filters the first two, and its calls never cross nor wait for an operator.
+            // The sweep filters the first three, and its calls never cross nor wait for an
+            // operator.
             throw std::logic_error("no observation in call trace");
         case Kind::ControlSent:
             return Observation::ControlSent;
@@ -64,9 +75,7 @@ Observation kindOf(const engine::StationEvent& event) {
         case Kind::KeyDownTooLong:
             return Observation::KeyDownTooLong;
         case Kind::AckHeard:
-            if (event.ack_answered) return Observation::Answered;
-            if (event.frame_kind == Frame::FrameDecoded) return Observation::Rejected;
-            return event.evidence.start == 0 ? Observation::Late : Observation::Missed;
+            return ackHeard(event);
     }
     throw std::logic_error("unknown station event");
 }

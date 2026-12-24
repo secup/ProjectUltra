@@ -20,6 +20,18 @@ namespace ultra::link {
 std::optional<FileStream> encodeItem(const ItemMetadata& metadata,
                                      std::span<const std::uint8_t> original);
 
+// What one batch has room for: the stream's reach, and as many original bytes, since filling one
+// hole at the receiver can release every original at once.
+class BatchRoom {
+   public:
+    // Room for one more item; false, and nothing taken, when it does not fit.
+    bool take(std::size_t encoded_bytes, std::size_t original_bytes);
+
+   private:
+    std::size_t encoded_ = 0;
+    std::size_t original_ = 0;
+};
+
 struct PreparedBatch {
     FileStream stream;
     // One exclusive end per logical item, measured before any caller's callsign item.
@@ -40,8 +52,8 @@ class ContentQueue {
     std::size_t plannedItems() const;
     PreparedBatch take() { return take(plannedItems()); }
     PreparedBatch take(std::size_t items);
-    // Drops all but the first `items`.
-    void keep(std::size_t items);
+    // Drops all but the first `items`; returns how many went.
+    std::size_t keep(std::size_t items);
 
    private:
     std::deque<FileStream> items_;

@@ -12,7 +12,6 @@
 #include "app/contact_log.hpp"
 #include "base/rung.hpp"
 #include "engine/station_core.hpp"
-#include "session/call_types.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::app {
@@ -21,11 +20,11 @@ enum class CallPhase : std::uint8_t { Idle, Calling, Connected };
 
 struct CallStatus {
     CallPhase phase = CallPhase::Idle;
-    std::string peer;  // the call's other station; empty when the engine gave no name for it
+    std::string peer;  // the call's other station; empty until its callsign is proven
     // The last decoded frame's: its channel SNR (dB in 3 kHz) and how far off the peer's dial is.
     std::optional<double> snr_db;
     std::optional<double> cfo_hz;
-    std::optional<RungCode> rung;  // the call's data rung, once an event gives it
+    std::optional<RungCode> rung;  // the call's latest data rung, once there is one
     bool duty_exceeded = false;    // past the rig's rating, if the operator set one
 };
 
@@ -33,50 +32,76 @@ class CallTracker {
    public:
     explicit CallTracker(ContactLog& log) : log_(log) {}
 
-    // The operator dialled `to`, its call to carry the log's entries `batch`, in order. The engine
-    // may hold the call back until the air is free: it is Calling from here.
-    void dialled(const wire::Callsign& to, std::vector<std::uint64_t> batch);
-    // The operator hung up: a dial the engine has not begun is over; it reports any other itself.
+    // The operator dialled `to` under `number`, never used before; its request announces the queued
+    // entries `batch`. The engine may hold the call back until the air is free: it is Calling from
+    // here.
+    void dialled(std::uint32_t number, const wire::Callsign& to, std::vector<std::uint64_t> batch);
+    // The operator hung up. A dial the engine has not begun no longer shows; its end is still to
+    // come, as any other's.
     void hungUp();
+    // Every event but those of the core's queue (Outbox).
     void take(const engine::StationEvent& event);
+    // A call's sender took these entries (ItemsTaken): each has one outcome from here.
+    void taken(const engine::StationEvent& event, std::vector<std::uint64_t> entries);
+    // What the engine shows between events. It may be a step older or newer than they are.
+    void look(const engine::StationStatus& now);
     void received(engine::ReceivedItem item);
     void notice(const std::string& text) { notices_.push_back(text); }
-    // The station is no more: a call still up is over.
+    // The station is no more, and gives no more events: whatever is still open ends here.
     void stationGone();
 
-    // Whether the call under way carries queued entry `id`, or may yet.
+    // Whether a dial under way has announced queued entry `id`.
     bool carries(std::uint64_t id) const;
+    // The other station of the call `event` is of; empty when its callsign is not known.
+    std::string stationOf(const engine::StationEvent& event) const;
     const CallStatus& status() const { return status_; }
     // What happened, in plain words, oldest first.
     const std::vector<std::string>& notices() const { return notices_; }
 
    private:
+    // From the operator's call to the engine's one end for its number.
     struct Dial {
+        std::uint32_t number = 0;
         wire::StationHash to;
-        std::vector<std::uint64_t> batch;
-        std::size_t delivered = 0;  // the batch's first entries, received whole
-        bool begun = false;         // the engine keyed its first request
-        // The engine's sender took the batch: from here it is sent once, or lost.
-        bool taken = false;
+        std::string name;
+        std::vector<std::uint64_t> announced;  // until its sender takes them
+        bool begun = false;                    // the engine keyed its first request
+        bool hung_up = false;
+    };
+    // The call that is up, `dial` 0 when it came in.
+    struct Up {
+        std::uint32_t dial = 0;
+        wire::StationHash peer;
+        std::string name;
+    };
+    // What one turn of a call sends: its entries, the first `delivered` received whole.
+    struct Batch {
+        std::uint32_t dial = 0;
+        std::uint16_t seq = 0;
+        std::uint16_t turn = 0;
+        std::vector<std::uint64_t> entries;
+        std::size_t delivered = 0;
     };
 
-    std::string nameOf(wire::StationHash station) const;
+    const Dial* dial(std::uint32_t number) const;
+    const Dial* calling() const;
+    std::vector<Batch>::iterator batchOf(const engine::StationEvent& event);
     void observe(const engine::StationEvent& event);
     void connected(const engine::StationEvent& event);
-    void batchTaken();
-    void itemSent();
+    void ended(const engine::StationEvent& event);
+    void itemSent(const engine::StationEvent& event);
     void transferFailed(const engine::StationEvent& event);
-    void batchLost(const std::string& why);
-    void callOver(const std::string& why);
+    void fail(const Batch& batch, const std::string& why);
     void heard(const engine::StationEvent& event);
-    void controlSent(session::ControlJob job);
+    void showCall();
 
     ContactLog& log_;
     CallStatus status_;
     std::vector<std::string> notices_;
-    std::optional<Dial> dial_;  // the operator's last, until its call is over
-    bool answering_ = false;    // this station answered a caller since it last called
-    std::map<std::uint32_t, std::string> names_;  // every station dialled, by its hash
+    std::vector<Dial> dials_;  // oldest first
+    std::optional<Up> up_;
+    std::vector<Batch> batches_;                  // without an outcome yet, oldest first
+    std::map<std::uint32_t, std::string> names_;  // callsigns dialled or proven, by their hash
 };
 
 }  // namespace ultra::app

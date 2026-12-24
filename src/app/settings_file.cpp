@@ -75,6 +75,7 @@ void eachSetting(Settings& s, const Visit& visit) {
     visit("tx_level", s.tx_level);
     visit("bandwidth_hz", s.band);
     visit("take_calls", s.take_calls);
+    visit("keep_open", s.keep_open);
     visit("duty_window_min", s.duty_window_min);
     visit("duty_limit_pct", s.duty_limit_pct);
     visit("duty_longest_s", s.duty_longest_s);

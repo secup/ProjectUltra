@@ -21,12 +21,10 @@ std::size_t plan(const std::deque<FileStream>& items, PreparedBatch* batch,
     std::size_t total = 0;
     std::size_t original = 0;
     std::size_t count = 0;
+    BatchRoom room;
     for (const auto& content : items) {
         if (count++ == limit) break;
-        // Filling one hole can release every original in the batch at once.
-        if (content.bytes.size() > wire::kStreamLimit - total ||
-            content.original_bytes > wire::kStreamLimit - original)
-            break;
+        if (!room.take(content.bytes.size(), content.original_bytes)) break;
         total += content.bytes.size();
         original += content.original_bytes;
         if (batch) batch->ends.push_back(static_cast<std::uint32_t>(total));
@@ -36,6 +34,15 @@ std::size_t plan(const std::deque<FileStream>& items, PreparedBatch* batch,
 }
 
 }  // namespace
+
+bool BatchRoom::take(std::size_t encoded_bytes, std::size_t original_bytes) {
+    if (encoded_bytes > wire::kStreamLimit - encoded_ ||
+        original_bytes > wire::kStreamLimit - original_)
+        return false;
+    encoded_ += encoded_bytes;
+    original_ += original_bytes;
+    return true;
+}
 
 std::optional<FileStream> encodeItem(const ItemMetadata& metadata,
                                      std::span<const std::uint8_t> original) {
@@ -79,9 +86,11 @@ std::size_t ContentQueue::plannedItems() const {
     return batch.ends.size();
 }
 
-void ContentQueue::keep(std::size_t items) {
-    while (items_.size() > items)
+std::size_t ContentQueue::keep(std::size_t items) {
+    std::size_t gone = 0;
+    for (; items_.size() > items; ++gone)
         items_.pop_back();
+    return gone;
 }
 
 PreparedBatch ContentQueue::take(std::size_t items) {

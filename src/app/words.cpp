@@ -120,10 +120,6 @@ std::string queuedText(std::size_t next_call, std::size_t later) {
     return text;
 }
 
-std::string peerText(const LogEntry& entry) {
-    return entry.peer.empty() ? "unknown" : entry.peer;
-}
-
 std::string progressText(const LogEntry& entry) {
     switch (entry.progress) {
         case Progress::Queued:

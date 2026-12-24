@@ -8,7 +8,7 @@ one library, so a change here reaches all of them. It holds no modem logic and n
 ## Interface
 
 - **`app/operator_settings.hpp`:** `OperatorSettings`, in an operator's units (callsign, sound card
-  names, VOX times, transmit level, band, whether to take calls, the rig's duty rating).
+  names, VOX times, transmit level, band, whether to take calls and to keep one open, the duty rating).
   `planStation` turns them into the engine's settings and the card's, or refuses them in plain
   words. It is the only such check: `station_live` runs it too.
 - **`app/settings_file.hpp`:** the settings on disk, one `name = value` a line. A file with an
@@ -20,6 +20,8 @@ one library, so a change here reaches all of them. It holds no modem logic and n
   `notices()` show it.
 - **`app/contact_log.hpp`:** every message and file, sent or received, and what became of it:
   queued, sending, delivered, or failed and why.
+- **`app/outbox.hpp`:** `Outbox`, what waits to be sent and what of it a call has a hold on
+  (`StationController::outbox()`).
 - **`app/received_constellation.hpp`:** `ReceivedConstellation`, the OFDM constellation being
   received, ready to draw (`StationController::constellation()`).
 - **`app/card.hpp`:** `Card`, a sound card that runs or says why it does not (lost, moved, stalled,
@@ -31,36 +33,46 @@ one library, so a change here reaches all of them. It holds no modem logic and n
 One frontend thread calls the controller. The card's callback goes straight to `StationCore`, which
 never waits for a look (engine.md, Threads). A lost card is seen at the next `update()`.
 
-## The tracker
+## The outbox
 
-`CallTracker` reads the engine's events and decides nothing. A log entry's course:
+`Outbox` holds what the operator queued for each station, and knows how much of it the core has. The
+core takes and drops items in its own steps, a moment behind the frontend, so the outbox moves an
+entry only on the core's word:
 
-- A queued entry goes to the core when its station is called. The batch is bounded by what its
-  entries can take of the stream uncompressed, so the engine always carries it whole and the log
-  knows which entries a call holds.
-- It is Sending once the engine's sender took the batch: as this station's call comes up, or with a
-  first burst before that. From there it is delivered, or failed: the engine never sends it twice.
-- A dial whose sender never took the batch (nobody answered, or this station answered the other's
-  crossing call) leaves it queued, and the core holds it for that station's next call. A station
-  turned off loses its core's copy; the next one is handed the entry anew.
-- A failed entry may still have arrived: only the receipt was lost.
+- **Queued** entries go to the core at once while the station is on, in the log's order. One queued
+  during a call so goes at this station's next turn of it, whoever placed the call.
+- **`ItemsTaken`** says how many of the first ones a call's sender took: those are Sending. A call
+  that ends without it leaves the queue as it was.
+- **A batch** is what one call's stream has room for (`link::BatchRoom`, the engine's own rule), on
+  each item's encoded size, which is worked out once, when it is queued.
+- A station turned off takes its core's queue with it; the next one is handed the entries anew.
 
-## Deleting and sending again
+Deleting and sending again:
 
-- **`remove`** takes entries off the log, any that nothing is happening to. An entry a call carries, or
-  is about to take, is refused, and all those asked for with it: the operator hangs up first.
-  `removeQueued` takes every queued entry, or one station's, and a notice says how many the call
-  under way kept.
-- **A deleted entry is never sent.** Where the core holds it from a call that never took it, the core
-  drops all it holds for that station (`StationCore::dropItems`), and the entries that stay are
-  handed anew at its next call, in the log's order. Commands are carried out in order, so no later
-  call can overtake the drop. The tracker lets go of a dial's entries only on the engine's own word
-  that it is over, or as this station is up as the answerer, or with a hang-up queued ahead of the
-  drop: no dial still counts on them.
-- **A full command queue removes nothing.** The log changes only once the core has every drop. A
-  station whose drop went through before another's was refused has its entries handed anew.
+- **`remove`** takes entries off the log. One a call carries, or has announced and is about to take,
+  is refused, and all those asked for with it: the operator hangs up first. `removeQueued` takes
+  every queued entry, or one station's, and a notice says how many the call under way kept.
+- **A deleted entry is never sent unnoticed.** The core drops all it holds for that station
+  (`dropItems`), and the entry leaves the log when `ItemsDropped` confirms it. What stays is then
+  handed anew, in the log's order; nothing for that station is handed before. When a call's sender
+  was faster, the entry stays, Sending, and a notice says so.
+- **A full command queue removes nothing.** The log changes only for drops the core was given.
 - **`sendAgain`** queues a copy of what was sent, delivered or not, as a new entry; the old one stays.
 - An entry's id is never given again, so a frontend may keep ids across a deletion.
+
+## The tracker
+
+`CallTracker` reads the engine's events and decides nothing. It guesses nothing either: each call
+placed has a number of this side's own, never used twice, and every event names the one it is of.
+
+- **A dial** ends once: not taken, ended, crossed by the other's call, which is answered first, or
+  not placed at all because another call was up. Only that last one leaves the call under way alone.
+- **A batch** is found again by its dial and turn, or by its seq in a call that came in, which has no
+  number. Each of its entries has one outcome: delivered, in order, or failed with the reason, and
+  that may follow the end of its call. One call can carry several batches, from either station.
+- A failed entry may still have arrived: only the receipt was lost.
+- **Names.** A caller's callsign comes from the engine once it is proven, with the item received or
+  the station's status. Until then the state names nobody, and "connected to" is not said.
 
 ## The constellation
 
@@ -183,21 +195,17 @@ the computer slowed on an empty battery everything took three to four times as l
 
 ## Open
 
-- **Two dials before the core's first step.** The engine's events do not say which dial they are of,
-  so the end of one given up at once ends the next one in the tracker, and what that one carries can
-  be deleted from the log although it goes on the air. The events need the dial's number.
 - The operator's PTT (CAT, RTS/DTR): `audio` has none yet, so a station keys by VOX.
-- An incoming caller's name: the engine's events carry the 24-bit address alone. A station dialled
-  before is known by name; any other shows none.
 
 ## Tests
 
 `tests/app`: two controllers over `sim::Air`, VOX both ways, run in simulated time: messages and
-files each way in separate calls, a call nobody takes, crossed calls, a hang-up mid-transfer, a stop,
+files each way in separate calls and in one kept open, a call nobody takes, crossed calls, a dial
+refused for another call, a hang-up mid-transfer, what is deleted during a call, a stop,
 a lost card, refused commands, a file whose receiver raises the speed, the constellation a file
 comes on; the settings' refusals and their file. `thisMachine()` opens real devices and is not run in
 a test.
-`test_spectrum`: a carrier's bin and leakage, a chirp followed, one picture from -40 to +10 dB of
+`test_outbox`: a core that answers late, spoken for by the test. `test_spectrum`: a carrier's bin and leakage, a chirp followed, one picture from -40 to +10 dB of
 gain, noise calmed while a weak carrier and a weak chirp stay. `test_heard_audio`: a full queue,
 clipping, silence.
 `test_constellation_image`: a dot where it belongs at any size, no trace of the

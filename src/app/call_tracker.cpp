@@ -37,46 +37,80 @@ std::string shown(const std::string& peer) {
 
 }  // namespace
 
-std::string CallTracker::nameOf(wire::StationHash station) const {
-    const auto name = names_.find(station.value);
-    return name == names_.end() ? std::string{} : name->second;
-}
-
-void CallTracker::dialled(const wire::Callsign& to, std::vector<std::uint64_t> batch) {
+void CallTracker::dialled(std::uint32_t number, const wire::Callsign& to,
+                          std::vector<std::uint64_t> batch) {
     const wire::StationHash hash = wire::hashCallsign(to);
-    names_[hash.value] = callsignText(to);
-    dial_ = Dial{.to = hash, .batch = std::move(batch)};
-    status_.phase = CallPhase::Calling;
-    status_.peer = callsignText(to);
-    notice("calling " + status_.peer);
+    const std::string name = callsignText(to);
+    names_[hash.value] = name;
+    dials_.push_back({.number = number, .to = hash, .name = name, .announced = std::move(batch)});
+    notice("calling " + name);
+    showCall();
 }
 
 void CallTracker::hungUp() {
-    if (dial_ && !dial_->begun && status_.phase == CallPhase::Calling) callOver({});
+    for (Dial& dial : dials_)
+        dial.hung_up = true;
+    showCall();
+}
+
+const CallTracker::Dial* CallTracker::dial(std::uint32_t number) const {
+    const auto found = std::ranges::find(dials_, number, &Dial::number);
+    return found == dials_.end() ? nullptr : &*found;
+}
+
+// The dial to show: the operator's last, unless they gave it up before it began.
+const CallTracker::Dial* CallTracker::calling() const {
+    const auto last = std::ranges::find_if(dials_.rbegin(), dials_.rend(), [](const Dial& dial) {
+        return dial.begun || !dial.hung_up;
+    });
+    return last == dials_.rend() ? nullptr : &*last;
+}
+
+std::string CallTracker::stationOf(const engine::StationEvent& event) const {
+    if (const Dial* const placed = dial(event.dial)) return placed->name;
+    const auto name = names_.find(event.peer.value);
+    return name == names_.end() ? std::string{} : name->second;
+}
+
+bool CallTracker::carries(std::uint64_t id) const {
+    return std::ranges::any_of(dials_, [id](const Dial& dial) {
+        return !dial.hung_up && std::ranges::find(dial.announced, id) != dial.announced.end();
+    });
+}
+
+void CallTracker::showCall() {
+    const Dial* const placed = calling();
+    status_.phase = CallPhase::Idle;
+    status_.peer.clear();
+    if (up_) {
+        status_.phase = CallPhase::Connected;
+        status_.peer = up_->name;
+    } else if (placed != nullptr) {
+        status_.phase = CallPhase::Calling;
+        status_.peer = placed->name;
+    } else {
+        status_.rung.reset();
+    }
 }
 
 void CallTracker::take(const engine::StationEvent& event) {
     using Kind = engine::StationEventKind;
     switch (event.kind) {
         case Kind::Calling:  // once an attempt
-            answering_ = false;
-            status_.phase = CallPhase::Calling;
-            status_.peer = nameOf(event.peer);
-            if (dial_) dial_->begun = true;
+            for (Dial& dial : dials_)
+                dial.begun = dial.begun || dial.number == event.dial;
+            showCall();
             break;
         case Kind::Connected:
             connected(event);
             break;
         case Kind::CallFailed:
-            notice(shown(nameOf(event.peer)) + " did not take the call");
-            callOver("the call failed");
-            break;
         case Kind::Disconnected:
-            notice("the call with " + shown(nameOf(event.peer)) + " ended");
-            callOver("the call ended before the other station confirmed it");
+        case Kind::Yielded:
+            ended(event);
             break;
         case Kind::FileSent:
-            itemSent();
+            itemSent(event);
             break;
         case Kind::TransferFailed:
             transferFailed(event);
@@ -86,20 +120,13 @@ void CallTracker::take(const engine::StationEvent& event) {
     }
 }
 
-// What is no turn of the call: the frames heard and sent, and this station's own limits. Content
-// received comes whole (received), and the rest only studies read.
+// What is no turn of the call: the frames heard, and this station's own limits. Content received
+// comes whole (received), and the rest only studies read.
 void CallTracker::observe(const engine::StationEvent& event) {
     using Kind = engine::StationEventKind;
     switch (event.kind) {
         case Kind::FrameHeard:
             heard(event);
-            break;
-        case Kind::FrameSent:
-            if (event.data_rung != kNoRung) status_.rung = event.data_rung;
-            if (event.data_frames != 0) batchTaken();
-            break;
-        case Kind::ControlSent:
-            controlSent(event.control);
             break;
         case Kind::RenderLate:
             notice("this computer prepares its transmissions too slowly");
@@ -116,87 +143,105 @@ void CallTracker::observe(const engine::StationEvent& event) {
     }
 }
 
+// A caller may prove its callsign only with its first data: look() tells of the call then.
 void CallTracker::connected(const engine::StationEvent& event) {
-    status_.phase = CallPhase::Connected;
-    status_.peer = nameOf(event.peer);
-    status_.rung = event.data_rung == kNoRung ? std::nullopt : std::optional(event.data_rung);
-    notice("connected to " + shown(status_.peer));
-    if (answering_)
-        dial_.reset();
+    up_ = Up{.dial = event.dial, .peer = event.peer, .name = stationOf(event)};
+    if (!up_->name.empty()) notice("connected to " + up_->name);
+    showCall();
+}
+
+// A dial's one end, or that of the call that came in. What its sender never took is queued still;
+// what it took has an outcome of its own, before or after this.
+void CallTracker::ended(const engine::StationEvent& event) {
+    const std::string name = shown(stationOf(event));
+    const Dial* const placed = dial(event.dial);
+    if (event.kind == engine::StationEventKind::Yielded)
+        notice(name + " called at the same time: its call is answered first");
+    else if (event.kind == engine::StationEventKind::Disconnected)
+        notice("the call with " + name + " ended");
+    else if (placed != nullptr && !placed->begun)
+        notice(name + " was not called: another call was under way");
     else
-        batchTaken();
+        notice(name + " did not take the call");
+    if (up_ && up_->dial == event.dial && event.kind == engine::StationEventKind::Disconnected)
+        up_.reset();
+    std::erase_if(dials_, [&event](const Dial& dial) { return dial.number == event.dial; });
+    showCall();
 }
 
-bool CallTracker::carries(std::uint64_t id) const {
-    return dial_ && std::ranges::find(dial_->batch, id) != dial_->batch.end();
-}
-
-// Only a caller sends data, and its sender takes the dial's batch as the call comes up, or with a
-// first burst before that. A dial that ended by answering the other station leaves its batch
-// queued.
-void CallTracker::batchTaken() {
-    if (!dial_ || dial_->taken) return;
-    dial_->taken = true;
-    for (const std::uint64_t id : dial_->batch)
+void CallTracker::taken(const engine::StationEvent& event, std::vector<std::uint64_t> entries) {
+    for (Dial& dial : dials_)
+        if (dial.number == event.dial) dial.announced.clear();
+    for (const std::uint64_t id : entries)
         log_.progress(id, Progress::Sending);
+    batches_.push_back(
+        {.dial = event.dial, .seq = event.seq, .turn = event.turn, .entries = std::move(entries)});
+}
+
+// The dial's number and the turn name a batch, whose first burst and full call differ in seq; a
+// call that came in has its seq alone.
+std::vector<CallTracker::Batch>::iterator CallTracker::batchOf(const engine::StationEvent& event) {
+    return std::ranges::find_if(batches_, [&event](const Batch& batch) {
+        return batch.dial == event.dial && batch.turn == event.turn &&
+               (event.dial != 0 || batch.seq == event.seq);
+    });
 }
 
 // The engine's receipts come one an item, in the batch's order.
-void CallTracker::itemSent() {
-    if (!dial_ || dial_->delivered == dial_->batch.size()) return;
-    log_.progress(dial_->batch[dial_->delivered++], Progress::Delivered);
+void CallTracker::itemSent(const engine::StationEvent& event) {
+    const auto batch = batchOf(event);
+    if (batch == batches_.end()) return;
+    log_.progress(batch->entries[batch->delivered++], Progress::Delivered);
+    if (batch->delivered == batch->entries.size()) batches_.erase(batch);
 }
 
-// A caller's failure is its batch's, even with its first burst still on the air: the engine gives
-// it up. An answerer's is what the other station was sending.
+// One of no batch of this station's is of what the other was sending.
 void CallTracker::transferFailed(const engine::StationEvent& event) {
-    if (dial_ && !answering_ && dial_->to == event.peer) {
-        batchLost(reasonOf(event.transfer_end));
+    const auto batch = batchOf(event);
+    if (batch == batches_.end()) {
+        notice("what " + shown(stationOf(event)) +
+               " was sending did not arrive whole: " + reasonOf(event.transfer_end));
         return;
     }
-    notice("what " + shown(nameOf(event.peer)) +
-           " was sending did not arrive whole: " + reasonOf(event.transfer_end));
+    fail(*batch, reasonOf(event.transfer_end));
+    batches_.erase(batch);
 }
 
-void CallTracker::batchLost(const std::string& why) {
-    if (!dial_) return;
-    for (std::size_t k = dial_->delivered; k < dial_->batch.size(); ++k)
-        log_.progress(dial_->batch[k], Progress::Failed, why);
-    dial_.reset();
-}
-
-// A batch the sender never took is queued still, for that station's next call.
-void CallTracker::callOver(const std::string& why) {
-    if (dial_ && dial_->taken) batchLost(why);
-    dial_.reset();
-    answering_ = false;
-    status_.phase = CallPhase::Idle;
-    status_.peer.clear();
-    status_.rung.reset();
+void CallTracker::fail(const Batch& batch, const std::string& why) {
+    for (std::size_t k = batch.delivered; k < batch.entries.size(); ++k)
+        log_.progress(batch.entries[k], Progress::Failed, why);
 }
 
 void CallTracker::heard(const engine::StationEvent& event) {
-    // A descriptor is a frame of its own, accepted by its own checks; it names its burst's rung.
+    // A descriptor is a frame of its own, accepted by its own checks.
     if (event.frame_kind != rx::RxEventKind::FrameDecoded &&
         event.frame_kind != rx::RxEventKind::DescriptorDecoded)
         return;
     if (std::isfinite(event.evidence.channel_snr_db))
         status_.snr_db = event.evidence.channel_snr_db;
     if (std::isfinite(event.evidence.cfo_hz)) status_.cfo_hz = event.evidence.cfo_hz;
-    if (event.data_rung != kNoRung && status_.phase == CallPhase::Connected)
-        status_.rung = event.data_rung;
 }
 
-void CallTracker::controlSent(session::ControlJob job) {
-    answering_ = answering_ || job == session::ControlJob::ConnectAck ||
-                 job == session::ControlJob::AnswerSignature ||
-                 job == session::ControlJob::ShortConnectAck;
+void CallTracker::look(const engine::StationStatus& now) {
+    if (now.call == session::CallState::Idle) return;
+    if (now.callsign) {
+        const std::string name = callsignText(*now.callsign);
+        names_[now.peer.value] = name;
+        if (up_ && up_->peer == now.peer && up_->name.empty()) {
+            up_->name = name;
+            notice("connected to " + name);
+            showCall();
+        }
+    }
+    const Dial* const placed = calling();
+    const bool ours = up_ ? up_->peer == now.peer : placed != nullptr && placed->to == now.peer;
+    if (ours && now.rung != kNoRung) status_.rung = now.rung;
 }
 
 void CallTracker::received(engine::ReceivedItem item) {
     LogEntry entry;
     entry.direction = Direction::Received;
-    entry.peer = nameOf(item.peer);
+    entry.peer = callsignText(item.from);
     entry.content = std::move(item.content.metadata);
     entry.bytes = std::move(item.content.bytes);
     entry.progress = Progress::Delivered;
@@ -204,8 +249,13 @@ void CallTracker::received(engine::ReceivedItem item) {
 }
 
 void CallTracker::stationGone() {
-    callOver("the station stopped before the other one confirmed it");
+    for (const Batch& batch : batches_)
+        fail(batch, "the station stopped before the other one confirmed it");
+    batches_.clear();
+    dials_.clear();
+    up_.reset();
     status_.duty_exceeded = false;
+    showCall();
 }
 
 }  // namespace ultra::app

@@ -1,6 +1,7 @@
 // What the operator does with the queue and the log: nothing deleted is ever sent, and the rest
 // goes in its order.
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <span>
@@ -41,6 +42,11 @@ Texts receivedBy(const StationController& station) {
     return texts;
 }
 
+// Long enough for the stations' cores to carry out what they were told.
+void settle(SimulatedStations& on) {
+    CHECK(!on.runUntil(0.05, [] { return false; }));
+}
+
 void callThrough(SimulatedStations& on, StationController& from, const std::string& to) {
     std::string error;
     CHECK(from.call(to, error));
@@ -58,7 +64,9 @@ ULTRA_TEST(whatIsDeletedAfterAnUnansweredCallIsNeverSent) {
     const std::uint64_t two = queueText(on.a, "W1AW", "two");
     queueText(on.a, "W1AW", "three");
     callThrough(on, on.a, "W1AW");
-    CHECK(removed(on.a, {two}) && on.a.log().find(two) == nullptr);
+    CHECK(removed(on.a, {two}));
+    settle(on);
+    CHECK(on.a.log().find(two) == nullptr);
     queueText(on.a, "W1AW", "four");
     CHECK(on.b.start(error));
     callThrough(on, on.a, "W1AW");
@@ -113,6 +121,25 @@ ULTRA_TEST(whatACallCarriesIsRefusedUntilItIsHungUp) {
         CHECK(text != "later" && text != "given up");
 }
 
+// A dial given up before the core's first step ends itself, not the one made after it.
+ULTRA_TEST(anEarlierDialsEndIsNotTheNextOnes) {
+    SimulatedStations on;
+    std::string error;
+    const std::uint64_t given_up = queueText(on.a, "W1AW", "given up");
+    CHECK(on.a.call("W1AW", error) && on.a.hangUp(error) && removed(on.a, {given_up}));
+    const std::uint64_t instead = queueText(on.a, "W1AW", "instead");
+    CHECK(on.a.call("W1AW", error));
+    // One period of the card is one control step: it carries out all five commands.
+    on.air.run(480);
+    on.a.update();
+    CHECK(on.a.snapshot().call.phase == CallPhase::Calling);
+    CHECK(!on.a.remove(Ids{instead}, error) && error.ends_with("hang up first"));
+    CHECK(on.runUntilIdle(400.0));
+    CHECK(receivedBy(on.b) == Texts{"instead"});
+    CHECK(on.a.log().entries().size() == 1);
+    CHECK(std::ranges::count(on.a.log().entries(), Progress::Delivered, &LogEntry::progress) == 1);
+}
+
 ULTRA_TEST(deletingAllThatIsQueuedKeepsWhatACallCarries) {
     SimulatedStations on;
     std::string error;
@@ -127,6 +154,7 @@ ULTRA_TEST(deletingAllThatIsQueuedKeepsWhatACallCarries) {
     CHECK(on.a.log().queued().size() == 3 && !on.a.removeQueued("not a call", error));
     CHECK(on.a.removeQueued({}, error));
     CHECK(on.a.notices().back().starts_with("2 queued deleted, 1 kept"));
+    settle(on);
     CHECK(on.a.log().entries().size() == 1);
     CHECK(on.runUntilIdle(400.0));
     callThrough(on, on.a, "W1AW");
@@ -151,7 +179,10 @@ ULTRA_TEST(aFullCommandQueueRemovesNothing) {
     const std::vector<float> quiet(480);
     computer.period(quiet, played);
     station.update();
-    CHECK(removed(station, {held}) && station.log().entries().empty());
+    CHECK(removed(station, {held}));
+    computer.period(quiet, played);
+    station.update();
+    CHECK(station.log().entries().empty());
 }
 
 ULTRA_TEST(whatWasSentIsSentAgainAsANewEntry) {

@@ -2,30 +2,18 @@
 
 #include <array>
 #include <cstddef>
-#include <limits>
 #include <span>
 #include <system_error>
 #include <utility>
 
 #include "audio/playout.hpp"
-#include "link/file_stream.hpp"
-#include "link/item_header.hpp"
-#include "wire/data_frame.hpp"
+#include "link/item_metadata.hpp"
 
 namespace ultra::app {
 
 namespace {
 
 constexpr const char* kBusy = "the station is busy: try again";
-
-// What an entry takes of its call's stream at most: its bytes, sent raw when compression saves
-// none, and a header each for them and for its type and name (link::encodeItem). Batches within
-// the stream's reach on this count always go whole, so the log knows what each call carries.
-std::size_t mostStreamBytes(const LogEntry& entry) {
-    constexpr std::size_t kTypeAndNameLength = 2;
-    return entry.bytes.size() + 2 * link::kFileHeaderBytes + kTypeAndNameLength +
-           std::numeric_limits<std::uint8_t>::max();
-}
 
 // Two seconds of the card's periods.
 constexpr std::size_t kHeardBlocks = 200;
@@ -109,8 +97,13 @@ bool StationController::start(std::string& error) {
     snapshot_.capture = card_->captureName();
     snapshot_.playback = card_->playbackName();
     hung_up_ = false;
+    outbox_.hand(station_->core);
     refresh();
     return true;
+}
+
+engine::StationCore* StationController::core() {
+    return station_ ? &station_->core : nullptr;
 }
 
 void StationController::stop() {
@@ -123,31 +116,23 @@ void StationController::stopAtOnce() {
     if (station_) turnOff();
 }
 
-bool StationController::queue(const std::string& to, LogEntry entry, std::string& error) {
-    const std::optional<wire::Callsign> peer = stationNamed(to, error);
-    if (!peer) return false;
-    if (mostStreamBytes(entry) > wire::kStreamLimit) {
-        error = "it is too large to send";
-        return false;
-    }
-    entry.peer = callsignText(*peer);
-    log_.add(std::move(entry));
-    return true;
-}
-
 bool StationController::sendText(const std::string& to, const std::string& text,
                                  std::string& error) {
+    const std::optional<wire::Callsign> peer = stationNamed(to, error);
+    if (!peer) return false;
     if (text.empty()) {
         error = "the message is empty";
         return false;
     }
     LogEntry entry;
     entry.bytes.assign(text.begin(), text.end());
-    return queue(to, std::move(entry), error);
+    return outbox_.queue(*peer, std::move(entry), error);
 }
 
 bool StationController::sendFile(const std::string& to, const std::string& name,
                                  std::vector<std::uint8_t> bytes, std::string& error) {
+    const std::optional<wire::Callsign> peer = stationNamed(to, error);
+    if (!peer) return false;
     LogEntry entry;
     entry.content = {.type = link::ContentType::File, .name = name};
     entry.bytes = std::move(bytes);
@@ -155,118 +140,17 @@ bool StationController::sendFile(const std::string& to, const std::string& name,
         error = "\"" + name + "\" cannot be a file's name at the other station";
         return false;
     }
-    return queue(to, std::move(entry), error);
-}
-
-bool StationController::underWay(const LogEntry& entry) const {
-    return entry.progress == Progress::Sending ||
-           (entry.progress == Progress::Queued && tracker_.carries(entry.id));
+    return outbox_.queue(*peer, std::move(entry), error);
 }
 
 bool StationController::remove(std::span<const std::uint64_t> ids, std::string& error) {
-    std::vector<std::uint64_t> queued;
-    for (const std::uint64_t id : ids) {
-        const LogEntry* const entry = log_.find(id);
-        if (entry == nullptr || isFinished(*entry)) continue;
-        if (underWay(*entry)) {
-            error = ids.size() == 1 ? "the call under way carries it: hang up first"
-                                    : "the call under way carries some of these: hang up first";
-            return false;
-        }
-        queued.push_back(id);
-    }
-    if (!takeBack(queued)) {
-        error = kBusy;
-        return false;
-    }
-    for (const std::uint64_t id : ids)
-        log_.remove(id);
-    return true;
+    return outbox_.remove(ids, core(), error);
 }
 
 bool StationController::removeQueued(const std::string& to, std::string& error) {
-    std::string peer;
-    if (!to.empty()) {
-        const std::optional<wire::Callsign> callsign = stationNamed(to, error);
-        if (!callsign) return false;
-        peer = callsignText(*callsign);
-    }
-    std::vector<std::uint64_t> ids;
-    std::size_t stay = 0;
-    for (const LogEntry& entry : log_.entries()) {
-        if (isFinished(entry) || (!peer.empty() && entry.peer != peer)) continue;
-        if (underWay(entry))
-            ++stay;
-        else
-            ids.push_back(entry.id);
-    }
-    if (ids.empty()) {
-        error =
-            stay == 0 ? "nothing is queued" : "the call under way carries it all: hang up first";
-        return false;
-    }
-    if (!remove(ids, error)) return false;
-    std::string done = std::to_string(ids.size()) + " queued deleted";
-    if (stay != 0)
-        done += ", " + std::to_string(stay) + " kept for the call under way: hang up first";
-    tracker_.notice(done);
-    return true;
-}
-
-bool StationController::sendAgain(std::uint64_t id, std::string& error) {
-    const LogEntry* const sent = log_.find(id);
-    if (sent == nullptr || sent->direction != Direction::Sent || !isFinished(*sent)) {
-        error = "only what was sent, or failed to be, can be sent again";
-        return false;
-    }
-    LogEntry again;
-    again.content = sent->content;
-    again.bytes = sent->bytes;
-    return queue(sent->peer, std::move(again), error);
-}
-
-// Entries of theirs that stay are handed anew at the next call, in the log's order.
-bool StationController::takeBack(std::span<const std::uint64_t> ids) {
-    std::set<std::string> peers;
-    for (const std::uint64_t id : ids)
-        if (handed_.contains(id)) peers.insert(log_.entry(id).peer);
-    for (const std::string& peer : peers) {
-        const std::optional<wire::Callsign> to = wire::makeCallsign(peer);
-        if (!to || !station_->core.dropItems(*to)) return false;
-        for (const std::uint64_t id : log_.queued(peer))
-            handed_.erase(id);
-    }
-    return true;
-}
-
-// Those the core still holds from a call that never took them come first: they are the oldest.
-std::vector<std::uint64_t> StationController::nextBatch(const wire::Callsign& to) const {
-    std::vector<std::uint64_t> batch;
-    std::size_t total = 0;
-    for (const std::uint64_t id : log_.queued(callsignText(to))) {
-        const LogEntry& entry = log_.entry(id);
-        if (underWay(entry)) continue;
-        total += mostStreamBytes(entry);
-        if (total > wire::kStreamLimit) break;
-        batch.push_back(id);
-    }
-    return batch;
-}
-
-// Gives the core what it does not hold yet of `to`'s batch, and returns what the call will carry.
-// An entry the core has no room for now waits for the next call, and so does everything after it.
-std::vector<std::uint64_t> StationController::handBatch(const wire::Callsign& to) {
-    std::vector<std::uint64_t> batch = nextBatch(to);
-    for (std::size_t k = 0; k < batch.size(); ++k) {
-        if (handed_.contains(batch[k])) continue;
-        const LogEntry& entry = log_.entry(batch[k]);
-        if (!station_->core.queueItem(to, entry.content, entry.bytes)) {
-            batch.resize(k);
-            break;
-        }
-        handed_.insert(batch[k]);
-    }
-    return batch;
+    if (to.empty()) return outbox_.removeQueued({}, core(), error);
+    const std::optional<wire::Callsign> peer = stationNamed(to, error);
+    return peer && outbox_.removeQueued(callsignText(*peer), core(), error);
 }
 
 bool StationController::call(const std::string& to, std::string& error) {
@@ -279,9 +163,11 @@ bool StationController::call(const std::string& to, std::string& error) {
     else if (*peer == wire::makeCallsign(settings_.callsign))
         error = "that is this station's own callsign";
     else {
-        std::vector<std::uint64_t> batch = handBatch(*peer);
-        if (station_->core.call(*peer)) {
-            tracker_.dialled(*peer, std::move(batch));
+        const std::string name = callsignText(*peer);
+        std::vector<std::uint64_t> batch = outbox_.nextBatch(name);
+        outbox_.hand(station_->core);
+        if (outbox_.handed(name) && station_->core.call(*peer, next_dial_, settings_.keep_open)) {
+            tracker_.dialled(next_dial_++, *peer, std::move(batch));
             refresh();
             return true;
         }
@@ -340,6 +226,7 @@ void StationController::update() {
             return;
         }
     }
+    if (snapshot_.power == Power::On) outbox_.hand(station_->core);
     refresh();
 }
 
@@ -347,9 +234,15 @@ void StationController::collect() {
     std::array<engine::StationEvent, 64> events{};
     while (const std::size_t n = station_->core.poll(events))
         for (const engine::StationEvent& event : std::span(events).first(n)) {
-            tracker_.take(event);
+            if (event.kind == engine::StationEventKind::ItemsTaken)
+                tracker_.taken(event, outbox_.taken(event));
+            else if (event.kind == engine::StationEventKind::ItemsDropped)
+                outbox_.dropped(event.items);
+            else
+                tracker_.take(event);
             constellation_.heard(event);
         }
+    tracker_.look(station_->core.status());
     engine::ReceivedItem item;
     while (station_->core.takeItem(item))
         tracker_.received(std::move(item));
@@ -369,7 +262,7 @@ void StationController::turnOff() {
     snapshot_.transmitting = false;
     card_.reset();
     station_.reset();
-    handed_.clear();  // what the core held is queued still: the next station is handed it anew
+    outbox_.stationGone();
     tracker_.stationGone();
     constellation_.clear();
     snapshot_.call = tracker_.status();

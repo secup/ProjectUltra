@@ -22,9 +22,10 @@ enum class Progress : std::uint8_t { Queued, Sending, Delivered, Failed };
 struct LogEntry {
     std::uint64_t id = 0;  // never reused; the log's order
     Direction direction = Direction::Sent;
-    std::string peer;  // its callsign; empty for a caller the engine gave no name for
+    std::string peer;  // its callsign
     link::ItemMetadata content;
     std::vector<std::uint8_t> bytes;
+    std::size_t stream_bytes = 0;  // Sent's: what it takes of a call's stream, as it is encoded
     Progress progress = Progress::Queued;
     std::string why;                             // Failed's, in plain words
     std::chrono::system_clock::time_point at{};  // when it was queued, or received

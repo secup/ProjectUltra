@@ -220,7 +220,7 @@ void LogPanel::row(const LogEntry& entry) {
     ImGui::TableNextColumn();
     quietText(entry.direction == Direction::Sent ? "to" : "from");
     ImGui::SameLine();
-    wrapped(peerText(entry));
+    wrapped(entry.peer);
     ImGui::TableNextColumn();
     if (entry.content.type != link::ContentType::Message) {
         quietText("File");

@@ -95,6 +95,19 @@ ULTRA_TEST(anIdleCallCarriesWhatTheCalledStationQueues) {
     CHECK(p.a.failed_why.empty() && p.b.failed_why.empty() && simultaneous(p.a, p.b) == 0);
 }
 
+// A later turn announces no size: all that waits goes in it, item after item.
+ULTRA_TEST(aLaterTurnCarriesSeveralItems) {
+    Pair p;
+    const std::vector files{fileOf(90, 5), fileOf(400, 6), fileOf(20, 7)};
+    for (const auto& file : files)
+        CHECK(p.b.core.queueItem(p.of_a, {}, file));
+    CHECK(p.a.core.call(p.of_b, 13, true));
+    CHECK(p.until(240.0, [&] { return receipts(p.b, Kind::FileSent) == 3; }));
+    for (const auto& file : files)
+        CHECK(takeOne(p.a) == file);
+    CHECK(p.b.taken.size() == 1 && p.a.failed_why.empty() && p.b.failed_why.empty());
+}
+
 // B said Empty and hangs up: it keys nothing into A's turn, not even for a redial, and answers A's
 // next Grant with its Disconnect.
 ULTRA_TEST(aHangUpBehindAnEmptyWaitsForTheNextGrant) {

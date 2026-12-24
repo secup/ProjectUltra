@@ -52,8 +52,8 @@ ULTRA_TEST(whatOneCallCannotHoldIsSaidToWait) {
     // The call carries just that one, and no longer counts it for the next.
     CHECK(station.start(error) && station.call("W1AW", error));
     const std::vector<std::uint64_t> queued = station.log().queued();
-    CHECK(station.underWay(station.log().entry(queued[0])) &&
-          !station.underWay(station.log().entry(queued[1])));
+    CHECK(station.outbox().underWay(station.log().entry(queued[0])) &&
+          !station.outbox().underWay(station.log().entry(queued[1])));
     CHECK(desk.queuedForCall() == "2 items go with the next call");
 }
 
@@ -76,6 +76,7 @@ ULTRA_TEST(onlyWhatWouldBeLostIsAskedAbout) {
     CHECK(desk.refusal().empty() && on.a.log().queued().size() == 2);
     desk.removeQueued();
     desk.remove(queued);
+    CHECK(!on.runUntil(0.05, [] { return false; }));  // until the station has let go of them
     CHECK(on.a.log().entries().empty());
     const Desk other(on.b, {});
     CHECK(other.sentOf(on.b.log().finished()).empty());

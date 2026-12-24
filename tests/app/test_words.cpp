@@ -95,7 +95,7 @@ ULTRA_TEST(anEntryTellsHowItEnded) {
     entry.progress = Progress::Delivered;
     CHECK(progressText(entry) == "Delivered");
     entry.direction = Direction::Received;
-    CHECK(progressText(entry) == "Received" && peerText(entry) == "unknown");
+    CHECK(progressText(entry) == "Received");
     entry.progress = Progress::Failed;
     entry.why = "too little got through";
     CHECK(progressText(entry) == "Failed: too little got through");

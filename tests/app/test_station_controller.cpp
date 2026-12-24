@@ -35,7 +35,7 @@ ULTRA_TEST(aMessageAndAFileGoEachWayInTheirOwnCalls) {
         CHECK(sent.progress == Progress::Delivered && sent.peer == "W1AW");
     const LogEntry& text = on.b.log().entry(0);
     CHECK(text.direction == Direction::Received && textOf(text) == "good morning");
-    CHECK(text.peer.empty());  // the engine gives a caller's address, not its callsign
+    CHECK(text.peer == "VE2ABC");  // proven in the call, though never dialled from here
     CHECK(on.b.log().entry(1).content.name == "log.txt" && on.b.log().entry(1).bytes == file);
     const CallStatus& heard = on.b.snapshot().call;
     CHECK(heard.snr_db && *heard.snr_db > 14.0 && *heard.snr_db < 26.0);
@@ -45,7 +45,7 @@ ULTRA_TEST(aMessageAndAFileGoEachWayInTheirOwnCalls) {
     CHECK(on.b.sendFile("VE2ABC", "reply.bin", file, error));
     CHECK(on.b.call("VE2ABC", error));
     CHECK(on.runUntil(60.0, [&on] { return on.a.snapshot().call.phase == CallPhase::Connected; }));
-    CHECK(on.a.snapshot().call.peer == "W1AW");  // dialled before, so known by name
+    CHECK(on.a.snapshot().call.peer == "W1AW");
     CHECK(on.runUntilIdle(300.0));
     CHECK(on.a.log().entries().size() == 4);
     if (on.a.log().entries().size() != 4) return;

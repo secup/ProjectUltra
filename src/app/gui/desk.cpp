@@ -112,11 +112,9 @@ void Desk::queueFile() {
 std::string Desk::queuedForCall() const {
     const std::optional<wire::Callsign> to = wire::makeCallsign(form.to);
     if (!to) return {};
-    const std::vector<std::uint64_t> queued = station_.log().queued(callsignText(*to));
-    const auto free = std::ranges::count_if(
-        queued, [this](std::uint64_t id) { return !station_.underWay(station_.log().entry(id)); });
-    const std::size_t going = station_.nextBatch(*to).size();
-    return queuedText(going, static_cast<std::size_t>(free) - going);
+    const std::string peer = callsignText(*to);
+    const std::size_t going = station_.outbox().nextBatch(peer).size();
+    return queuedText(going, station_.outbox().waiting(peer).size() - going);
 }
 
 void Desk::remove(const std::vector<std::uint64_t>& ids) {
@@ -150,7 +148,7 @@ std::string Desk::questionBefore(const std::vector<std::uint64_t>& ids) const {
     std::size_t received = 0;
     for (const std::uint64_t id : ids) {
         const LogEntry* const entry = station_.log().find(id);
-        if (entry == nullptr || station_.underWay(*entry)) continue;
+        if (entry == nullptr || station_.outbox().underWay(*entry)) continue;
         if (entry->progress == Progress::Queued) ++queued;
         if (entry->direction == Direction::Received) ++received;
     }

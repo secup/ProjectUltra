@@ -94,7 +94,7 @@ class FileAssembler {
     std::optional<wire::Callsign> caller_;
 
     std::uint16_t advertised_ = 0;
-    std::size_t observed_end_ = 0;    // lower bound for a saturated announcement
+    std::size_t observed_end_ = 0;    // lower bound where no end is announced
     std::size_t cursor_ = 0;          // first unparsed byte
     std::size_t original_bytes_ = 0;  // checked before each allocation, across bursts
     std::optional<ItemMetadata> metadata_;
