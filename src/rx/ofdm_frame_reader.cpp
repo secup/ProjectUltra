@@ -212,6 +212,8 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
         outcome.stop == fec::DecodeStop::Accepted) {
         decision_.outcome = outcome;
         decision_.data_evidence = evidenceOf(candidates_[candidate], soft);
+        const bool data = candidates_[candidate].data_rung != kNoRung;
+        member_cells_ = data ? std::move(soft) : phy::OfdmSoftCells{};
     }
     if (outcome.stop != fec::DecodeStop::Accepted) return false;
     if (joined) {
@@ -335,7 +337,10 @@ OfdmDecision OfdmFrameReader::conclude(bool accepted) {
             decision_.read_cfo_hz = primary_is_other_ ? otherGrid().cfo_hz : chirp_.cfo_hz;
         }
     }
-    return decision_;
+    // Moved, never copied: they are as large as the rest of the reading together.
+    OfdmDecision decision = decision_;
+    decision.member_cells = std::move(member_cells_);
+    return decision;
 }
 
 std::optional<OfdmDecision> OfdmFrameReader::step(std::span<const dsp::Complex> stream,
@@ -384,8 +389,8 @@ std::optional<OfdmDecision> OfdmFrameReader::advance(std::span<const dsp::Comple
 
 OfdmDecision OfdmFrameReader::finish(std::span<const dsp::Complex> stream, std::size_t offset) {
     finishing_ = true;
-    const std::optional<OfdmDecision> decision = step(stream, offset);
-    return decision ? *decision : decision_;
+    std::optional<OfdmDecision> decision = step(stream, offset);
+    return decision ? std::move(*decision) : decision_;
 }
 
 }  // namespace ultra::rx

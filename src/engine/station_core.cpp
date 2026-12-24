@@ -304,8 +304,10 @@ void StationCore::Impl::receiveStep(std::span<const float> samples, SampleTime a
     receiver.push(samples, fresh);
     rx_consumed += static_cast<SampleTime>(samples.size());
     step.clear();
-    for (rx::RxEvent& event : fresh)
+    for (rx::RxEvent& event : fresh) {
+        if (takePoints(event, constellation.back())) constellation.publish();
         step.push_back(RxItem{std::move(event), std::nullopt, 0, at, 0, 0, {}});
+    }
     for (rx::AckEvent& event : fresh_acks)
         step.push_back(RxItem{std::nullopt, std::move(event), 0, at, 0, rx_ack_turn, {}});
     // The work is a copy, not a move: rx keeps its readings' reserved capacity across pushes so

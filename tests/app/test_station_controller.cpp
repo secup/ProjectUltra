@@ -5,7 +5,6 @@
 #include <vector>
 
 #include "app/station_controller.hpp"
-#include "base/splitmix64.hpp"
 #include "check.hpp"
 #include "simulated_stations.hpp"
 
@@ -17,21 +16,12 @@ std::string textOf(const LogEntry& entry) {
     return {entry.bytes.begin(), entry.bytes.end()};
 }
 
-// Bytes compression cannot shorten.
-std::vector<std::uint8_t> fileOf(std::size_t bytes) {
-    std::vector<std::uint8_t> file(bytes);
-    std::uint64_t state = 1;
-    for (std::uint8_t& byte : file)
-        byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56);
-    return file;
-}
-
 }  // namespace
 
 ULTRA_TEST(aMessageAndAFileGoEachWayInTheirOwnCalls) {
     SimulatedStations on;
     std::string error;
-    const std::vector<std::uint8_t> file = fileOf(600);
+    const std::vector<std::uint8_t> file = incompressible(600);
     CHECK(on.a.sendText("w1aw", "good morning", error));
     CHECK(on.a.sendFile("W1AW", "log.txt", file, error));
     CHECK(on.a.log().entries().front().progress == Progress::Queued);
@@ -69,7 +59,8 @@ ULTRA_TEST(aMessageAndAFileGoEachWayInTheirOwnCalls) {
 ULTRA_TEST(aFilesReceiverRaisesTheSpeed) {
     SimulatedStations on;
     std::string error;
-    CHECK(on.a.sendFile("W1AW", "big.bin", fileOf(24'000), error) && on.a.call("W1AW", error));
+    CHECK(on.a.sendFile("W1AW", "big.bin", incompressible(24'000), error) &&
+          on.a.call("W1AW", error));
     std::optional<RungCode> first;
     std::optional<RungCode> top;
     CHECK(on.runUntil(300.0, [&] {
@@ -122,7 +113,8 @@ ULTRA_TEST(crossedCallsLoseNeitherMessage) {
 ULTRA_TEST(aHangUpFailsWhatWasStillGoing) {
     SimulatedStations on;
     std::string error;
-    CHECK(on.a.sendFile("W1AW", "long.bin", fileOf(20'000), error) && on.a.call("W1AW", error));
+    CHECK(on.a.sendFile("W1AW", "long.bin", incompressible(20'000), error) &&
+          on.a.call("W1AW", error));
     CHECK(on.runUntil(100.0, [&on] { return on.a.log().entry(0).progress == Progress::Sending; }));
     CHECK(on.a.hangUp(error));
     CHECK(on.runUntilIdle(300.0));

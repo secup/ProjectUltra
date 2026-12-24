@@ -19,6 +19,7 @@
 #include "base/units.hpp"
 #include "check.hpp"
 #include "engine/call_trace.hpp"
+#include "engine/member_points.hpp"
 #include "engine/station_core.hpp"
 #include "session/call_control.hpp"
 #include "sim/keying.hpp"
@@ -89,6 +90,8 @@ struct Station {
     std::vector<StationEvent> frames_heard;       // every FrameHeard, decoded or failed
     std::vector<StationEvent> work;               // DecodeWork, kept apart from `events`
     std::vector<StationEvent> too_long;           // each KeyDownTooLong whole (its span)
+    bool looks = false;                           // its frontend takes the constellation
+    std::vector<MemberPoints> constellations;     // each one taken
     std::vector<StationEvent> buffer = std::vector<StationEvent>(64);
 
     // A VOX radio: it keys on the audio, swallows its attack and hangs (the simulator's keying).
@@ -130,6 +133,8 @@ struct Station {
     }
 
     void poll() {
+        if (MemberPoints points; looks && core.takeConstellation(points))
+            constellations.push_back(points);
         const std::size_t n = core.poll(buffer);
         for (std::size_t i = 0; i < n; ++i)
             if (buffer[i].kind == StationEventKind::FrameSent) {

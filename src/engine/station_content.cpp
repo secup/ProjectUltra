@@ -33,6 +33,12 @@ bool StationCore::takeItem(ReceivedItem& item) {
     return impl_->files_out.tryPop(item);
 }
 
+bool StationCore::takeConstellation(MemberPoints& points) {
+    const MemberPoints* newest = impl_->constellation.take();
+    if (newest != nullptr) points = *newest;
+    return newest != nullptr;
+}
+
 bool StationCore::takeFile(std::vector<std::uint8_t>& file) {
     ReceivedItem item;
     if (!takeItem(item)) return false;

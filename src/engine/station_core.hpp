@@ -15,6 +15,7 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "engine/call_trace.hpp"
+#include "engine/member_points.hpp"
 #include "engine/ofdm_wishes.hpp"
 #include "engine/station_settings.hpp"
 #include "fec/codec.hpp"
@@ -197,6 +198,11 @@ class StationCore {
 
     // Frontend: the oldest file received whole and not yet taken (after FileReceived).
     bool takeFile(std::vector<std::uint8_t>& file);
+
+    // Frontend, one thread: the constellation of the newest OFDM DATA member read since the last
+    // take, decoded or failed; false when there was none. One not taken in time is replaced by the
+    // next: the receiver never waits for a look.
+    bool takeConstellation(MemberPoints& points);
 
     // Any thread: a key-down is on the air or waiting in the playout.
     bool transmitting() const;

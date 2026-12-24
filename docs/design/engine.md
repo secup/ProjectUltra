@@ -14,6 +14,7 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   - commands `call(to)` and `hangUp()`. A false return means the command queue was full.
     A queued call to this station's own hash produces `CallFailed` without a transmission.
   - `poll(events)` for `StationEvent`s;
+  - `takeConstellation(points)`: the newest OFDM member's received points (The constellation);
   - `now()`.
 - **`engine/station_settings.hpp`** holds `StationSettings` and `validStationSettings`.
   Settings include the callsign, transmit peak, keying (`audio::KeyingTiming`), threading
@@ -91,7 +92,8 @@ samples delivered (SPEC, standard 8).
     period, and a separate test keeps it held to check the sample backlog diagnostic.
   - Playout's `busy()` and `readyToKey()` read the callback's state through atomics ordered so
     that control never sees a key-down in neither the queue nor the transmitter.
-  Between the threads, every hand-off is an `audio::SpscQueue`:
+  Between the threads, every hand-off is an `audio::SpscQueue`, but for the constellation, where
+  only the newest counts (`audio::NewestSlot`):
 
 | From -> to | Queue of | Producer | Consumer |
 | --- | --- | --- | --- |
@@ -102,6 +104,7 @@ samples delivered (SPEC, standard 8).
 | frontend -> control | commands | frontend | control |
 | control -> frontend | `StationEvent` | control | frontend |
 | control -> receiver | the acceptance, from its next push | control | receiver |
+| receiver -> frontend | `MemberPoints`, the newest alone | receiver | frontend |
 
 **Where a job leaves session.** Inline hands Playout a job in the period it keys, so a hang-up up
 to the key edge revokes it. Threads runs control beside the callback, so it hands Playout a job
@@ -178,6 +181,29 @@ last member skips (and is resent the next round).
   checked at construction). The receiver always runs the primary. The slowest station, declaring
   decode_bound = ofdm.read, answers inside the envelope (`test_answer_envelope`); its alternate and
   re-read do not fit there and are skipped. A station with ordinary buffers and CAT has about 1 s.
+
+## The constellation
+
+`takeConstellation(MemberPoints&)` gives a frontend what the receiver saw of the newest OFDM DATA
+member, decoded or failed: its modulation, rung, band, end and length, the measured EVM, and its
+points.
+
+- **The receiver's own.** They are the cells its soft bits came from (`rx::RxEvent::cells`), of the
+  attempt the event's evidence describes, each as z / g = y / H^ with its noise power 1 / g. Nothing
+  is demodulated or equalised again, and the ideal points are phy's tables as they stand.
+- **All of them.** A member is 2592 data cells on every rung and band (`phy::kOfdmMemberCells`), so
+  `MemberPoints` holds them all and none is chosen. A cell of an unheard symbol has no point.
+- **The EVM** is the evidence's (`hard_evm_db`, its sign turned): error power over reference power,
+  each point against the nearest ideal one. Where the nearest is often the wrong one, at low SNR, it
+  reads better than the truth.
+- **Robust frames and descriptors give none.**
+- **What it costs.** rx moves the cells it already holds into the event. The receive step copies
+  them once into a slot built with the station (31 KB, 5 to 15 us a member on an Apple M4, against
+  1.3 s of air or more) and publishes it by one atomic exchange, whether anyone looks or not. No
+  lock, no wait, and no allocation of its own. A member not taken is replaced by the next, so a
+  frontend that never asks changes nothing: `test_member_points` runs one call both ways and
+  compares every sample both stations sent and every reading. In Inline it is there as soon as the
+  receiver read it, ahead of the member's `FrameHeard`, which waits for the decode bound.
 
 ## What is built (M2)
 

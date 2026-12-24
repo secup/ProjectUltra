@@ -15,6 +15,7 @@
 #include <thread>
 #include <vector>
 
+#include "audio/newest_slot.hpp"
 #include "audio/playout.hpp"
 #include "audio/spsc_queue.hpp"
 #include "base/rung.hpp"
@@ -25,6 +26,7 @@
 #include "engine/data_sender.hpp"
 #include "engine/duty_meter.hpp"
 #include "engine/frontend_events.hpp"
+#include "engine/member_points.hpp"
 #include "engine/receiver_request.hpp"
 #include "engine/render_ahead.hpp"
 #include "engine/station_core.hpp"
@@ -341,6 +343,7 @@ struct StationCore::Impl {
     std::vector<rx::AckEvent> fresh_acks;
     std::vector<rx::AckEvent> stale_acks;  // an ended call's, on the other band
     std::vector<RxItem> step;
+    audio::NewestSlot<MemberPoints> constellation;  // receiver -> frontend
     SampleTime rx_consumed = 0;  // the stream position of the receiver's next sample
 
     // Inline.

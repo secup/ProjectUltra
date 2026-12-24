@@ -235,11 +235,16 @@ void StationController::update() {
 void StationController::collect() {
     std::array<engine::StationEvent, 64> events{};
     while (const std::size_t n = station_->core.poll(events))
-        for (const engine::StationEvent& event : std::span(events).first(n))
+        for (const engine::StationEvent& event : std::span(events).first(n)) {
             tracker_.take(event);
+            constellation_.heard(event);
+        }
     engine::ReceivedItem item;
     while (station_->core.takeItem(item))
         tracker_.received(std::move(item));
+    if (engine::MemberPoints points; station_->core.takeConstellation(points))
+        constellation_.add(points, station_->core.now());
+    constellation_.advance(station_->core.now());
 }
 
 void StationController::turnOff() {
@@ -255,6 +260,7 @@ void StationController::turnOff() {
     station_.reset();
     handed_.clear();  // what the core held is queued still: the next station is handed it anew
     tracker_.stationGone();
+    constellation_.clear();
     snapshot_.call = tracker_.status();
 }
 

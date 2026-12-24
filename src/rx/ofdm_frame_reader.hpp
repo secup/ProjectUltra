@@ -89,6 +89,8 @@ struct OfdmDecision {
     std::size_t copies = 1;  // the receptions the accepted block was decoded from
     // The named DATA member's primary soft bits, for its copies; empty without a decode.
     std::vector<float> member_llrs;
+    // The data cells `data_evidence` was read from, a DATA member's alone; empty without one.
+    phy::OfdmSoftCells member_cells;
     // Use the accepted read's prior and evidence, or the named primary's on refusal.
     // The wrong CFO can look like Doppler. No value if the selected read had no prior.
     std::optional<phy::PriorChoice> prior;
@@ -201,6 +203,7 @@ class OfdmFrameReader {
     std::vector<double> named_noise_;
     std::vector<float> named_llrs_;
     std::vector<float> named_posterior_;
+    phy::OfdmSoftCells member_cells_;  // the decision's, until it is taken
 };
 
 }  // namespace ultra::rx

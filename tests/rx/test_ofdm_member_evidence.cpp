@@ -3,11 +3,15 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
+#include <optional>
 #include <span>
 #include <utility>
+#include <vector>
 
 #include "base/rung.hpp"
+#include "base/units.hpp"
 #include "check.hpp"
 #include "fec/codec.hpp"
 #include "ofdm_air.hpp"
@@ -43,13 +47,13 @@ struct Member {
     test::OfdmAir air;
 
     Member(const phy::OfdmGeometry& geometry, const Rung& rung, double dial,
-           std::size_t cells = 2592)
+           std::size_t cells = 2592, double snr_db = 30.0)
         : codec(test::ofdmCode(rung, cells)),
           tables(phy::ofdmTables({.geometry = geometry,
                                   .modulation = rung.modulation,
                                   .pilot_spacing = phy::pilotSpacing(geometry),
                                   .air_bits = codec.spec().air_bits})),
-          air(test::ofdmAir(tables, codec, {.dial_hz = dial, .seed = 3})) {}
+          air(test::ofdmAir(tables, codec, {.snr_db = snr_db, .dial_hz = dial, .seed = 3})) {}
 
     OfdmCandidate candidate(const Signature& reducer) {
         return {.tables = &tables, .codec = &codec, .data_rung = {5}, .reducer = &reducer};
@@ -102,6 +106,11 @@ void checkSameReading(const OfdmDecision& a, const OfdmDecision& b) {
     CHECK(a.carrier_snr_db == b.carrier_snr_db);
     CHECK(a.bit_information == b.bit_information);
     CHECK(x.carriers == y.carriers);
+    CHECK(std::ranges::equal(a.member_cells.cells, b.member_cells.cells,
+                             [](const phy::CellStatistic& p, const phy::CellStatistic& q) {
+                                 return p.z == q.z && p.g == q.g;
+                             }));
+    CHECK(b.member_cells.cells.empty() == (y.carriers == 0));
     if (y.carriers == 0) {
         CHECK(std::isnan(x.hard_evm_db));
         CHECK(std::isnan(x.information.per_bit.front()));
@@ -157,7 +166,7 @@ ULTRA_TEST(memberEvidenceFollowsTheReportedAttempt) {
         CHECK(!missing.reread_attempted);
         CHECK(!missing.prior);
         CHECK(missing.carrier_snr_db == -std::numeric_limits<double>::infinity());
-        CHECK(missing.data_evidence.carriers == 0);
+        CHECK(missing.data_evidence.carriers == 0 && missing.member_cells.cells.empty());
         CHECK(std::isnan(missing.data_evidence.hard_evm_db));
         CHECK(std::isnan(missing.data_evidence.information.per_bit.front()));
     }
@@ -200,6 +209,51 @@ ULTRA_TEST(memberPriorAndDataFollowTheNamedPrimaryOnRefusal) {
         CHECK(retry.decode == OfdmDecode::Alternate && direct.decode == OfdmDecode::Primary);
         CHECK(direct.data_evidence.carriers == g.carriers);
         checkSameReading(retry, direct);
+    }
+}
+
+namespace {
+
+// Reads a member of `rung` sent at `snr_db` a cell and holds its cells against those sent.
+void checkScatter(const phy::OfdmGeometry& g, const Rung& rung, double snr_db) {
+    Member member(g, rung, 7.3, phy::kOfdmMemberCells, snr_db);
+    const OfdmCandidate one{
+        .tables = &member.tables, .codec = &member.codec, .data_rung = rung.code};
+    const OfdmDecision read = member.readWith(std::span(&one, 1), {}, 10.0, false);
+    const auto& cells = read.member_cells.cells;
+    CHECK(cells.size() == phy::kOfdmMemberCells);
+    std::vector<std::uint8_t> air(member.codec.spec().air_bits / 8);
+    member.codec.encode(member.air.info, air);
+    double error = 0.0;
+    double stated = 0.0;
+    for (std::size_t d = 0; d < cells.size(); ++d) {
+        const dsp::Complex sent = phy::dataCellPoint(member.tables, air, d);
+        error += std::norm(cells[d].z / cells[d].g - sent);
+        stated += 1.0 / cells[d].g;
+    }
+    // Both over the noise the air added.
+    const double noise = static_cast<double>(phy::kOfdmMemberCells) * powerRatioFromDb(-snr_db);
+    std::printf("rung %2d %2zu carriers %.0f dB: error %.2f, stated %.2f of the noise\n",
+                static_cast<int>(rung.code.value), g.carriers, snr_db, error / noise,
+                stated / noise);
+    CHECK(error > 0.9 * noise && error < 1.15 * noise);
+    CHECK(stated > 0.9 * error && stated < 1.15 * error);
+}
+
+}  // namespace
+
+// The cells a frontend draws (RxEvent::cells) against the cells sent, on every OFDM modulation and
+// both bands: each stands on its own ideal point but for the air's known noise and the estimate's
+// error, and the noise stated with it is that error's.
+ULTRA_TEST(aMembersCellsScatterByTheKnownNoise) {
+    std::optional<Modulation> last;
+    for (const RungCode code : kOfdmRungCodes) {
+        const Rung& rung = *rungOfCode(code);
+        if (last == rung.modulation) continue;
+        last = rung.modulation;
+        for (const auto& g : {phy::kWideOfdm, phy::kNarrowOfdm})
+            for (const double snr_db : {15.0, 20.0, 25.0})
+                checkScatter(g, rung, snr_db);
     }
 }
 

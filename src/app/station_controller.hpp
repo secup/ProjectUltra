@@ -14,6 +14,7 @@
 #include "app/card.hpp"
 #include "app/contact_log.hpp"
 #include "app/operator_settings.hpp"
+#include "app/received_constellation.hpp"
 #include "engine/station_core.hpp"
 
 namespace ultra::app {
@@ -71,6 +72,8 @@ class StationController {
     const ContactLog& log() const { return log_; }
     // What happened since the controller was made, in plain words, oldest first.
     const std::vector<std::string>& notices() const { return tracker_.notices(); }
+    // The OFDM constellation being received, to draw.
+    const ReceivedConstellation& constellation() const { return constellation_; }
 
    private:
     class Station;
@@ -86,6 +89,7 @@ class StationController {
     ContactLog log_;
     CallTracker tracker_{log_};
     StationSnapshot snapshot_;
+    ReceivedConstellation constellation_;
     std::set<std::uint64_t> handed_;  // the log's queued entries this station's core holds
     bool hung_up_ = false;            // Stopping: the core has the commands to end
     std::unique_ptr<Station> station_;

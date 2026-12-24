@@ -20,6 +20,8 @@ one library, so a change here reaches all of them. It holds no modem logic and n
   `notices()` show it.
 - **`app/contact_log.hpp`:** every message and file, sent or received, and what became of it:
   queued, sending, delivered, or failed and why.
+- **`app/received_constellation.hpp`:** `ReceivedConstellation`, the OFDM constellation being
+  received, ready to draw (`StationController::constellation()`).
 - **`app/card.hpp`:** `Card`, a sound card that runs or says why it does not (lost, moved, stalled,
   a bad period), and `Machine`, what a station needs of its computer: its cards, its threading, a
   seed. `thisMachine()` is the real one; a test gives the simulator's.
@@ -42,6 +44,28 @@ never waits for a look (engine.md, Threads). A lost card is seen at the next `up
   crossing call) leaves it queued, and the core holds it for that station's next call. A station
   turned off loses its core's copy; the next one is handed the entry anew.
 - A failed entry may still have arrived: only the receipt was lost.
+
+## The constellation
+
+`ReceivedConstellation` turns the engine's `MemberPoints` (engine.md, The constellation) into what a
+frontend draws. It names no modulation: the ideal points, the view and the smoothing all come from
+phy's table and the points.
+
+- **`latest()`** is the newest member's points and measurements, or null when there is nothing to
+  show: no member yet, a robust frame decoded since, the station off, or the last member faded. A
+  frontend then says there is none.
+- **`density()`** is a 256 x 256 texture of values in [0, 1], for a square of `reach()` around the
+  origin. That reaches past the outermost ideal point by as far as its nearest neighbour stands.
+  Each point is shared among the four cells around it and the whole blurred by a Gaussian. Its width
+  is the usual rule for a density from samples (the scatter, from the median error, times
+  n^(-1/6), n the points an ideal point has), at least 1.25 cells so that no dot shows the grid. The
+  blur widens a drawn cloud by 6 % (QPSK) to 14 % (64QAM): the raw points and the EVM are the
+  measure.
+- **Time** is the station's clock. A member comes up over 0.25 s and fades by e in two of its own
+  lengths, so 500 Hz members, over five times as long, stay as many members as wideband ones. Members in
+  sequence average; only when none comes does the picture darken, and at 1/256 it is gone. Another
+  modulation starts afresh.
+- **Cost, on the frontend's thread:** 0.25 to 1.2 ms a member, 7 to 25 us a look (Apple M4).
 
 ## Stopping
 
@@ -78,7 +102,8 @@ without SDL2 only the window is not built.
 
 `tests/app`: two controllers over `sim::Air`, VOX both ways, run in simulated time: messages and
 files each way in separate calls, a call nobody takes, crossed calls, a hang-up mid-transfer, a stop,
-a lost card, refused commands, a file whose receiver raises the speed; the settings' refusals and their file. `thisMachine()` opens real
+a lost card, refused commands, a file whose receiver raises the speed, the constellation a file
+comes on; the settings' refusals and their file. `thisMachine()` opens real
 devices and is not run in a test.
 `gui_pictures` draws the window's main states in memory over two simulated stations, and leaves
 their pictures in a folder when given one; `ultra_gui --self-test` draws a few frames over a computer

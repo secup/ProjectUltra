@@ -5,13 +5,16 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "app/station_controller.hpp"
 #include "base/sample_time.hpp"
+#include "base/splitmix64.hpp"
 #include "check.hpp"
 #include "sim/air.hpp"
 #include "sim/card.hpp"
@@ -74,6 +77,15 @@ inline OperatorSettings operatorOf(const std::string& callsign) {
     settings.input_latency_ms = 20.0;  // the simulated card's two periods
     settings.output_latency_ms = 0.0;
     return settings;
+}
+
+// Bytes compression cannot shorten.
+inline std::vector<std::uint8_t> incompressible(std::size_t bytes) {
+    std::vector<std::uint8_t> file(bytes);
+    std::uint64_t state = 1;
+    for (std::uint8_t& byte : file)
+        byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56);
+    return file;
 }
 
 // VE2ABC and W1AW hearing each other at 20 dB, both on.
