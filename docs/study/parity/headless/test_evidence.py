@@ -107,6 +107,29 @@ class EvidenceTest(unittest.TestCase):
                 evidence.setup(wrong, CASE, call)
         self.assertEqual((air.raw[0], air.raw[1]), (35.15625, 70.3125))
 
+    def test_a_burst_holds_its_rungs_window(self):
+        windows = {"wide": (1, 3, 6) + (13,) * 10, "narrow": (1, 2, 0) + (2,) * 10}
+        call = replace(result(), elapsed_s=1000)
+        for band, most in windows.items():
+            air, case = evidence.AIR[band], replace(CASE, kind="message", band=band)
+            for r, members in zip(evidence.RUNGS, most):
+                if not members:
+                    continue
+                row = dict(empty_setup(), seed="21", kind="message", bytes="100", band=band,
+                           policy="provisional", setup="short", stream_bytes="50",
+                           picked_rung=str(r), first_sent_rung=str(r),
+                           occupied_hz=str(air.occupied_hz), shannon_bps=str(air.shannon(5)))
+                row.update({f"bursts_r{r}": "1", f"raw_bps_r{r}": repr(air.raw[r - 1])})
+                for n in (members, members + 1):
+                    size = n * evidence.CAPACITY[r - 1]
+                    row.update({f"members_r{r}": str(n), "capacity_bytes": str(size)})
+                    with self.subTest(band=band, rung=r, members=n):
+                        if n == members:
+                            self.assertEqual(evidence.setup(row, case, call).capacity, size)
+                        else:
+                            with self.assertRaisesRegex(ValueError, "member count"):
+                                evidence.setup(row, case, call)
+
     def test_a_first_burst_starts_the_transfer_before_the_connection(self):
         v2 = dict(ROW, generation="v2", costs="slowest", first_data="30", caller_up="100",
                   received="80", confirmed="100")

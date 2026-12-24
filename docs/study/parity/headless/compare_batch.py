@@ -72,12 +72,15 @@ def check_call(row, case):
         # A fallback attempt or a first burst can end without a connection.
         require(picked == 0, "rung without setup")
     else:
-        require(picked in RUNGS and case.air.members[picked - 1] and fallback == int(mode in FALLBACKS), "setup conflict")
+        require(picked in RUNGS and case.air.members[picked - 1] and
+                fallback == int(mode in FALLBACKS), "setup conflict")
     turns, members, elapsed = row["bursts"], row["members"], row["elapsed"]
     require(0 < elapsed <= case.limit, "elapsed")
-    require(0 <= turns <= members <= min(max(case.air.members) * turns, elapsed), "invalid DATA counts")
     require(sent in (0,) + RUNGS and bool(sent) == bool(turns) and
             (not sent or case.air.members[sent - 1]), "first DATA rung")
+    # The opening burst is at its own rung, a later one at any.
+    most = case.air.members[sent - 1] + (turns - 1) * max(case.air.members) if sent else 0
+    require(0 <= turns <= members <= min(most, elapsed), "invalid DATA counts")
     require(row["timeout"] in (0, 1) and (not row["timeout"] or elapsed == case.limit),
             "timeout")
 
@@ -98,18 +101,19 @@ def check_stream(rows, received, case):
     require(prefix + sum(r["encoded"] for r in rows) <= 2**24, "batch too large")
     if not any(received):
         return
-    # Aggregate counts name only the opening rung. Give any unknown later
-    # members the largest possible capacity when checking this lower bound.
+    # Aggregate counts name only the opening rung. It sent at least the members
+    # the later bursts cannot hold. Give the others the largest capacity.
     sent = row["first_sent_rung"]
     require(sent, "receipt without completed DATA")
     needed = prefix + sum(r["encoded"] for r, at in zip(rows, received) if at)
-    capacity = CAPACITY[sent - 1]
+    later = (row["bursts"] - 1) * max(case.air.members)
+    opening = max(1, row["members"] - later)
+    capacity = opening * CAPACITY[sent - 1]
     raw = case.air.raw[sent - 1]
-    extra = capacity if row["bursts"] == 1 else max(CAPACITY)
     # Frame 4 answers a caller whose first burst was not read: its members carried nothing.
     missed = row["setup"] == "burst-short"
     require(not missed or row["bursts"] > 1, "receipt from a missed first burst")
-    require(needed <= (0 if missed else capacity) + (row["members"] - 1) * extra,
+    require(needed <= (0 if missed else capacity) + (row["members"] - opening) * max(CAPACITY),
             "receipt exceeds DATA capacity")
     rate = 8 * needed * HZ / row["elapsed"]
     require(rate <= case.air.shannon(case.snr_db) and

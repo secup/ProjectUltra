@@ -63,7 +63,7 @@ def one_filter(text):
 class Air:
     occupied_hz: float
     raw: tuple  # bit/s per rung, zero for one the band lacks
-    members: tuple  # the most in one burst, per rung
+    members: tuple  # the most in one burst of 19 seconds, per rung
 
     def shannon(self, snr_db):
         return self.occupied_hz * math.log2(1 + 10 ** (snr_db / 10) * 3000 / self.occupied_hz)
@@ -75,7 +75,7 @@ AIR = {
     "wide": Air(59 * HZ / 1024,
                 (480 * HZ / (160 * 16 * 8 * 24), 480 * HZ / (80 * 16 * 8 * 24),
                  480 * HZ / (121 * 1024)) + tuple(59 * HZ / 1152 * b for b in BITS),
-                (16,) * 13),
+                (1, 3, 6) + (13,) * 10),
     "narrow": Air(21 * HZ / 2048,
                   (480 * HZ / (160 * 16 * 2 * 128), 480 * HZ / (80 * 16 * 2 * 128), 0.0) +
                   tuple(21 * HZ / 2240 * b for b in BITS),
