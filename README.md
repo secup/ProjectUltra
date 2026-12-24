@@ -44,8 +44,8 @@ section in the same PR. The gates are SPEC's (Build order); each result is in th
 | M4 OFDM PHY | done | every rung decodes at or below v1's measured anchors (`docs/design/phy.md`, the M4 gate) |
 | M5 OFDM link | **gate passed**, left: S4's timing on the Pi 5 and S5a's acceptance | the wideband matrix against v1, every cell passing its registered rule: [138 of 138](https://github.com/secup/ProjectUltra/issues/368#issuecomment-7979452624) at 9d3b7de1, two of them level with v1 within the error, in simulated audio |
 | M6 Narrowband (500 Hz) | in progress | a whole contact runs behind a 500 Hz filter in the simulator; its speed table, first burst and short chirp are measured; the match against v1 is left |
-| M7 Session features | to do | |
-| M8 Frontends (GUI, TNC, CLI) | to do | |
+| M7 Session features | under way | |
+| M8 Frontends (GUI, TNC, CLI) | under way | |
 | M9 Parity and cut-over | to do | |
 
 M5 is built in slices, each a working link that the next one extends:
@@ -286,10 +286,12 @@ in `K_max`.
 
 ### M8 Frontends
 
-The status a frontend shows (call, rung, signal heard, transfer progress, receive level) is written
-([engine.md](docs/design/engine.md#status); Windows).
+The status a frontend shows (call, rung, signal heard, transfer progress, receive level, whether a
+frame is being received) is written ([engine.md](docs/design/engine.md#status); Windows). Every call
+an operator places has a number, which its events carry, and every item it took ends in one report,
+a hang-up's included (engine.md, A call's number; Windows).
 PTT by a serial port's RTS or DTR line or by CAT through rigctld is written
-([audio.md](docs/design/audio.md#ptt); Windows). Next: a try against a real rigctld and a real
+([audio.md](docs/design/audio.md#ptt); Windows); a command that hangs is told while it does. Next: a try against a real rigctld and a real
 serial interface. A recording of all a station hears and plays, off by default, is written
 ([audio.md](docs/design/audio.md#recording); Windows).
 
