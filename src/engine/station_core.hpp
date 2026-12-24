@@ -17,6 +17,7 @@
 #include "engine/call_trace.hpp"
 #include "engine/ofdm_wishes.hpp"
 #include "engine/station_settings.hpp"
+#include "engine/station_status.hpp"
 #include "fec/codec.hpp"
 #include "link/file_stream.hpp"
 #include "link/item_metadata.hpp"
@@ -220,6 +221,13 @@ class StationCore {
     // what is left. For a tool's forced end, with the station no longer running (Threads: after
     // stop()); the station records nothing after it.
     void finishTrace();
+
+    // Any thread: the call as control's last step left it, one consistent copy. Control never
+    // waits for a reader.
+    StationStatus status() const;
+    // The highest level heard since the last take, 1 at full scale, the station's own key-downs
+    // left out. One consumer: each take starts over.
+    float takeHeardPeak();
 
     // Samples the card has delivered: the station's clock.
     SampleTime now() const;

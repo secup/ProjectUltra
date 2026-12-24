@@ -957,6 +957,23 @@ A half-duplex station hears nothing from its key until it hears again: the recei
 every heard sample `Playout::deaf` covers (air time: the card position minus its input latency).
 A rig's USB audio may carry its own transmit monitor; the receiver must never decode it.
 
+## Status
+
+What a frontend shows between events. It decides nothing.
+
+- **`StationCore::status()`** (`engine/station_status.hpp`): the call's state, peer, callsign, seq
+  and band, the latest DATA burst's rung, the peer's signal as heard here, and the transfer's
+  bytes, done of total. Control fills it at the end of every step and readers get one consistent
+  copy. The copy sits behind a lock that control only tries: if a reader holds it, control leaves
+  the old copy until its next step, a period later.
+- **The transfer** is counted in bytes of the encoded stream, headers included: at the sender
+  those acknowledged without a gap, at the receiver those held. The total is absent at a receiver
+  whose caller named no size or one past its field's reach.
+- **The reading** is how this station hears its peer, from the latest decoded frame that a chirp
+  headed. How the peer hears this station is not on the wire.
+- **`takeHeardPeak()`:** the highest level heard since the last take, for one consumer. The
+  station's own key-downs are left out, so a frontend can show the receive level.
+
 ## Duty
 
 The transmitter's duty is the operator's (session.md, Duty): the station shows it and, only where

@@ -164,6 +164,18 @@ std::optional<std::vector<std::size_t>> FileAssembler::missingRuns(
     return runs;
 }
 
+std::uint32_t FileAssembler::heldBytes() const {
+    std::size_t bytes = 0;
+    for (const auto& [from, to] : held_)
+        bytes += to - from;
+    return static_cast<std::uint32_t>(bytes);
+}
+
+std::optional<std::uint32_t> FileAssembler::streamBytes() const {
+    if (advertised_ == 0 || advertised_ == kSaturated) return std::nullopt;
+    return advertised_;
+}
+
 std::size_t FileAssembler::limit() const {
     if (advertised_ == 0 || advertised_ == kSaturated) return wire::kStreamLimit;
     return advertised_;

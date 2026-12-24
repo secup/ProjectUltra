@@ -61,6 +61,9 @@ class FileAssembler {
     // A held or staged frame can prove the stream continues past a completed item.
     // Record only its extent. ARQ still decides when add() may see the bytes.
     void observeEnd(std::size_t end);
+    // Bytes of the stream placed so far, and all of them where the announcement names an end.
+    std::uint32_t heldBytes() const;
+    std::optional<std::uint32_t> streamBytes() const;
     // The announced stream's bytes neither placed nor in `claimed`, the disjoint pieces ARQ holds
     // and its ACK claims; nullopt where the announcement names no end (absent or saturated). A
     // claimed piece may lie over bytes an adoption placed (a re-cut sends those again): they count

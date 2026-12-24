@@ -284,6 +284,8 @@ in `K_max`.
 
 ### M8 Frontends
 
+The status a frontend shows (call, rung, signal heard, transfer progress, receive level) is written
+([engine.md](docs/design/engine.md#status); Windows).
 PTT by a serial port's RTS or DTR line or by CAT through rigctld is written
 ([audio.md](docs/design/audio.md#ptt); Windows). Next: a try against a real rigctld and a real
 serial interface.

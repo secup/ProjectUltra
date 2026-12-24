@@ -151,6 +151,7 @@ void StationCore::Impl::startSession(SampleTime period) {
 }
 
 void StationCore::Impl::emit(StationEvent event) {
+    shown.note(event);
     events_out.emit(std::move(event));
 }
 
@@ -216,6 +217,7 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
     if (calls->state() != session::CallState::Calling) abandonDial(from);
     flushFiles(from);
     emitCallEvents(from);
+    publishStatus();
 }
 
 // Session's events, as they come: a call a first burst makes is up before what the burst or its

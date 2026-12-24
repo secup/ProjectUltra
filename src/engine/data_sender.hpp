@@ -151,6 +151,9 @@ class DataSender {
     // A late ACK can finish the entire stream while re-cut copies are still queued.
     // Count the actual encoded bytes, including the caller, even past the setup cap.
     bool done() const { return receipts_ ? receipts_->prefix() == stream_bytes_ : arq_.done(); }
+    // Bytes of the stream acknowledged without a gap from its start, and all of them.
+    std::uint32_t acknowledged() const { return receipts_ ? receipts_->prefix() : 0; }
+    std::uint32_t streamBytes() const { return static_cast<std::uint32_t>(stream_bytes_); }
     bool failed() const { return !done() && arq_.failed(); }
     // Failed on no progress (rather than a frame's sends spent): ArqSender fails on it the moment
     // the count reaches its bound, and on spent sends only at a later plan.

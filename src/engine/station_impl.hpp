@@ -28,6 +28,8 @@
 #include "engine/receiver_request.hpp"
 #include "engine/render_ahead.hpp"
 #include "engine/station_core.hpp"
+#include "engine/station_items.hpp"
+#include "engine/station_status.hpp"
 #include "link/file_stream.hpp"
 #include "link/queued_content.hpp"
 #include "rx/ack_receiver.hpp"
@@ -47,64 +49,6 @@ inline constexpr SampleTime kAnalyticDelayBound = 2048;
 // Link lost (docs/design/link.md): 180 s, v1's bound, with nothing of the call from the peer.
 inline constexpr SampleTime kLinkLostSamples = samplesFromMs(180'000);
 
-// A receiver result for control: a frame's event, or the receiver's progress after a push (air
-// time) and the stream it has consumed. `at` is when control may see it, in period-END
-// coordinates: Inline stamps it its decode after its period's end (Impl::hold), and the callback
-// that starts at t (its input period [t, t + P) already buffered, the card's contract) delivers
-// what is stamped at or before t + P. Control then decides at that callback's start, t.
-struct RxItem {
-    std::optional<rx::RxEvent> event;
-    std::optional<rx::AckEvent> ack;  // an ACK window's outcome
-    SampleTime decided_through = 0;
-    SampleTime at = 0;
-    // The progress item's alone: queued after its push's events, it proves they all reached
-    // control.
-    SampleTime consumed = 0;
-    // The ACK event's: the turn of the window it answers (the window the receiver side held when
-    // it came, or a window installed too late, as a miss).
-    std::uint32_t ack_turn = 0;
-    // The progress item's: its push's decode work (rx::RobustReceiver::work).
-    rx::DecodeWork work{};
-};
-
-// A key-down handed to Playout, in order: whose report it is. A data or ACK key-down of another
-// generation than the call's drains without effect.
-struct KeyedJob {
-    enum class Kind : std::uint8_t { Control, Data, Ack };
-    Kind kind = Kind::Control;
-    std::uint32_t generation = 0;
-    // An ACK's, for the call trace: the word keyed and the burst it answers.
-    wire::AckWord word{};
-    std::uint32_t rx_burst = 0;
-    std::optional<session::ControlJobInfo> control = std::nullopt;  // a control job's kind, code
-    std::uint32_t data_frames = 0;  // a data job's DATA frames (its descriptor apart)
-    RungCode rung = kNoRung;        // a data job's rung
-    // Only a traced DATA job that outlives its sender needs a copy of the plan.
-    std::optional<DataSender::SentBurst> retired = std::nullopt;
-    std::optional<HeardChirp> named_from = std::nullopt;  // an ACK's (AckJob::named_from)
-};
-
-// Whether two acceptances are the same session's: the kind and peer, and while FromPeer the
-// call's seq too (a renewed call keeps both of the others).
-bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b);
-
-// An operator command, carried out in the order given.
-struct Command {
-    enum class Kind : std::uint8_t { Call, HangUp, TakeCalls, RefuseCalls, SendFile, QueueItem };
-    Kind kind = Kind::HangUp;
-    wire::Callsign to{};    // Call or QueueItem
-    link::FileStream file;  // prepared content
-};
-
-struct PeerQueue {
-    wire::Callsign peer;
-    link::ContentQueue items;
-};
-
-// A held Disconnect's time until the engine sets it: never, in any call's span. Jobs queued
-// behind it wait too.
-inline constexpr SampleTime kHeldJob = std::numeric_limits<SampleTime>::max() / 4;
-
 struct StationCore::Impl {
     explicit Impl(const StationSettings& s);
 
@@ -114,6 +58,7 @@ struct StationCore::Impl {
     // The duty meter (station_duty.cpp): a key-down's audio on the air, then the reading at `now`.
     void meterKeyDown(const audio::KeyDownReport& report);
     void readDuty(SampleTime now);
+    void publishStatus();  // the frontend's snapshot, at the end of each control step
     void deliver(const rx::RxEvent& event, SampleTime at);
     void followAcceptance(SampleTime from);
     std::optional<sync::CfoPrior> shortChirpPrior(SampleTime from) const;
@@ -362,6 +307,7 @@ struct StationCore::Impl {
     // Key-downs whose audio ran out before its end (KeyDownReport::first_missing): a render that
     // missed its deadline without stopping. A streamed burst stops instead; any is a fault.
     std::atomic<std::uint64_t> underruns{0};
+    StatusKeeper shown;  // what the frontend shows (station_status.cpp)
     // The transmitter's duty (station_duty.cpp): every key-down's audio, the reading the frontend
     // shows, and whether the limit's warning stands.
     DutyMeter duty_meter;
