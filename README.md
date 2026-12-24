@@ -32,7 +32,7 @@ widths.
 
 ## Status
 
-Updated 2026-12-23. Every PR that finishes an M5 slice or passes a milestone gate updates this
+Updated 2026-12-24. Every PR that finishes an M5 slice or passes a milestone gate updates this
 section in the same PR. The gates are SPEC's (Build order); each result is in the design note named.
 
 | Milestone | State | Gate result |
@@ -43,7 +43,7 @@ section in the same PR. The gates are SPEC's (Build order); each result is in th
 | M3 Robust data | done | 1 KB at -10 dB AWGN on 20 of 20 seeds: 53.0 bps median with 16-FSK at rungs 1 and 2 (#165, about 2.6x v1). With both on the spread modem (R1 and R2 verdicts, `docs/design/phy.md`, #258) and the sweep at the slowest station's decode costs: 55.2 bps on every seed (148.5 s), against 55.2 / 42.1 / 55.2 with 16-FSK at rung 2 (batch 22, #264) |
 | M4 OFDM PHY | done | every rung decodes at or below v1's measured anchors (`docs/design/phy.md`, the M4 gate) |
 | M5 OFDM link | **gate passed**, left: S4's timing on the Pi 5 and S5a's acceptance | the wideband matrix against v1, every cell passing its registered rule: [138 of 138](https://github.com/secup/ProjectUltra/issues/368#issuecomment-7979452624) at 9d3b7de1, two of them level with v1 within the error, in simulated audio |
-| M6 Narrowband (500 Hz) | in progress | a whole contact runs behind a 500 Hz filter in the simulator; its speed table, first burst and short chirp are measured; the match against v1 is left |
+| M6 Narrowband (500 Hz) | **gate passed**, left: SPEC's own 500 Hz targets and the idle cost on a Pi | the 500 Hz match against v1, with and without a 500 Hz filter: [231 of 231 cells](https://github.com/secup/ProjectUltra/issues/368#issuecomment-8049982980) at e04586c1, in simulated audio |
 | M7 Session features | to do | |
 | M8 Frontends (GUI, TNC, CLI) | to do | |
 | M9 Parity and cut-over | to do | |
@@ -262,8 +262,13 @@ configuration of the same code; the narrow chirp is 2.2 s (session.md, Open).
   bursts and setup frames, with the 336-bit code always taken there, calls showed no gain.
 - Built: a lone frame goes alone at 500 Hz (link.md, The tail): messages 23.6 % faster (95 % interval
   21.4 to 25.8), files 3.4 % (1.4 to 5.4).
-- Left: the idle cost on a Pi; one strong chirp reported as two, 10 ms apart
-  (Mac, sync; the engine answers such a burst once); the app's band setting; the matrix.
+- Measured: the match against v1 at e04586c1, 24 pairs in each of 231 cells, by the registered rule
+  and its two amendments (#368). v2's mean time is shorter in every cell; the closest is a
+  24,000-byte file at AWGN 20 dB behind the filter, 3.7 % (95 % interval 0.8 to 6.7). v2 lost 1 call
+  of 5,544 and v1 1,255.
+- Left: SPEC's 500 Hz targets, measured on their own (1,090 bps at AWGN 20 dB, a floor of -3 dB, a
+  connect within 18 s); the climb past rung 8 on Good; the idle cost on a Pi; one strong chirp
+  reported as two, 10 ms apart (Mac, sync; the engine answers such a burst once).
 - Gate test: a whole 500 Hz contact through the filter, both ways, with a deep fade at the lowest
   rung, the identification and the close: built (tests/engine/test_narrow_fade.cpp).
 
