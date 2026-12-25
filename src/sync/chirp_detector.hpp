@@ -73,6 +73,11 @@ class ChirpDetector {
     // The earliest start a chirp may still be reported at once `heard` samples are pushed.
     SampleTime undecidedFrom(SampleTime heard) const { return schedule_.undecidedFrom(heard); }
 
+    // Whether a chirp from stream sample `from` on was heard whole and is not reported yet: it
+    // waits for its rivals and may still lose to one. For what only shows or withholds, never a
+    // decision.
+    bool chirpWaiting(SampleTime from) const;
+
    private:
     // A sweep that may begin a pair: an up sweep an UpDown chirp, a down sweep a DownUp one.
     struct Sweep {

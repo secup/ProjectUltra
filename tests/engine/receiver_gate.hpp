@@ -41,7 +41,10 @@ struct ReceiverGate {
     // the card keys.
     static bool stepControl(StationCore& core, SampleTime at, SampleTime period, bool receiving) {
         auto& s = *core.impl_;
-        RxItem progress{.decided_through = at, .at = at + period, .receiving = receiving};
+        RxItem progress{};
+        progress.decided_through = at;
+        progress.at = at + period;
+        progress.receiving = receiving;
         s.controlStep({&progress, 1}, at + period, at + period);
         std::vector<float> played(static_cast<std::size_t>(period));
         return s.playout.period(at, played);

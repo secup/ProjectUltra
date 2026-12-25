@@ -57,11 +57,11 @@ the radio. It makes no DSP or protocol decision.
 
 ## PTT
 
-A radio is keyed by its VOX, by a serial port's RTS or DTR line, or by CAT through a running
-rigctld (`PttKind`). The keying method follows from that choice (`keyingMethodOf`), and
-`keyingAgrees` refuses settings where the two differ. `openPtt` gives the command path, a
-`PttSwitch`; a `PttLine` drives it from `SoundCard::pttEdges()` on its own thread, since a command
-may block and the callback never may.
+A radio is keyed by its VOX, by a serial port's RTS or DTR line, or by CAT through Hamlib
+(`PttKind`; the last is module rig's, `rig.md`, a running rigctld included). The keying method
+follows from that choice (`keyingMethodOf`), and `keyingAgrees` refuses settings where the two
+differ. `openPtt` gives the command path, a `PttSwitch`; a `PttLine` drives it from
+`SoundCard::pttEdges()` on its own thread, since a command may block and the callback never may.
 
 - **Fail safe.** The line decides from outside the station (`PttGuard`). It releases the radio,
   for good, when no card period comes for the stall bound while keyed, or when a key-down passes
@@ -82,20 +82,21 @@ may block and the callback never may.
   `fault()` says `ReleaseFailed`: the warning never lapses in between. `close()` waits for the command, so a switch must
   keep its own time limit.
 - **What no program can do.** If this process is killed, the system closes the serial port and
-  the lines drop; a radio keyed through rigctld stays keyed. The radio's own transmit time-out
+  the lines drop; a radio keyed by CAT stays keyed. The radio's own transmit time-out
   should be set.
 - **Serial.** The port opens with RTS and DTR low, and only the chosen line moves. A POSIX open
   raises both for a moment before the program can lower them, and a USB adapter may pulse them
-  when plugged in. The port is held for this program alone, so CAT needs another one.
-- **rigctld.** `T 1` and `T 0`, each answered `RPRT 0`; connecting and asking may each take
-  500 ms. After a failure the next command makes a new connection, to the address looked up when
-  PTT was opened: the system's look-up has no time limit. Hamlib is not linked.
+  when plugged in. The port is held for this program alone, so CAT needs another one, or keys by the
+  line itself (`rig.md`).
+- **Asking the radio.** While the radio is released the line calls `PttSwitch::rest()`, where a CAT
+  path asks for the frequency. A key-up waits for its return, so the path does so only while the
+  station keys nothing. That time is left out of `slowestCommand`.
 - **Command latency.** `KeyingTiming::command_latency` must cover the slowest command, and
   `command_spread` how much sooner one may act. How fast a real switch may be is not known, so
   `keyedThrough` gives it no least time: the line falls only once the audio and its tail have
   passed. With too small a latency the start of a frame is lost. `firstCommandLatency` gives a
-  starting value: 20 ms for a serial line, 200 ms for rigctld. `PttLine::slowestCommand` reports
-  what was measured, polls included. For rigctld it includes the radio's answer, so it can read
+  starting value: 20 ms for a serial line, 200 ms for CAT. `PttLine::slowestCommand` reports
+  what was measured, polls included. For CAT it includes the radio's answer, so it can read
   higher than the true keying delay.
 
 ## Recording
@@ -212,6 +213,74 @@ card's next period: one period ahead of the step's end Inline, two under Threads
 control step takes jobs up to two periods ahead), and the report gives `audioStart` there plus
 the lead-in and output latency: where the frames were scheduled. `frame_start` less it is the late
 key, zero for a key-down handed over on time (`aKeyDownHandedOverLateReportsItsLateKey`).
+
+## The sound path's round trip
+
+An answer reaches the caller after both stations' output, both receivers' input and the path twice.
+What a call stands, two simulated stations on the application's unset values (VOX, 40 ms of card
+latency assumed each), no noise, true round trip (cards, radios and path together):
+
+| | wideband | 500 Hz |
+|---|---|---|
+| shortest at which the short opening is accepted | 72 ms | 72 ms |
+| shortest at which ACKs are accepted | 62 ms | 55 ms |
+| longest, opening and ACKs | 1.87 s | 1.88 s |
+| longest with a PTT command of 450 ms, every ACK accepted | 1.70 s | 1.70 s |
+
+The last row was stepped by 100 ms; at 1.76 and 1.79 s ACKs are refused and calls pass on repeats.
+
+**What real paths take.** Published figures, none measured here:
+
+- **Windows, shared mode:** 10 ms buffers by default, the engine 1.3 ms out and about 0 in, and the
+  driver's own on top ([Microsoft](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/low-latency-audio)).
+  That last part can rule: one USB interface measured
+  [248 ms out and back](https://github.com/transit-audio/transit/issues/55) in shared mode, 23 ms
+  through its maker's other driver.
+- **macOS:** the device's latency, the stream's and a safety offset add to the buffers
+  (`AudioHardwareBase.h`). A USB interface measured
+  [two buffers and 1.7 ms](https://github.com/thestk/rtaudio/issues/491), 22 ms at our period.
+- **Linux:** the USB driver queues up to
+  [18 ms](https://github.com/torvalds/linux/blob/master/sound/usb/card.h). PipeWire adds its
+  quantum, [1024 samples unset, 8192 at most](https://docs.pipewire.org/page_man_pipewire_conf_5.html):
+  21 to 171 ms.
+- **The radio:** receivers of 2.7 to 15 ms
+  ([three models](https://groups.google.com/group/hamsci-grape/attach/12f9b2a0e967a/RadioDelayTesting.pdf?part=0.1)).
+  A software-defined one took 184 ms from PTT release to audio and 138 ms from PTT to signal
+  ([QST, April 2015](https://www.flexradio.com/wp-content/uploads/assets/QST-April2015-FLEX-6700-FLEX-6300-Review.pdf)).
+
+The slowest cards and radios above at both ends, over the longest path, come to about 1.1 s: the
+deadline holds. The short side does not:
+two quick USB cards are near 45 ms by the macOS figure, before the card's third period.
+
+**Assumed values a radio can exceed**, none of which the deadline covers:
+
+| assumed | real | if longer than assumed |
+|---|---|---|
+| output latency, 30 ms | Windows and SDR figures above | PTT falls while audio is still queued: past the 20 ms tail, the frame's end is cut |
+| recovery after release, 20 ms | 184 ms, above | the station announces that it hears too soon; an answer's start can be lost |
+| VOX attack, 30 ms | [5 to 500 ms, 50 unset](https://www.manualslib.com/manual/714932/Icom-Ve-Pg3.html?page=245) on one interface | past the lead-in's 40 ms, the chirp's start is cut |
+| VOX hang, 500 ms | up to [3 s](https://www.manualslib.com/manual/381760/Yaesu-Ft-450.html?page=87) | the station is still transmitting when the answer starts |
+
+Without noise the first and third are forgiving: a file of 1500 bytes (300 at 500 Hz) still arrived with
+an output 220 ms longer than assumed, and with a VOX attack of 200 ms; at 400 ms (wideband) nothing did.
+What the lost part costs near the noise floor is not measured, nor are the second and fourth.
+
+### Measuring it in a call (design, not built)
+
+The caller knows its frame's end on the air `e`, the deaf-after `d` it announced and the answer's start
+as heard `s`, so it can compute `x = s - (e + d + G)`. A peer that is ready starts exactly on time, and
+then `x` is the true round trip less what both stations assumed. A peer that is late only adds to `x`.
+
+- **Kept:** the least `x` over a call's answers, from session's ConnectAck and signature and the
+  engine's ACKs, forgotten when the cards reopen.
+- **Said:** "sound path at most 85 ms", `x` plus both assumptions, taking the peer's as the
+  program's own 40 ms. It is a bound: the peer's lateness, which a PTT peer nearly always has, and
+  the path cannot be told apart from the cards.
+- **Warned:** on the margin, which needs no assumption: `x + G` on the early side,
+  `kMaxAnswerLateness + kRoundTrip + G - x` on the late one. Under 10 ms early: "answers arrive almost
+  too early: set a shorter card latency". This station's own setting moves `x`, so either end can cure it.
+- **Needed first:** an answer that is too early must be heard to be measured. Today it is refused, and
+  the search for an ACK starts at the window; both must open at this station's own end of transmission.
 
 ## Invariants
 

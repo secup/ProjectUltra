@@ -45,9 +45,11 @@ void CallTracker::dialled(std::uint32_t number, const wire::Callsign& to,
     showCall();
 }
 
-void CallTracker::hungUp(CallEnd how) {
-    for (Dial& dial : dials_)
+void CallTracker::hungUp(CallEnd how, const std::string& why) {
+    for (Dial& dial : dials_) {
         dial.left = how;
+        dial.left_why = why;
+    }
     if (up_) up_->left = how;
     showCall();
 }

@@ -58,7 +58,7 @@ ULTRA_TEST(theKeyingMethodFollowsFromThePttChoice) {
     const KeyingTiming vox{.method = KeyingMethod::Vox};
     const KeyingTiming line{.method = KeyingMethod::Ptt};
     CHECK(keyingAgrees({.kind = PttKind::Vox}, vox) && !keyingAgrees({.kind = PttKind::Vox}, line));
-    for (const PttKind kind : {PttKind::SerialRts, PttKind::SerialDtr, PttKind::Rigctld}) {
+    for (const PttKind kind : {PttKind::SerialRts, PttKind::SerialDtr, PttKind::Cat}) {
         CHECK(keyingAgrees({.kind = kind}, line) && !keyingAgrees({.kind = kind}, vox));
         CHECK(firstCommandLatency(kind) > 0);
     }

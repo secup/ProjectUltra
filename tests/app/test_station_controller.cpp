@@ -189,6 +189,9 @@ ULTRA_TEST(aRefusedCommandSaysWhyAndChangesNothing) {
     CHECK(station.configure(changed, error));
     CHECK(refused(station.start(error)) && station.snapshot().power == Power::Off);
     changed.capture.clear();
+    CHECK(station.configure(changed, error));
+    CHECK(refused(station.start(error)));  // and no other device stands in
+    changed.capture = "simulated";
     CHECK(station.configure(changed, error) && station.start(error));
     CHECK(refused(station.start(error)));
     CHECK(refused(station.call("VE2ABC", error)));  // itself

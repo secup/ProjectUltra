@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/cat_station.hpp"
 #include "app/listening_station.hpp"
 #include "app/scratch.hpp"
 #include "pictures.hpp"
@@ -73,6 +74,43 @@ void theListener(Pictures& pictures) {
     pictures.take(view, "57-waits-for-the-frequency");
     desk.callAnyway();
     CHECK(on.hear(1.0, [&on] { return on.station.snapshot().transmitting; }));
+}
+
+// The same with a radio on CAT: its dial and the wait share the header. Then all that a stop and a
+// radio that sticks leave to the operator at once.
+void theListenerOnCat(Pictures& pictures) {
+    rig::FakeRigctld rigctld;
+    ListeningStation on(keyedBy(rigctld));
+    Desk desk(on.station, {});
+    View view(desk, twoCards);
+    const StationSnapshot& now = on.station.snapshot();
+    on.air = ListeningStation::Air::Carrier;
+    const auto hear = [&on, &desk](double seconds, auto done) {
+        return on.hear(seconds, [&] {
+            desk.update();
+            return done();
+        });
+    };
+    (void)hear(5.0, [] { return false; });
+    desk.form.to = "W1AW";
+    desk.call();
+    CHECK(within(5.0, [&] {
+        desk.update();
+        return !now.waits_for_radio;
+    }));
+    CHECK(hear(20.0, [&now] { return now.frequency && now.frequency->waiting_s >= 8.0; }));
+    pictures.take(view, "58-waits-with-the-dial");
+    desk.callAnyway();
+    CHECK(hear(1.0, [&now] { return now.transmitting; }));
+    (void)hear(3.0, [] { return false; });
+    desk.abort();
+    CHECK(hear(5.0, [&now] { return now.ident_owed && !now.transmitting; }));
+    rigctld.stuck = true;
+    CHECK(within(20.0, [&] {
+        (void)hear(0.05, [] { return false; });
+        return !now.alarm.empty();
+    }));
+    pictures.take(view, "59-all-that-needs-the-operator");
 }
 
 // A transmit switch that keys and then answers nothing.
@@ -157,6 +195,7 @@ void theOperatorsPart(Pictures& pictures) {
     theAsked(pictures);
     theStopped(pictures);
     theListener(pictures);
+    theListenerOnCat(pictures);
     theStuckRadio(pictures);
     theRecording(pictures);
 }

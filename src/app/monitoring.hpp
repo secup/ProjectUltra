@@ -15,6 +15,7 @@
 #include "app/heard_list.hpp"
 #include "app/listener.hpp"
 #include "app/names_file.hpp"
+#include "app/radio_reader.hpp"
 #include "app/received_constellation.hpp"
 #include "app/received_files.hpp"
 #include "app/station_controller.hpp"
@@ -55,6 +56,9 @@ class Monitoring {
     const monitor::OnAir& air() const { return air_; }
     // The device opened, by name.
     const std::string& capture() const { return capture_; }
+    // Where the operator's radio on CAT stands, read and never commanded; none where the settings
+    // name no radio, or it does not listen.
+    const std::optional<rig::RadioState>& radio() const { return radio_; }
     // Why it stopped, unasked; the station then stays off. Empty: it did not.
     const std::string& fault() const { return fault_; }
     // What the remembered callsigns' file could not do; empty: nothing.
@@ -86,6 +90,8 @@ class Monitoring {
     std::string files_problem_;
     std::uint64_t lost_ = 0;
     std::unique_ptr<Listener> listener_;
+    std::unique_ptr<RadioReader> reader_;
+    std::optional<rig::RadioState> radio_;
     std::unique_ptr<Card> card_;  // after the listener it calls: destroyed first
 };
 

@@ -198,13 +198,13 @@ ULTRA_TEST(theMonitorTakesTheStationsPlaceAndGivesItBack) {
     Desk desk(station, file.path());
     desk.toMonitor();
     CHECK(!desk.inMonitor() && desk.refusal() == "no sound card input is chosen");
-    CHECK(desk.takeInputWanted() && !desk.takeInputWanted());
+    CHECK(desk.takeSoundWanted() && !desk.takeSoundWanted());
     std::string error;
     OperatorSettings settings = station.settings();
     settings.capture = "simulated";
     CHECK(desk.apply(settings, error));
     desk.toMonitor();
-    CHECK(desk.inMonitor() && desk.hears() && desk.refusal().empty() && !desk.takeInputWanted());
+    CHECK(desk.inMonitor() && desk.hears() && desk.refusal().empty() && !desk.takeSoundWanted());
     const std::vector<float> audio = noiseOf(1.0, 0.01);
     std::vector<float> played(480);
     for (std::size_t at = 0; at + played.size() <= audio.size(); at += played.size()) {
@@ -229,6 +229,22 @@ ULTRA_TEST(theMonitorTakesTheStationsPlaceAndGivesItBack) {
     CHECK(desk.closed() && !desk.monitoring().on());
 }
 
+// Settings are kept before the sound devices are chosen, and turning the station on asks for them.
+ULTRA_TEST(aStationWithoutSoundDevicesIsLedToThem) {
+    SimulatedComputer computer(1);
+    StationController station(OperatorSettings{}, computer.machine());
+    Desk desk(station, {});
+    desk.turnOn();
+    CHECK(desk.refusal() == "no callsign is set" && !desk.takeSoundWanted());
+    OperatorSettings settings = station.settings();
+    settings.callsign = "VE2ABC";
+    settings.capture = "simulated";
+    std::string error;
+    CHECK(desk.apply(settings, error));
+    desk.turnOn();
+    CHECK(desk.refusal() == "no sound card output is chosen" && desk.takeSoundWanted());
+}
+
 ULTRA_TEST(aStationInACallRefusesTheMonitor) {
     SimulatedStations on;
     Desk desk(on.a, {});
@@ -237,7 +253,7 @@ ULTRA_TEST(aStationInACallRefusesTheMonitor) {
     CHECK(on.runUntil(60.0, [&on] { return on.a.snapshot().call.phase != CallPhase::Idle; }));
     desk.toMonitor();
     CHECK(!desk.inMonitor() && desk.refusal().starts_with("end the call"));
-    CHECK(!desk.takeInputWanted());
+    CHECK(!desk.takeSoundWanted());
     CHECK(on.a.snapshot().power == Power::On);
 }
 

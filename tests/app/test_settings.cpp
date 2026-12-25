@@ -25,6 +25,8 @@ namespace {
 OperatorSettings plain() {
     OperatorSettings settings;
     settings.callsign = "VE2ABC";
+    settings.capture = "in";
+    settings.playback = "out";
     return settings;
 }
 
@@ -38,7 +40,7 @@ bool refused(Change change) {
 
 }  // namespace
 
-ULTRA_TEST(aCallsignAloneMakesAStationThatAnswersNobody) {
+ULTRA_TEST(aCallsignAndItsSoundDevicesMakeAStationThatAnswersNobody) {
     std::string error;
     const auto plan = planStation(plain(), error);
     CHECK(plan.has_value());
@@ -46,9 +48,10 @@ ULTRA_TEST(aCallsignAloneMakesAStationThatAnswersNobody) {
     CHECK(plan->station.answering == session::Answering::Off && !plan->station.duty_limit);
     CHECK(plan->station.band == Band::Wide && plan->station.listen_first);
     CHECK(plan->station.keying.vox_hang == samplesFromMs(500));
-    // Unset latencies are the card's own buffering.
-    CHECK(plan->station.keying.input_latency ==
-          static_cast<SampleTime>(plan->card.period_samples) * plan->card.periods);
+    // Unset, the least a card's input can take, and its output's own buffering.
+    const auto period = static_cast<SampleTime>(plan->card.period_samples);
+    CHECK(plan->station.keying.input_latency == period);
+    CHECK(plan->station.keying.output_latency == period * plan->card.periods);
 }
 
 ULTRA_TEST(settingsNoStationMayRunOnAreRefused) {
@@ -72,8 +75,12 @@ ULTRA_TEST(settingsComeBackFromTheirFileAsTheyWere) {
     settings.band = Band::Narrow;
     settings.answering = session::Answering::Ask;
     settings.duty_limit_pct = 50.0;
-    settings.ptt = {
-        .kind = audio::PttKind::SerialDtr, .port = "/dev/radio", .host = "shack", .tcp_port = 4533};
+    settings.ptt = {.kind = audio::PttKind::Cat, .port = "/dev/radio"};
+    settings.radio = "Yaesu FT-891";
+    settings.cat_port = "/dev/cat";
+    settings.keying_baud = "38400";
+    settings.keying_audio = "data";
+    settings.cat_lines = "high";
     settings.command_latency_ms = 35.0;
     settings.tx_delay_ms = 15.0;
     settings.ptt_tail_ms = 5.0;
@@ -109,14 +116,57 @@ ULTRA_TEST(aSettingsFileWithAnythingUnreadableIsRefusedWhole) {
     CHECK(!loadSettings(file.path(), error) && !error.empty());  // no such file
     for (const char* text :
          {"callsign VE2ABC\n", "colour = red\n", "tx_level = loud\n", "take_calls = maybe\n",
-          "answering = maybe\n", "keying = cat\n", "rigctld_port = 70000\n",
+          "answering = maybe\n", "keying = radio\n", "rigctld_port = 4532\n",
           "answering = ask\ntake_calls = yes\n", "bandwidth_hz = 300\n", "vox_hang_ms = 5s\n",
           "tx_level = 0.5\ntx_level = 0.6\n"}) {
         file.write(text);
         CHECK(!loadSettings(file.path(), error) && error.find("line ") != std::string::npos);
     }
-    file.write("\n  callsign=VE2ABC \r\n");
+    file.write("\n  callsign=VE2ABC \r\ncapture = in\nplayback=out");
     CHECK(loadSettings(file.path(), error) == plain());
+}
+
+ULTRA_TEST(anOldRigctldFileIsToldWhatToWrite) {
+    const ScratchFile file("ultra_settings_rigctld.txt");
+    std::string error;
+    for (const char* line : {"keying = rigctld", "rigctld_host = shack", "rigctld_port = 4532"}) {
+        file.write("callsign = VE2ABC\n" + std::string(line) + "\n");
+        CHECK(!loadSettings(file.path(), error));
+        CHECK(error.find("line 2: ") != std::string::npos);
+        CHECK(error.find("keying = cat, radio = 2") != std::string::npos);
+    }
+    // What it says to write is taken.
+    file.write(
+        "callsign = VE2ABC\nkeying = cat\nradio = 2\nkeying_port = shack:4533\n"
+        "capture = in\nplayback = out\n");
+    const auto settings = loadSettings(file.path(), error);
+    const auto plan = settings ? planStation(*settings, error) : std::nullopt;
+    CHECK(plan && plan->radio && plan->radio->host == "shack" && plan->radio->tcp_port == 4533);
+}
+
+ULTRA_TEST(aRadioOnCatIsReadFromItsTexts) {
+    std::string error;
+    OperatorSettings settings = plain();
+    settings.radio = "ft891";
+    CHECK(!planStation(settings, error) &&
+          error == "no serial port is chosen for the Yaesu FT-891");
+    settings.ptt.port = "/dev/radio";
+    // Keyed by its VOX, and asked by CAT.
+    const auto beside = planStation(settings, error);
+    CHECK(beside && beside->radio && beside->radio->keying == rig::RadioKeying::Elsewhere);
+    CHECK(beside && beside->station.keying.method == audio::KeyingMethod::Vox);
+    settings.ptt.kind = audio::PttKind::Cat;
+    settings.keying_baud = "38400";
+    settings.cat_lines = "high";
+    const auto plan = planStation(settings, error);
+    CHECK(plan && plan->radio && plan->radio->baud == 38400 &&
+          plan->radio->cat_lines == rig::CatLines::High);
+    CHECK(plan && plan->station.keying.method == audio::KeyingMethod::Ptt);
+    settings.keying_baud = "fast";
+    CHECK(!planStation(settings, error) && !error.empty());
+    settings = plain();
+    settings.radio = "no such radio";
+    CHECK(!planStation(settings, error) && error.starts_with("no radio is named"));
 }
 
 ULTRA_TEST(aRecordingNeedsItsFolderAndIsOffByDefault) {
@@ -170,7 +220,12 @@ ULTRA_TEST(theTemplateHasReadableDefaultsAndNeverReplacesAFile) {
     const std::string text = fileText(file);
     CHECK(text.starts_with("#"));
     CHECK(text.find("\nanswering = off\n") != std::string::npos);
-    CHECK(text.find("\n# input_latency_ms = ") != std::string::npos);
+    // The file names what an unset latency is taken as.
+    const CardLatency assumed = assumedLatency({});
+    for (const auto& [name, latency] :
+         {std::pair{"input", assumed.input}, std::pair{"output", assumed.output}})
+        CHECK(text.find("\n# " + std::string(name) + "_latency_ms = " +
+                        std::to_string(latency / kSamplesPerMs) + "\n") != std::string::npos);
     CHECK(loadSettings(file.path(), error) == OperatorSettings{});
     for (const std::string& bytes : {text, std::string{}, std::string{"sentinel\n"}}) {
         file.write(bytes);
@@ -219,7 +274,7 @@ ULTRA_TEST(theRefusalNamesTheFileAndLineEvenWhenTheStationJudgesTheValue) {
              "tx_levl = 0.5", "callsign = BRAVO", "tx_level = 1.01", "bandwidth_hz = 2300",
              "keep_open = later", "keying = rts", "recording = on", "take_calls = never",
              "vox_hang_ms = 2540", "recording_folder = a\rb", std::string("capture = a\0b", 13)}) {
-        file.write("# heading\ncallsign = ALPHA\n" + line + "\n");
+        file.write("# heading\ncallsign = ALPHA\n" + line + "\ncapture = in\nplayback = out\n");
         const auto settings = loadSettings(file.path(), error, &source);
         if (settings) CHECK(!planStation(*settings, error, source));
         CHECK(error.find(pathText(file.path())) != std::string::npos);
@@ -237,7 +292,9 @@ ULTRA_TEST(theRefusalNamesTheFileAndLineEvenWhenTheStationJudgesTheValue) {
 
 ULTRA_TEST(aTimingRefusalNamesBothFileLinesButNeverAnOverride) {
     const ScratchFile file("ultra_settings_timing.txt");
-    file.write("callsign = ALPHA\ninput_latency_ms = 900\noutput_latency_ms = 900\n");
+    file.write(
+        "callsign = ALPHA\ninput_latency_ms = 900\noutput_latency_ms = 900\n"
+        "capture = in\nplayback = out\n");
     SettingsSource source;
     std::string error;
     auto settings = loadSettings(file.path(), error, &source);
@@ -276,7 +333,8 @@ ULTRA_TEST(theTransmitLevelIncludesBothLimits) {
     std::string error;
     SettingsSource source;
     for (const char* level : {"0.001", "1.0"}) {
-        file.write("callsign = ALPHA\ntx_level = " + std::string(level));
+        file.write("callsign = ALPHA\ncapture = in\nplayback = out\ntx_level = " +
+                   std::string(level));
         const auto settings = loadSettings(file.path(), error, &source);
         CHECK(settings && planStation(*settings, error, source));
         if (!settings) return;
@@ -336,30 +394,6 @@ ULTRA_TEST(noCardOrSeveralNeverFallsBackToTheDefault) {
     CHECK(error.find("line 2: playback") != std::string::npos);
     CHECK(error.find("1 Speaker") != std::string::npos);
     CHECK(error.find("USB Left") == std::string::npos);
-}
-
-// It neither transmits nor plays, so what a station needs for that is not asked of it.
-ULTRA_TEST(theMonitorNeedsOnlyACardToHear) {
-    std::string error;
-    OperatorSettings settings;
-    std::vector<std::string> fields;
-    CHECK(!planMonitor(settings, error, {}, &fields));  // never a device nobody chose
-    CHECK(fields == std::vector<std::string>{"capture"});
-    CHECK(error == "no sound card input is chosen");
-    settings.capture = "the radio";
-    settings.playback = "gone";
-    const auto plan = planMonitor(settings, error);
-    CHECK(plan && plan->card.capture == "the radio" && plan->card.capture_only);
-    CHECK(plan && plan->card.playback.empty() && !plan->save_to);
-    settings.monitor_save = true;
-    CHECK(!planMonitor(settings, error, {}, &fields));
-    CHECK(fields == std::vector<std::string>{"monitor_folder"} && !error.empty());
-    settings.monitor_folder = "received";
-    const auto saving = planMonitor(settings, error, {}, &fields);
-    CHECK(saving && saving->bytes_a_day == 100'000'000 && fields.empty());
-    settings.monitor_mb_a_day = std::nan("");
-    CHECK(!planMonitor(settings, error, {}, &fields));
-    CHECK(fields == std::vector<std::string>{"monitor_mb_a_day"});
 }
 
 }  // namespace ultra::app

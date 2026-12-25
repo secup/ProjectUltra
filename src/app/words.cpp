@@ -76,6 +76,10 @@ bool continues(char byte) {
 Headline headlineOf(const StationSnapshot& snapshot, session::Answering answering) {
     const CallStatus& call = snapshot.call;
     if (snapshot.power == Power::Off) return {StationState::Off, "Off", {}};
+    if (snapshot.power == Power::Connecting)
+        return {StationState::Connecting, "Connecting to the radio", "This can take some seconds"};
+    if (snapshot.power == Power::Testing)
+        return {StationState::Testing, "Testing the radio", "It transmits for a moment"};
     std::string with;
     if (call.phase == CallPhase::Calling) with = onLine("Calling ", call.peer);
     if (call.answers) with = "Answering a call";
@@ -113,6 +117,7 @@ std::string heardText(const rx::ChannelReading& reading) {
 }
 
 std::string waitingText(const StationSnapshot& snapshot) {
+    if (snapshot.waits_for_radio) return "Waiting for the radio";
     if (!snapshot.frequency || !snapshot.frequency->waiting_s) return {};
     const rx::ChannelReading& reading = snapshot.frequency->reading;
     const std::string what =
@@ -150,8 +155,8 @@ std::string keyingText(audio::PttKind kind) {
             return "Serial port, RTS";
         case audio::PttKind::SerialDtr:
             return "Serial port, DTR";
-        case audio::PttKind::Rigctld:
-            return "rigctld (Hamlib)";
+        case audio::PttKind::Cat:
+            return "CAT (its own command)";
     }
     return "?";
 }

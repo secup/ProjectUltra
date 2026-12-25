@@ -82,7 +82,7 @@ class RobustReceiver {
     // to start by then with no event is missing, not late. Never decreases. A reply window being
     // searched holds it before the window, its burst (once found) at the burst's start.
     SampleTime decidedThrough() const;
-    bool frameUnderWay(SampleTime from) const;  // a chirp found from `from` on, its frame untold
+    bool frameUnderWay(SampleTime from) const;  // a chirp heard from `from` on, its frame untold
     // A robust frame accepted as a shape whose last symbol ends at stream sample e has its event by
     // the push that takes the stream to e + its read's tail (phy::RobustReader::tailSamples, 0
     // unless the read searches) + decisionLag(): the analytic filter's delay, one decision step,

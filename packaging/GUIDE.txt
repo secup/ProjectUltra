@@ -1,0 +1,145 @@
+PROJECTULTRA: OPERATOR'S GUIDE
+
+ProjectUltra sends messages and files between two HF stations through an SSB
+radio and a sound card. This is an early version: test it into a dummy load
+before you use it on the air. You need a licence for the band you transmit on.
+
+
+1. INSTALL
+
+Windows
+  Unpack the whole zip into a folder of its own and start ultra_gui.exe there.
+  The .dll files must stay beside it. Windows may say "Windows protected your
+  PC", because the program is not signed: choose More info, then Run anyway.
+
+macOS
+  Unpack the zip, drag ProjectUltra to Applications and open it. macOS refuses
+  the first time, because the program is not signed by a registered developer.
+  Then open System Settings, Privacy & Security, scroll down to the line about
+  ProjectUltra, choose Open Anyway, and confirm. This is needed once a version.
+  macOS then asks for the microphone: allow it. That is how the program hears
+  the radio. If you refused, turn it on under Privacy & Security, Microphone.
+
+Linux and Raspberry Pi
+  Unpack with  tar xf ProjectUltra-....tar.gz  and start ./ultra_gui there. The
+  lib folder must stay beside it. For a serial port, your user must be in the
+  port's group (dialout on Debian, Ubuntu and Raspberry Pi OS):
+  sudo usermod -aG dialout $USER  , then log out and in again.
+
+PARTS.txt says which system this package needs.
+
+
+2. FIRST SETTINGS
+
+Open Settings in the window.
+
+  Your callsign            as the other station will see it.
+  Sound from the radio     the radio's USB sound device or your interface.
+  Sound to the radio       the same device. Never the computer's loudspeakers.
+  Radio keyed by           what makes the radio transmit:
+     Its VOX               the radio switches by itself when it hears sound.
+     Serial port, RTS/DTR  a line of a serial port, as many interfaces do it.
+     rigctld (Hamlib)      Hamlib's program rigctld, which you run yourself.
+  Transmit level           leave it for now. See part 3.
+  Radio's duty limit       what your radio's manual allows for long
+                           transmissions, often 50 % or less for data.
+
+On the radio: SSB data mode (USB-D, DATA-U or alike), speech processor off,
+noise reduction off, and a filter of about 3 kHz. Both stations must use the
+same sideband and dial frequency. The program does not set the frequency.
+
+Turn off your computer's system sounds, or send them to another device.
+
+
+3. BEFORE THE FIRST TRANSMISSION: A DUMMY LOAD
+
+Do this once for every radio and cable, in this order.
+
+  [ ] In the radio's menu set USB SEND (also called PC KEYING, or PTT by RTS or
+      DTR) to OFF, or to the very line you chose in Settings. A radio told to
+      key by another line may transmit as soon as the program connects.
+  [ ] Set the radio's own time-out timer (TOT) to 30 seconds, or to the shortest
+      time it offers above that. ProjectUltra never transmits for longer than 25
+      seconds at a time. If the computer crashes, loses power or logs you out in
+      the middle of a transmission, a radio keyed by CAT (rigctld) goes on
+      transmitting, and this timer is the only thing that stops it.
+  [ ] Connect a dummy load in place of the antenna. Set the power low, 5 W or
+      less.
+  [ ] Press Turn on, with the radio in sight. It must stay in receive.
+  [ ] Listen: the waterfall must move with the radio's noise. If the window
+      says "Too loud", turn down the radio's audio output. If it says "No sound
+      at all", check the cable and the chosen sound device.
+  [ ] Call any callsign. The radio must transmit, and go back to receive in the
+      pauses between the calls.
+  [ ] While it transmits, watch the ALC meter. Lower Transmit level, or the
+      radio's USB input level, until the ALC only just stays at zero. Too much
+      drive distorts the signal, disturbs your neighbours and is harder to
+      decode.
+  [ ] Hang up. Then try Stop at once: the radio must go back to receive.
+
+Now connect the antenna and set the power your radio stands for long
+transmissions.
+
+
+4. ON THE AIR
+
+LISTEN FIRST, for a minute, on the frequency and beside it. The program does
+not check whether the frequency is free: you do. It sends a call as soon as you
+press the button. If in doubt, ask by voice or Morse whether it is in use.
+
+  - Write a message or choose a file, enter the other callsign, and press Call.
+    The window shows how long it should take, once that station was heard.
+  - A call from another station is not answered unless you say so: Answer no
+    calls, Ask me first, or Answer calls (by itself). With Answer calls your
+    radio transmits when nobody is there: stay in control of it.
+  - Hang up ends the contact in good order. Stop at once cuts everything.
+  - Closing the window ends the contact first. Close it again to stop at once.
+
+
+5. WHAT THE WARNINGS MEAN
+
+  "Unkey the radio by hand"
+      The radio may be transmitting and does not answer the command that ends
+      it. Act at once: turn the radio off, or pull its interface cable. Then
+      find out why (cable, serial port, rigctld) before you go on. The warning
+      stays until the radio answers or you say that it is not transmitting.
+  "The station stopped: ..."
+      The sound card or the keying failed, with the reason. The radio was
+      released. Correct the cause and press Turn on.
+  "Too loud"
+      The sound from the radio overloads the input. Weak signals are lost.
+  "No sound at all"
+      The input is perfectly silent: a wrong device, a loose cable, or a
+      microphone permission that was refused (macOS).
+  "past the radio's limit"
+      You transmitted for a larger part of the time than you set as the radio's
+      duty limit. Give it a rest, or use less power.
+
+
+6. WHERE THINGS ARE
+
+  Settings     station.settings, in this folder:
+     Windows   %APPDATA%\ProjectUltra
+     macOS     ~/Library/Application Support/ProjectUltra
+     Linux     ~/.config/ProjectUltra
+  Received     in the window only, until you press Save and say where. What you
+               do not save is gone when you close the window.
+  Recordings   off by default. With Record on, everything heard and played goes
+               into the folder you choose, some 700 MB an hour.
+
+To remove the program, delete its folder (or the application) and that settings
+folder. It puts nothing else on the computer.
+
+
+7. THE COMMAND LINE
+
+station_live runs one station without the window. It is in the same folder; on
+macOS in ProjectUltra.app/Contents/MacOS, started from Terminal.
+
+  station_live --version     the version: name it when you report a problem
+  station_live --list        your sound devices and serial ports
+  station_live --radios      the radios Hamlib knows, with their numbers
+  station_live --self-test   a check that needs no radio
+
+ProjectUltra is under the MIT licence (LICENSE.txt). PARTS.txt and the licences
+folder name the work of others in this package.

@@ -14,7 +14,10 @@
 namespace ultra::live {
 
 struct Plan {
+    // What to print or check instead of going on the air: at most one.
+    bool version = false;
     bool list = false;
+    bool radios = false;
     bool self_test = false;
     app::StationPlan station;
     std::optional<wire::Callsign> call;

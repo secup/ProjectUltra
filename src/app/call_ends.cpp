@@ -30,17 +30,21 @@ void CallTracker::tellEnd(const engine::StationEvent& event) {
     const std::uint32_t number = numberOf(event);
     if (number == 0) return;  // one that never came up, and was not told of
     const CallEnd end = endOf(event, number);
+    const Dial* const placed = dial(event.dial);
+    std::string why = placed != nullptr ? placed->left_why : std::string{};
+    if (end == CallEnd::Failed) why = failed_why_;
     feed_.tell({.kind = EventKind::Ended,
                 .call = number,
                 .peer = stationOf(event),
                 .placed = event.dial != 0,
                 .end = end,
-                .why = end == CallEnd::Failed ? failed_why_ : std::string{}});
+                .why = why});
 }
 
 void CallTracker::noteEnd(const engine::StationEvent& event) {
     using Kind = engine::StationEventKind;
     const std::string name = shownStation(event);
+    const Dial* const placed = dial(event.dial);
     // The engine ends one taken back before it came up in the same way.
     const bool placed_only = event.dial != 0 && (!up_ || up_->dial != event.dial);
     if (event.kind == Kind::Disconnected && !placed_only)
@@ -57,10 +61,29 @@ void CallTracker::noteEnd(const engine::StationEvent& event) {
             return notice("the call to " + name +
                           " was given up: no sound comes in, check the cable and the sound card");
         case CallEnd::NotPlaced:
-            return notice(name + " was not called: another call was under way");
+            return notice(name + " was not called: " +
+                          (placed != nullptr && !placed->left_why.empty()
+                               ? placed->left_why
+                               : "another call was under way"));
         default:
             return notice(name + " did not take the call");
     }
+}
+
+void CallTracker::neverPlaced(std::uint32_t number, CallEnd end, const std::string& why) {
+    const Dial* const placed = dial(number);
+    if (placed == nullptr) return;
+    const std::string name = placed->name;
+    notice(end == CallEnd::NotPlaced ? name + " was not called: " + why
+                                     : "the call to " + name + " was taken back");
+    feed_.tell({.kind = EventKind::Ended,
+                .call = number,
+                .peer = name,
+                .placed = true,
+                .end = end,
+                .why = why});
+    std::erase_if(dials_, [number](const Dial& dial) { return dial.number == number; });
+    showCall();
 }
 
 // A dial's one end, or that of the call that came in. What its sender never took is queued still;

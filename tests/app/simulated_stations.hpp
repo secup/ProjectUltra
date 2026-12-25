@@ -102,8 +102,7 @@ inline OperatorSettings operatorOf(const std::string& callsign, Band band = Band
     OperatorSettings settings;
     settings.band = band;
     settings.callsign = callsign;
-    settings.capture = "simulated";
-    settings.playback = "simulated";
+    settings.capture = settings.playback = "simulated";
     settings.answering = session::Answering::Automatic;
     settings.listen_first = false;     // the simulated air is digital silence, which is no audio
     settings.input_latency_ms = 20.0;  // the simulated card's two periods
@@ -136,6 +135,17 @@ inline std::vector<std::uint8_t> incompressible(std::size_t bytes) {
     for (std::uint8_t& byte : file)
         byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56);
     return file;
+}
+
+// A radio's line keeps real time, whatever the simulated card does.
+template <typename Done>
+bool within(double seconds, Done done) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+    while (!done()) {
+        if (std::chrono::steady_clock::now() > until) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return true;
 }
 
 // How two stations hear each other.

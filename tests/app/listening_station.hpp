@@ -23,12 +23,17 @@ struct ListeningStation {
     static constexpr double kCarrierHz = 1450.0;
 
     SimulatedComputer computer{1};
-    StationController station{listening(), computer.machine()};
+    StationController station;
     Air air = Air::Quiet;
     std::string error;
 
-    ListeningStation() {
+    explicit ListeningStation(const OperatorSettings& settings = operatorOf("VE2ABC"))
+        : station(listening(settings), computer.machine()) {
         CHECK(station.start(error));
+        CHECK(within(20.0, [this] {
+            station.update();
+            return station.snapshot().power == Power::On;
+        }));
         CHECK(!hear(5.0, [] { return false; }));
     }
 
@@ -53,8 +58,7 @@ struct ListeningStation {
    private:
     static constexpr std::size_t kPeriod = 480;
 
-    static OperatorSettings listening() {
-        OperatorSettings settings = operatorOf("VE2ABC");
+    static OperatorSettings listening(OperatorSettings settings) {
         settings.listen_first = true;
         return settings;
     }

@@ -13,8 +13,13 @@ one library, so a change here reaches all of them. It holds no modem logic and n
   words. The window and `station_live` use the same check. The optional `fields` output names
   the settings behind the first refusal, including every active term in a joint timing limit.
   These names match the settings file even when the operator entered a value in the window.
-  On success the list is empty. `checkSettings` is the same but for a callsign not entered yet, and is
-  what `configure` asks while the station is off: one who only listens has none.
+  On success the list is empty. `checkSettings` is what may be kept: the same, but for a callsign or a
+  sound device not chosen yet, which only starting asks for. `configure` asks it while the station is
+  off: one who only listens has no callsign and no output.
+  **No station runs on a sound device nobody chose:** an empty `capture` or `playback` is refused.
+  The system's default is the computer's microphone and loudspeakers, and a station on it would play
+  its signal into the room while the radio stays silent. Whoever wants that device names it. A card
+  that opened any other device than the one named is closed again (`openedAsNamed`).
   A station made here listens before it calls (engine.md, Listening first) unless `listen_first` is
   off, and every frontend says so for as long as it is off.
 - **`app/settings_file.hpp`** reads one `name = value` per line. Blank lines and lines starting
@@ -40,6 +45,8 @@ one library, so a change here reaches all of them. It holds no modem logic and n
 - **`app/radio.hpp`:** `Radio`, the card and the switch that keys the radio, opened and closed as one.
 - **`app/monitoring.hpp`:** `Monitoring`, the station as one that only listens, and `HeardList`, what
   it heard ([monitor.md](monitor.md), What a frontend does).
+- **`app/radio_reader.hpp`:** `RadioReader`, where the radio on CAT stands while the operator only
+  listens: read, never keyed, released or set.
 - **`app/card.hpp`:** `Card`, a sound card that runs or says why it does not (lost, moved, stalled,
   a bad period), and `Machine`, what a station needs of its computer: its cards, its transmit switch, its
   threading, a seed. `thisMachine()` is the real one; a test gives the simulator's.
@@ -260,15 +267,72 @@ Automatic and Off, and saved in the new form.
 
 ## Keying
 
-The radio is keyed by its VOX, a serial port's RTS or DTR, or a running rigctld (audio.md, PTT): one
-setting, from which the station's timing follows. `Radio` holds the card and the `PttLine` that
-follows its PTT, for the window, the host interface and `station_live` alike, and lets the switch go
-before the card stops.
+The radio is keyed by its VOX, a serial port's RTS or DTR (audio.md, PTT), or its own command, CAT
+(rig.md): one setting, from which the station's timing follows. `radio` names the radio CAT reaches,
+in the texts `rig::RadioSettings` takes. A radio keyed by CAT must be named; one keyed by VOX, RTS or
+DTR may be, and CAT then only reads and tunes it. `keying_port` is one port for both: RTS and DTR are
+then lines of the CAT port itself. A keying interface on a port of its own is keyed there, and
+`cat_port` names the radio's. Without Hamlib the build leaves `app` out.
+
+`Radio` holds the card, the `PttLine` that follows its PTT, and the radio on CAT, for the window, the
+host interface and `station_live` alike, and lets the radio go before the card stops. `open` takes
+the card; `connect` reaches the radio, which on CAT may take seconds. The controller then does it on
+a thread of its own: `start()` returns at once, `Power::Connecting` stands until `update()` finds the
+station On, or Off again with the reason in `takeRefusal()`. Stopped meanwhile, it never runs.
+
+A radio on CAT is in the snapshot as `rig::RadioState` has it, for every frontend. A silent one is
+shown with its error and its last frequency, and the station goes on: what cannot be keyed ends it.
+
+- **A call waits for the radio first, and for the frequency after it.** A station that listens first
+  asks where the radio stands as the operator calls, since the knob may have been turned; then, some
+  tenths of a second as a rule, the radio is ready (`rig::Radio::readyToCall`). The call is Calling
+  meanwhile, with `waits_for_radio`, and can be hung up or stopped. After three seconds, on an alarm,
+  or when another station's call comes first, it is given up: `takeRefusal()` says why, and the
+  events tell of its one end (`CallEnd::NotPlaced`). Every dial passes the same gate (`place`), at
+  once or after its wait.
+- **A radio on another frequency or mode is listened to anew** (`Radio::followDial`,
+  `StationCore::frequencyChanged`), once the radio itself has confirmed it, by a command or by its
+  own knob. The first look after a start is no change. No call is placed until the station knows.
+- **While a call waits for the frequency the radio goes on being asked** (`Station::use`), as long as
+  its first key-down is further off than a caller's answer: nothing must be heard for seconds before
+  it. So an operator who turns the knob to a free frequency has the listening start anew there, and
+  the call goes out there. In its last 0.9 s, and before a call's later key-downs, which may come as
+  soon as the frequency is clear, nothing is asked: a read would hold the key-up. `callAnyway()`
+  waits for a read under way. A radio that turns out to transmit ends the call, `NotPlaced`.
+- **New settings leave the radio's connection open** where they name the same radio and port
+  (`RadioConnection`): opening a port may pulse its lines, and so key the radio. Another radio is
+  reached as at a start, and the first one is let go before that.
+- **`tuneRadio`** sets the frequency, the mode or both, with the station on and no call up.
+- **`testRadio`** keys the radio for a moment with no sound, the station off, once the operator
+  has said that it may (`RadioTest`). It asks only for what keys the radio (`planRadio`, which
+  `planStation` shares): the callsign and the sound devices may still be missing. It is the
+  station's own path, a `Radio` whose card plays nothing: 0.4 s from the radio's answer, released
+  no later than 0.9 s after the key-up was sent, or as soon as a slower command returns.
+  `Power::Testing` stands meanwhile. The result says what happened, how long the slower command
+  took and what the radio reads after. VOX has nothing to test. While the monitor has the station's
+  place it is refused, and no monitor starts during a test.
+- **While the test keys it, the radio is asked whether it transmits** (`rig::Radio::transmitsNow`),
+  again until it says so or the 0.4 s are over. An answer that takes longer is waited for within the
+  0.9 s, and one that hangs keeps no release from its time (rig.md, The test of the keying). A radio
+  that took the command and says that it did not transmit is `RadioTestVerdict::Unsure`, shown
+  amber, with the usual reasons: its USB SEND menu, its mode, transmit inhibit. Of a radio that
+  cannot be asked, and of a line of the CAT port, whose state might pass for the radio's, the
+  operator is told to watch the radio.
+- **After its release it is asked until it is sure** (`RadioState::receives`, or its alarm): one good
+  answer may be of the moment before. A radio that stays unsure is `Unsure`, and to be watched.
 
 Only the selected keying method sets the timing. A station on VOX keeps the command latency,
 switching time and tail in the file without checking their ranges or converting them to samples.
 Command keying treats VOX attack and hang the same way. Changing methods checks the values
 that come into use. Every value must still parse when the file is read.
+
+**The card's latency** enters every reply's timing, and no program can read it. Unset, the input's is
+one period of the card, 10 ms, the least it can be, and the output's the card's own buffering, 30 ms.
+A station that takes them longer than they are hears a signal end before it does. It then answers too
+early, and the caller refuses what starts before its window: past 10 ms, a round trip's guard, a
+short call's answer, and past 19 ms every ACK, on the clearest channel. Taken shorter, the reply is
+only late by as much. Over two virtual cables on a Mac a round trip took 107 to 143 ms, a value of
+its own each time the cards opened; at 30 ms each way the stations had counted on 120.
 
 - **A radio that does not answer its release** may be transmitting: `may_transmit` stands and every
   frontend says "Unkey the radio by hand" above all else. The station ends its call but does not turn
@@ -277,6 +341,12 @@ that come into use. Every value must still parse when the file is read.
   nothing else ends it, neither other settings nor closing the window again, which stays open and
   says why. No station starts before that, on this radio or another. A start that fails says the
   same of a switch that did not answer.
+- **A radio on CAT warns by itself too** (`rig::RadioState::alarm`): it says that it transmits though
+  it was released, or it did not take a release. That raises the same `may_transmit`, with the radio's
+  words in `alarm`, and ends when the radio has shown otherwise. As long as its switch answers, the
+  station stays on, but places no call and does not tune. Once it is off, only the operator's word
+  ends the warning, as above. A radio that cannot be asked whether it transmits can only warn of a
+  release it did not take: its page says so, and to set the radio's time-out timer.
 - **Any other fault** of the switch turns the station off, as a card's does, with the reason: the
   radio was released.
 - **How long a command takes** is assumed until measured: `slowest_command_ms` is the longest so far,
@@ -284,7 +354,8 @@ that come into use. Every value must still parse when the file is read.
 - **A key-down** longer than the protocol's longest and the radio's own timing, by a second, is cut:
   something is wrong with the station.
 
-No test opens a port: `Machine::open_ptt` is a test's own switch there.
+No test opens a serial port: `Machine::open_ptt` is a test's own switch there, and CAT reaches a
+rigctld that the test runs itself.
 
 ## Recording and keeping a call open
 
@@ -337,8 +408,19 @@ without SDL2 only the window is not built.
   and Monitor. A page shows what an operator must set; the times few ever do are under its Timing bar,
   each beside its usual value, and show from the start only where one is not that. A page with a
   value no station may run on has its tab marked and says why, as `planStation` puts it: `faultsIn`
-  asks `checkSettings` for each page alone, the others at their defaults, and what fails only together
-  is the radio's. Save goes to the first such page. No page scrolls at the least window size.
+  asks `checkSettings` and `planMonitor` about the whole draft, and marks every page that holds one of
+  the settings they name. The sound's latencies and the radio's times share one limit, so past it
+  both pages are marked. Save then turns to such a page, if none is shown. No page scrolls at the
+  least window size.
+- **The radio's page** (`RadioPage`, `RadioChooser`) shows only the rows that the chosen radio has. Its
+  radio is one of Hamlib's list, found by typing any part of its name; one this program cannot use, or
+  that no command keys, says why. Another radio takes nothing over from the one before but a port of
+  the same kind.
+- **The radio's dial** is in the header (`DialPanel`), and only with a radio on CAT that has said where
+  it is: grey once its reading is old, the mode amber where it is not an upper-sideband one. A click
+  sets the frequency, as a number in MHz, kHz or Hz (`app/frequency.hpp`), and the mode. In the
+  monitor it is only read. The title before it (`drawTitle`) takes the room that is left, on two lines
+  where one is too narrow.
 - **The log's entries** are marked by click, Shift and Ctrl or Cmd, and deleted by button or key. One
   queued entry, or what was sent and is done, goes unasked; several queued, or anything received, is
   asked about once.
@@ -454,7 +536,8 @@ refused for another call, a hang-up mid-transfer, what is deleted during a call,
 a lost card, refused commands, a file whose receiver raises the speed, the constellation a file
 comes on; the settings' refusals and their file. `thisMachine()` opens real devices and is not run in
 a test.
-`test_keying`: a switch of the test's own, that fails and hangs. `test_recording`: a folder written
+`test_keying`: a switch of the test's own, that fails and hangs. `test_cat`: a radio on CAT, by rig's
+fake rigctld. `test_recording`: a folder written
 to, and one that cannot be. `test_outbox`: a core that answers late, spoken for by the test.
 `test_spectrum`: a carrier's bin and leakage, a chirp followed, one picture from -40 to +10 dB of
 gain, noise calmed while a weak carrier and a weak chirp stay. `test_heard_audio`: a full queue,

@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "app/cat_station.hpp"
 #include "app/files.hpp"
 #include "app/gui/style.hpp"
 #include "app/heard_items.hpp"
@@ -72,9 +73,11 @@ void theFirstStart(Pictures& pictures) {
     const auto modal = [] { return ImGui::GetTopMostPopupModal() != nullptr; };
     {
         Mouse mouse(pictures, view);
-        CHECK(mouse.clickDown(textHeights(3.0F), 0.0F, textHeights(8.0F), modal));
+        // "Listen now", in the right half.
+        const ImVec2 size = ImGui::GetIO().DisplaySize;
+        CHECK(mouse.clickDown(size.x * 0.75F, size.y * 0.5F, size.y, modal));
         CHECK(!desk.inMonitor());
-        pictures.take(view, "81-monitor-wants-input");
+        pictures.take(view, "95-monitor-wants-input");
         for (const bool down : {true, false}) {
             ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, down);
             pictures.settle(view);
@@ -95,6 +98,26 @@ void theFirstStart(Pictures& pictures) {
     Mouse mouse(pictures, view);
     CHECK(mouse.clickDown(textHeights(3.0F), 0.0F, textHeights(12.0F),
                           [&desk] { return !desk.inMonitor(); }));
+}
+
+// The radio on CAT in the monitor's header: read, and nothing to click.
+void theDialThatIsRead(Pictures& pictures) {
+    CatStation on;
+    on.rigctld.hz = 7'102'000;
+    Desk desk(on.station, {});
+    View view(desk, twoCards);
+    desk.toMonitor();
+    CHECK(within(20.0, [&] {
+        (void)on.period();
+        desk.update();
+        return desk.radio() && desk.radio()->live;
+    }));
+    pictures.take(view, "96-monitor-dial");
+    Mouse mouse(pictures, view);
+    CHECK(!mouse.clickDown(ImGui::GetIO().DisplaySize.x - textHeights(33.0F), 0.0F,
+                           textHeights(6.0F),
+                           [] { return ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId); }));
+    CHECK(on.rigctld.key_commands == 0);
 }
 
 bool ended(const Desk& desk, std::size_t calls) {
@@ -118,7 +141,7 @@ void theClearing(Pictures& pictures, const Desk& desk, View& view) {
     };
     Mouse mouse(pictures, view);
     CHECK(mouse.clickDown(size.x - textHeights(3.0F), size.y * 0.35F, size.y, asked));
-    pictures.take(view, "80-monitor-clear-asked");
+    pictures.take(view, "94-monitor-clear-asked");
     CHECK(!desk.monitoring().heard().lines().empty());
     for (const bool down : {true, false}) {
         ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, down);
@@ -197,6 +220,7 @@ void theOthersCall(Pictures& pictures) {
 
 void theMonitor(Pictures& pictures) {
     theFirstStart(pictures);
+    theDialThatIsRead(pictures);
     theOthersCall(pictures);
 }
 

@@ -100,6 +100,11 @@ set(ULTRA_ISOLATED_TESTS_engine aThreadedStallStopsOneBurstAndTheStationLearnsIt
                                 aStalledLaterMemberLeavesTheBurstOnTime)
 set(ULTRA_TEST_WORKERS_engine 5)
 set(ULTRA_ISOLATED_TIMEOUT_engine 600)
+# rig's bounds on a command, on the wall clock.
+set(ULTRA_ISOLATED_TESTS_rig noCommandTakesASecond settingTheModeTakesUnderASecond
+    aHangingAnswerLeavesTheReleaseItsTime aRadioTooSlowToAnswerInTimeIsNotAsked
+                             aReadIsNotCountedAsAKeyCommand
+                             aReleaseIsRetriedUntilTheRigctldIsBack)
 # Three times the longest measured: the optimized gate's job alone on 8 workers took 1,129 s on the
 # Linux builder (gcc Release; the narrow tables 680 s of it). Debug and sanitizer builds skip the
 # table re-derivations and read a sixteenth of one rung's ensemble, so they finish far inside it.
@@ -126,6 +131,15 @@ endforeach()
 if(TARGET test_monitor)
   target_link_libraries(test_monitor PRIVATE sweep_common)
 endif()
+if(TARGET test_rig)
+  target_link_libraries(test_rig PRIVATE ultra_hamlib)  # its own names for the settings
+  ultra_ship_hamlib(test_rig)
+endif()
+# app's keep a radio on CAT, by rig's fake of one.
+if(TARGET test_app)
+  target_sources(test_app PRIVATE rig/fake_rigctld.cpp)
+  ultra_ship_hamlib(test_app)
+endif()
 
 find_package(Threads REQUIRED)
 foreach(threaded IN ITEMS phy tx)
@@ -139,10 +153,13 @@ if(TARGET ultra_window)
   add_executable(gui_pictures ${CMAKE_CURRENT_SOURCE_DIR}/gui/pictures.cpp
                               ${CMAKE_CURRENT_SOURCE_DIR}/gui/monitor_pictures.cpp
                               ${CMAKE_CURRENT_SOURCE_DIR}/gui/operator_pictures.cpp
-                              ${CMAKE_CURRENT_SOURCE_DIR}/gui/settings_pictures.cpp)
+                              ${CMAKE_CURRENT_SOURCE_DIR}/gui/radio_pictures.cpp
+                              ${CMAKE_CURRENT_SOURCE_DIR}/gui/settings_pictures.cpp
+                              ${CMAKE_CURRENT_SOURCE_DIR}/rig/fake_rigctld.cpp)
   target_include_directories(gui_pictures PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(gui_pictures PRIVATE ultra_window ultra_sim)
   ultra_apply_standards(gui_pictures)
+  ultra_ship_hamlib(gui_pictures)
   add_test(NAME gui_pictures COMMAND gui_pictures usual)
   add_test(NAME gui_pictures_least COMMAND gui_pictures least)
   add_test(NAME gui_pictures_double COMMAND gui_pictures double)
@@ -151,6 +168,7 @@ if(TARGET ultra_window)
   target_include_directories(gui_clicks PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(gui_clicks PRIVATE ultra_window ultra_sim)
   ultra_apply_standards(gui_clicks)
+  ultra_ship_hamlib(gui_clicks)
   add_test(NAME gui_clicks COMMAND gui_clicks)
 endif()
 
@@ -170,3 +188,5 @@ add_test(NAME standards
                  --root ${CMAKE_SOURCE_DIR})
 add_test(NAME standards_self_test
          COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_standards.py --self-test)
+add_test(NAME packaging
+         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/packaging/test_packaging.py)

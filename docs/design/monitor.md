@@ -203,6 +203,11 @@ One receiver a band: `rx` takes a chirp's mark in either order, since a listener
 - **Saving is off** unless the operator turns it on: nobody at this station asked for these files.
   Turned on, it is bounded on the disk too, in bytes a UTC day, counted anew when listening starts; an
   item past the bound is shown, not saved. A file whose name was missed is saved when its call ends.
+- **The radio on CAT is read** (`RadioReader`, on a thread of its own), so that the frequency is
+  shown: through `rig::Radio::openToRead`, which sends no PTT command, not even a release. Neither is
+  it set from here, and the station refuses to test it meanwhile. One that does not answer is told
+  and tried again every five seconds; it keeps nobody from listening, nor do settings of a radio that
+  are not complete. The station closes its own connection before, and opens it again after.
 - **No keying.** While it monitors there is no `StationCore` and no PTT line, and the card is opened
   for capture alone. Refused in a call. Afterwards the station starts on its settings as they were.
 
@@ -230,6 +235,7 @@ One `Monitoring` beside its `StationController`, given the callsigns' file, from
   its file went or why it did not.
 - `airText(air())`: receiving, on the air and not readable, in use, or nothing heard.
 - `filesProblem()` and `lostSeconds()`, shown when there is something to show.
+- `radio()`: where the radio on CAT stands, as the snapshot's `radio` for a station.
 - `takeHeard(block)`: the audio for a waterfall and the level, as the controller gives it.
 
 The settings are the shared file's: `capture`, `monitor_save` (off unless set), `monitor_folder`,
@@ -256,9 +262,10 @@ More for a frontend that shows the band:
 "Station" and "Monitor" stand over each other at the left of the header. The switch is refused in a
 call, with the reason, and the station comes back as it was, answering as it did.
 
-- **At first sight:** "Monitoring: never transmits" with what is on the frequency now; the waterfall
-  and the constellation, where they were; the stations heard, the latest first, with their last time,
-  best SNR and last speed; the messages and files, each with whether it is checked.
+- **At first sight:** "Monitoring: never transmits" with what is on the frequency now; the radio's
+  frequency and mode where it is on CAT, to read and not to click; the waterfall and the
+  constellation, where they were; the stations heard, the latest first, with their last time, best
+  SNR and last speed; the messages and files, each with whether it is checked.
 - **On demand**, a tab away: the calls, with their length, the frames read and missed, how they ended
   and, chosen, what was heard of each turn; and everything, a line a transmission, with its SNR and
   tuning.

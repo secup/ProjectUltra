@@ -7,6 +7,7 @@
 #include <string>
 
 #include "app/gui/desk.hpp"
+#include "app/gui/dial_panel.hpp"
 #include "app/gui/heard_panel.hpp"
 #include "app/gui/log_panel.hpp"
 #include "app/gui/monitor_panel.hpp"
@@ -44,6 +45,7 @@ class View {
     void happened();
 
     Desk& desk_;
+    DialPanel dial_;
     HeardPanel heard_;
     std::optional<float> heard_em_;  // the height the operator gave the pictures
     LogPanel log_;

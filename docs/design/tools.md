@@ -1860,14 +1860,15 @@ One `StationCore`, Threads, on a real sound card and radio: a v2 CONNECT on the 
 It prints the station's events (with each frame's SNR and CFO readings) as they come.
 
 ```
-station_live --list
-station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--seconds 120]
+station_live --version | --list | --radios | --self-test
+station_live --me VE2ABC --capture NAME --playback NAME [--call W1AW] [--seconds 120]
              [--take-calls 0|1] [--peak 0.5] [--vox-attack-ms 30] [--vox-hang-ms 500]
-             [--keying vox|rts|dtr|rigctld] [--keying-port NAME] [--rigctld-host 127.0.0.1]
-             [--rigctld-port 4532] [--command-latency-ms M] [--tx-delay-ms 30] [--ptt-tail-ms 20]
+             [--keying vox|rts|dtr|cat] [--radio NAME] [--keying-port PORT|HOST:PORT]
+             [--keying-baud B] [--keying-audio data|mic] [--cat-lines low|high]
+             [--cat-port NAME]
+             [--command-latency-ms M] [--tx-delay-ms 30] [--ptt-tail-ms 20]
              [--recording-folder FOLDER] [--keep-open 0|1] [--listen-first 1|0]
              [--rx-recovery-ms 20] [--input-latency-ms M] [--output-latency-ms M]
-station_live --self-test
 ```
 
 - **The app's own settings and card** (app.md): `app::planStation` judges every value and
@@ -1876,19 +1877,19 @@ station_live --self-test
 - **Checked before any device opens.** An unknown, repeated or valueless option, a number that
   does not parse whole or lies outside its range, a VOX hang plus recovery past the wire's
   2550 ms, or latencies that would answer later than the protocol's envelope
-  (`engine::withinAnswerEnvelope`) exit 2. A device name must be exact or held by one device
-  only.
+  (`engine::withinAnswerEnvelope`) exit 2. Both sound devices are named
+  in full, as `--list` writes them: neither is guessed from a part, nor taken from the system.
 - **Answering is opt-in:** the station answers a call only with `--take-calls 1`.
 - **It listens first** (engine.md, Listening first). `--listen-first 0` turns that off, as two
   stations on a virtual cable need: its digital silence is no audio, and the call would fail.
-- **Latency.** Unset, each latency is the card's buffering (3 periods of 10 ms): an estimate.
+- **Latency.** Unset, the latencies are the app's estimates (app.md, The card's latency).
   The radio's own (its IF filter, its USB codec) is unknown to the station, as on any rig, and
   the protocol's guard absorbs it.
 - **A deaf receiver ends the run.** A lost card period or a dropped sample is terminal (the
   receiver never hears again): the tool says so the moment its poll sees it, then ends as below
   and exits 1.
 - **The end.** It stops answering (`StationCore::takeCalls(false)`), hangs up, and waits up to
-  20 s for the station to settle (`StationCore::settled()`): every command carried out, nothing
+  two minutes for the station to settle (`StationCore::settled()`): every command carried out, nothing
   left to send that can still go on the air (a call that was up has had its Disconnect; an
   answerer's hang-up holds one that never keys, link.md, Close), and the card past the radio's
   last release plus the output latency, so the last frame has left the card before it stops. It
@@ -1897,6 +1898,63 @@ station_live --self-test
 - **Limits** are checked in samples as the station will use them: a VOX hang and recovery that
   sum to 2550 ms can round to one sample over.
 - **In CI** (no sound card): `--self-test`, the command line's checks.
+
+## cable_station
+
+One station on a virtual sound cable, driven by `app::StationController` as the window's is. Two
+of them, each a process of its own, make a call through the operating system's real sound path,
+which no simulated card shows: real callback times, two starts, devices opened again and again.
+
+```
+cable_station --me N0AAA --capture "BlackHole 2ch" --playback "BlackHole 16ch"
+              [--snr-db DB|none] [--seed N] [--record FOLDER]
+```
+
+- **A cable or nothing.** Both names must be whole and a BlackHole cable's; anything else exits 2
+  before a device opens, and every `start` looks again. It is keyed by VOX: no port opens, and no radio can be keyed.
+- **Commands,** a line each on stdin: `start`, `stop`, `abort`, `band wide|narrow` (while off),
+  `text TO HEX`, `file TO NAME HEX`, `call TO`, `hangup`, `clock`, `quit`. The end of stdin quits.
+- **It tells** a line a fact on stdout: `power`, `call`, `keyed`, `released`, `item ID ...`,
+  `received FROM NAME HEX`, `notice`, `underruns`, `fault`, `refused`. It writes no file.
+- **`clock`** gives the audio heard before the newest period, how far that is behind the
+  computer's clock since the first one (below 0: ahead), the longest gap between two periods, the station's longest work in one, and the loudest sample.
+- **`--snr-db`** adds the simulator's white noise at the card's input, for a peer playing at this
+  station's level: the cable itself has none. Without it the noise is 60 dB down, far
+  under any rung's need: a cable at rest is digital silence, which a station that listens first
+  takes for a missing input. `none` leaves it so.
+- **`--record`** writes what the station heard, the added noise included, and what it played, a file
+  for every `start` (audio.md, Recording): a call that went wrong can be read again.
+
+## cable_calls
+
+Calls between two `cable_station`s, one after another, for as long as asked: ten minutes is the
+usual check. Nothing else may play on the two cables meanwhile.
+
+```
+python3 tools/cable_calls/cable_calls.py [--minutes 10] [--seed 1] [--snr-db DB] [--log FILE]
+```
+
+- **The calls** come in decks of some ten minutes, shuffled, and the first deck is always played
+  whole. Each carries one file of random content. Wideband: two new calls, each 30 s or more after
+  the last and of 1 B to 60 kB; after each a reply, straight back within 5 s of its end; and one
+  that a station leaves half way, by an abort or with its whole process. At 500 Hz: one new call and
+  one reply, up to 6 kB.
+- **A fault** (`verdict.py`) is content that differs, comes twice, or never comes though the sender
+  was told it did; an undisturbed call whose item is not delivered; more or fewer than one end of a
+  call at a station still there; any line that has no place in such a call, `underruns` and `fault`
+  among them; a card behind the computer's clock by more than 100 ms and 100 ppm; a process that
+  ends badly or grows too much. Each is told as it is found with the computer's load beside it: one
+  found on a busy machine counts once it also shows on a quiet one.
+- **Growth** is the slope of the resident memory, less the contents the log keeps, read before each
+  call with both stations idle and off the air for 10 s, from the second deck on: a station takes
+  more at its first call and at its first in the other band. It is too much beyond 6 MB an hour, a
+  GB a week, by three standard errors. Ten minutes are too short for it.
+- **The verdict** gives the time to connect for each band and kind of call, each process's memory and
+  processor share, and PASS or FAIL (exit code 1). No file is written but the one
+  `--log` names: every line told, with its time and the load then.
+- **The computer** is kept awake while it runs (macOS, `caffeinate -i`); its display may sleep, as an
+  operator's does.
+- **In CI** (no cable): `cable_calls_verdict`, the rules on lines written by hand.
 
 ## chirp_probe
 

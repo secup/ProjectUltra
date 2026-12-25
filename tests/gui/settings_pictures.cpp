@@ -8,6 +8,7 @@
 #include "app/gui/settings_faults.hpp"
 #include "app/gui/style.hpp"
 #include "pictures.hpp"
+#include "rig/radio_models.hpp"
 
 namespace ultra::app::gui {
 
@@ -86,6 +87,9 @@ void theFaultsPages() {
     wrong.callsign = "NO CALL";
     only(wrong, SettingsPage::Station);
     wrong = good;
+    wrong.tx_level = 2.0;
+    only(wrong, SettingsPage::Sound);
+    wrong = good;
     wrong.input_latency_ms = 2000.0;
     only(wrong, SettingsPage::Sound);
     wrong = good;
@@ -97,9 +101,30 @@ void theFaultsPages() {
     wrong = good;
     wrong.monitor_save = true;  // and no folder
     only(wrong, SettingsPage::Monitor);
-    // One who only listens has no callsign, and that is no fault.
+    // Neither a callsign nor a sound device not chosen yet is a fault: starting asks for them.
     for (const std::string& fault : faultsIn({}))
         CHECK(fault.empty());
+}
+
+// A slow radio beside a card that is faster than assumed: what a station runs on can be saved, and
+// what only the two together make too slow is said on both pages.
+void theSharedTimes() {
+    OperatorSettings settings = operatorOf("VE2ABC");
+    settings.ptt = {.kind = audio::PttKind::SerialRts, .port = "/dev/cu.usbserial-10"};
+    settings.input_latency_ms = settings.output_latency_ms = 10.0;
+    settings.command_latency_ms = 1000.0;
+    std::string error;
+    // The slowest radio the fast card leaves room for.
+    while (planStation(settings, error))
+        settings.tx_delay_ms += 5.0;
+    settings.tx_delay_ms -= 5.0;
+    for (const std::string& fault : faultsIn(settings))
+        CHECK(fault.empty());
+    settings.input_latency_ms = settings.output_latency_ms = 60.0;
+    CHECK(!planStation(settings, error));
+    for (const SettingsPage page : kSettingsPages)
+        CHECK(faultsIn(settings).at(indexOf(page)).empty() ==
+              (page != SettingsPage::Sound && page != SettingsPage::Radio));
 }
 
 // The longest each page gets.
@@ -119,9 +144,29 @@ void theFullPages(Pictures& pictures) {
     theSettingsOf(pictures, settings, SettingsPage::Monitor, "69-settings-monitor");
     settings.ptt = {.kind = audio::PttKind::SerialRts, .port = "/dev/cu.usbserial-10"};
     theSettingsOf(pictures, settings, SettingsPage::Radio, "64-settings-rts");
-    settings.ptt.kind = audio::PttKind::Rigctld;
+    settings.radio = "Icom IC-7300";
+    theSettingsOf(pictures, settings, SettingsPage::Radio, "69-settings-rts-and-cat");
+    // The line on an interface of its own.
+    settings.cat_port = "/dev/cu.usbserial-20";
+    theSettingsOf(pictures, settings, SettingsPage::Radio, "73-settings-two-ports");
+    settings.cat_port.clear();
+    settings.ptt.kind = audio::PttKind::Cat;
+    settings.cat_lines = "high";
+    theSettingsOf(pictures, settings, SettingsPage::Radio, "70-settings-cat");
     settings.command_latency_ms = 5000.0;
     theSettingsOf(pictures, settings, SettingsPage::Radio, "65-settings-radio-wrong");
+    settings.command_latency_ms.reset();
+    // One that cannot be asked whether it transmits, with every row there is.
+    for (const rig::RadioModel& model : rig::radioModels())
+        if (model.port == rig::RadioPort::Serial && model.unusable.empty() && model.keys_by_cat &&
+            !model.tells_ptt)
+            settings.radio = std::to_string(model.number);
+    CHECK(!rig::findRadioModel(std::stoi(settings.radio))->tells_ptt);
+    theSettingsOf(pictures, settings, SettingsPage::Radio, "72-settings-cannot-tell");
+    settings.radio = "2";
+    settings.ptt.port = "shack:4532";
+    settings.cat_lines.clear();
+    theSettingsOf(pictures, settings, SettingsPage::Radio, "71-settings-network-radio");
 }
 
 // What a new operator sees: only what they must set.
@@ -135,6 +180,7 @@ void theFirstPages(Pictures& pictures) {
 
 void theSettings(Pictures& pictures) {
     theFaultsPages();
+    theSharedTimes();
     theSaving(pictures);
     theFullPages(pictures);
     theFirstPages(pictures);

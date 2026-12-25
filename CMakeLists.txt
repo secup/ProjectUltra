@@ -8,11 +8,16 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 include(cmake/Standards.cmake)
 include(cmake/Modules.cmake)
+include(cmake/Programs.cmake)
+include(cmake/Version.cmake)
 
 enable_testing()
 add_subdirectory(thirdparty)
 ultra_add_modules()
-add_subdirectory(src/app/gui)
+if(TARGET ultra_app)
+  ultra_give_version(ultra_app)
+  add_subdirectory(src/app/gui)
+endif()
 if(WIN32)
   target_link_libraries(ultra_audio PRIVATE ws2_32)  # tcp_client.cpp
 endif()

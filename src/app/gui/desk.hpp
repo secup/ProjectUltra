@@ -42,10 +42,14 @@ class Desk {
     // is. A listening that stopped by itself leaves it in the monitor: toMonitor() listens again.
     void toMonitor();
     void toStation();
-    // True once after listening was refused because no sound card input is chosen.
-    bool takeInputWanted() { return std::exchange(input_wanted_, false); }
+    // True once after listening or the station was refused because no sound device is chosen.
+    bool takeSoundWanted() { return std::exchange(sound_wanted_, false); }
     bool inMonitor() const { return in_monitor_; }
     const Monitoring& monitoring() const { return monitoring_; }
+    // The radio on CAT, as whoever has it now says: the station or the monitor.
+    const std::optional<rig::RadioState>& radio() const {
+        return in_monitor_ ? monitoring_.radio() : station_.snapshot().radio;
+    }
     void clearHeard() { monitoring_.clearHeard(); }
 
     void turnOn();
@@ -55,6 +59,10 @@ class Desk {
     void call();
     void hangUp();
     void callAnyway();  // without waiting for the frequency
+    // The radio on CAT; `mode` by Hamlib's name, empty to leave it.
+    void tune(std::int64_t frequency_hz, const std::string& mode);
+    // Once the operator has said that the radio may transmit. False, and `error`, when none began.
+    bool testRadio(const OperatorSettings& settings, std::string& error);
     void setAnswering(session::Answering answering);
     void accept(const std::string& caller);
     void refuseCaller(const std::string& caller);
@@ -83,6 +91,9 @@ class Desk {
     const std::string& refusal() const { return refusal_; }
     void refuse(const std::string& why) { refusal_ = why; }
     void dismiss() { refusal_.clear(); }
+    // What is wrong with the radio on CAT, until it is dismissed or something else is.
+    std::string radioTrouble() const;
+    void dismissTrouble();
 
     // The operator closed the window: the station stops first, and closing again stops it at once.
     void close();
@@ -110,10 +121,11 @@ class Desk {
     std::filesystem::path settings_file_;
     Monitoring monitoring_;
     bool in_monitor_ = false;
-    bool input_wanted_ = false;
+    bool sound_wanted_ = false;
     Spectrum spectrum_;
     InputLevel level_;
     std::string refusal_;
+    std::string dismissed_;  // the radio's trouble that the operator has read
     bool closing_ = false;
 };
 

@@ -18,6 +18,8 @@ namespace ultra::app {
 
 enum class StationState : std::uint8_t {
     Off,
+    Connecting,  // to its radio
+    Testing,     // its radio
     Listening,
     Calling,
     InContact,

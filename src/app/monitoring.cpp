@@ -59,14 +59,17 @@ bool Monitoring::listen(const MonitorPlan& plan, std::string& error) {
     try {
         listener_ = std::make_unique<Listener>(machine_.threading, shown_, plan.card.period_samples,
                                                list_.names());
+        if (plan.radio) reader_ = std::make_unique<RadioReader>(*plan.radio);
     } catch (const std::system_error& refused) {
         error = std::string("the system refused the monitor its thread: ") + refused.what();
+        listener_.reset();
         return false;
     }
     card_ = machine_.open(plan.card, *listener_, error);
     if (!card_ || !card_->start(error)) {
         card_.reset();
         listener_.reset();
+        reader_.reset();
         return false;
     }
     capture_ = card_->captureName();
@@ -116,6 +119,8 @@ void Monitoring::close() {
     constellation_.clear();
     card_.reset();
     listener_.reset();
+    reader_.reset();  // its port is the station's again
+    radio_.reset();
 }
 
 void Monitoring::take() {
@@ -123,6 +128,7 @@ void Monitoring::take() {
     lost_ = listener_->lost();
     Listener::Told told = listener_->look();
     air_ = told.air;
+    if (reader_) radio_ = reader_->state();
     constellation_.robustFrame(told.robust_end);
     if (told.points) constellation_.add(*told.points, clock.samples);
     constellation_.advance(clock.samples);

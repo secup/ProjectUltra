@@ -28,7 +28,6 @@ std::optional<SettingsPage> drawFirstStart(Desk& desk) {
             "It never transmits and needs no callsign, only a receiver's sound.");
         ImGui::SetCursorPosY(buttons_at);
         if (ImGui::Button("Listen now", {-1.0F, 0.0F})) desk.toMonitor();
-        if (ImGui::Button("Choose the sound input", {-1.0F, 0.0F})) page = SettingsPage::Sound;
     }
     ImGui::EndChild();
     return page;

@@ -1,20 +1,25 @@
 // station_live: one StationCore, Threads, on a real sound card and radio - a v2 CONNECT on the
 // air (docs/design/tools.md). It prints the station's events as they come.
 //
-//   station_live --list
-//   station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--seconds 120]
+//   station_live --version
+//   station_live --list        the sound cards and serial ports, none opened
+//   station_live --radios      the radios Hamlib knows, by number and name
+//   station_live --me VE2ABC --capture NAME --playback NAME [--call W1AW] [--seconds 120]
 //                [--take-calls 0|1] [--peak 0.5] [--vox-attack-ms 30] [--vox-hang-ms 500]
-//                [--keying vox|rts|dtr|rigctld] [--keying-port NAME] [--rigctld-host 127.0.0.1]
-//                [--rigctld-port 4532] [--command-latency-ms M] [--tx-delay-ms 30]
-//                [--ptt-tail-ms 20] [--recording-folder FOLDER] [--keep-open 0|1]
+//                [--keying vox|rts|dtr|cat] [--radio NAME] [--keying-port PORT|HOST:PORT]
+//                [--keying-baud B] [--keying-audio data|mic] [--cat-lines low|high]
+//                [--cat-port NAME]
+//                [--command-latency-ms M] [--tx-delay-ms 30] [--ptt-tail-ms 20]
+//                [--recording-folder FOLDER] [--keep-open 0|1]
 //                [--listen-first 1|0]
 //                [--rx-recovery-ms 20] [--input-latency-ms M] [--output-latency-ms M]
 //   station_live --self-test
 //
 // The command line is checked before any device opens (plan.hpp); the station answers calls only
-// with --take-calls 1. Unset, each latency is the card's buffering, an estimate: the radio's own
-// (its IF filter, its USB codec) is unknown to the station, as on any rig, and the protocol's
-// guard absorbs it. At the end it stops answering, hangs up, and waits for the Disconnect.
+// with --take-calls 1. Unset, the latencies are the app's estimates (app/operator_settings.hpp):
+// the radio's own (its IF filter, its USB codec) is unknown to the station, as on any rig, and the
+// protocol's guard absorbs it. At the end it stops answering, hangs up, and waits for the
+// Disconnect.
 
 #include <chrono>
 #include <cmath>
@@ -32,10 +37,14 @@
 
 #include "app/card.hpp"
 #include "app/radio.hpp"
+#include "app/version.hpp"
 #include "audio/ptt.hpp"
 #include "audio/sound_card.hpp"
 #include "base/sample_time.hpp"
 #include "engine/station_core.hpp"
+#include "rig/radio_models.hpp"
+#include "rig/radio_settings.hpp"
+#include "rig/radio_use.hpp"
 #include "station_live/plan.hpp"
 #include "sweep_common/end_name.hpp"
 
@@ -53,11 +62,7 @@ int list() {
         return 1;
     }
     const auto heading = [](const char* direction, bool known) {
-        std::cout << direction
-                  << (known ? " (the default first):\n"
-                            : " (the system default unknown here: name one; unnamed, the "
-                              "backend picks at open where it then holds still, and refuses "
-                              "where it would follow the system's):\n");
+        std::cout << direction << (known ? " (the system's default first):\n" : ":\n");
     };
     heading("capture", devices->capture_default);
     for (const std::string& name : devices->capture)
@@ -68,6 +73,13 @@ int list() {
     std::cout << "serial ports:\n";
     for (const std::string& name : audio::listSerialPorts())
         std::cout << "  " << name << "\n";
+    return 0;
+}
+
+int radios() {
+    for (const rig::RadioModel& model : rig::radioModels())
+        std::cout << model.number << "  " << rig::radioTitle(model) << "  (" << model.status
+                  << ")\n";
     return 0;
 }
 
@@ -201,6 +213,7 @@ bool runFor(app::Radio& radio, engine::StationCore& core, Watch& watch, double s
     while (Clock::now() < until) {
         std::this_thread::sleep_for(kPoll);
         watch.poll(core);
+        (void)radio.followDial(core);  // not taken: at the next look
         const std::string why = deafness(radio, core);
         if (why.empty()) continue;
         std::cerr << "station_live: the receiver stopped (" << why
@@ -212,11 +225,11 @@ bool runFor(app::Radio& radio, engine::StationCore& core, Watch& watch, double s
 
 // Stops answering and hangs up; a call that was up gets its Disconnect on the air. True when the
 // station settled - the hang-up carried out, its Disconnect played out, the radio released -
-// within 20 s; false at once when the card stops running the station's periods.
+// within two minutes; false at once when the card stops running the station's periods.
 bool drain(engine::StationCore& core, Watch& watch, app::Radio& radio) {
     (void)core.takeCalls(session::Answering::Off);
     (void)core.hangUp();
-    const auto until = Clock::now() + std::chrono::seconds(20);
+    const auto until = Clock::now() + std::chrono::seconds(120);
     while (Clock::now() < until) {
         std::this_thread::sleep_for(kPoll);
         watch.poll(core);
@@ -226,29 +239,16 @@ bool drain(engine::StationCore& core, Watch& watch, app::Radio& radio) {
     return false;
 }
 
-// A card typed in part becomes the one name that holds it: the station opens whole names.
-bool nameCards(audio::SoundCardConfig& card, std::string& error) {
-    if (card.capture.empty() && card.playback.empty()) return true;
-    const std::optional<audio::CardDevices> devices = audio::listCardDevices(error);
-    if (!devices) return false;
-    const auto whole = [&error](std::string& name, const std::vector<std::string>& names) {
-        if (name.empty()) return true;
-        const std::optional<std::size_t> at = audio::pickCardDevice(names, name, error);
-        if (at) name = names[*at];
-        return at.has_value();
-    };
-    return whole(card.capture, devices->capture) && whole(card.playback, devices->playback);
-}
-
 int live(const Plan& plan) {
     const app::Machine machine = app::thisMachine();
     app::StationPlan opened = plan.station;
     opened.station.seed = machine.seed();
     Station station(opened.station);
     std::string error;
-    std::unique_ptr<app::Radio> radio;
-    if (nameCards(opened.card, error)) radio = app::Radio::open(machine, opened, station, error);
-    if (!radio) {
+    const auto use = [&station] { return rig::radioUse(station.core); };
+    const std::unique_ptr<app::Radio> radio =
+        app::Radio::open(machine, opened.card, station, error);
+    if (!radio || !radio->connect(machine, opened, use, {}, error)) {
         std::cerr << "station_live: " << error << "\n";
         return 1;
     }
@@ -301,6 +301,11 @@ int main(int argc, char** argv) {
             return 2;
         }
         if (plan->self_test) return ultra::live::selfTest() == 0 ? 0 : 1;
+        if (plan->version) {
+            std::cout << "station_live " << ultra::app::version() << "\n";
+            return 0;
+        }
+        if (plan->radios) return ultra::live::radios();
         if (plan->list) return ultra::live::list();
         return ultra::live::live(*plan);
     } catch (const std::exception& error) {  // a failed allocation

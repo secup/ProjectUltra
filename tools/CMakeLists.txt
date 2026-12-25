@@ -436,11 +436,32 @@ add_test(NAME lts_null_report
                  $<TARGET_FILE:lts_null>)
 
 # station_live: one station on a real sound card. CI has no card: it checks the command line.
-add_executable(station_live station_live/main.cpp station_live/plan.cpp station_live/self_test.cpp)
-target_include_directories(station_live PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(station_live PRIVATE sweep_common ultra_app ultra_audio ultra_engine)
-ultra_apply_standards(station_live)
-add_test(NAME station_live_self_test COMMAND station_live --self-test)
+if(TARGET ultra_app)
+  add_executable(station_live station_live/main.cpp station_live/plan.cpp station_live/self_test.cpp)
+  target_include_directories(station_live PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(station_live PRIVATE sweep_common ultra_app ultra_audio ultra_engine
+                        ultra_rig)
+  ultra_apply_standards(station_live)
+  ultra_operator_program(station_live)
+  add_test(NAME station_live_self_test COMMAND station_live --self-test)
+  # What packaging/try_package asks of it on a clean machine.
+  add_test(NAME station_live_radios COMMAND station_live --radios)
+  set_tests_properties(station_live_radios PROPERTIES PASS_REGULAR_EXPRESSION "1036  Yaesu FT-891")
+  add_test(NAME station_live_version COMMAND station_live --version)
+  set_tests_properties(station_live_version PROPERTIES PASS_REGULAR_EXPRESSION "station_live [0-9a-z]")
+endif()
+
+# cable_station: one station on a virtual sound cable, for cable_calls.py. CI has no cable.
+if(TARGET ultra_app)
+  add_executable(cable_station cable_station/main.cpp cable_station/probed_machine.cpp
+                               cable_station/teller.cpp)
+  target_include_directories(cable_station PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(cable_station PRIVATE sweep_common ultra_app ultra_audio ultra_engine
+                        ultra_sim)
+  ultra_apply_standards(cable_station)
+endif()
+add_test(NAME cable_calls_verdict
+         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/cable_calls/test_verdict.py)
 
 # ofdm_peak_probe: tx's OFDM peak control measured on phy's frames, before any channel.
 add_executable(ofdm_peak_probe ofdm_peak_probe/main.cpp ofdm_peak_probe/measure.cpp)

@@ -10,19 +10,32 @@ namespace ultra::app::gui {
 
 namespace {
 
-constexpr const char* kUnkey = "Unkey the radio by hand";
+// The radio's own words where it has some: they say more than that its switch does not answer.
+const char* headingOf(const StationSnapshot& now) {
+    return now.alarm.empty() ? "Unkey the radio by hand" : now.alarm.c_str();
+}
+
+std::string whyOf(const StationSnapshot& now) {
+    const bool off = now.power == Power::Off;
+    const std::string then = off ? " See that it does not transmit, then confirm it here."
+                                 : " The station goes on asking it.";
+    return (now.alarm == rig::kStuckOnAir ? "It was released, and says that it still transmits."
+                                          : "It never answered the command that releases it.") +
+           then;
+}
+
 constexpr ImVec4 kUnkeyBack{0.85F, 0.10F, 0.08F, 1.0F};
 
 // An open dialog dims the window behind it, but not this: drawn once more over all, from `from` to
 // `to`.
-void drawOverDialogs(const ImVec2& from, const ImVec2& to) {
+void drawOverDialogs(const char* text, const ImVec2& from, const ImVec2& to) {
     if (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) return;
     const ImGuiStyle& style = ImGui::GetStyle();
     ImDrawList* const over = ImGui::GetForegroundDrawList();
     over->AddRectFilled(from, to, ImGui::GetColorU32(kUnkeyBack), style.ChildRounding);
     ImGui::PushFont(nullptr, style.FontSizeBase * 1.9F);
     over->AddText({from.x + style.WindowPadding.x, from.y + style.WindowPadding.y},
-                  ImGui::GetColorU32(ImGuiCol_Text), kUnkey);
+                  ImGui::GetColorU32(ImGuiCol_Text), text);
     ImGui::PopFont();
 }
 
@@ -31,23 +44,18 @@ void drawKeyedRadio(Desk& desk, const StationSnapshot& now) {
     if (ImGui::BeginChild("keyed", {0.0F, 0.0F},
                           ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY)) {
         ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.9F);
-        ImGui::TextUnformatted(kUnkey);
+        ImGui::TextUnformatted(headingOf(now));
         ImGui::PopFont();
         const bool off = now.power == Power::Off;
         ImGui::PushTextWrapPos(0.0F);
-        ImGui::TextUnformatted(
-            off ? "It may still be transmitting: it never answered the command that releases it. "
-                  "See "
-                  "that it is not, then confirm it here."
-                : "It may be transmitting: it does not answer the command that releases it. The "
-                  "station goes on trying.");
+        ImGui::TextUnformatted(whyOf(now).c_str());
         if (off && desk.closing()) ImGui::TextUnformatted("The window stays open until then.");
         ImGui::PopTextWrapPos();
         if (off && ImGui::Button("The radio is not transmitting")) desk.radioIsReleased();
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
-    drawOverDialogs(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+    drawOverDialogs(headingOf(now), ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
 }
 
 // What an operator's stop leaves for them to decide, side by side.

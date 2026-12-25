@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "app/card.hpp"
 #include "app/operator_settings.hpp"
 #include "app/settings_file.hpp"
 #include "check.hpp"
@@ -13,6 +14,7 @@ namespace ultra::app {
 ULTRA_TEST(aRefusalNamesTheFieldEvenWithoutAFile) {
     OperatorSettings s;
     s.callsign = "ALPHA";
+    s.capture = s.playback = "USB Audio CODEC";
     std::string error;
     std::vector<std::string> fields;
     const auto names = [&](const char* name) {
@@ -25,24 +27,83 @@ ULTRA_TEST(aRefusalNamesTheFieldEvenWithoutAFile) {
     names("tx_level");
     s.tx_level = 1;
     names("keying_port");
-    s.ptt.kind = audio::PttKind::Rigctld;
-    s.ptt.tcp_port = 0;
-    names("rigctld_port");
-    s.ptt.kind = audio::PttKind::Vox;
+    s.ptt.kind = audio::PttKind::Cat;
+    names("radio");
+    s.radio = "no such radio";
+    names("radio");
+    s.radio = "Yaesu FT-891";
+    names("keying_port");
+    s.ptt.port = "/dev/radio";
+    s.keying_baud = "fast";
+    names("keying_baud");
+    s.keying_baud.clear();
+    s.keying_audio = "line";
+    names("keying_audio");
+    s.keying_audio.clear();
+    s.cat_lines = "up";
+    names("cat_lines");
+    s.cat_lines.clear();
+    s.radio = "2";
+    s.ptt.port = "shack:0";
+    names("keying_port");
+    s.ptt = {.kind = audio::PttKind::SerialRts, .port = "/dev/lines"};
+    s.cat_port = "shack:0";
+    names("cat_port");
+    s.cat_port.clear();
+    s.ptt.port.clear();
+    names("keying_port");
+    s.radio.clear();
+    s.ptt = {};
     names("recording_folder");
     s.recording = false;
     CHECK(planStation(s, error, {}, &fields) && fields.empty() && error.empty());
+}
+
+// The system's default would be the computer's microphone and loudspeakers.
+ULTRA_TEST(noStationRunsOnASoundDeviceNobodyChose) {
+    const ScratchFile file("ultra_settings_no_cards.txt");
+    file.write("callsign = ALPHA\ncapture =\nplayback =\n");
+    std::string error;
+    SettingsSource source;
+    auto settings = loadSettings(file.path(), error, &source);
+    CHECK(settings);
+    if (!settings) return;
+    std::vector<std::string> fields;
+    CHECK(!planStation(*settings, error, source, &fields));
+    CHECK(fields == std::vector<std::string>{"capture"});
+    CHECK(error.ends_with("line 2: capture: no sound card input is chosen"));
+    settings->capture = "Rig";
+    CHECK(!planStation(*settings, error, source, &fields));
+    CHECK(fields == std::vector<std::string>{"playback"});
+    CHECK(error.ends_with("line 3: playback: no sound card output is chosen"));
+    settings->playback = "Rig";
+    CHECK(planStation(*settings, error));
+}
+
+ULTRA_TEST(aCardThatOpensOtherDevicesThanItWasToldIsRefused) {
+    std::string error;
+    audio::SoundCardConfig named{.capture = "Rig in", .playback = "Rig out"};
+    CHECK(openedAsNamed(named, "Rig in", "Rig out", error) && error.empty());
+    CHECK(!openedAsNamed(named, "Microphone", "Rig out", error));
+    CHECK(error.find("\"Rig in\"") != std::string::npos);
+    CHECK(error.find("\"Microphone\"") != std::string::npos);
+    CHECK(!openedAsNamed(named, "Rig in", "Speakers", error));
+    CHECK(!openedAsNamed({}, "", "", error));  // nobody named it
+    named.capture_only = true;
+    CHECK(openedAsNamed(named, "Rig in", "", error));
 }
 
 ULTRA_TEST(onlyTheSelectedKeyingSetsTheRadiosTiming) {
     const ScratchFile file("ultra_settings_inactive.txt");
     std::string error;
     for (const auto kind : {audio::PttKind::Vox, audio::PttKind::SerialRts,
-                            audio::PttKind::SerialDtr, audio::PttKind::Rigctld}) {
+                            audio::PttKind::SerialDtr, audio::PttKind::Cat}) {
         OperatorSettings settings;
         settings.callsign = "ALPHA";
+        settings.capture = settings.playback = "USB Audio CODEC";
         settings.ptt.kind = kind;
         settings.ptt.port = "radio";
+        settings.radio = kind == audio::PttKind::Cat ? "Yaesu FT-891" : "";
         const bool vox = kind == audio::PttKind::Vox;
         if (vox) {
             settings.command_latency_ms = 1e60;
@@ -72,6 +133,7 @@ ULTRA_TEST(onlyTheSelectedKeyingSetsTheRadiosTiming) {
 ULTRA_TEST(aTimingFaultNamesOnlyTheSettingsThatCanAffectTheLimit) {
     OperatorSettings s;
     s.callsign = "ALPHA";
+    s.capture = s.playback = "USB Audio CODEC";
     std::vector<std::string> fields;
     std::string error;
     const auto refused = [&](const std::vector<std::string>& names) {
@@ -81,7 +143,8 @@ ULTRA_TEST(aTimingFaultNamesOnlyTheSettingsThatCanAffectTheLimit) {
 
     s.rx_recovery_ms = 2550;
     refused({"rx_recovery_ms", "vox_hang_ms"});
-    s.ptt.kind = audio::PttKind::Rigctld;
+    s.ptt.kind = audio::PttKind::Cat;
+    s.radio = "2";
     refused({"rx_recovery_ms", "ptt_tail_ms", "command_latency_ms"});
 
     s.rx_recovery_ms = 20;

@@ -76,6 +76,16 @@ class WatchedCard final : public Card {
 
 }  // namespace
 
+bool openedAsNamed(const audio::SoundCardConfig& named, const std::string& capture,
+                   const std::string& playback, std::string& error) {
+    const auto same = [&error](const std::string& wanted, const std::string& opened) {
+        if (!wanted.empty() && wanted == opened) return true;
+        error = "the sound device \"" + wanted + "\" was chosen, and \"" + opened + "\" opened";
+        return false;
+    };
+    return same(named.capture, capture) && (named.capture_only || same(named.playback, playback));
+}
+
 Machine thisMachine() {
     return {
         .threading = engine::Threading::Threads,
@@ -83,7 +93,8 @@ Machine thisMachine() {
                    std::string& error) -> std::unique_ptr<Card> {
             std::unique_ptr<audio::SoundCard> card =
                 audio::SoundCard::open(config, callback, error);
-            if (!card) return nullptr;
+            if (!card || !openedAsNamed(config, card->captureName(), card->playbackName(), error))
+                return nullptr;
             return std::make_unique<WatchedCard>(std::move(card), config.period_samples);
         },
         .open_ptt = audio::openPtt,

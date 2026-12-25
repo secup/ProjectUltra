@@ -1,7 +1,9 @@
 // What becomes of each call and of what it carries: crossed, refused, cut, and kept open for both.
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -144,6 +146,48 @@ ULTRA_TEST(whatIsDeletedDuringACallKeptOpenIsNeverSentAndTheRestOnce) {
     CHECK(on.b.log().find(two) == nullptr);
     CHECK(!on.runUntil(40.0, [&] { return receivedBy(on.a).size() > 3; }));
     CHECK(receivedBy(on.a) == Texts({"one", "three", "four"}) && delivered(on.b));
+}
+
+// No program can read a card's latency. Unset, the station must not count on more than there is, or
+// it answers before the other one listens.
+ULTRA_TEST(aCallNeedsNoLatencySetWhereTheCardsAreQuick) {
+    constexpr std::size_t kPeriod = 480;
+    constexpr std::size_t kOneWay = 5 * kPeriod;  // from one program to the other: 50 ms
+    struct Side {
+        SimulatedComputer computer;
+        StationController station;
+        std::vector<float> heard = std::vector<float>(kPeriod);
+        std::vector<float> played = std::vector<float>(kPeriod);
+        std::deque<float> cable = std::deque<float>(kOneWay, 0.0F);  // out of this one
+
+        Side(const char* callsign, std::uint64_t seed)
+            : computer(seed), station(settingsOf(callsign), computer.machine()) {}
+        static OperatorSettings settingsOf(const char* callsign) {
+            OperatorSettings settings = operatorOf(callsign);
+            settings.input_latency_ms.reset();
+            settings.output_latency_ms.reset();
+            return settings;
+        }
+        void period(std::deque<float>& from) {
+            std::copy_n(from.begin(), kPeriod, heard.begin());
+            from.erase(from.begin(), from.begin() + kPeriod);
+            computer.period(heard, played);
+            cable.insert(cable.end(), played.begin(), played.end());
+            station.update();
+        }
+    };
+    Side a("VE2ABC", 1);
+    Side b("W1AW", 1001);
+    std::string error;
+    CHECK(a.station.start(error) && b.station.start(error));
+    queueText(a.station, "W1AW", "quick");
+    CHECK(a.station.call("W1AW", error));
+    // A short call takes some 10 s; one whose answer was refused goes on for 20 more.
+    for (int k = 0; k < 1500 && !delivered(a.station); ++k) {
+        a.period(b.cable);
+        b.period(a.cable);
+    }
+    CHECK(delivered(a.station) && receivedBy(b.station) == Texts{"quick"});
 }
 
 }  // namespace ultra::app

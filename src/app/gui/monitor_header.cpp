@@ -1,6 +1,7 @@
 #include "app/gui/monitor_header.hpp"
 
 #include <imgui.h>
+#include <string>
 
 #include "app/gui/style.hpp"
 #include "app/monitor_words.hpp"
@@ -33,14 +34,12 @@ void drawModeSwitch(Desk& desk) {
     ImGui::EndGroup();
 }
 
-std::string monitorHeadline(const Monitoring& monitoring) {
-    return monitoring.on() ? "Monitoring: never transmits" : "Not listening";
-}
-
-std::string monitorDetail(const Monitoring& monitoring) {
-    if (!monitoring.on()) return "What was heard is still here";
+Title monitorTitle(const Monitoring& monitoring) {
+    if (!monitoring.on())
+        return {.text = "Not listening", .detail = "What was heard is still here."};
     const std::string air = airText(monitoring.air());
-    return "On the frequency: " + (air.empty() ? "it listens a moment longer" : air);
+    return {.text = "Monitoring: never transmits",
+            .detail = sentence(air.empty() ? "it listens a moment longer" : air)};
 }
 
 bool drawMonitorControls(Desk& desk) {

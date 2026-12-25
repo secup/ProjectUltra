@@ -3,12 +3,15 @@
 #include <algorithm>
 #include <imgui.h>
 #include <imgui_stdlib.h>
+#include <optional>
+#include <string>
 
 #include "app/gui/choices.hpp"
 #include "app/gui/form.hpp"
-#include "app/gui/keying_fields.hpp"
 #include "app/gui/style.hpp"
+#include "app/operator_settings.hpp"
 #include "app/words.hpp"
+#include "base/sample_time.hpp"
 
 namespace ultra::app::gui {
 
@@ -41,7 +44,7 @@ void SettingsPanel::open(const OperatorSettings& settings, SettingsPage page) {
     opening_ = true;
     turn_to_ = page;
     sound_times_ = settings.input_latency_ms || settings.output_latency_ms;
-    radio_times_ = !usualKeyingTimes(settings);
+    radio_.open(settings);
 }
 
 void SettingsPanel::listDevices() {
@@ -78,9 +81,14 @@ void SettingsPanel::sound() {
         endForm();
     }
     if (beginTiming("sound times", sound_times_)) {
-        constexpr const char* kBuffering = "Usually the card's own";
-        formTime("Input latency", draft_.input_latency_ms, 30.0, kBuffering);
-        formTime("Output latency", draft_.output_latency_ms, 30.0, kBuffering);
+        const CardLatency card = assumedLatency({});
+        const auto time = [](const char* text, std::optional<double>& ms, SampleTime assumed) {
+            const double first = static_cast<double>(assumed) / static_cast<double>(kSamplesPerMs);
+            const std::string taken = numberText(first, 0) + " ms if not set";
+            formTime(text, ms, first, taken.c_str());
+        };
+        time("Input latency", draft_.input_latency_ms, card.input);
+        time("Output latency", draft_.output_latency_ms, card.output);
         endForm();
     }
 }
@@ -111,14 +119,14 @@ void SettingsPanel::monitor() {
         "in the monitor's list, where any file can also be saved by hand.");
 }
 
-void SettingsPanel::fields(const StationSnapshot& now) {
+void SettingsPanel::fields(Desk& desk) {
     switch (page_) {
         case SettingsPage::Station:
             return station();
         case SettingsPage::Sound:
             return sound();
         case SettingsPage::Radio:
-            return drawKeyingFields(draft_, devices_.ports, now.slowest_command_ms, radio_times_);
+            return radio_.draw(draft_, devices_.ports, desk);
         case SettingsPage::Limits:
             return limits();
         case SettingsPage::Monitor:
@@ -126,7 +134,7 @@ void SettingsPanel::fields(const StationSnapshot& now) {
     }
 }
 
-void SettingsPanel::pages(const PageFaults& faults, const StationSnapshot& now) {
+void SettingsPanel::pages(const PageFaults& faults, Desk& desk) {
     const std::optional<SettingsPage> turn_to = std::exchange(turn_to_, std::nullopt);
     if (turn_to) page_ = *turn_to;
     if (ImGui::BeginTabBar("pages")) {
@@ -136,7 +144,7 @@ void SettingsPanel::pages(const PageFaults& faults, const StationSnapshot& now) 
         ImGui::EndTabBar();
     }
     if (ImGui::BeginChild("page", {0.0F, em(kPageHeight)})) {
-        fields(now);
+        fields(desk);
         if (const std::string& fault = faults.at(indexOf(page_)); !fault.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, colour::kBad);
             ImGui::TextWrapped("%s", sentence(fault).c_str());
@@ -147,15 +155,20 @@ void SettingsPanel::pages(const PageFaults& faults, const StationSnapshot& now) 
 }
 
 void SettingsPanel::buttons(const PageFaults& faults, Desk& desk) {
-    if (ImGui::Button("Save", {em(7.0F), 0.0F})) {
+    ImGui::BeginDisabled(desk.station().snapshot().power == Power::Testing);
+    const bool save = ImGui::Button("Save", {em(7.0F), 0.0F});
+    ImGui::EndDisabled();
+    if (save) {
         const auto wrong = std::ranges::find_if_not(faults, &std::string::empty);
-        if (wrong != faults.end())
+        if (!faults.at(indexOf(page_)).empty())
+            turn_to_ = page_;  // said there already
+        else if (wrong != faults.end())
             turn_to_ = kSettingsPages.at(static_cast<std::size_t>(wrong - faults.begin()));
         else if (desk.apply(draft_, error_))
             ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();
-    if (ImGui::Button("Cancel", {em(7.0F), 0.0F}) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+    if (ImGui::Button("Cancel", {em(7.0F), 0.0F}) || ImGui::Shortcut(ImGuiKey_Escape))
         ImGui::CloseCurrentPopup();
     if (page_ != SettingsPage::Sound && page_ != SettingsPage::Radio) return;
     ImGui::SameLine();
@@ -170,7 +183,7 @@ void SettingsPanel::draw(Desk& desk) {
     ImGui::SetNextWindowSizeConstraints({0.0F, 0.0F}, {view->Size.x, view->Size.y * 0.95F});
     if (!ImGui::BeginPopupModal(kTitle, nullptr, ImGuiWindowFlags_NoMove)) return;
     const PageFaults faults = faultsIn(draft_);
-    pages(faults, desk.station().snapshot());
+    pages(faults, desk);
     if (!error_.empty()) strip("refused", sentence(error_), colour::kFaultBack, false);
     buttons(faults, desk);
     ImGui::EndPopup();

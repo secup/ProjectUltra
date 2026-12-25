@@ -8,6 +8,8 @@
 #include "app/files.hpp"
 #include "base/sample_time.hpp"
 #include "engine/data_geometry.hpp"
+#include "rig/radio_models.hpp"
+#include "rig/radio_settings.hpp"
 
 namespace ultra::app {
 
@@ -32,7 +34,7 @@ struct KeyingName {
 };
 constexpr std::array kKeyingNames{
     KeyingName{audio::PttKind::Vox, "vox"}, KeyingName{audio::PttKind::SerialRts, "rts"},
-    KeyingName{audio::PttKind::SerialDtr, "dtr"}, KeyingName{audio::PttKind::Rigctld, "rigctld"}};
+    KeyingName{audio::PttKind::SerialDtr, "dtr"}, KeyingName{audio::PttKind::Cat, "cat"}};
 
 // The window needs the field even when the setting has no line in the file. A missing value
 // can still be explained at the line that requires it, such as the choice of serial keying.
@@ -99,12 +101,24 @@ SampleTime samplesOfMs(double ms) {
     return samplesFromSeconds(ms / 1000.0);
 }
 
+}  // namespace
+
+// The output's is the card's buffering, an estimate, and the input's the least it can be: a sample
+// waits for its period to fill. Taken longer than it is, this station would hear signals end before
+// they do and answer too early, where no window looks; taken shorter, it answers late by the
+// difference. The radio adds its own to both (its IF filter, its USB codec), which no operator
+// knows and the protocol's guard absorbs.
+CardLatency assumedLatency(const audio::SoundCardConfig& card) {
+    const auto period = static_cast<SampleTime>(card.period_samples);
+    return {.input = period, .output = period * card.periods};
+}
+
+namespace {
+
 audio::KeyingTiming keyingOf(const OperatorSettings& s, const audio::SoundCardConfig& card) {
-    // Unset, a latency is the card's buffering, an estimate: the radio adds its own (its IF
-    // filter, its USB codec), which no operator knows and the protocol's guard absorbs.
-    const auto buffered = static_cast<SampleTime>(card.period_samples) * card.periods;
-    const auto latency = [buffered](const std::optional<double>& ms) {
-        return ms ? samplesOfMs(*ms) : buffered;
+    const CardLatency assumed = assumedLatency(card);
+    const auto latency = [](const std::optional<double>& ms, SampleTime unset) {
+        return ms ? samplesOfMs(*ms) : unset;
     };
     // Only the selected method's values are bounded and safe to convert to samples.
     const bool vox = s.ptt.kind == audio::PttKind::Vox;
@@ -118,20 +132,51 @@ audio::KeyingTiming keyingOf(const OperatorSettings& s, const audio::SoundCardCo
         keying.ptt_tail = samplesOfMs(s.ptt_tail_ms);
     }
     keying.rx_recovery = samplesOfMs(s.rx_recovery_ms);
-    keying.input_latency = latency(s.input_latency_ms);
-    keying.output_latency = latency(s.output_latency_ms);
+    keying.input_latency = latency(s.input_latency_ms, assumed.input);
+    keying.output_latency = latency(s.output_latency_ms, assumed.output);
     return keying;
 }
 
-bool canKey(const audio::PttConfig& ptt, const Refusal& fault) {
-    const bool serial =
-        ptt.kind == audio::PttKind::SerialRts || ptt.kind == audio::PttKind::SerialDtr;
-    if (serial && ptt.port.empty())
-        return fault.reject({"keying_port"}, "no serial port is chosen for keying", "keying");
-    if (ptt.kind == audio::PttKind::Rigctld && (ptt.host.empty() || ptt.tcp_port == 0))
-        return fault.reject({ptt.host.empty() ? "rigctld_host" : "rigctld_port"},
-                            "rigctld's computer and port are not set", "keying");
+// Where rig's reader refuses a radio's text it begins with the setting's name, but for the radio's.
+const char* refusedOf(const std::string& why) {
+    for (const char* name : {"keying_port", "keying_baud", "keying_audio", "cat_lines", "cat_port"})
+        if (why.starts_with(name)) return name;
+    return "radio";
+}
+
+// The system's default would send the modem's signal to the loudspeakers: a device is chosen.
+bool cardsChosen(const OperatorSettings& s, const Refusal& fault) {
+    if (s.capture.empty()) return fault.reject({"capture"}, "no sound card input is chosen");
+    if (s.playback.empty()) return fault.reject({"playback"}, "no sound card output is chosen");
     return true;
+}
+
+// What keys the radio, and the one on CAT where the settings name one. False when either is not all
+// there.
+bool readKeying(const OperatorSettings& s, RadioPlan& plan, const Refusal& fault) {
+    plan.ptt = s.ptt;
+    if (keyedByLine(s.ptt.kind) && s.ptt.port.empty())
+        return fault.reject({"keying_port"}, "no serial port is chosen for keying", "keying");
+    if (s.radio.empty()) {
+        if (s.ptt.kind == audio::PttKind::Cat)
+            return fault.reject({"radio"}, "no radio is chosen, and CAT needs to know which it is",
+                                "keying");
+        return true;
+    }
+    std::string why;
+    plan.radio = rig::radioConfigOf({.radio = s.radio,
+                                     .keying = keyingName(s.ptt.kind),
+                                     .keying_port = s.ptt.port,
+                                     .keying_baud = s.keying_baud,
+                                     .keying_audio = s.keying_audio,
+                                     .cat_lines = s.cat_lines,
+                                     .cat_port = s.cat_port},
+                                    why);
+    if (!plan.radio) return fault.reject({refusedOf(why)}, why);
+    const rig::RadioModel* const model = rig::findRadioModel(plan.radio->model);
+    if (model->port != rig::RadioPort::Serial || !plan.radio->port.empty()) return true;
+    return fault.reject({"keying_port"},
+                        "no serial port is chosen for the " + rig::radioTitle(*model), "radio");
 }
 
 // The bound is on the whole path, so point to all of its settings in the file.
@@ -190,13 +235,14 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
                                        : "\"" + settings.callsign + "\" is not a valid callsign");
         return std::nullopt;
     }
-    if (!inRange(settings, fault) || !canKey(settings.ptt, fault)) return std::nullopt;
+    StationPlan plan{};
+    if (!cardsChosen(settings, fault) || !inRange(settings, fault) ||
+        !readKeying(settings, plan, fault))
+        return std::nullopt;
     if (settings.recording && settings.recording_folder.empty()) {
         fault.reject({"recording_folder"}, "no folder is chosen for the recording", "recording");
         return std::nullopt;
     }
-    StationPlan plan{};
-    plan.ptt = settings.ptt;
     plan.card.capture = settings.capture;
     plan.card.playback = settings.playback;
     engine::StationSettings& station = plan.station;
@@ -213,7 +259,8 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
     if (settings.recording) station.record_to = pathOf(settings.recording_folder);
     // A second over what the protocol and the radio's own timing can add up to.
     plan.longest_key_down = engine::kMaxKeyDownSpanSamples + station.keying.command_latency +
-                            station.keying.tx_delay + station.keying.ptt_tail + samplesFromMs(1000);
+                            station.keying.tx_delay + station.keying.ptt_tail +
+                            station.keying.vox_attack + samplesFromMs(1000);
     const auto period = static_cast<SampleTime>(plan.card.period_samples);
     if (!timingFits(station, period, fault)) return std::nullopt;
     return plan;
@@ -222,7 +269,10 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
 bool checkSettings(const OperatorSettings& settings, std::string& error,
                    const SettingsSource& source, std::vector<std::string>* fields) {
     OperatorSettings checked = settings;
-    if (checked.callsign.empty()) checked.callsign = "N0CALL";  // no other check depends on it
+    // No other check depends on these.
+    if (checked.callsign.empty()) checked.callsign = "N0CALL";
+    if (checked.capture.empty()) checked.capture = "any";
+    if (checked.playback.empty()) checked.playback = "any";
     return planStation(checked, error, source, fields).has_value();
 }
 
@@ -239,6 +289,10 @@ std::optional<MonitorPlan> planMonitor(const OperatorSettings& settings, std::st
     MonitorPlan plan{};
     plan.card.capture = settings.capture;
     plan.card.capture_only = true;
+    // Keying that is not all set yet keeps nobody from listening: the frequency is not shown then.
+    std::string unset;
+    if (const std::optional<RadioPlan> keying = planRadio(settings, unset))
+        plan.radio = keying->radio;
     if (!settings.monitor_save) return plan;
     if (settings.monitor_folder.empty()) {
         fault.reject({"monitor_folder"}, "no folder is chosen for the monitor's files",
@@ -251,6 +305,13 @@ std::optional<MonitorPlan> planMonitor(const OperatorSettings& settings, std::st
     }
     plan.save_to = pathOf(settings.monitor_folder);
     plan.bytes_a_day = static_cast<std::uint64_t>(settings.monitor_mb_a_day * 1e6);
+    return plan;
+}
+
+std::optional<RadioPlan> planRadio(const OperatorSettings& settings, std::string& error) {
+    error.clear();
+    RadioPlan plan;
+    if (!readKeying(settings, plan, Refusal{{}, error, nullptr})) return std::nullopt;
     return plan;
 }
 

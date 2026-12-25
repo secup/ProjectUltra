@@ -61,11 +61,6 @@ bool read(const std::string& text, audio::PttKind& value) {
     value = kind.value_or(value);
     return kind.has_value();
 }
-bool read(const std::string& text, std::uint16_t& value) {
-    const char* const end = text.data() + text.size();
-    const auto result = std::from_chars(text.data(), end, value);
-    return result.ec == std::errc{} && result.ptr == end;
-}
 bool read(const std::string& text, Band& value) {
     value = text == "500" ? Band::Narrow : Band::Wide;
     return text == "500" || text == "2800";
@@ -89,9 +84,6 @@ std::optional<std::string> written(session::Answering value) {
 std::optional<std::string> written(audio::PttKind value) {
     return keyingName(value);
 }
-std::optional<std::string> written(std::uint16_t value) {
-    return std::to_string(value);
-}
 std::optional<std::string> written(Band value) {
     return value == Band::Narrow ? "500" : "2800";
 }
@@ -101,13 +93,23 @@ template <typename Settings, typename Visit>
 void eachSetting(Settings& s, const Visit& visit) {
     visit("callsign", s.callsign, "Your callsign, with an optional SSID from 1 to 15.");
     visit("capture", s.capture,
-          "Sound input. Use a full name or list number. Blank selects the system default.");
+          "Sound input the radio is connected to: a full name or list number. No station runs "
+          "without.");
     visit("playback", s.playback,
-          "Sound output. Use name:2 for a device named 2. Blank selects the default.");
-    visit("keying", s.ptt.kind, "How the radio transmits. Choose vox, rts, dtr or rigctld.");
-    visit("keying_port", s.ptt.port, "Serial port for rts or dtr.");
-    visit("rigctld_host", s.ptt.host, "Computer running rigctld.");
-    visit("rigctld_port", s.ptt.tcp_port, "TCP port for rigctld, 1 to 65535.");
+          "Sound output to the radio, likewise. Use name:2 for a device named 2.");
+    visit("keying", s.ptt.kind, "How the radio transmits. Choose vox, rts, dtr or cat.");
+    visit("keying_port", s.ptt.port,
+          "Serial port for rts, dtr or the radio, or host:port of a network radio.");
+    visit("radio", s.radio,
+          "Radio that CAT reaches, by maker and model or Hamlib's number (2 is a running rigctld). "
+          "Blank for none.");
+    visit("cat_port", s.cat_port,
+          "Port of the radio's CAT where rts or dtr of another port keys it. Blank is the same.");
+    visit("keying_baud", s.keying_baud, "Speed of the radio's serial port. Blank is its own.");
+    visit("keying_audio", s.keying_audio,
+          "Input a radio keyed by cat sends, where it can choose: data or mic. Blank is data.");
+    visit("cat_lines", s.cat_lines,
+          "Choose low or high for the serial lines that do not key. Blank is low.");
     visit("command_latency_ms", s.command_latency_ms,
           "Slowest keying command in ms. Omit for the switch's estimate.", "30");
     visit("tx_delay_ms", s.tx_delay_ms, "Radio switching time in ms.");
@@ -116,7 +118,7 @@ void eachSetting(Settings& s, const Visit& visit) {
     visit("vox_hang_ms", s.vox_hang_ms, "Time VOX stays keyed after the audio in ms.");
     visit("rx_recovery_ms", s.rx_recovery_ms, "Time to hear again after release in ms.");
     visit("input_latency_ms", s.input_latency_ms,
-          "Input latency in ms. Omit for the card's buffering.", "30");
+          "Input latency in ms. Omit for one card period, the least it can be.", "10");
     visit("output_latency_ms", s.output_latency_ms,
           "Output latency in ms. Omit for the card's buffering.", "30");
     visit("tx_level", s.tx_level, "Peak drive as a fraction of full scale, 0.001 to 1.");
@@ -169,6 +171,12 @@ bool addLine(Lines& lines, const std::string& text, std::size_t number, std::str
         name = "answering";
         value = value == "yes" ? "automatic" : "off";
     }
+    if (name.starts_with("rigctld_") || (name == "keying" && value == "rigctld")) {
+        error =
+            "a running rigctld is a radio now. Write keying = cat, radio = 2 and keying_port = "
+            "host:port, in place of keying = rigctld, rigctld_host and rigctld_port";
+        return false;
+    }
     if (lines.emplace(name, Line{number, std::move(value)}).second) return true;
     error = "set " + name + " only once";
     if (name == "answering") error += " (take_calls also sets answering)";
@@ -215,8 +223,7 @@ bool resolve(std::string& choice, const std::vector<std::string>* devices, std::
         choice = result.ec == std::errc{} && n > 0 && n <= devices->size() ? (*devices)[n - 1] : "";
     }
     if (!choice.empty()) {
-        const auto at = audio::pickCardDevice(*devices, choice, error);
-        if (at && (*devices)[*at] == choice) return true;
+        if (audio::cardDeviceNamed(*devices, choice, error)) return true;
     }
     error = "choose a unique sound device from this list:";
     for (std::size_t i = 0; i < devices->size(); ++i)
@@ -251,7 +258,8 @@ bool writeSettings(const OperatorSettings& settings, const std::filesystem::path
     std::string text;
     if (explain)
         text =
-            "# Set callsign before starting. Switches accept on/off or yes/no.\n"
+            "# Set callsign, capture and playback before starting. Switches accept on/off or "
+            "yes/no.\n"
             "# Lines beginning with # are comments. Commented settings are examples.\n";
     eachSetting(settings, [&](std::string_view name, const auto& value, const char* help,
                               const char* example = "") {

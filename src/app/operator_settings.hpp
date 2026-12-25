@@ -14,6 +14,7 @@
 #include "audio/sound_card.hpp"
 #include "base/band.hpp"
 #include "engine/station_core.hpp"
+#include "rig/radio_config.hpp"
 
 namespace ultra::app {
 
@@ -27,11 +28,20 @@ struct SettingsSource {
 
 struct OperatorSettings {
     std::string callsign;
-    // A sound card's name, or a part of it no other holds; empty: the system default.
+    // The radio's sound devices by their whole names. No station runs without both: the system's
+    // default is the computer's own microphone and loudspeakers.
     std::string capture;
     std::string playback;
-    // What keys the radio: its VOX, a serial port's line, or a running rigctld.
+    // What keys the radio: its VOX, a serial port's line, or the radio's own command (CAT). `port`
+    // is the serial port, or a network radio's host:port.
     audio::PttConfig ptt;
+    // The radio on CAT, as rig::RadioSettings takes each (rig.md, The settings). `radio`: empty
+    // when CAT reaches none, which a radio keyed by CAT cannot do without; the others only say how.
+    std::string radio;
+    std::string cat_port;  // where RTS or DTR of another port keys it; empty: the same port
+    std::string keying_baud;
+    std::string keying_audio;
+    std::string cat_lines;
     // Keyed by VOX: audio the radio swallows before it transmits, and how long it stays keyed after
     // the last.
     double vox_attack_ms = 30.0;
@@ -43,7 +53,7 @@ struct OperatorSettings {
     double tx_delay_ms = 30.0;
     double ptt_tail_ms = 20.0;
     double rx_recovery_ms = 20.0;  // released, until it hears again
-    // The air to the card's input and its output to the radio. Unset, the card's own buffering.
+    // The air to the card's input and its output to the radio. Unset: assumedLatency().
     std::optional<double> input_latency_ms;
     std::optional<double> output_latency_ms;
     double tx_level = 0.5;  // the transmit envelope's peak, as a fraction of full scale
@@ -73,27 +83,43 @@ struct OperatorSettings {
     friend bool operator==(const OperatorSettings&, const OperatorSettings&) = default;
 };
 
-struct StationPlan {
+// What keys the radio and asks it.
+struct RadioPlan {
+    audio::PttConfig ptt;
+    std::optional<rig::RadioConfig> radio;  // CAT's; none: only `ptt` and the card reach the radio
+    SampleTime longest_key_down = 0;        // keyed any longer, something is wrong
+};
+
+struct StationPlan : RadioPlan {
     engine::StationSettings station;  // Threads; its seed is the caller's to draw
     audio::SoundCardConfig card;
-    audio::PttConfig ptt;
-    SampleTime longest_key_down = 0;  // keyed any longer, something is wrong
 };
 
 // The station as one that only listens (Monitoring): it needs no callsign and no keying.
 struct MonitorPlan {
-    audio::SoundCardConfig card;  // capture alone
-    std::optional<std::filesystem::path> save_to;
+    audio::SoundCardConfig card;              // capture alone
+    std::optional<rig::RadioConfig> radio{};  // on CAT, to read where it stands and nothing else
+    std::optional<std::filesystem::path> save_to{};
     std::uint64_t bytes_a_day = 0;
 
     friend bool operator==(const MonitorPlan&, const MonitorPlan&) = default;
 };
 
-// A keying kind as the settings file and a command line name it: "vox", "rts", "dtr", "rigctld".
+// A keying kind as the settings file and a command line name it: "vox", "rts", "dtr", "cat".
 const char* keyingName(audio::PttKind kind);
 std::optional<audio::PttKind> keyingNamed(const std::string& name);
+constexpr bool keyedByLine(audio::PttKind kind) {
+    return kind == audio::PttKind::SerialRts || kind == audio::PttKind::SerialDtr;
+}
 // What a command of this kind is taken to need until one is measured.
 double firstCommandMs(audio::PttKind kind);
+
+// What a card's latencies are taken as until they are entered.
+struct CardLatency {
+    SampleTime input = 0;
+    SampleTime output = 0;
+};
+CardLatency assumedLatency(const audio::SoundCardConfig& card);
 
 // The station and card of `settings`, checked before any device opens; none, and `error` in plain
 // words, when a value is out of range or no station may run on them. The optional list holds
@@ -102,8 +128,9 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
                                        const SettingsSource& source = {},
                                        std::vector<std::string>* fields = nullptr);
 
-// Whether `settings` may be kept: planStation's checks, but for a callsign not entered yet. One who
-// only listens has none, and every setting is still theirs to change.
+// Whether `settings` may be kept: planStation's checks, but for a callsign or a sound
+// device not chosen yet: starting asks for those. One who only listens has no callsign and no
+// output, and every setting is still theirs to change.
 bool checkSettings(const OperatorSettings& settings, std::string& error,
                    const SettingsSource& source = {}, std::vector<std::string>* fields = nullptr);
 
@@ -111,5 +138,9 @@ bool checkSettings(const OperatorSettings& settings, std::string& error,
 std::optional<MonitorPlan> planMonitor(const OperatorSettings& settings, std::string& error,
                                        const SettingsSource& source = {},
                                        std::vector<std::string>* fields = nullptr);
+
+// The radio alone, by the same check, whatever else is not set yet: `longest_key_down` is the
+// caller's to say.
+std::optional<RadioPlan> planRadio(const OperatorSettings& settings, std::string& error);
 
 }  // namespace ultra::app

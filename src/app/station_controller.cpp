@@ -7,7 +7,7 @@
 #include <system_error>
 #include <utility>
 
-#include "app/key_edges.hpp"
+#include "app/station_on_card.hpp"
 #include "audio/playout.hpp"
 #include "engine/data_geometry.hpp"
 #include "link/item_metadata.hpp"
@@ -25,41 +25,7 @@ SampleTime deafAfter(const StationPlan& plan) {
 // Two seconds of the card's periods.
 constexpr std::size_t kHeardBlocks = 200;
 
-constexpr const char* kMayTransmit =
-    "the radio may still be transmitting: unkey it by hand, then confirm it";
-
 }  // namespace
-
-// The card's callback is the station's.
-class StationController::Station final : public audio::CardCallback {
-   public:
-    Station(const StationPlan& plan, HeardQueue& heard)
-        : core(plan.station),
-          tap_(heard, plan.card.period_samples),
-          by_vox_(plan.ptt.kind == audio::PttKind::Vox) {}
-    bool period(std::span<const float> heard, std::span<float> played) override {
-        const SampleTime first = core.now();
-        tap_.listen(heard.size(), [this, first](std::size_t i) {
-            return core.hears(first + static_cast<SampleTime>(i));
-        });
-        const bool line = core.period(heard, played);
-        tap_.period(heard, played);
-        keying.note(first, by_vox_ ? soundsIn(played) : line);
-        return line;
-    }
-    engine::StationCore core;
-    KeyEdges keying;
-
-   private:
-    // A VOX has no line: it is keyed from the transmission's first sound to its end.
-    bool soundsIn(std::span<const float> played) const {
-        return std::ranges::any_of(played, [](float sample) { return sample != 0.0F; }) ||
-               (keying.keyed() && core.transmitting());
-    }
-
-    HeardTap tap_;
-    bool by_vox_;
-};
 
 StationController::StationController(OperatorSettings settings, Machine machine)
     : settings_(std::move(settings)), machine_(std::move(machine)), heard_(kHeardBlocks) {
@@ -70,6 +36,10 @@ StationController::StationController(OperatorSettings settings, Machine machine)
 StationController::~StationController() = default;
 
 bool StationController::configure(const OperatorSettings& settings, std::string& error) {
+    if (snapshot_.power == Power::Testing) {
+        error = kBeingTested;
+        return false;
+    }
     const bool holds =
         station_ ? planStation(settings, error).has_value() : checkSettings(settings, error);
     if (!holds || (station_ && !isIdle("changing the station's settings", error))) return false;
@@ -78,16 +48,20 @@ bool StationController::configure(const OperatorSettings& settings, std::string&
     session::Answering answers = aside_ ? aside_->answering : answering();
     if (settings.answering != settings_.answering) answers = settings.answering;
     if (aside_) aside_->answering = answers;
-    if (on) turnOff();
+    RadioConnection kept;
+    if (on) kept = turnOff();
+    if (settings.radio != settings_.radio) snapshot_.radio.reset();
     settings_ = settings;
     outbox_.setOwn(settings_.callsign);
     worked_ = {};
-    return !on || open(answers, error);
+    return !on || open(answers, std::move(kept), error);
 }
 
 // Whether a restart cuts nothing short.
 bool StationController::isIdle(const char* before, std::string& error) {
-    if (snapshot_.power != Power::On || snapshot_.call.phase != CallPhase::Idle)
+    if (snapshot_.power == Power::Connecting)
+        error = kConnecting;
+    else if (snapshot_.power != Power::On || snapshot_.call.phase != CallPhase::Idle)
         error = std::string("end the call before ") + before;
     else if (core()->status().ident_owed)
         error = std::string(
@@ -102,11 +76,15 @@ bool StationController::isIdle(const char* before, std::string& error) {
 
 bool StationController::standAside(std::string& error) {
     if (aside_) return true;
+    if (snapshot_.power == Power::Testing) {
+        error = kBeingTested;
+        return false;
+    }
     if (station_ && !isIdle("only listening", error)) return false;
     const Aside was{.on = station_ != nullptr, .answering = answering()};
     if (was.on) turnOff();
     if (snapshot_.may_transmit) {
-        error = kMayTransmit;
+        error = kUnkeyFirst;
         return false;
     }
     aside_ = was;
@@ -115,24 +93,29 @@ bool StationController::standAside(std::string& error) {
 
 bool StationController::comeBack(std::string& error) {
     const std::optional<Aside> was = std::exchange(aside_, std::nullopt);
-    return !was || !was->on || open(was->answering, error);
+    return !was || !was->on || open(was->answering, {}, error);
 }
 
 bool StationController::start(std::string& error) {
     if (aside_) {
-        error = "the station only listens now: stop that first";
+        error = kOnlyListens;
         return false;
     }
-    return open(settings_.answering, error);
+    return open(settings_.answering, {}, error);
 }
 
-bool StationController::open(session::Answering answering, std::string& error) {
+bool StationController::open(session::Answering answering, RadioConnection kept,
+                             std::string& error) {
     if (station_) {
         error = "the station is already on";
         return false;
     }
+    if (snapshot_.power == Power::Testing) {
+        error = kBeingTested;
+        return false;
+    }
     if (snapshot_.may_transmit) {
-        error = kMayTransmit;
+        error = kUnkeyFirst;
         return false;
     }
     std::optional<StationPlan> plan = planStation(settings_, error);
@@ -142,50 +125,36 @@ bool StationController::open(session::Answering answering, std::string& error) {
     plan->station.answering = answering;
     deaf_after_ = deafAfter(*plan);
     station_ = std::make_unique<Station>(*plan, heard_);
-    radio_ = Radio::open(machine_, *plan, *station_, error);
-    bool runs = radio_ != nullptr;
-    if (runs) {
-        try {
-            station_->core.start();
-            runs = radio_->start(error);
-        } catch (const std::system_error& refused) {
-            error = std::string("the system refused the station its threads: ") + refused.what();
-            runs = false;
-        }
-    }
-    if (!runs) {
-        // Its switch was told to release the radio, whatever that was left at.
-        if (radio_) {
-            radio_->stop();
-            snapshot_.may_transmit = radio_->mayTransmit();
-        }
+    radio_ = Radio::open(machine_, plan->card, *station_, error);
+    if (!radio_ || !reachRadio(*plan, std::move(kept), error)) {
         radio_.reset();
         station_.reset();
         return false;
     }
     snapshot_ = {};
-    snapshot_.power = Power::On;
+    snapshot_.power = Power::Connecting;
     snapshot_.capture = radio_->captureName();
     snapshot_.playback = radio_->playbackName();
-    hung_up_ = false;
-    outbox_.hand(station_->core);
-    refresh();
     answering_ = answering;
-    return true;
+    return begin(error);
 }
 
 engine::StationCore* StationController::core() {
-    return station_ ? &station_->core : nullptr;
+    return begun_ ? &station_->core : nullptr;
 }
 
 void StationController::stop() {
-    if (snapshot_.power != Power::On) return;
+    if (test_) test_->cancel();
+    if (snapshot_.power != Power::On && snapshot_.power != Power::Connecting) return;
     snapshot_.power = Power::Stopping;
     update();
 }
 
 void StationController::stopAtOnce() {
-    if (station_) turnOff();
+    if (begun_)
+        turnOff();
+    else
+        stop();  // nothing is keyed yet, or for a moment only
 }
 
 bool StationController::sendText(const std::string& to, const std::string& text,
@@ -241,9 +210,16 @@ Forecast StationController::forecast(const std::string& to) {
 }
 
 void StationController::update() {
+    if (test_) lookAtTest();
     if (!station_) return;
+    if (!begun_) {
+        std::string error;
+        if (!begin(error)) refusal_ = error;
+        return;
+    }
     collect();
     if (!lookAtRadio()) return;
+    (void)radio_->followDial(station_->core);  // not taken: at the next look
     // The receiver never hears again, but the card still runs: the other station gets its
     // Disconnect.
     if (station_->core.droppedSamples() != 0) {
@@ -253,32 +229,17 @@ void StationController::update() {
     if (snapshot_.power == Power::Stopping) {
         hung_up_ = hung_up_ ||
                    (station_->core.takeCalls(session::Answering::Off) && station_->core.hangUp());
-        if (hung_up_ && station_->core.settled() && !snapshot_.may_transmit) {
+        if (hung_up_ && station_->core.settled() && !radio_->mayTransmit()) {
             turnOff();
             return;
         }
     }
+    placeWaiting();
+    callAnywayOnceReady();
+    giveUpUnderAlarm();
+    sendWaitingIdent();
     if (snapshot_.power == Power::On) outbox_.hand(station_->core);
     refresh();
-}
-
-// False when its fault ended the station. A radio that does not answer its release keeps the
-// station: its line goes on trying, which nothing else would.
-bool StationController::lookAtRadio() {
-    snapshot_.slowest_command_ms = radio_->slowestCommandMs();
-    snapshot_.may_transmit = radio_->mayTransmit();
-    if (snapshot_.may_transmit) {
-        snapshot_.power = Power::Stopping;
-        return true;
-    }
-    snapshot_.fault = radio_->fault();
-    if (snapshot_.fault.empty()) return true;
-    turnOff();
-    return false;
-}
-
-void StationController::radioIsReleased() {
-    if (!station_) snapshot_.may_transmit = false;
 }
 
 // The keying's edges are read after the events they led to, so each has its place before them.
@@ -325,9 +286,9 @@ void StationController::tellKeying(SampleTime latest) {
     }
 }
 
-void StationController::turnOff() {
+RadioConnection StationController::turnOff() {
     radio_->stop();
-    snapshot_.may_transmit = radio_->mayTransmit();
+    readRadio();
     station_->core.stop();
     collect();
     if (std::exchange(keyed_, false)) feed_.tell({.kind = EventKind::Unkeyed});
@@ -341,8 +302,14 @@ void StationController::turnOff() {
     snapshot_.transmitting = false;
     snapshot_.recording = false;
     snapshot_.ident_owed = false;
+    if (snapshot_.radio) snapshot_.radio->connected = snapshot_.radio->live = false;
+    RadioConnection connection = radio_->takeConnection();
     radio_.reset();
     station_.reset();
+    begun_ = false;
+    waiting_.reset();
+    anyway_waits_ = false;
+    ident_waits_ = false;
     outbox_.stationGone();
     callers_.clear();
     tracker_.stationGone();
@@ -350,6 +317,8 @@ void StationController::turnOff() {
     snapshot_.call = tracker_.status();
     snapshot_.speed = {};
     snapshot_.frequency.reset();
+    snapshot_.waits_for_radio = false;
+    return connection;
 }
 
 void StationController::measure(SampleTime now) {
@@ -367,18 +336,23 @@ void StationController::refresh() {
     const engine::StationStatus now = core.status();
     answering_ = now.answering;
     snapshot_.ident_owed = now.ident_owed;
+    snapshot_.transmitting = core.transmitting();
     snapshot_.frequency.reset();
     if (now.frequency) {
         const std::optional<SampleTime> since = now.frequency->waiting_since;
         Frequency frequency{.reading = now.frequency->reading};
-        // The engine shows a wait for one step more once it is over.
-        if (since && !core.transmitting())
+        // The card keys a step before control's word that the wait is over.
+        if (since && !snapshot_.transmitting)
             frequency.waiting_s = secondsFromSamples(core.now() - *since);
         snapshot_.frequency = frequency;
     }
     snapshot_.call = tracker_.status();
+    snapshot_.waits_for_radio = waiting_.has_value();
+    if (!now.ident_owed || core.now() > ident_until_) {
+        ident_waits_ = false;
+        station_->keysSoon(false);
+    }
     measure(core.now());
-    snapshot_.transmitting = core.transmitting();
     snapshot_.duty = core.duty();
     snapshot_.underruns = core.underruns();
     snapshot_.recording_failed = core.recordingFailed();

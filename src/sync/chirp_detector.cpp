@@ -191,6 +191,11 @@ void ChirpDetector::forget(const Sweep& gone) {
     });
 }
 
+bool ChirpDetector::chirpWaiting(SampleTime from) const {
+    return std::ranges::any_of(
+        pending_, [from](const Pairing& known) { return known.detection.start >= from; });
+}
+
 // Whether `pairing` is taken when the pairs known now are taken strongest first, each unless it
 // shares a sweep with one taken before it; equal strengths: the earlier pair.
 bool ChirpDetector::takenAmongKnown(const Pairing& pairing) const {

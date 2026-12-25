@@ -2,10 +2,8 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <memory>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -39,17 +37,6 @@ class RigSwitch final : public audio::PttSwitch {
    private:
     std::shared_ptr<Rig> rig_;
 };
-
-// The keying line keeps real time, whatever the simulated card does.
-template <typename Done>
-bool within(double seconds, Done done) {
-    const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
-    while (!done()) {
-        if (std::chrono::steady_clock::now() > until) return false;
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
-    return true;
-}
 
 struct KeyedStation {
     std::shared_ptr<Rig> rig = std::make_shared<Rig>();
@@ -240,12 +227,11 @@ ULTRA_TEST(keyingSettingsThatCannotWorkAreRefused) {
         return error;
     };
     CHECK(refusal({.kind = audio::PttKind::SerialDtr}) == "no serial port is chosen for keying");
-    CHECK(refusal({.kind = audio::PttKind::Rigctld, .host = ""}) ==
-          "rigctld's computer and port are not set");
-    CHECK(refusal({.kind = audio::PttKind::Rigctld, .tcp_port = 0}) ==
-          "rigctld's computer and port are not set");
+    CHECK(refusal({.kind = audio::PttKind::Cat}) ==
+          "no radio is chosen, and CAT needs to know which it is");
     OperatorSettings settings = operatorOf("VE2ABC");
-    settings.ptt.kind = audio::PttKind::Rigctld;
+    settings.ptt.kind = audio::PttKind::Cat;
+    settings.radio = "2";
     std::string error;
     const auto plan = planStation(settings, error);
     CHECK(plan && plan->station.keying.method == audio::KeyingMethod::Ptt);
