@@ -193,3 +193,8 @@ add_test(NAME standards_self_test
          COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_standards.py --self-test)
 add_test(NAME packaging
          COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/packaging/test_packaging.py)
+
+# Check the host transcript reader without a radio, an open port or a running station.
+add_test(NAME tnc_transcripts
+         COMMAND ${Python3_EXECUTABLE} -I -B -m unittest discover
+                 -s ${CMAKE_CURRENT_SOURCE_DIR}/tnc -p test_transcripts.py)
