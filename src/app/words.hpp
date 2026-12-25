@@ -42,6 +42,8 @@ std::string heardText(const rx::ChannelReading& reading);
 std::string waitingText(const StationSnapshot& snapshot);
 
 // The operator's choice: "Answer calls".
+// Which channels of the sound input are heard (OperatorSettings::input_channel).
+std::string inputChannelText(int channel);
 std::string answeringText(session::Answering answering);
 // What of the recording the operator should know: it runs, it has gaps, it stopped; else empty.
 std::string recordingText(const StationSnapshot& snapshot);

@@ -55,6 +55,7 @@ ULTRA_TEST(settingsNoStationMayRunOnAreRefused) {
     CHECK(refused([](OperatorSettings& s) { s.callsign.clear(); }));
     CHECK(refused([](OperatorSettings& s) { s.callsign = "no such call"; }));
     CHECK(refused([](OperatorSettings& s) { s.tx_level = 1.5; }));
+    CHECK(refused([](OperatorSettings& s) { s.input_channel = -1; }));
     CHECK(refused([](OperatorSettings& s) { s.vox_attack_ms = -20.0; }));
     CHECK(refused([](OperatorSettings& s) { s.input_latency_ms = std::nan(""); }));
     CHECK(refused([](OperatorSettings& s) { s.duty_limit_pct = 0.0; }));
@@ -83,6 +84,7 @@ ULTRA_TEST(settingsComeBackFromTheirFileAsTheyWere) {
     settings.ptt_tail_ms = 5.0;
     settings.listen_first = false;
     settings.keep_open = true;
+    settings.input_channel = 2;
     settings.recording = true;
     settings.recording_folder = "/recordings here";
     std::string error;
@@ -263,7 +265,8 @@ ULTRA_TEST(theRefusalNamesTheFileAndLineEvenWhenTheStationJudgesTheValue) {
     for (const std::string& line : std::vector<std::string>{
              "tx_levl = 0.5", "callsign = BRAVO", "tx_level = 1.01", "bandwidth_hz = 2300",
              "keep_open = later", "keying = rts", "recording = on", "take_calls = never",
-             "vox_hang_ms = 2540", "recording_folder = a\rb", std::string("capture = a\0b", 13)}) {
+             "input_channel = left", "input_channel = 40", "vox_hang_ms = 2540",
+             "recording_folder = a\rb", std::string("capture = a\0b", 13)}) {
         file.write("# heading\ncallsign = ALPHA\n" + line + "\n");
         const auto settings = loadSettings(file.path(), error, &source);
         if (settings) CHECK(!planStation(*settings, error, source));

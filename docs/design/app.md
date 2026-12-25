@@ -236,6 +236,12 @@ how long; it is absent while listening is off.
 - **"Listen first: off"** stands over the call, in amber, as long as it is off, also while the station
   is.
 
+## The sound input's channel
+
+`input_channel` names the one the radio is on, from 1; 0 hears them all, averaged. Averaged with a
+channel that carries nothing of it, the radio has half its level and the other's noise. The Sound
+page offers both, left and right; a higher one, of an interface with more, is set in the file.
+
 ## New settings
 
 `configure` works on a station that is on, if it is idle: the station is closed and opened again on

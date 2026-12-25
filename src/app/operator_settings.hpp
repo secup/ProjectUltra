@@ -29,6 +29,9 @@ struct OperatorSettings {
     // A sound card's name, or a part of it no other holds; empty: the system default.
     std::string capture;
     std::string playback;
+    // The input's channel that carries the radio, from 1; 0: all of them, averaged. Averaged with
+    // one that carries nothing of it, the radio has half its level, and the other's noise.
+    int input_channel = 0;
     // What keys the radio: its VOX, a serial port's line, or the radio's own command (CAT). `port`
     // is the serial port, or a network radio's host:port.
     audio::PttConfig ptt;

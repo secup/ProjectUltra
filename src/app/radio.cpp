@@ -99,7 +99,8 @@ bool Radio::followDial(engine::StationCore& station) {
                (!dial_mode_.empty() && !now.mode.empty() && dial_mode_ != now.mode);
     if (now.frequency_hz) dial_hz_ = now.frequency_hz;
     if (!now.mode.empty()) dial_mode_ = now.mode;
-    if (retuned_ && station.frequencyChanged()) retuned_ = false;
+    // The word keeps the station busy for a moment, which would end a tune still under way.
+    if (retuned_ && !now.busy && station.frequencyChanged()) retuned_ = false;
     return !retuned_;
 }
 

@@ -42,6 +42,11 @@ bool read(const std::string& text, double& value) {
     value = number.value_or(value);
     return number.has_value();
 }
+bool read(const std::string& text, int& value) {
+    const char* const end = text.data() + text.size();
+    const auto [last, wrong] = std::from_chars(text.data(), end, value);
+    return wrong == std::errc() && last == end;
+}
 bool read(const std::string& text, std::optional<double>& value) {
     value = parseNumber(text);
     return value.has_value();
@@ -72,6 +77,9 @@ std::optional<std::string> written(const std::string& value) {
 std::optional<std::string> written(double value) {
     return numberText(value);
 }
+std::optional<std::string> written(int value) {
+    return std::to_string(value);
+}
 std::optional<std::string> written(const std::optional<double>& value) {
     return value ? std::optional(numberText(*value)) : std::nullopt;
 }
@@ -96,6 +104,8 @@ void eachSetting(Settings& s, const Visit& visit) {
           "Sound input. Use a full name or list number. Blank selects the system default.");
     visit("playback", s.playback,
           "Sound output. Use name:2 for a device named 2. Blank selects the default.");
+    visit("input_channel", s.input_channel,
+          "Input channel the radio is on: 1 is left, 2 is right. 0 hears all of them.");
     visit("keying", s.ptt.kind, "How the radio transmits. Choose vox, rts, dtr or cat.");
     visit("keying_port", s.ptt.port,
           "Serial port for rts, dtr or the radio, or host:port of a network radio.");

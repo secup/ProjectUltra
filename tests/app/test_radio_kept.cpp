@@ -141,10 +141,10 @@ ULTRA_TEST(aStationListensAnewWhereItsRadioIsTuned) {
             }));
         CHECK(within(5.0, [&] {
             on.station.update();
-            return !now.radio->busy;
+            return now.radio && !now.radio->busy;
         }));
         CHECK(on.station.call("W1AW", on.error) && placed());
-        CHECK(now.radio->frequency_hz == 7'102'000);
+        CHECK(now.radio && now.radio->frequency_hz == 7'102'000);
         CHECK(!on.hear(0.5, keys) && now.frequency && now.frequency->waiting_s);
         CHECK(on.hear(10.0, keys));
     }

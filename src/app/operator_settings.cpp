@@ -69,6 +69,8 @@ bool holds(const Range& range) {
 bool inRange(const OperatorSettings& s, const Refusal& fault) {
     const bool vox = s.ptt.kind == audio::PttKind::Vox;
     const std::array ranges{
+        Range{"input_channel", "the input channel", static_cast<double>(s.input_channel), 0.0, 32.0,
+              "(0 hears them all)"},
         Range{"tx_level", "the transmit level", s.tx_level, 1e-3, 1.0, "of full scale"},
         Range{"vox_attack_ms", "the VOX attack", s.vox_attack_ms, 0.0, 1000.0, "ms", vox},
         Range{"vox_hang_ms", "the VOX hang", s.vox_hang_ms, 0.0, 2550.0, "ms", vox},

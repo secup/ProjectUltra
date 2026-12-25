@@ -11,8 +11,8 @@ namespace {
 // The page that shows a setting, by its name in the file.
 SettingsPage pageOf(std::string_view setting) {
     constexpr std::array kStation{"callsign", "answering", "keep_open", "bandwidth_hz"};
-    constexpr std::array kSound{"capture", "playback", "tx_level", "input_latency_ms",
-                                "output_latency_ms"};
+    constexpr std::array kSound{"capture",  "playback",         "input_channel",
+                                "tx_level", "input_latency_ms", "output_latency_ms"};
     const auto on = [setting](const auto& names) {
         return std::ranges::find(names, setting) != names.end();
     };
