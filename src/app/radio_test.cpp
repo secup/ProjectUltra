@@ -123,7 +123,7 @@ RadioTestResult run(Machine machine, StationPlan plan, const std::atomic<bool>& 
     NoStation nobody;
     std::string error;
     const std::unique_ptr<Radio> radio = Radio::open(machine, plan, nobody, error);
-    if (!radio->connect(machine, plan, [] { return rig::RadioUse::Free; }, error))
+    if (!radio->connect(machine, plan, [] { return rig::RadioUse::Free; }, {}, error))
         return {.text = sentence(error)};
     if (cancelled) return {.text = "The test was stopped before the radio was keyed."};
     edges = 1;

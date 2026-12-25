@@ -61,9 +61,14 @@ void Desk::turnOff() {
     station_.stop();
 }
 
-void Desk::stopAtOnce() {
-    dismiss();
-    station_.stopAtOnce();
+void Desk::abort() {
+    std::string error;
+    took(station_.abort(error), error);
+}
+
+void Desk::sendOwedIdent() {
+    std::string error;
+    took(station_.sendOwedIdent(error), error);
 }
 
 void Desk::call() {
@@ -74,6 +79,11 @@ void Desk::call() {
 void Desk::hangUp() {
     std::string error;
     took(station_.hangUp(error), error);
+}
+
+void Desk::callAnyway() {
+    std::string error;
+    took(station_.callAnyway(error), error);
 }
 
 void Desk::tune(std::int64_t frequency_hz, const std::string& mode) {

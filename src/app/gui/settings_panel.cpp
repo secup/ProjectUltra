@@ -59,6 +59,7 @@ void SettingsPanel::station() {
         formLabel("When a station calls");
         chooseAnswering(draft_.answering, em(16.0F));
         formSwitch("Keep a call open", draft_.keep_open, "Both send in turn until one hangs up");
+        formSwitch("Listen first", draft_.listen_first, "Calls once nobody is heard");
         formLabel("Bandwidth");
         chooseBand(draft_.band, em(7.0F));
         endForm();

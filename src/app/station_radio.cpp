@@ -14,22 +14,22 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// The slowest command a radio may be busy with, and what is asked of it after that.
-constexpr auto kLongestWait = std::chrono::seconds(3);
-
 }  // namespace
 
-bool StationController::reachRadio(const StationPlan& plan, std::function<rig::RadioUse()> use,
+bool StationController::reachRadio(const StationPlan& plan, RadioConnection kept,
                                    std::string& error) {
-    const auto reach = [radio = radio_.get(), machine = machine_, plan = plan,
-                        use = std::move(use)] {
+    // Only CAT may take seconds to open. What takes none is done by the time that begin() asks.
+    const bool slow = plan.radio && !kept.serves(plan);
+    // One that is kept goes on asking whichever station runs: none changes while a line does.
+    const auto use = [this] { return station_->use(); };
+    const auto reach = [radio = radio_.get(), machine = machine_, plan = plan, use,
+                        kept = std::move(kept)]() mutable {
         std::string why;
-        const bool reached = radio->connect(machine, plan, use, why);
+        const bool reached = radio->connect(machine, plan, use, std::move(kept), why);
         return reached ? std::string{} : why;
     };
     try {
-        // Only CAT may take seconds. What takes none is done by the time that begin() asks.
-        reaching_ = std::async(plan.radio ? std::launch::async : std::launch::deferred, reach);
+        reaching_ = std::async(slow ? std::launch::async : std::launch::deferred, reach);
     } catch (const std::system_error& refused) {
         error = std::string("the system refused the station a thread: ") + refused.what();
         return false;
@@ -72,13 +72,14 @@ bool StationController::begin(std::string& error) {
     hung_up_ = false;
     snapshot_.power = Power::On;
     // Chosen while the radio was being reached.
-    if (station_->answering != settings_.answering && station_->core.takeCalls(settings_.answering))
-        station_->answering = settings_.answering;
+    const session::Answering chosen = answering_;
+    if (chosen != station_->core.status().answering) (void)station_->core.takeCalls(chosen);
     readRadio();
     if (snapshot_.radio && !snapshot_.radio->warning.empty())
         tracker_.notice(snapshot_.radio->warning);
     outbox_.hand(station_->core);
     refresh();
+    answering_ = chosen;
     return true;
 }
 
@@ -110,33 +111,11 @@ void StationController::radioIsReleased() {
     snapshot_.alarm.clear();
 }
 
-// Once its last command is done, which a call would wait for in the middle of its first answer.
-bool StationController::callWhenReady(const wire::Callsign& peer, std::string& error) {
+// Whether the station may key now: no command of the radio's is under way, and none starts for a
+// second.
+bool StationController::radioIsReady() {
     rig::Radio* const cat = radio_->cat();
-    if (cat == nullptr || cat->readyToCall()) return place(peer, error);
-    waiting_ = {.peer = peer, .until = Clock::now() + kLongestWait};
-    refresh();
-    return true;
-}
-
-void StationController::placeWaiting() {
-    if (!waiting_) return;
-    if (snapshot_.power != Power::On) {
-        waiting_.reset();
-        return;
-    }
-    const wire::Callsign peer = waiting_->peer;
-    if (tracker_.status().phase != CallPhase::Idle) {
-        waiting_.reset();
-        refusal_ = "another station's call came first";
-    } else if (radio_->cat()->readyToCall()) {
-        waiting_.reset();
-        std::string error;
-        if (!place(peer, error)) refusal_ = error;
-    } else if (Clock::now() >= waiting_->until) {
-        waiting_.reset();
-        refusal_ = "the radio did not finish its last command, so the call was not placed";
-    }
+    return cat == nullptr || cat->readyToCall();
 }
 
 bool StationController::tuneRadio(std::optional<std::int64_t> frequency_hz, const std::string& mode,

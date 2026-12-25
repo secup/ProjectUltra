@@ -37,9 +37,11 @@ class Desk {
 
     void turnOn();
     void turnOff();  // after its last transmission
-    void stopAtOnce();
+    void abort();    // off the air at once
+    void sendOwedIdent();
     void call();
     void hangUp();
+    void callAnyway();  // without waiting for the frequency
     // The radio on CAT; `mode` by Hamlib's name, empty to leave it.
     void tune(std::int64_t frequency_hz, const std::string& mode);
     // Once the operator has said that the radio may transmit. False, and `error`, when none began.

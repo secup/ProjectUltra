@@ -1,0 +1,137 @@
+// A radio on CAT under the station's other commands: new settings, the operator's stop, and a call
+// that waits for the radio first and for the frequency after it.
+
+#include <algorithm>
+#include <string>
+
+#include "app/words.hpp"
+#include "cat_station.hpp"
+#include "check.hpp"
+#include "listening_station.hpp"
+
+namespace ultra::app {
+
+namespace {
+
+using Air = ListeningStation::Air;
+
+std::ptrdiff_t count(const EventFeed::Reader& told, EventKind kind) {
+    return std::ranges::count(*told, kind, &Event::kind);
+}
+
+}  // namespace
+
+// Each opening pulses a port's lines, and may key the radio.
+ULTRA_TEST(newSettingsLeaveTheRadiosConnectionOpen) {
+    CatStation on;
+    CHECK(on.turnOn() && on.rigctld.openings == 1);
+    OperatorSettings settings = on.station.settings();
+    settings.callsign = "VE2XYZ";
+    settings.band = Band::Narrow;
+    CHECK(on.station.configure(settings, on.error));
+    CHECK(on.station.snapshot().power == Power::On && on.rigctld.openings == 1);
+    const std::optional<rig::RadioState>& radio = on.station.snapshot().radio;
+    CHECK(radio && radio->connected && radio->frequency_hz == 7'074'000);
+    CHECK(!on.rigctld.keyed && on.station.call("W1AW", on.error) && on.runUntilKeyed(true));
+    on.station.stopAtOnce();
+    CHECK(!on.rigctld.keyed && on.rigctld.openings == 1);
+}
+
+ULTRA_TEST(anotherRadioIsReachedAndTheFirstLeft) {
+    CatStation on;
+    CHECK(on.turnOn());
+    const rig::FakeRigctld other;
+    CHECK(on.station.configure(keyedBy(other), on.error));
+    CHECK(on.station.snapshot().power == Power::Connecting);
+    CHECK(within(20.0, [&on] {
+        on.station.update();
+        return on.station.snapshot().power == Power::On;
+    }));
+    CHECK(on.rigctld.openings == 1 && other.openings == 1);
+    CHECK(on.station.call("W1AW", on.error));
+    CHECK(within(20.0, [&on, &other] {
+        on.period();
+        return other.keyed.load();
+    }));
+    CHECK(!on.rigctld.keyed);
+}
+
+ULTRA_TEST(aStopInMidTransmissionReleasesARadioOnCat) {
+    CatStation on;
+    CHECK(on.turnOn() && on.station.call("W1AW", on.error) && on.runUntilKeyed(true));
+    CHECK(on.station.abort(on.error));
+    CHECK(on.runUntilKeyed(false) && on.station.snapshot().power == Power::On);
+    CHECK(on.station.answering() == session::Answering::Off && on.rigctld.openings == 1);
+    // Idle again, the radio is asked and set.
+    CHECK(within(20.0, [&on] {
+        on.period();
+        return on.station.tuneRadio(7'102'000, "", on.error);
+    }));
+}
+
+ULTRA_TEST(aStopEndsACallThatStillWaitsForTheRadio) {
+    CatStation on;
+    const EventFeed::Reader told = on.station.events();
+    CHECK(on.turnOn());
+    on.rigctld.delay_ms = 100;
+    CHECK(on.station.tuneRadio(7'102'000, "", on.error) && on.station.call("W1AW", on.error));
+    CHECK(on.station.snapshot().waits_for_radio && on.station.abort(on.error));
+    CHECK(on.station.snapshot().call.phase == CallPhase::Idle);
+    for (int k = 0; k < 200; ++k)
+        CHECK(!on.period());
+    CHECK(count(told, EventKind::Calling) == 1 && count(told, EventKind::Ended) == 1);
+    CHECK(told->back().end == CallEnd::Aborted);
+}
+
+ULTRA_TEST(aStopWhileTheRadioIsReachedTurnsTheStationOff) {
+    CatStation on;
+    on.rigctld.delay_ms = 100;
+    CHECK(on.station.start(on.error) && on.station.abort(on.error));
+    CHECK(within(20.0, [&on] {
+        on.station.update();
+        return on.station.snapshot().power == Power::Off;
+    }));
+}
+
+// A frontend that follows the events hears of it as of any other call.
+ULTRA_TEST(aCallTheRadioKeepsWaitingTooLongIsGivenUp) {
+    CatStation on;
+    const EventFeed::Reader told = on.station.events();
+    CHECK(on.turnOn());
+    on.rigctld.delay_ms = 350;
+    CHECK(on.station.tuneRadio(7'102'000, "PKTUSB", on.error) && on.station.call("W1AW", on.error));
+    CHECK(within(10.0, [&on] {
+        on.period();
+        return on.station.snapshot().call.phase == CallPhase::Idle;
+    }));
+    CHECK(on.station.takeRefusal().starts_with("W1AW was not called: the radio did not finish"));
+    CHECK(count(told, EventKind::Calling) == 1 && count(told, EventKind::Ended) == 1);
+    CHECK(told->back().end == CallEnd::NotPlaced && !told->back().why.empty());
+}
+
+ULTRA_TEST(aCallWaitsForTheRadioAndThenForTheFrequency) {
+    rig::FakeRigctld rigctld;
+    ListeningStation on(keyedBy(rigctld));
+    on.air = Air::Carrier;
+    CHECK(!on.hear(5.0, [] { return false; }));
+    rigctld.delay_ms = 50;
+    const StationSnapshot& now = on.station.snapshot();
+    CHECK(on.station.call("W1AW", on.error) && now.waits_for_radio);
+    CHECK(headlineOf(now, on.station.answering()).detail == "Waiting for the radio");
+    CHECK(!on.station.callAnyway(on.error));
+    CHECK(within(5.0, [&on, &now] {
+        on.station.update();
+        return !now.waits_for_radio;
+    }));
+    CHECK(on.hear(10.0, [&now] { return now.frequency && now.frequency->waiting_s >= 2.0; }));
+    CHECK(headlineOf(now, on.station.answering()).detail.starts_with("Waiting: the frequency"));
+    // The key-up may come at any moment now: no command stands in its way.
+    const int reads = rigctld.reads;
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    CHECK(rigctld.reads == reads && !rigctld.keyed);
+    CHECK(on.station.callAnyway(on.error));
+    CHECK(on.hear(1.0, [&now] { return now.transmitting; }));
+    CHECK(within(5.0, [&rigctld] { return rigctld.keyed.load(); }));
+}
+
+}  // namespace ultra::app

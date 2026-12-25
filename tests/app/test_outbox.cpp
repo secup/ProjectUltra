@@ -32,7 +32,8 @@ engine::StationEvent eventOf(Kind kind, std::uint32_t items = 0) {
 // A station whose core carries out nothing: a test speaks for it.
 struct Waiting {
     ContactLog log;
-    CallTracker calls{log};
+    EventFeed feed;
+    CallTracker calls{log, feed};
     Outbox outbox{log, calls};
     engine::StationCore core;
     std::string error;

@@ -5,7 +5,6 @@
 
 #include <chrono>
 #include <cstdint>
-#include <functional>
 #include <future>
 #include <memory>
 #include <optional>
@@ -17,19 +16,24 @@
 #include "app/call_tracker.hpp"
 #include "app/callers.hpp"
 #include "app/contact_log.hpp"
+#include "app/event_feed.hpp"
 #include "app/heard_audio.hpp"
 #include "app/operator_settings.hpp"
 #include "app/outbox.hpp"
 #include "app/radio.hpp"
 #include "app/radio_test.hpp"
 #include "app/received_constellation.hpp"
+#include "app/transfer_speed.hpp"
 #include "engine/send_time.hpp"
 #include "engine/station_core.hpp"
+#include "rig/radio.hpp"
 
 namespace ultra::app {
 
 inline constexpr const char* kUnkeyFirst =
     "the radio may still be transmitting: unkey it by hand, then confirm it";
+inline constexpr const char* kBeingTested = "the radio is being tested";
+inline constexpr const char* kConnecting = "the radio is still being connected";
 
 enum class Power : std::uint8_t {
     Off,
@@ -39,14 +43,35 @@ enum class Power : std::uint8_t {
     Testing,   // the radio, with no station: Off by itself
 };
 
+// A call's speed, in bits a second of the encoded stream: compressed content and its headers.
+struct Speed {
+    // What the call's rung (CallStatus::rung) carries with nothing lost, both turnarounds counted
+    // (engine::fullRate). The other station is taken to hear again as soon as this one.
+    std::optional<double> rung_bps;
+    // What was received whole, over the time it took (TransferSpeed); the last transfer's between
+    // two.
+    std::optional<double> measured_bps;
+};
+
+// What the station hears of others on its frequency, and what it holds back for them.
+struct Frequency {
+    rx::ChannelReading reading;         // Clear: nothing was heard, which some signals are not
+    std::optional<double> waiting_s{};  // how long a call, or in none the ID, has waited
+};
+
 // The station as of the last update or command.
 struct StationSnapshot {
     Power power = Power::Off;
     CallStatus call;
+    Speed speed;                         // in a call only
+    std::optional<Frequency> frequency;  // of a station on that listens before it calls
     bool transmitting = false;
     double duty = 0.0;            // keyed, over the operator's duty window
     std::uint64_t underruns = 0;  // transmissions cut short or late: any is this machine's fault
-    std::string fault;            // why the station stopped, unasked; empty: it did not
+    // The station transmitted without its callsign, and nothing will send it by itself: the
+    // operator sends it (sendOwedIdent) or says it by voice.
+    bool ident_owed = false;
+    std::string fault;  // why the station stopped, unasked; empty: it did not
     // The radio does not answer its switch and may be transmitting: every frontend says so above
     // all else. It stands past the station's end: then only the operator's word ends it
     // (radioIsReleased), and no station starts before that.
@@ -79,7 +104,9 @@ class StationController {
 
     // Every command below: false, and `error` in plain words, when it is refused.
 
-    // New settings, while the station is off.
+    // New settings. A station that is on restarts on them if it is idle, and goes on answering as
+    // it did; one that cannot is left off, with `error`. What keys its radio stays open where they
+    // name the same; another one is reached as start() does.
     bool configure(const OperatorSettings& settings, std::string& error);
     const OperatorSettings& settings() const { return settings_; }
 
@@ -113,18 +140,34 @@ class StationController {
     // hear again after its own signal as soon as this one does.
     Forecast forecast(const std::string& to);
     // Calls `to`, with what waits for it (Outbox::nextBatch). A radio on CAT may first have to
-    // finish a command: some tenths of a second, three seconds at most, then takeRefusal().
+    // finish a command, and is asked where it stands if the station listens first: some tenths of a
+    // second, three seconds at most, then takeRefusal().
     bool call(const std::string& to, std::string& error);
     bool hangUp(std::string& error);
+    // The operator's stop: off the air by the card's next period, in the middle of whatever is
+    // sent. The call ends without a word to the other station. The station stays on and answers
+    // nobody until setAnswering. One that is already stopping, or takes no word any more, is turned
+    // off instead: whatever happens, this ends the transmission.
+    bool abort(std::string& error);
+    // Sends the callsign the station owes (StationSnapshot::ident_owed) once nobody is heard; not
+    // within a minute, it stays owed.
+    bool sendOwedIdent(std::string& error);
+    // The call being placed waits for the frequency no more, nor does any of its retries.
+    bool callAnyway(std::string& error);
     // What a station that calls gets, from now on.
     bool setAnswering(session::Answering answering, std::string& error);
-    // What a call gets now: what a frontend shows, never the saved setting.
-    session::Answering answering() const { return settings_.answering; }
+    // What a call gets now: what a frontend shows. After abort() that is Off, and the setting
+    // stands: setAnswering(settings().answering) puts it back.
+    session::Answering answering() const { return station_ ? answering_ : settings_.answering; }
     // The stations that call and wait for the operator (session::Answering::Ask), and the
     // operator's word on one of them. An accepted one is answered when it calls again.
     const std::vector<Caller>& callers() const { return callers_.waiting(); }
     bool acceptCall(const std::string& caller, std::string& error);
     bool refuseCall(const std::string& caller, std::string& error);
+    // For that call alone (EventKind::Offered): refused once the caller has given it up or dialled
+    // anew.
+    bool acceptCall(const Offer& offer, std::string& error);
+    bool refuseCall(const Offer& offer, std::string& error);
 
     // Sets the radio's frequency, its mode by Hamlib's name, or both, while no call is up. What it
     // then stands at, or why it did not take them, is in the snapshot's `radio`.
@@ -142,6 +185,8 @@ class StationController {
     // Takes what the station did since the last look. Often, and at least twenty times a second to
     // see a lost card soon; the station itself never waits for it.
     void update();
+    // Everything the station does from here on, in order, each event once.
+    EventFeed::Reader events() { return feed_.open(); }
     // The oldest audio the station heard and nobody took: false when there is none. What a frontend
     // leaves for two seconds is lost to it.
     bool takeHeard(HeardBlock& block) { return heard_.tryPop(block); }
@@ -156,34 +201,47 @@ class StationController {
     class Station;
 
     engine::StationCore* core();  // null while no station runs
-    bool begin(std::string& error);
-    bool place(const wire::Callsign& peer, std::string& error);
-    // Those on the radio, in station_radio.cpp. radioReached: once, empty or why not; none while
-    // it goes on, and nothing else may touch radio_ before.
-    bool reachRadio(const StationPlan& plan, std::function<rig::RadioUse()> use,
-                    std::string& error);
+    bool open(session::Answering answering, RadioConnection kept, std::string& error);
+    bool isIdle(std::string& error);
+    bool place(const wire::Callsign& peer, std::uint32_t number);
+    // Those on the radio, in station_radio.cpp. begin: the station runs once its radio is reached.
+    // radioReached: once, empty or why not; none while it goes on, and nothing else may touch
+    // radio_ before.
+    bool reachRadio(const StationPlan& plan, RadioConnection kept, std::string& error);
     std::optional<std::string> radioReached();
+    bool begin(std::string& error);
     void readRadio();
-    bool callWhenReady(const wire::Callsign& peer, std::string& error);
+    bool radioIsReady();
     void placeWaiting();
+    void dropWaiting(CallEnd end, const std::string& why = {});
+    void sendWaitingIdent();
     void lookAtTest();
     void collect();
-    void turnOff();
+    void take(const engine::StationEvent& event);
+    bool takeItem();
+    void tellKeying(SampleTime latest);
+    void measure(SampleTime now);
+    // What keyed its radio, still open: for a station that starts again, closed otherwise.
+    RadioConnection turnOff();
     bool lookAtRadio();
     void refresh();
 
     OperatorSettings settings_;
     Machine machine_;
     ContactLog log_;
-    CallTracker tracker_{log_};
+    SampleTime deaf_after_ = 0;  // after its own signal, while the station is on
+    TransferSpeed transfer_speed_;
+    EventFeed feed_;
+    CallTracker tracker_{log_, feed_};
     Outbox outbox_{log_, tracker_};
-    Callers callers_;
+    Callers callers_{feed_};
     // forecast()'s last answer, and what it was worked out from.
     struct Worked {
         Forecast forecast;
         std::size_t bytes = 0;
     } worked_;
-    std::uint32_t next_dial_ = 1;  // a number is never used again
+    session::Answering answering_ = session::Answering::Off;  // while the station is on
+    bool keyed_ = false;                                      // as last told
     StationSnapshot snapshot_;
     ReceivedConstellation constellation_;
     bool begun_ = false;    // the station runs: its radio was reached
@@ -192,9 +250,12 @@ class StationController {
     // A call that waits for the radio.
     struct Waiting {
         wire::Callsign peer;
+        std::uint32_t number = 0;
         std::chrono::steady_clock::time_point until;
     };
     std::optional<Waiting> waiting_;
+    bool ident_waits_ = false;    // the owed ident does: the core has no word of it yet
+    SampleTime ident_until_ = 0;  // when a wish to send it is spent
     std::optional<RadioTestResult> test_result_;
     HeardQueue heard_;  // the station's card fills it
     std::unique_ptr<Station> station_;

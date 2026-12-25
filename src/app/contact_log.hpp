@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,8 @@ bool isFinished(const LogEntry& entry);
 
 // A callsign as it is written: "K1ABC-10".
 std::string callsignText(const wire::Callsign& callsign);
+// The callsign an operator wrote; none, and `error` in plain words, when it is no such thing.
+std::optional<wire::Callsign> stationNamed(const std::string& text, std::string& error);
 
 class ContactLog {
    public:

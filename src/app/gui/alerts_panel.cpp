@@ -58,11 +58,30 @@ void drawKeyedRadio(Desk& desk, const StationSnapshot& now) {
     drawOverDialogs(headingOf(now), ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
 }
 
+// What an operator's stop leaves for them to decide, side by side.
+void drawAfterStop(Desk& desk, const StationSnapshot& now) {
+    if (now.power != Power::On) return;
+    const session::Answering chosen = desk.station().settings().answering;
+    const bool silenced =
+        desk.station().answering() == session::Answering::Off && chosen != session::Answering::Off;
+    const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2.0F;
+    if (now.ident_owed) {
+        if (stripWith("Send the ID", "ident", "Station ID not sent yet.", colour::kRefusalBack,
+                      silenced ? half : 0.0F))
+            desk.sendOwedIdent();
+        if (silenced) ImGui::SameLine();
+    }
+    if (silenced &&
+        stripWith("Answer again", "unanswered", "Calls are not answered.", colour::kRefusalBack))
+        desk.setAnswering(chosen);
+}
+
 }  // namespace
 
 void drawAlerts(Desk& desk) {
     const StationSnapshot& now = desk.station().snapshot();
     if (now.may_transmit) drawKeyedRadio(desk, now);
+    drawAfterStop(desk, now);
     const std::string recording = recordingText(now);
     if (now.recording_failed || now.recording_lost_s > 0.0)
         strip("recording", sentence(recording), colour::kRefusalBack, false);

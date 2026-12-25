@@ -298,7 +298,8 @@ void CallControl::shortTimeOut(SampleTime deadline, SampleTime decided_through) 
     if (short_ == ShortStep::Answering) {
         endExchange();
         state_ = CallState::Idle;
-        identifyAtEnd(std::max(decided_through, missedAnswerOver(band_, deadline)));
+        identifyAtEnd(std::max(decided_through, missedAnswerOver(band_, deadline)), kNoLatest,
+                      true);
         return;
     }
     if (unanswered && short_attempt_ < settings_.short_attempts) {

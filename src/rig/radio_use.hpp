@@ -7,7 +7,6 @@
 #include <cstdint>
 
 #include "engine/station_core.hpp"
-#include "session/call_types.hpp"
 
 namespace ultra::rig {
 
@@ -21,7 +20,7 @@ enum class RadioUse : std::uint8_t {
 // short call's, from a station with no delays of its own. The least measured is 0.94 s.
 inline constexpr std::chrono::milliseconds kAnswerRoom{900};
 
-// Any thread. `answering`: what the frontend last gave the station (StationCore::takeCalls).
-RadioUse radioUse(const engine::StationCore& station, session::Answering answering);
+// Any thread.
+RadioUse radioUse(const engine::StationCore& station);
 
 }  // namespace ultra::rig

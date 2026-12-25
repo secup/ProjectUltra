@@ -6,11 +6,12 @@
 
 namespace ultra::rig {
 
-RadioUse radioUse(const engine::StationCore& station, session::Answering answering) {
+RadioUse radioUse(const engine::StationCore& station) {
     const engine::StationStatus now = station.status();
-    if (now.call != session::CallState::Idle || now.receiving || !station.settled())
+    const bool waits = now.frequency && now.frequency->waiting_since;
+    if (now.call != session::CallState::Idle || now.receiving || waits || !station.settled())
         return RadioUse::Station;
-    return answering == session::Answering::Automatic ? RadioUse::Soon : RadioUse::Free;
+    return now.answering == session::Answering::Automatic ? RadioUse::Soon : RadioUse::Free;
 }
 
 }  // namespace ultra::rig

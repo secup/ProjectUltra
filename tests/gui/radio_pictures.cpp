@@ -134,7 +134,11 @@ void theRadioThatTransmits(Pictures& pictures) {
     desk.turnOn();
     window.wait([](const StationSnapshot& now) { return !now.alarm.empty(); });
     window.take("86-radio-says-it-transmits");
-    desk.stopAtOnce();
+    desk.turnOff();
+    window.wait([&on](const StationSnapshot& now) {
+        on.period();
+        return now.power == Power::Off;
+    });
     window.take("87-and-the-station-is-off");
     desk.radioIsReleased();
 }

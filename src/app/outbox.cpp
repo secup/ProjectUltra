@@ -10,12 +10,6 @@
 
 namespace ultra::app {
 
-namespace {
-
-constexpr const char* kBusy = "the station is busy: try again";
-
-}  // namespace
-
 // The core goes by the address on the air, a hash of the callsign.
 std::string Outbox::refusalOf(const std::string& peer) const {
     const std::optional<wire::Callsign> to = wire::makeCallsign(peer);
@@ -73,7 +67,7 @@ bool Outbox::remove(std::span<const std::uint64_t> ids, engine::StationCore* cor
     for (const std::string& peer : peers) {
         const std::optional<wire::Callsign> to = wire::makeCallsign(peer);
         if (!to || core == nullptr || !core->dropItems(*to)) {
-            error = kBusy;
+            error = kStationBusy;
             return false;
         }
         drops_.push_back({.peer = peer, .covers = held_[peer].size()});

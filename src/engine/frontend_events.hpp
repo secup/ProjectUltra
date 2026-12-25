@@ -58,6 +58,7 @@ class FrontendEvents {
               at(e.at),
               peer(e.peer),
               reason(e.transfer_end),
+              failure(e.call_failure),
               seq(e.seq),
               rung(e.data_rung),
               code(e.short_code),
@@ -66,7 +67,8 @@ class FrontendEvents {
               items(e.items),
               incoming(e.incoming),
               dial(e.dial),
-              turn(e.turn) {}
+              turn(e.turn),
+              callsign(e.callsign) {}
 
         StationEvent event() const {
             StationEvent e{};
@@ -74,6 +76,7 @@ class FrontendEvents {
             e.at = at;
             e.peer = peer;
             e.transfer_end = reason;
+            e.call_failure = failure;
             e.seq = seq;
             e.data_rung = rung;
             e.short_code = code;
@@ -83,6 +86,7 @@ class FrontendEvents {
             e.incoming = incoming;
             e.dial = dial;
             e.turn = turn;
+            e.callsign = callsign;
             return e;
         }
 
@@ -90,6 +94,7 @@ class FrontendEvents {
         SampleTime at;
         wire::StationHash peer;
         TransferEnd reason;
+        session::CallFailure failure;
         std::uint16_t seq;
         RungCode rung;
         std::optional<wire::ControlCode> code;
@@ -99,6 +104,7 @@ class FrontendEvents {
         std::optional<session::IncomingCall> incoming;
         std::uint32_t dial;
         std::uint16_t turn;
+        std::optional<wire::Callsign> callsign;
     };
 
     audio::SpscQueue<StationEvent> ready_;

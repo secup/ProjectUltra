@@ -13,19 +13,21 @@
 
 namespace ultra::app {
 
+inline OperatorSettings keyedBy(const rig::FakeRigctld& rigctld) {
+    OperatorSettings settings = operatorOf("VE2ABC");
+    settings.ptt = {.kind = audio::PttKind::Cat,
+                    .port = "127.0.0.1:" + std::to_string(rigctld.port())};
+    settings.radio = std::to_string(rig::kRigctld);
+    return settings;
+}
+
 struct CatStation {
     rig::FakeRigctld rigctld;
     SimulatedComputer computer{1};
     StationController station{settingsOf(), computer.machine()};
     std::string error;
 
-    OperatorSettings settingsOf() const {
-        OperatorSettings settings = operatorOf("VE2ABC");
-        settings.ptt = {.kind = audio::PttKind::Cat,
-                        .port = "127.0.0.1:" + std::to_string(rigctld.port())};
-        settings.radio = std::to_string(rig::kRigctld);
-        return settings;
-    }
+    OperatorSettings settingsOf() const { return keyedBy(rigctld); }
     // One period of the card; whether the station asks for its radio to be keyed.
     bool period() {
         const std::vector<float> quiet(480, 0.0F);

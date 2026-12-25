@@ -128,8 +128,9 @@ struct StationEvent {
     // decodes (rx::AckEvent's early and attempts).
     bool ack_early;
     std::uint32_t ack_attempts;
-    TransferEnd transfer_end;  // TransferFailed's
-    fec::CodeSpec code;        // FrameHeard's: the code rx read it at, decoded or not
+    TransferEnd transfer_end;           // TransferFailed's
+    session::CallFailure call_failure;  // CallFailed's
+    fec::CodeSpec code;                 // FrameHeard's: the code rx read it at, decoded or not
     // FrameHeard's, a decoded short-call frame that names the next one's code: the answer
     // signature names frame 3's, frame 3 names frame 4's. Empty otherwise.
     std::optional<wire::ControlCode> named;
@@ -167,6 +168,8 @@ struct StationEvent {
     // the caller's first. A call kept open has one ItemsTaken for each batch this station sends,
     // on either side of it, and seq and turn name that batch.
     std::uint16_t turn = 0;
+    // PeerIdentified's: the callsign proven.
+    std::optional<wire::Callsign> callsign = std::nullopt;
 };
 
 struct ReceivedItem {
@@ -225,8 +228,12 @@ class StationCore {
     // (StationStatus::answering), and a callsign it still owes the air waits for sendOwedIdent
     // (StationStatus::ident_owed).
     bool abort();
-    // Keys that Ident once the air it may still owe a peer is over and no frame is being heard,
-    // never into a call; after a minute without its chance it stays owed.
+    // A station that listens first (StationSettings::listen_first): the call it is placing keys
+    // whatever is on the frequency, this time and every later one. Nothing for any other call.
+    bool callAnyway();
+    // Keys that Ident once the air it may still owe a peer is over and nothing is being heard (a
+    // frame; with listen_first, the frequency in use), never into a call; after a minute without
+    // its chance it stays owed.
     bool sendOwedIdent();
     // What an incoming call gets (StationSettings::answering, until changed or abort()).
     bool takeCalls(session::Answering answering);

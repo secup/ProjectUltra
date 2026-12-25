@@ -1,5 +1,6 @@
 // The radio's transmit switch under a station: a switch of the test's own, never a real port.
 
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <string>
@@ -86,13 +87,48 @@ struct KeyedStation {
 
 ULTRA_TEST(theRadioIsKeyedForATransmissionAndReleasedAfterIt) {
     KeyedStation on;
+    const EventFeed::Reader events = on.station.events();
     CHECK(on.station.start(on.error) && on.station.call("W1AW", on.error));
     CHECK(on.runUntilKeyed(true) && on.runUntilKeyed(false));
+    const auto told = [&events](EventKind kind) {
+        return std::ranges::count(*events, kind, &Event::kind);
+    };
+    CHECK(told(EventKind::Keyed) == 1 && told(EventKind::Unkeyed) == 1);
     CHECK(on.rig->key_ups == 1 && on.station.snapshot().fault.empty());
     CHECK(on.station.snapshot().slowest_command_ms.has_value());
     CHECK(on.runUntilKeyed(true));
     on.station.stopAtOnce();
     CHECK(!on.rig->keyed && !on.station.snapshot().may_transmit);
+    CHECK(told(EventKind::Keyed) == 2 && told(EventKind::Unkeyed) == 2);
+}
+
+ULTRA_TEST(aStopReleasesTheRadioAndTheStationStaysOn) {
+    KeyedStation on;
+    CHECK(on.station.start(on.error) && on.station.call("W1AW", on.error));
+    CHECK(on.runUntilKeyed(true) && on.station.abort(on.error));
+    CHECK(on.runUntilKeyed(false) && on.station.snapshot().power == Power::On);
+}
+
+// The radio hangs: nothing more is played into it, the operator is told, and a second stop turns
+// the station off.
+ULTRA_TEST(aStopThatTheRadioDoesNotFollowIsSaid) {
+    KeyedStation on;
+    CHECK(on.station.start(on.error) && on.station.call("W1AW", on.error));
+    CHECK(on.runUntilKeyed(true));
+    on.rig->answers = false;
+    CHECK(on.station.abort(on.error));
+    const std::vector<float> quiet(480, 0.0F);
+    std::vector<float> played(480, 1.0F);
+    const auto told = [&] {
+        on.computer.period(quiet, played);
+        CHECK(std::ranges::all_of(played, [](float sample) { return sample == 0.0F; }));
+        on.station.update();
+        return on.station.snapshot().may_transmit;
+    };
+    CHECK(within(5.0, told));
+    CHECK(on.station.snapshot().power == Power::Stopping && on.rig->keyed);
+    CHECK(on.station.abort(on.error));
+    CHECK(on.station.snapshot().power == Power::Off && on.station.snapshot().may_transmit);
 }
 
 ULTRA_TEST(aSwitchThatCannotBeOpenedKeepsTheStationOff) {

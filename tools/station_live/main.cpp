@@ -9,6 +9,7 @@
 //                [--cat-port NAME]
 //                [--command-latency-ms M] [--tx-delay-ms 30] [--ptt-tail-ms 20]
 //                [--recording-folder FOLDER] [--keep-open 0|1]
+//                [--listen-first 1|0]
 //                [--rx-recovery-ms 20] [--input-latency-ms M] [--output-latency-ms M]
 //   station_live --self-test
 //
@@ -154,6 +155,10 @@ struct Watch {
                       << event.evidence.channel_snr_db << " dB, CFO " << event.evidence.cfo_hz
                       << " Hz";
         }
+        if (event.call_failure == session::CallFailure::FrequencyBusy)
+            std::cout << ": the frequency stayed in use";
+        if (event.call_failure == session::CallFailure::NoAudio)
+            std::cout << ": no audio comes in, so the frequency cannot be judged";
         if (event.kind == Kind::TransferFailed)
             std::cout << " (" << sweep::endName(event.transfer_end) << ")";
         if (event.kind == Kind::DecodeWork)
@@ -227,10 +232,8 @@ int live(const Plan& plan) {
     Station station(opened.station);
     std::string error;
     const std::unique_ptr<app::Radio> radio = app::Radio::open(machine, opened, station, error);
-    const auto use = [&station, &opened] {
-        return rig::radioUse(station.core, opened.station.answering);
-    };
-    if (!radio || !radio->connect(machine, opened, use, error)) {
+    const auto use = [&station] { return rig::radioUse(station.core); };
+    if (!radio || !radio->connect(machine, opened, use, {}, error)) {
         std::cerr << "station_live: " << error << "\n";
         return 1;
     }
@@ -245,6 +248,7 @@ int live(const Plan& plan) {
         std::cerr << "station_live: " << error << "\n";
         return 1;
     }
+    if (!plan.station.station.listen_first) std::cout << "Listening before a call is off.\n";
     if (plan.call) (void)station.core.call(*plan.call, 1, plan.keep_open);
     Watch watch;
     const bool ran = runFor(*radio, station.core, watch, plan.seconds);

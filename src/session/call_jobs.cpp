@@ -80,7 +80,7 @@ QueuedJob CallControl::identBehind(const QueuedJob& disconnect, bool answerable)
 }
 
 // The closing Ident names the call it is owed for, whatever call was begun and cancelled since.
-void CallControl::identifyAtEnd(SampleTime not_before, SampleTime start_by) {
+void CallControl::identifyAtEnd(SampleTime not_before, SampleTime start_by, bool in_place) {
     if (aborted_ || !identOwed()) return;
     if (!closing_ident_) {
         if (!queue(ControlJob::Ident, {ident()}, 0)) return;
@@ -93,6 +93,21 @@ void CallControl::identifyAtEnd(SampleTime not_before, SampleTime start_by) {
     closing_ident_->job.start_by = std::min(closing_ident_->job.start_by, start_by);
     jobs_.push_back(*closing_ident_);
     jobs_.back().job.not_before = not_before;
+    jobs_.back().lone = !in_place && start_by == kNoLatest;
+}
+
+void CallControl::giveUp(CallFailure why) {
+    if (state_ != CallState::Calling) return;
+    leaveReplyTurn();
+    endExchange();
+    state_ = CallState::Idle;
+    emit(CallEventKind::CallFailed);
+    events_.back().failure = why;
+    identifyAtEnd(0);
+}
+
+void CallControl::putIdentBack() {
+    if (!jobs_.empty() && jobs_.front().lone) jobs_.pop_front();
 }
 
 void CallControl::abort() {
@@ -134,7 +149,14 @@ std::optional<SampleTime> CallControl::nextJobAt() const {
 std::optional<ControlJobInfo> CallControl::nextJob() const {
     if (jobs_.empty()) return std::nullopt;
     const QueuedJob& next = jobs_.front();
-    return ControlJobInfo{next.kind, next.to, next.code};
+    return ControlJobInfo{next.kind, next.to, next.code, airUseOf(next)};
+}
+
+AirUse CallControl::airUseOf(const QueuedJob& job) const {
+    if (job.kind == ControlJob::Ident) return job.lone ? AirUse::Opens : AirUse::Expected;
+    if (job.kind != ControlJob::Connect && job.kind != ControlJob::CallSignature)
+        return AirUse::Expected;
+    return attempt_ + short_attempt_ == 1 ? AirUse::Opens : AirUse::Repeats;
 }
 
 std::optional<tx::TxJob> CallControl::takeJob() {
@@ -245,7 +267,7 @@ void CallControl::dropDisconnect(bool peer_ended, SampleTime start_by) {
     closing_ident_ = identBehind(*left, !peer_ended);
     closing_ident_->job.start_by = start_by;
     jobs_.erase(left);
-    identifyAtEnd(0, start_by);
+    identifyAtEnd(0, start_by, peer_ended);
 }
 
 }  // namespace ultra::session

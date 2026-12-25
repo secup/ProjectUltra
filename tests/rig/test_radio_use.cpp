@@ -43,7 +43,7 @@ std::optional<SampleTime> roomBeforeTheAnswer(Band band, session::Answering answ
     SampleTime idle = -1;
     std::optional<std::uint16_t> taken;  // the Connect accepted
     while (air.at < samplesFromMs(300'000)) {
-        if (radioUse(called.core, answering) != RadioUse::Station) idle = air.at;
+        if (radioUse(called.core) != RadioUse::Station) idle = air.at;
         step(caller, called, air, air.level);
         for (const engine::StationEvent& event : called.buffer) {
             const auto& incoming = event.incoming;

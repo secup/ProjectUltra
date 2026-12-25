@@ -70,25 +70,32 @@ void heading(const char* text) {
     ImGui::PopFont();
 }
 
-bool strip(const char* id, const std::string& text, const ImVec4& back, bool dismissable) {
-    bool dismissed = false;
+bool stripWith(const char* button, const char* id, const std::string& text, const ImVec4& back,
+               float width) {
+    bool pressed = false;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, back);
-    if (ImGui::BeginChild(id, {0.0F, 0.0F},
+    if (ImGui::BeginChild(id, {width, 0.0F},
                           ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding)) {
         const float right = rightEdge();
-        const float button = dismissable ? em(5.0F) : 0.0F;
-        ImGui::PushTextWrapPos(right - button);
+        const float reach = button == nullptr ? 0.0F
+                                              : ImGui::CalcTextSize(button).x +
+                                                    2.0F * ImGui::GetStyle().FramePadding.x;
+        ImGui::PushTextWrapPos(right - reach - em(1.0F));
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(text.c_str());
         ImGui::PopTextWrapPos();
-        if (dismissable) {
-            ImGui::SameLine(right - em(4.0F));
-            dismissed = ImGui::Button("Close", {em(4.0F), 0.0F});
+        if (button != nullptr) {
+            ImGui::SameLine(right - reach);
+            pressed = ImGui::Button(button);
         }
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
-    return dismissed;
+    return pressed;
+}
+
+bool strip(const char* id, const std::string& text, const ImVec4& back, bool dismissable) {
+    return stripWith(dismissable ? "Close" : nullptr, id, text, back);
 }
 
 void fieldLabel(const char* text) {

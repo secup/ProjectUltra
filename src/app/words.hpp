@@ -34,6 +34,13 @@ struct Headline {
 
 Headline headlineOf(const StationSnapshot& snapshot, session::Answering answering);
 
+// "in use, 1450 Hz, 12 dB over the noise", or that nothing is heard, which never means that the
+// frequency is free; empty before there is a verdict.
+std::string heardText(const rx::ChannelReading& reading);
+// What the station holds back and for how long: "Waiting: the frequency is in use, 1450 Hz, 12 dB
+// over the noise, for 8 s"; empty when it holds nothing back.
+std::string waitingText(const StationSnapshot& snapshot);
+
 // The operator's choice: "Answer calls".
 std::string answeringText(session::Answering answering);
 // What of the recording the operator should know: it runs, it has gaps, it stopped; else empty.

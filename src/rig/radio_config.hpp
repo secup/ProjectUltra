@@ -40,6 +40,8 @@ struct RadioConfig {
     RadioKeying keying = RadioKeying::Cat;
     RadioAudio audio = RadioAudio::Unset;
     CatLines cat_lines = CatLines::Low;  // a serial radio's
+
+    friend bool operator==(const RadioConfig&, const RadioConfig&) = default;
 };
 
 }  // namespace ultra::rig

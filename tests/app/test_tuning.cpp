@@ -101,7 +101,8 @@ ULTRA_TEST(aStationFarOffIsWorthRetuning) {
 // The engine holds a call back while the air is busy, and may hear a third station meanwhile.
 ULTRA_TEST(aFrameFromBeforeTheCallsRequestIsNotTheContacts) {
     ContactLog log;
-    CallTracker tracker(log);
+    EventFeed feed;
+    CallTracker tracker(log, feed);
     const std::optional<wire::Callsign> called = wire::makeCallsign("W1AW");
     CHECK(called.has_value());
     if (!called) return;
@@ -119,7 +120,8 @@ ULTRA_TEST(aFrameFromBeforeTheCallsRequestIsNotTheContacts) {
 ULTRA_TEST(aCallThatWaitsTakesNoTuningFromTheOneBefore) {
     using Kind = engine::StationEventKind;
     ContactLog log;
-    CallTracker tracker(log);
+    EventFeed feed;
+    CallTracker tracker(log, feed);
     const std::optional<wire::Callsign> first = wire::makeCallsign("W1AW");
     const std::optional<wire::Callsign> second = wire::makeCallsign("K1ABC");
     CHECK(first && second);

@@ -1,5 +1,6 @@
 #include "app/station_controller.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -8,22 +9,21 @@
 
 #include "app/station_on_card.hpp"
 #include "audio/playout.hpp"
+#include "engine/data_geometry.hpp"
 #include "link/item_metadata.hpp"
 
 namespace ultra::app {
 
 namespace {
 
-constexpr const char* kBusy = "the station is busy: try again";
+// From the end of the station's own signal until it hears again.
+SampleTime deafAfter(const StationPlan& plan) {
+    return audio::deafAfterBound(plan.station.keying,
+                                 static_cast<SampleTime>(plan.card.period_samples));
+}
 
 // Two seconds of the card's periods.
 constexpr std::size_t kHeardBlocks = 200;
-
-std::optional<wire::Callsign> stationNamed(const std::string& text, std::string& error) {
-    const std::optional<wire::Callsign> callsign = wire::makeCallsign(text);
-    if (!callsign) error = "\"" + text + "\" is not a valid callsign";
-    return callsign;
-}
 
 }  // namespace
 
@@ -36,25 +36,53 @@ StationController::StationController(OperatorSettings settings, Machine machine)
 StationController::~StationController() = default;
 
 bool StationController::configure(const OperatorSettings& settings, std::string& error) {
-    if (snapshot_.power != Power::Off) {
-        error = "stop the station before changing its settings";
+    if (snapshot_.power == Power::Testing) {
+        error = kBeingTested;
         return false;
     }
-    if (!planStation(settings, error)) return false;
+    if (!planStation(settings, error) || (station_ && !isIdle(error))) return false;
+    const bool on = station_ != nullptr;
+    // An operator who stopped the station stays unanswering, unless these settings say otherwise.
+    const session::Answering answers =
+        settings.answering == settings_.answering ? answering() : settings.answering;
+    RadioConnection kept;
+    if (on) kept = turnOff();
     if (settings.radio != settings_.radio) snapshot_.radio.reset();
     settings_ = settings;
     outbox_.setOwn(settings_.callsign);
     worked_ = {};
-    return true;
+    return !on || open(answers, std::move(kept), error);
+}
+
+// Whether a restart cuts nothing short.
+bool StationController::isIdle(std::string& error) {
+    if (snapshot_.power == Power::Connecting)
+        error = kConnecting;
+    else if (snapshot_.power != Power::On || snapshot_.call.phase != CallPhase::Idle)
+        error = "end the call before changing the station's settings";
+    else if (core()->status().ident_owed)
+        error =
+            "the station ID is not sent yet: send it, or turn the station off, before changing its "
+            "settings";
+    else if (!core()->settled())
+        error = kStationBusy;
+    else
+        return true;
+    return false;
 }
 
 bool StationController::start(std::string& error) {
+    return open(settings_.answering, {}, error);
+}
+
+bool StationController::open(session::Answering answering, RadioConnection kept,
+                             std::string& error) {
     if (station_) {
         error = "the station is already on";
         return false;
     }
     if (snapshot_.power == Power::Testing) {
-        error = "the radio is being tested";
+        error = kBeingTested;
         return false;
     }
     if (snapshot_.may_transmit) {
@@ -65,9 +93,11 @@ bool StationController::start(std::string& error) {
     if (!plan) return false;
     plan->station.threading = machine_.threading;
     plan->station.seed = machine_.seed();
+    plan->station.answering = answering;
+    deaf_after_ = deafAfter(*plan);
     station_ = std::make_unique<Station>(*plan, heard_);
     radio_ = Radio::open(machine_, *plan, *station_, error);
-    if (!radio_ || !reachRadio(*plan, [&station = *station_] { return station.use(); }, error)) {
+    if (!radio_ || !reachRadio(*plan, std::move(kept), error)) {
         radio_.reset();
         station_.reset();
         return false;
@@ -76,6 +106,7 @@ bool StationController::start(std::string& error) {
     snapshot_.power = Power::Connecting;
     snapshot_.capture = radio_->captureName();
     snapshot_.playback = radio_->playbackName();
+    answering_ = answering;
     return begin(error);
 }
 
@@ -142,103 +173,11 @@ Forecast StationController::forecast(const std::string& to) {
     std::string ignored;
     const std::optional<StationPlan> plan = planStation(settings_, ignored);
     if (!snr_db || !plan) return worked_.forecast;
-    const SampleTime deaf_after = audio::deafAfterBound(
-        plan->station.keying, static_cast<SampleTime>(plan->card.period_samples));
+    const SampleTime deaf_after = deafAfter(*plan);
     worked_.forecast.time =
         engine::expectedSend(settings_.band, *snr_db, bytes,
                              {.my_deaf_after = deaf_after, .peer_deaf_after = deaf_after});
     return worked_.forecast;
-}
-
-bool StationController::call(const std::string& to, std::string& error) {
-    const std::optional<wire::Callsign> peer = stationNamed(to, error);
-    if (!peer) return false;
-    if (snapshot_.power == Power::Connecting)
-        error = "the radio is still being connected";
-    else if (snapshot_.power != Power::On)
-        error = "the station is off";
-    else if (snapshot_.call.phase != CallPhase::Idle)
-        error = "a call is already up";
-    else if (snapshot_.may_transmit)
-        error = "the radio may be transmitting: unkey it by hand first";
-    else if (const std::string refused = outbox_.refusalOf(callsignText(*peer)); !refused.empty())
-        error = refused;
-    else
-        return callWhenReady(*peer, error);
-    return false;
-}
-
-bool StationController::place(const wire::Callsign& peer, std::string& error) {
-    const std::string name = callsignText(peer);
-    std::vector<std::uint64_t> batch = outbox_.nextBatch(name);
-    outbox_.hand(station_->core);
-    if (!outbox_.handed(name) || !station_->core.call(peer, next_dial_, settings_.keep_open)) {
-        error = kBusy;
-        return false;
-    }
-    tracker_.dialled(next_dial_++, peer, std::move(batch));
-    refresh();
-    return true;
-}
-
-bool StationController::hangUp(std::string& error) {
-    if (snapshot_.power != Power::On) {
-        error = "the station is off";
-        return false;
-    }
-    if (waiting_) {
-        waiting_.reset();
-        refresh();
-        return true;
-    }
-    if (station_->core.hangUp()) {
-        tracker_.hungUp();
-        callers_.hungUp();
-        refresh();
-        return true;
-    }
-    error = kBusy;
-    return false;
-}
-
-bool StationController::setAnswering(session::Answering answering, std::string& error) {
-    if (snapshot_.power == Power::Stopping) {
-        error = "the station is stopping";
-        return false;
-    }
-    if (begun_ && !station_->core.takeCalls(answering)) {
-        error = kBusy;
-        return false;
-    }
-    settings_.answering = answering;
-    if (begun_) station_->answering = answering;
-    return true;
-}
-
-bool StationController::acceptCall(const std::string& caller, std::string& error) {
-    const Caller* const waiting = callers_.find(caller);
-    if (waiting == nullptr)
-        error = caller + " is not calling any more";
-    else if (!station_->core.acceptCall(waiting->callsign, waiting->seq, waiting->band))
-        error = kBusy;
-    else {
-        callers_.accept(caller);
-        return true;
-    }
-    return false;
-}
-
-bool StationController::refuseCall(const std::string& caller, std::string& error) {
-    const Caller* const waiting = callers_.find(caller);
-    if (waiting == nullptr)
-        error = caller + " is not calling any more";
-    else if (!station_->core.refuseCall(waiting->callsign, waiting->seq, waiting->band))
-        error = kBusy;
-    else {
-        callers_.forget(caller);
-        return true;
-    }
-    return false;
 }
 
 void StationController::update() {
@@ -266,65 +205,123 @@ void StationController::update() {
         }
     }
     placeWaiting();
+    sendWaitingIdent();
     if (snapshot_.power == Power::On) outbox_.hand(station_->core);
     refresh();
 }
 
+// The keying's edges are read after the events they led to, so each has its place before them.
 void StationController::collect() {
+    engine::StationCore& core = station_->core;
     std::array<engine::StationEvent, 64> events{};
-    while (const std::size_t n = station_->core.poll(events))
-        for (const engine::StationEvent& event : std::span(events).first(n)) {
-            if (event.kind == engine::StationEventKind::ItemsTaken)
-                tracker_.taken(event, outbox_.taken(event));
-            else if (event.kind == engine::StationEventKind::ItemsDropped)
-                outbox_.dropped(event.items);
-            else
-                tracker_.take(event);
-            if (const std::string call = callers_.take(event); !call.empty()) tracker_.notice(call);
-            constellation_.heard(event);
+    std::size_t count = core.poll(events);
+    for (; count != 0; count = core.poll(events))
+        for (const engine::StationEvent& event : std::span(events).first(count)) {
+            tellKeying(event.at);
+            take(event);
         }
-    tracker_.look(station_->core.status());
-    callers_.look(station_->core.now());
-    engine::ReceivedItem item;
-    while (station_->core.takeItem(item))
-        tracker_.received(std::move(item));
-    if (engine::MemberPoints points; station_->core.takeConstellation(points))
-        constellation_.add(points, station_->core.now());
-    constellation_.advance(station_->core.now());
+    tellKeying(core.now());
+    tracker_.look(core.status());
+    callers_.look(core.now());
+    if (engine::MemberPoints points; core.takeConstellation(points))
+        constellation_.add(points, core.now());
+    constellation_.advance(core.now());
 }
 
-void StationController::turnOff() {
+void StationController::take(const engine::StationEvent& event) {
+    using Kind = engine::StationEventKind;
+    if (event.kind == Kind::ItemsTaken)
+        tracker_.taken(event, outbox_.taken(event));
+    else if (event.kind == Kind::ItemsDropped)
+        outbox_.dropped(event.items);
+    else if (event.kind == Kind::FileReceived)
+        takeItem();  // one for each such event, whose place it takes
+    else
+        tracker_.take(event);
+    if (const std::string call = callers_.take(event); !call.empty()) tracker_.notice(call);
+    constellation_.heard(event);
+}
+
+bool StationController::takeItem() {
+    engine::ReceivedItem item;
+    if (!station_->core.takeItem(item)) return false;
+    tracker_.received(std::move(item));
+    return true;
+}
+
+void StationController::tellKeying(SampleTime latest) {
+    while (const std::optional<KeyEdge> edge = station_->keying.take(latest)) {
+        keyed_ = edge->keyed;
+        feed_.tell({.kind = keyed_ ? EventKind::Keyed : EventKind::Unkeyed});
+    }
+}
+
+RadioConnection StationController::turnOff() {
     radio_->stop();
     readRadio();
     station_->core.stop();
     collect();
+    while (takeItem()) {
+    }  // one whose event the engine still held
+    if (std::exchange(keyed_, false)) feed_.tell({.kind = EventKind::Unkeyed});
+    if (snapshot_.ident_owed)
+        tracker_.notice(
+            "turned off without sending the station ID: say it by voice if you still can");
     // A fault between the last look and the stop still counts.
     if (snapshot_.fault.empty()) snapshot_.fault = radio_->fault();
     snapshot_.power = Power::Off;
     refresh();
     snapshot_.transmitting = false;
     snapshot_.recording = false;
+    snapshot_.ident_owed = false;
     if (snapshot_.radio) snapshot_.radio->connected = snapshot_.radio->live = false;
+    RadioConnection connection = radio_->takeConnection();
     radio_.reset();
     station_.reset();
     begun_ = false;
     waiting_.reset();
+    ident_waits_ = false;
     outbox_.stationGone();
     callers_.clear();
     tracker_.stationGone();
     constellation_.clear();
     snapshot_.call = tracker_.status();
+    snapshot_.speed = {};
+    snapshot_.frequency.reset();
     snapshot_.waits_for_radio = false;
+    return connection;
+}
+
+void StationController::measure(SampleTime now) {
+    const CallStatus& call = snapshot_.call;
+    if (call.phase == CallPhase::Idle) transfer_speed_.clear();
+    transfer_speed_.look(call.transfer, now);
+    snapshot_.speed.measured_bps = transfer_speed_.bitsPerSecond();
+    snapshot_.speed.rung_bps.reset();
+    if (call.rung)
+        snapshot_.speed.rung_bps =
+            8.0 * engine::fullRate(settings_.band, *call.rung, deaf_after_, deaf_after_);
 }
 
 void StationController::refresh() {
     const engine::StationCore& core = station_->core;
+    const engine::StationStatus now = core.status();
+    answering_ = now.answering;
+    snapshot_.ident_owed = now.ident_owed;
+    snapshot_.frequency.reset();
+    if (now.frequency) {
+        const std::optional<SampleTime> since = now.frequency->waiting_since;
+        Frequency frequency{.reading = now.frequency->reading};
+        if (since) frequency.waiting_s = secondsFromSamples(core.now() - *since);
+        snapshot_.frequency = frequency;
+    }
     snapshot_.call = tracker_.status();
     snapshot_.waits_for_radio = waiting_.has_value();
-    if (waiting_) {
-        snapshot_.call.phase = CallPhase::Calling;
-        snapshot_.call.peer = callsignText(waiting_->peer);
+    if (!now.ident_owed || core.now() > ident_until_) {
+        ident_waits_ = false;
+        station_->keysSoon(false);
     }
+    measure(core.now());
     snapshot_.transmitting = core.transmitting();
     snapshot_.duty = core.duty();
     snapshot_.underruns = core.underruns();

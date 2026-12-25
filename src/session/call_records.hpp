@@ -29,6 +29,7 @@ struct QueuedJob {
     // A closing Ident that the peer, still in the call, may answer with its own.
     bool answerable = false;
     std::optional<wire::TurnOver> word{};  // a TurnOver's
+    bool lone = false;  // a closing Ident no station keeps a place for: it listens first
 };
 
 // A job handed to the transmitter, its report still to come.

@@ -123,6 +123,8 @@ void eachSetting(Settings& s, const Visit& visit) {
     visit("tx_level", s.tx_level, "Peak drive as a fraction of full scale, 0.001 to 1.");
     visit("bandwidth_hz", s.band, "Choose 500 or 2800 Hz.");
     visit("answering", s.answering, "Choose off, ask or automatic.");
+    visit("listen_first", s.listen_first,
+          "Set on to hear that the frequency is free before a call, off to call at once.");
     visit("keep_open", s.keep_open, "Set on to keep the window's calls open, off to hang up.");
     visit("recording", s.recording, "Choose on or off. Recording requires a folder.");
     visit("recording_folder", s.recording_folder, "Folder for recordings.");
