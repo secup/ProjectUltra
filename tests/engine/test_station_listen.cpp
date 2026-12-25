@@ -183,6 +183,35 @@ ULTRA_TEST(aCallPlacedAnewWaitsItsOwnTime) {
     }
 }
 
+// The radio is tuned and the call follows at once: what was heard before does not let it key.
+ULTRA_TEST(aCallBehindATuneListensAnew) {
+    for (const bool told : {false, true}) {
+        const auto of_b = listening(settingsFor("W1AW", 2));
+        Shared s(listening(settingsFor("K1ABC", 1)), of_b);
+        s.run(10 * kSecond);
+        CHECK(frequencyOf(s.a).reading.use == rx::ChannelUse::Clear);
+        const SampleTime tuned = s.air.at;
+        if (told) CHECK(s.a.core.frequencyChanged());
+        CHECK(s.a.core.call(of_b.callsign));
+        s.step();
+        CHECK((frequencyOf(s.a).reading.use == rx::ChannelUse::Unknown) == told);
+        CHECK(s.until(30 * kSecond, [&] { return s.a.saw(Kind::Connected); }));
+        const SampleTime waited = starts(s.a).at(0) - tuned;
+        CHECK(told ? waited >= rx::ChannelSense::clearSamples(Band::Wide) : waited < kSecond);
+    }
+}
+
+// Tuned to one in use: it waits for that one's end.
+ULTRA_TEST(aTuneToAFrequencyInUseHoldsTheCall) {
+    const auto of_b = listening(settingsFor("W1AW", 2));
+    Shared s(listening(settingsFor("K1ABC", 1)), of_b);
+    s.run(10 * kSecond);
+    s.morse = true;
+    CHECK(s.a.core.frequencyChanged() && s.a.core.call(of_b.callsign));
+    s.run(20 * kSecond);
+    CHECK(starts(s.a).empty() && frequencyOf(s.a).reading.use == rx::ChannelUse::Busy);
+}
+
 // The operator's word is for the call being placed, not for the next.
 ULTRA_TEST(callAnywayIsForThisCall) {
     const auto of_b = settingsFor("W1AW", 2);

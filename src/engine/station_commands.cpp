@@ -69,6 +69,9 @@ void StationCore::Impl::takeCommands() {
             case Command::Kind::CallAnyway:
                 call_anyway = calls->state() == session::CallState::Calling;
                 break;
+            case Command::Kind::FrequencyChanged:
+                watch.note({}, receiving);
+                break;
             case Command::Kind::SendOwedIdent:
                 ident_wished_until = step_from + kIdentWish;
                 ident_asked = true;

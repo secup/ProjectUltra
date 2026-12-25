@@ -45,7 +45,8 @@ struct RxItem {
     // was under way behind it.
     rx::DecodeWork work{};
     bool receiving = false;
-    rx::ChannelReading channel{};  // and the sensor's reading at its end
+    rx::ChannelReading channel{};  // and the sensor's reading at its end,
+    SampleTime sensed_from = 0;    // which rests on what was on the air from here on
 };
 
 // A key-down handed to Playout, in order: whose report it is. A data or ACK key-down of another
@@ -76,6 +77,7 @@ struct Command {
         HangUp,
         Abort,
         CallAnyway,
+        FrequencyChanged,
         SendOwedIdent,
         TakeCalls,
         AcceptCall,
