@@ -134,4 +134,35 @@ ULTRA_TEST(aCallWaitsForTheRadioAndThenForTheFrequency) {
     CHECK(within(5.0, [&rigctld] { return rigctld.keyed.load(); }));
 }
 
+// The answer that lets the call go may be the one that says that the radio transmits.
+ULTRA_TEST(aCallThatWaitedIsNotPlacedOnARadioThatTransmits) {
+    rig::FakeRigctld rigctld;
+    ListeningStation on(keyedBy(rigctld));
+    const StationSnapshot& now = on.station.snapshot();
+    rigctld.stuck = true;
+    const int before = rigctld.ptt_reads;
+    CHECK(within(20.0, [&] {
+        on.station.update();
+        return rigctld.ptt_reads > before;
+    }));
+    CHECK(now.alarm.empty() && on.station.call("W1AW", on.error));
+    CHECK(within(10.0, [&] {
+        on.station.update();
+        return now.call.phase == CallPhase::Idle;
+    }));
+    CHECK(on.station.takeRefusal().starts_with("W1AW was not called: the radio may still"));
+    CHECK(now.may_transmit && !on.hear(5.0, [&now] { return now.transmitting; }));
+}
+
+ULTRA_TEST(aCallFoundReadyTooLateIsGivenUpAllTheSame) {
+    CatStation on;
+    CHECK(on.turnOn());
+    on.rigctld.delay_ms = 100;
+    CHECK(on.station.tuneRadio(7'102'000, "", on.error) && on.station.call("W1AW", on.error));
+    std::this_thread::sleep_for(std::chrono::milliseconds(3'200));
+    on.station.update();
+    CHECK(on.station.snapshot().call.phase == CallPhase::Idle);
+    CHECK(!on.station.takeRefusal().empty());
+}
+
 }  // namespace ultra::app

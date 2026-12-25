@@ -111,11 +111,13 @@ void StationController::radioIsReleased() {
     snapshot_.alarm.clear();
 }
 
-// Whether the station may key now: no command of the radio's is under way, and none starts for a
-// second.
-bool StationController::radioIsReady() {
+// Whether the station may key now: no command of the radio's is under way, none starts for a
+// second, and what the last one told raises no alarm.
+bool StationController::radioMayKey() {
     rig::Radio* const cat = radio_->cat();
-    return cat == nullptr || cat->readyToCall();
+    const bool ready = cat == nullptr || cat->readyToCall();
+    readRadio();
+    return ready && !snapshot_.may_transmit;
 }
 
 bool StationController::tuneRadio(std::optional<std::int64_t> frequency_hz, const std::string& mode,

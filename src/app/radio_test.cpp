@@ -67,10 +67,26 @@ bool lookAt(rig::Radio& radio) {
            waitUntil(until, [&radio] { return !radio.state().busy; });
 }
 
+// Reads the radio, after its release, until it is sure whether it receives: one that sticks says so
+// no sooner than its second reading.
+rig::RadioState settled(rig::Radio& radio, bool tells_ptt) {
+    const auto until = Clock::now() + kAnswers;
+    while (lookAt(radio) && tells_ptt) {
+        const rig::RadioState now = radio.state();
+        if (now.receives || !now.alarm.empty() || !now.error.empty() || Clock::now() >= until)
+            break;
+        std::this_thread::sleep_for(rig::kSettles);
+    }
+    return radio.state();
+}
+
 std::string whatItSays(const rig::RadioState& radio, bool tells_ptt) {
     if (!radio.alarm.empty()) return radio.alarm;
     if (!radio.error.empty()) return sentence(radio.error);
-    std::string text = tells_ptt ? "It says that it receives" : "It is";
+    std::string text = "It is";
+    if (tells_ptt)
+        text = radio.receives ? "It says that it receives"
+                              : "It did not say for sure that it receives: watch it. It is";
     if (radio.frequency_hz) text += " on " + frequencyText(*radio.frequency_hz) + " MHz";
     if (!radio.mode.empty()) text += ", " + modeText(radio.mode);
     return text + ".";
@@ -146,12 +162,13 @@ RadioTestResult run(Machine machine, StationPlan plan, const std::atomic<bool>& 
             sentence(fault.empty() ? "the radio took too long to answer, and was released" : fault);
     }
     if (rig::Radio* const cat = radio->cat(); cat != nullptr && plan.radio) {
-        // Twice: one answer that it transmits may still be of the moment before.
-        if (lookAt(*cat) && !cat->state().alarm.empty()) (void)lookAt(*cat);
-        const rig::RadioState now = cat->state();
         const rig::RadioModel* const model = rig::findRadioModel(plan.radio->model);
+        const bool tells_ptt = model != nullptr && model->tells_ptt;
+        const rig::RadioState now = settled(*cat, tells_ptt);
         if (now.frequency_hz || !now.alarm.empty() || !now.error.empty())
-            result.text += " " + whatItSays(now, model != nullptr && model->tells_ptt);
+            result.text += " " + whatItSays(now, tells_ptt);
+        if (tells_ptt && !now.receives && result.verdict == RadioTestVerdict::Passed)
+            result.verdict = RadioTestVerdict::Unsure;
         result.alarm = now.alarm;
     }
     radio->stop();

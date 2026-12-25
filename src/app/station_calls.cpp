@@ -38,12 +38,11 @@ bool StationController::call(const std::string& to, std::string& error) {
         // by where the radio is.
         if (rig::Radio* const cat = radio_->cat(); cat != nullptr && settings_.listen_first)
             (void)cat->refresh();
-        if (!radioIsReady())
+        const Placing placing = place(*peer, number, error);
+        if (placing == Placing::Refused) return false;
+        error.clear();
+        if (placing == Placing::Waits)
             waiting_ = {.peer = *peer, .number = number, .until = Clock::now() + kLongestWait};
-        else if (!place(*peer, number)) {
-            error = kStationBusy;
-            return false;
-        }
         tracker_.dialled(number, *peer, std::move(batch));
         refresh();
         return true;
@@ -51,9 +50,22 @@ bool StationController::call(const std::string& to, std::string& error) {
     return false;
 }
 
-bool StationController::place(const wire::Callsign& peer, std::uint32_t number) {
+StationController::Placing StationController::place(const wire::Callsign& peer,
+                                                    std::uint32_t number, std::string& why) {
+    const bool may_key = radioMayKey();
+    if (snapshot_.may_transmit) {
+        why = kUnkeyFirst;
+        return Placing::Refused;
+    }
+    if (!may_key) {
+        why = "the radio did not finish its last command";
+        return Placing::Waits;
+    }
     outbox_.hand(*core());
-    return outbox_.handed(callsignText(peer)) && core()->call(peer, number, settings_.keep_open);
+    if (outbox_.handed(callsignText(peer)) && core()->call(peer, number, settings_.keep_open))
+        return Placing::Placed;
+    why = kStationBusy;
+    return Placing::Waits;
 }
 
 // Once the radio's last command is done, which the call would wait for as it keys.
@@ -61,13 +73,15 @@ void StationController::placeWaiting() {
     if (!waiting_ || snapshot_.power != Power::On) return;
     const std::string name = callsignText(waiting_->peer);
     std::string why;
-    if (core()->status().call != session::CallState::Idle)
+    if (core()->status().call != session::CallState::Idle) {
         why = "another station's call came first";
-    else if (radioIsReady() && place(waiting_->peer, waiting_->number))
-        waiting_.reset();
-    else if (Clock::now() >= waiting_->until)
-        why = "the radio did not finish its last command";
-    if (why.empty()) return;
+    } else if (Clock::now() >= waiting_->until) {
+        why = "the radio did not finish its last command in time";
+    } else {
+        const Placing placing = place(waiting_->peer, waiting_->number, why);
+        if (placing == Placing::Placed) waiting_.reset();
+        if (placing != Placing::Refused) return;
+    }
     refusal_ = name + " was not called: " + why;
     dropWaiting(CallEnd::NotPlaced, why);
 }
@@ -127,7 +141,6 @@ bool StationController::sendOwedIdent(std::string& error) {
         error = "the station is off";
         return false;
     }
-    station_->keysSoon(true);  // no command of the radio's may hold its key-up
     ident_waits_ = true;
     ident_until_ = core()->now() + kIdentWish;
     sendWaitingIdent();
@@ -136,7 +149,9 @@ bool StationController::sendOwedIdent(std::string& error) {
 }
 
 void StationController::sendWaitingIdent() {
-    if (ident_waits_ && radioIsReady()) ident_waits_ = !core()->sendOwedIdent();
+    if (!ident_waits_ || !radioMayKey()) return;
+    station_->keysSoon(true);  // no command of the radio's may hold its key-up
+    ident_waits_ = !core()->sendOwedIdent();
 }
 
 bool StationController::callAnyway(std::string& error) {

@@ -203,7 +203,9 @@ class StationController {
     engine::StationCore* core();  // null while no station runs
     bool open(session::Answering answering, RadioConnection kept, std::string& error);
     bool isIdle(std::string& error);
-    bool place(const wire::Callsign& peer, std::uint32_t number);
+    // Every dial's only way to the station. Waits: not now, for `why`; Refused: not at all.
+    enum class Placing : std::uint8_t { Placed, Waits, Refused };
+    Placing place(const wire::Callsign& peer, std::uint32_t number, std::string& why);
     // Those on the radio, in station_radio.cpp. begin: the station runs once its radio is reached.
     // radioReached: once, empty or why not; none while it goes on, and nothing else may touch
     // radio_ before.
@@ -211,7 +213,7 @@ class StationController {
     std::optional<std::string> radioReached();
     bool begin(std::string& error);
     void readRadio();
-    bool radioIsReady();
+    bool radioMayKey();
     void placeWaiting();
     void dropWaiting(CallEnd end, const std::string& why = {});
     void sendWaitingIdent();

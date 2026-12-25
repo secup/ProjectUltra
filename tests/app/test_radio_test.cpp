@@ -75,6 +75,16 @@ ULTRA_TEST(aRadioThatStaysOnTheAirAfterItsTestIsSaid) {
     CHECK(!on.station.snapshot().may_transmit);
 }
 
+// It received before, and one answer after the test is no alarm yet.
+ULTRA_TEST(aRadioThatSticksInItsTestIsNotSaidToReceive) {
+    CatStation on;
+    on.rigctld.sticks_at_key = true;
+    CHECK(on.station.testRadio(on.station.settings(), on.error));
+    const RadioTestResult& result = finished(on.station);
+    CHECK(result.verdict == RadioTestVerdict::Failed && result.alarm == rig::kStuckOnAir);
+    CHECK(result.may_transmit && !says(result.text, "receives"));
+}
+
 // Its USB SEND menu, its mode, an inhibit: the command is taken, and nothing goes out.
 ULTRA_TEST(aRadioThatTakesTheCommandAndDoesNotTransmitIsSaid) {
     CatStation on;
