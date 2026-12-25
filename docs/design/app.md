@@ -10,8 +10,7 @@ one library, so a change here reaches all of them. It holds no modem logic and n
 - **`app/operator_settings.hpp`:** `OperatorSettings`, in an operator's units (callsign, sound card
   names, VOX times, transmit level, band, how calls are answered, the duty rating).
   `planStation` turns them into the engine's settings and the card's, or refuses them in plain
-  words. The window and `station_live` need only this check. The TNC first checks its IPv4
-  address and two distinct ports with `hostSettings`. These fields have no bearing on the radio.
+  words. The window and `station_live` use the same check. It covers only what the station uses.
 - **`app/settings_file.hpp`** reads one `name = value` per line. Blank lines and lines starting
   with `#` after whitespace are ignored. A value can contain `#` and `=`. An unknown or repeated
   name or an unreadable value fails the file. `SettingsSource` keeps the original line for each
@@ -19,8 +18,7 @@ one library, so a change here reaches all of them. It holds no modem logic and n
   `createSettings` writes commented defaults from the same list of fields as `saveSettings`
   and refuses even an empty existing file. An ordinary save still replaces the file.
   A device number counts from one in its direction's list. Only the full unique name is saved.
-  `name:2` names a card called 2. The TNC defaults to 127.0.0.1 and distinct command and data
-  ports 8300 and 8301. Anyone able to reach the interface can key the radio.
+  `name:2` names a card called 2. Only settings the station acts on appear in the file.
 - **`app/station_controller.hpp`:** `StationController` owns the settings, the sound card and the
   `StationCore`. Commands: `configure`, `start`, `stop`, `stopAtOnce`, `sendText`, `sendFile`,
   `call`, `hangUp`, `setAnswering`, `acceptCall`, `refuseCall`. `update()` takes what the station

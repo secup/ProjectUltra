@@ -3,7 +3,6 @@
 // Every frontend reads the same settings and checks the station it makes (docs/design/app.md).
 
 #include <cstddef>
-#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
@@ -48,10 +47,6 @@ struct OperatorSettings {
     Band band = Band::Wide;
     // What a station that calls gets: only when the operator says so is it answered.
     session::Answering answering = session::Answering::Off;
-    // Host interface defaults: the two local command and data ports.
-    std::string tnc_bind = "127.0.0.1";
-    std::uint16_t tnc_command_port = 8300;
-    std::uint16_t tnc_data_port = 8301;
     // A call this station places stays up once its items are received, and the turn passes between
     // the stations until one of them hangs up (link.md, Turn hand-over).
     bool keep_open = false;
@@ -80,10 +75,6 @@ const char* keyingName(audio::PttKind kind);
 std::optional<audio::PttKind> keyingNamed(const std::string& name);
 // What a command of this kind is taken to need until one is measured.
 double firstCommandMs(audio::PttKind kind);
-
-// Only the TNC needs an address and two ports. Check them before planning its station.
-bool hostSettings(const OperatorSettings& settings, std::string& error,
-                  const SettingsSource& source = {});
 
 // The station and card of `settings`, checked before any device opens; none, and `error` in plain
 // words, when a value is out of range or no station may run on them.

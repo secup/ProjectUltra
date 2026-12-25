@@ -2,9 +2,7 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <sstream>
-#include <system_error>
 
 #include "app/files.hpp"
 #include "base/sample_time.hpp"
@@ -109,22 +107,6 @@ bool canKey(const audio::PttConfig& ptt, const SettingsSource& source, std::stri
     return false;
 }
 
-// A single dotted decimal IPv4 address. No name lookup and no interpretation as an octal number.
-bool bindAddress(const std::string& address) {
-    const char* first = address.data();
-    const char* const end = first + address.size();
-    for (int part = 0; part < 4; ++part) {
-        unsigned octet = 0;
-        const auto [next, status] = std::from_chars(first, end, octet);
-        if (status != std::errc{} || octet > 255 || (*first == '0' && next - first > 1))
-            return false;
-        if (part == 3) return next == end;
-        if (next == end || *next != '.') return false;
-        first = next + 1;
-    }
-    return false;
-}
-
 // The bound is on the whole path, so point to all of its settings in the file.
 bool timingFits(const engine::StationSettings& station, SampleTime period,
                 const SettingsSource& source, std::string& error) {
@@ -167,20 +149,6 @@ std::optional<audio::PttKind> keyingNamed(const std::string& name) {
 
 double firstCommandMs(audio::PttKind kind) {
     return secondsFromSamples(audio::firstCommandLatency(kind)) * 1000.0;
-}
-
-bool hostSettings(const OperatorSettings& s, std::string& error, const SettingsSource& source) {
-    error.clear();
-    if (!bindAddress(s.tnc_bind))
-        error = source.at("tnc_bind") + "choose an IPv4 address such as 127.0.0.1";
-    else if (s.tnc_command_port == 0 || s.tnc_data_port == 0)
-        error = source.at(s.tnc_command_port == 0 ? "tnc_command_port" : "tnc_data_port") +
-                "choose a port from 1 to 65535";
-    else if (s.tnc_command_port == s.tnc_data_port)
-        error = source.at(source.lines.contains("tnc_data_port") ? "tnc_data_port"
-                                                                 : "tnc_command_port") +
-                "use different command and data ports";
-    return error.empty();
 }
 
 std::optional<StationPlan> planStation(const OperatorSettings& settings, std::string& error,

@@ -130,11 +130,6 @@ void eachSetting(Settings& s, const Visit& visit) {
           "Duty limit in percent. Omit for no percentage limit.", "50");
     visit("duty_longest_s", s.duty_longest_s,
           "Longest transmission in seconds. Omit for the duty window.", "60");
-    visit("tnc_bind", s.tnc_bind,
-          "IPv4 address. Anyone who can reach the TNC ports can key the radio.");
-    visit("tnc_command_port", s.tnc_command_port, "Command port, 1 to 65535.");
-    visit("tnc_data_port", s.tnc_data_port,
-          "Data port, 1 to 65535 and different from the command port.");
 }
 
 std::string trimmed(std::string_view text) {
