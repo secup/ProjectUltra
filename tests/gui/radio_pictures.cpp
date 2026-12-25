@@ -30,13 +30,15 @@ const ImGuiWindow* windowNamed(const std::string& part) {
 
 class Shown {
    public:
-    Shown(Pictures& pictures, Desk& desk) : pictures_(pictures), desk_(desk) {}
+    Shown(Pictures& pictures, CatStation& on, Desk& desk)
+        : pictures_(pictures), on_(on), desk_(desk) {}
     View& view() { return view_; }
 
-    // Until `done` of what the station shows; the radio keeps real time.
+    // Until `done` of what the station shows; the radio keeps real time, and the card runs.
     template <typename Done>
     void wait(Done done) {
         CHECK(within(20.0, [&] {
+            on_.period();
             desk_.update();
             return done(desk_.station().snapshot());
         }));
@@ -77,6 +79,7 @@ class Shown {
 
    private:
     Pictures& pictures_;
+    CatStation& on_;
     Desk& desk_;
     View view_{desk_, twoCards};
 };
@@ -90,7 +93,7 @@ void theDial(Pictures& pictures) {
     on.rigctld.hz = 7'102'000;
     on.rigctld.delay_ms = 50;
     Desk desk(on.station, {});
-    Shown window(pictures, desk);
+    Shown window(pictures, on, desk);
     desk.turnOn();
     window.take("80-connecting");
     window.wait(isOn);
@@ -113,6 +116,7 @@ void theDial(Pictures& pictures) {
     window.take("83-wrong-sideband");
     on.rigctld.lsb = false;
     on.rigctld.delay_ms = 150;
+    on.period();  // the station has taken the word of the new mode
     desk.tune(7'102'000, "");
     desk.form.to = "W1AW";
     desk.call();
@@ -130,15 +134,12 @@ void theRadioThatTransmits(Pictures& pictures) {
     CatStation on;
     on.rigctld.stuck = true;
     Desk desk(on.station, {});
-    Shown window(pictures, desk);
+    Shown window(pictures, on, desk);
     desk.turnOn();
     window.wait([](const StationSnapshot& now) { return !now.alarm.empty(); });
     window.take("86-radio-says-it-transmits");
     desk.turnOff();
-    window.wait([&on](const StationSnapshot& now) {
-        on.period();
-        return now.power == Power::Off;
-    });
+    window.wait([](const StationSnapshot& now) { return now.power == Power::Off; });
     window.take("87-and-the-station-is-off");
     desk.radioIsReleased();
 }
@@ -159,7 +160,7 @@ RadioTestVerdict testedAs(Shown& window, const StationController& station) {
 void theTest(Pictures& pictures) {
     CatStation on;
     Desk desk(on.station, {});
-    Shown window(pictures, desk);
+    Shown window(pictures, on, desk);
     window.view().openSettings(SettingsPage::Radio);
     pictures.settle(window.view());
     // The button beside what keys the radio.
