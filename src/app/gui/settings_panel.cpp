@@ -77,9 +77,8 @@ void SettingsPanel::sound() {
         endForm();
     }
     if (beginTiming("sound times", sound_times_)) {
-        constexpr const char* kBuffering = "Usually the card's own";
-        formTime("Input latency", draft_.input_latency_ms, 30.0, kBuffering);
-        formTime("Output latency", draft_.output_latency_ms, 30.0, kBuffering);
+        formTime("Input latency", draft_.input_latency_ms, 10.0, "Usually the least it can be");
+        formTime("Output latency", draft_.output_latency_ms, 30.0, "Usually the card's own");
         endForm();
     }
 }

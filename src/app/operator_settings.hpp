@@ -41,7 +41,8 @@ struct OperatorSettings {
     double tx_delay_ms = 30.0;
     double ptt_tail_ms = 20.0;
     double rx_recovery_ms = 20.0;  // released, until it hears again
-    // The air to the card's input and its output to the radio. Unset, the card's own buffering.
+    // The air to the card's input and its output to the radio. Unset, one
+    // period of the card, the least it can be, and the card's own buffering.
     std::optional<double> input_latency_ms;
     std::optional<double> output_latency_ms;
     double tx_level = 0.5;  // the transmit envelope's peak, as a fraction of full scale

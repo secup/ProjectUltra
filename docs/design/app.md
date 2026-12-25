@@ -178,6 +178,14 @@ switching time and tail in the file without checking their ranges or converting 
 Command keying treats VOX attack and hang the same way. Changing methods checks the values
 that come into use. Every value must still parse when the file is read.
 
+**The card's latency** enters every reply's timing, and no program can read it. Unset, the input's is
+one period of the card, 10 ms, the least it can be, and the output's the card's own buffering, 30 ms.
+A station that takes them longer than they are hears a signal end before it does. It then answers too
+early, and the caller refuses what starts before its window: past 10 ms, a round trip's guard, a
+short call's answer, and past 19 ms every ACK, on the clearest channel. Taken shorter, the reply is
+only late by as much. Over two virtual cables on a Mac a round trip took 107 to 143 ms, a value of
+its own each time the cards opened; at 30 ms each way the stations had counted on 120.
+
 - **A radio that does not answer its release** may be transmitting: `may_transmit` stands and every
   frontend says "Unkey the radio by hand" above all else. The station ends its call but does not turn
   off by itself, since its line goes on trying. Stopped at once, it waits up to three seconds for a

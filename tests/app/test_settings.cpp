@@ -46,9 +46,10 @@ ULTRA_TEST(aCallsignAloneMakesAStationThatAnswersNobody) {
     CHECK(plan->station.answering == session::Answering::Off && !plan->station.duty_limit);
     CHECK(plan->station.band == Band::Wide);
     CHECK(plan->station.keying.vox_hang == samplesFromMs(500));
-    // Unset latencies are the card's own buffering.
-    CHECK(plan->station.keying.input_latency ==
-          static_cast<SampleTime>(plan->card.period_samples) * plan->card.periods);
+    // Unset, the least a card's input can take, and its output's own buffering.
+    const auto period = static_cast<SampleTime>(plan->card.period_samples);
+    CHECK(plan->station.keying.input_latency == period);
+    CHECK(plan->station.keying.output_latency == period * plan->card.periods);
 }
 
 ULTRA_TEST(settingsNoStationMayRunOnAreRefused) {

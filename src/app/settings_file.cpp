@@ -116,7 +116,7 @@ void eachSetting(Settings& s, const Visit& visit) {
     visit("vox_hang_ms", s.vox_hang_ms, "Time VOX stays keyed after the audio in ms.");
     visit("rx_recovery_ms", s.rx_recovery_ms, "Time to hear again after release in ms.");
     visit("input_latency_ms", s.input_latency_ms,
-          "Input latency in ms. Omit for the card's buffering.", "30");
+          "Input latency in ms. Omit for the least it can be.", "10");
     visit("output_latency_ms", s.output_latency_ms,
           "Output latency in ms. Omit for the card's buffering.", "30");
     visit("tx_level", s.tx_level, "Peak drive as a fraction of full scale, 0.001 to 1.");
