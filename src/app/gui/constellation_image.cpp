@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
+#include <numbers>
 
 namespace ultra::app::gui {
 
@@ -10,7 +12,12 @@ namespace {
 // The light of a fresh dot against that which is half of full: a dot alone shows well, and many on
 // one place come ever closer to full without reaching it.
 constexpr float kHalfLight = 0.55F;
+// Newer dots that would cover this part of the square, side by side, dim the older ones by e.
+constexpr double kCrowd = 0.05;
 constexpr Rgba kDots{190, 225, 255, 255};
+
+// Less than one step of an 8-bit screen, even against the dots over it.
+constexpr double kUnseen = 1.0 / 256.0;
 
 // The part of a pixel that lies inside a disc's edge, `inside` it by that many pixels.
 float covered(float inside) {
@@ -61,24 +68,34 @@ void ConstellationImage::addDots(const engine::MemberPoints& member, float light
     }
 }
 
+void ConstellationImage::lightMembers(const ReceivedConstellation& received, const Dot& dot) {
+    const std::deque<ReceivedConstellation::Member>& members = received.members();
+    const double area = std::numbers::pi * static_cast<double>(dot.radius * dot.radius);
+    const double crowd = kCrowd * static_cast<double>(dot.side * dot.side) / area;
+    member_light_.resize(members.size());
+    double newer = 0.0;
+    for (std::size_t k = members.size(); k-- > 0;) {
+        member_light_[k] = received.strength(members[k]) * std::exp(-newer / crowd);
+        newer += received.risenBy(members[k]) * static_cast<double>(members[k].received.count);
+    }
+}
+
 float ConstellationImage::settle(const ReceivedConstellation& received, const Dot& dot) {
     Settled now{.side = dot.side, .radius = dot.radius};
-    const ReceivedConstellation::Member* newest = nullptr;
-    for (const ReceivedConstellation::Member& member : received.members()) {
-        if (!received.risen(member)) break;
-        if (newest == nullptr) now.first = member.number;
-        now.past = member.number + 1;
-        newest = &member;
-    }
-    if (newest == nullptr) return 0.0F;
-    const double brightest = received.strength(*newest);
+    const std::deque<ReceivedConstellation::Member>& members = received.members();
+    std::size_t count = 0;
+    while (count < members.size() && received.risen(members[count]))
+        ++count;
+    if (count == 0) return 0.0F;
+    now.first = members.front().number;
+    now.past = members[count - 1].number + 1;
+    const double brightest = member_light_[count - 1];
     if (now != settled_) {
         settled_ = now;
         settled_light_.assign(dot.side * dot.side, 0.0F);
-        for (const ReceivedConstellation::Member& member : received.members())
-            if (member.number < now.past)
-                addDots(member.received, static_cast<float>(received.strength(member) / brightest),
-                        dot, settled_light_);
+        for (std::size_t k = 0; k < count; ++k)
+            if (const double light = member_light_[k] / brightest; light >= kUnseen)
+                addDots(members[k].received, static_cast<float>(light), dot, settled_light_);
     }
     return static_cast<float>(brightest);
 }
@@ -88,14 +105,16 @@ void ConstellationImage::paint(const ReceivedConstellation& received, std::size_
     const Dot dot{.side = side,
                   .pixels_per_unit = static_cast<double>(side) / (2.0 * received.reach()),
                   .radius = dot_radius};
+    lightMembers(received, dot);
     const float brightest = settle(received, dot);
     light_.assign(side * side, 0.0F);
     if (brightest > 0.0F)
         for (std::size_t p = 0; p < light_.size(); ++p)
             light_[p] = brightest * settled_light_[p];
-    for (const ReceivedConstellation::Member& member : received.members())
-        if (!received.risen(member))
-            addDots(member.received, static_cast<float>(received.strength(member)), dot, light_);
+    for (std::size_t k = 0; k < member_light_.size(); ++k)
+        if (const ReceivedConstellation::Member& member = received.members()[k];
+            !received.risen(member))
+            addDots(member.received, static_cast<float>(member_light_[k]), dot, light_);
     const Rgba ground = colourOf(0.0F);
     side_ = side;
     pixels_.resize(side * side);

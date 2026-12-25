@@ -181,7 +181,10 @@ void CallTracker::heard(const engine::StationEvent& event) {
         return;
     if (std::isfinite(event.evidence.channel_snr_db))
         status_.snr_db = event.evidence.channel_snr_db;
-    if (std::isfinite(event.evidence.cfo_hz)) status_.cfo_hz = event.evidence.cfo_hz;
+    // A frame from before this station's request is no answer to it. From there on the receiver
+    // accepts the called station's alone.
+    if (std::isfinite(event.evidence.cfo_hz) && (!dial_ || dial_->begun))
+        status_.cfo_hz = event.evidence.cfo_hz;
     if (event.data_rung != kNoRung && status_.phase == CallPhase::Connected)
         status_.rung = event.data_rung;
 }

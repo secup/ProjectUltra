@@ -39,9 +39,11 @@ class ReceivedConstellation {
 
     // How long ago a member ended.
     double ageSeconds(const Member& member) const;
+    // How far it has come up since it was first shown, 0 to 1.
+    double risenBy(const Member& member) const;
     // How brightly it shows for its age, 0 to 1: it comes up over a moment, then fades.
     double strength(const Member& member) const;
-    bool risen(const Member& member) const;
+    bool risen(const Member& member) const { return risenBy(member) == 1.0; }
 
     // With a member to show:
     const phy::Constellation& ideal() const { return ideal_; }

@@ -79,11 +79,35 @@ ULTRA_TEST(aStationFarOffIsWorthRetuning) {
     CHECK(textAt(7.3) == "+7.3 Hz off, corrected");
     CHECK(textAt(-7.3) == "-7.3 Hz off, corrected");
     CHECK(textAt(kRetuneFromHz - 0.1) == "+49.9 Hz off, corrected");
-    CHECK(textAt(kRetuneFromHz + 0.1) == "+50.1 Hz off, corrected; retune your radio");
-    CHECK(textAt(-62.0) == "-62.0 Hz off, corrected; retune your radio");
+    CHECK(textAt(kRetuneFromHz + 0.1) == "+50.1 Hz off, retune");
+    CHECK(textAt(-62.0) == "-62.0 Hz off, retune");
     CallStatus unheard = contactAt(0.0);
     unheard.cfo_hz.reset();
     CHECK(!tuningOf(unheard));
+}
+
+// The engine holds a call back while the air is busy, and may hear a third station meanwhile.
+ULTRA_TEST(aFrameFromBeforeTheCallsRequestIsNotTheContacts) {
+    ContactLog log;
+    CallTracker tracker(log);
+    const auto take = [&tracker](engine::StationEventKind kind, double cfo_hz) {
+        engine::StationEvent event{};
+        event.kind = kind;
+        event.frame_kind = rx::RxEventKind::FrameDecoded;
+        event.evidence.cfo_hz = cfo_hz;
+        tracker.take(event);
+    };
+    const std::optional<wire::Callsign> called = wire::makeCallsign("W1AW");
+    CHECK(called.has_value());
+    if (!called) return;
+    tracker.dialled(*called, {});
+    take(engine::StationEventKind::FrameHeard, 40.0);
+    CHECK(!tuningOf(tracker.status()));
+    take(engine::StationEventKind::Calling, 0.0);
+    CHECK(!tuningOf(tracker.status()));
+    take(engine::StationEventKind::FrameHeard, 7.3);
+    const std::optional<Tuning> tuning = tuningOf(tracker.status());
+    CHECK(tuning && tuning->off_hz == 7.3);
 }
 
 }  // namespace ultra::app

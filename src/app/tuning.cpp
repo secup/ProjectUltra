@@ -12,8 +12,8 @@ std::optional<Tuning> tuningOf(const CallStatus& call) {
 }
 
 std::string tuningText(const Tuning& tuning) {
-    const std::string text = numberText(tuning.off_hz, 1, true) + " Hz off, corrected";
-    return tuning.retune ? text + "; retune your radio" : text;
+    return numberText(tuning.off_hz, 1, true) +
+           (tuning.retune ? " Hz off, retune" : " Hz off, corrected");
 }
 
 }  // namespace ultra::app

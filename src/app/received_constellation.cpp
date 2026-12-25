@@ -78,13 +78,12 @@ double ReceivedConstellation::fade(const Member& member) const {
                     lasts);
 }
 
-bool ReceivedConstellation::risen(const Member& member) const {
-    return now_ - member.shown_from >= samplesFromSeconds(kRiseSeconds);
+double ReceivedConstellation::risenBy(const Member& member) const {
+    return std::clamp(secondsFromSamples(now_ - member.shown_from) / kRiseSeconds, 0.0, 1.0);
 }
 
 double ReceivedConstellation::strength(const Member& member) const {
-    const double up = secondsFromSamples(now_ - member.shown_from) / kRiseSeconds;
-    return std::clamp(up, 0.0, 1.0) * fade(member);
+    return risenBy(member) * fade(member);
 }
 
 }  // namespace ultra::app

@@ -23,7 +23,7 @@ struct Tuning {
 // By the newest decoded frame, whose offset the receiver removed. None: no contact, or nothing
 // decoded in it yet.
 std::optional<Tuning> tuningOf(const CallStatus& call);
-// "+7.3 Hz off, corrected".
+// "+7.3 Hz off, corrected"; "+62.0 Hz off, retune", though that is corrected too.
 std::string tuningText(const Tuning& tuning);
 
 }  // namespace ultra::app

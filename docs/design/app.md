@@ -53,10 +53,13 @@ and `tuningText` says it: "+7.3 Hz off, corrected". It is a row of its own in th
 - **Above 0** the other station is heard above this radio's frequency; it reads this one as far below.
 - **Corrected** is always true of it: a frame decodes only once its offset is removed. A frame that
   failed changes nothing.
+- **Another station's frame** never counts. Once this station's request is out, the receiver accepts
+  only the called station's frames (`session::ControlCheck`); what was heard while the engine still
+  held the call back is left out by the tracker.
 - **Outside a contact, or before anything decoded in it,** there is no value and no row.
-- **Retuning** is asked for, in amber, from half of the range sync searches a chirp over
-  (`sync::kMaxChirpCfoHz`, 100 Hz in both bands), so from 50 Hz: either radio may then still move as
-  far again before calls are missed.
+- **Retuning** is asked for in amber, "+62.0 Hz off, retune", though that too is corrected: from
+  half of the range sync searches a chirp over (`sync::kMaxChirpCfoHz`, 100 Hz in both bands), so
+  from 50 Hz: either radio may then still move as far again before calls are missed.
 
 ## Deleting and sending again
 
@@ -103,6 +106,10 @@ frontend draws. It names no modulation: the ideal points and the view come from 
   shows as L / (L + 0.55) of the way from the ground to their light blue: a dot alone shows well, and
   a cluster's core grows denser without going flat. A point outside the square is left out, a dot
   across its edge is cut. The ideal points are thin yellow rings, a hue no dot has.
+- **A long burst does not fill it.** A member's dots dim by e for every 5 % of the square that the
+  newer members' dots would cover side by side. A dense member, 2592 points or 14 %, leaves the one
+  before it 6 % of its light, so 16QAM, 32QAM and 64QAM show little but the newest; of sparse members
+  several stay. The rule knows the points and the square, not the modulation.
 - **The dots are added up once** for the members that have come up fully, since those all fade alike;
   only a member still coming up is drawn anew each time.
 - **The caption** over it (`memberText`) gives the modulation, the EVM as "error -18 dB", and whether

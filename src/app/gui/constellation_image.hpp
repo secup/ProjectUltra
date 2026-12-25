@@ -41,9 +41,12 @@ class ConstellationImage {
 
     static void addDots(const engine::MemberPoints& member, float light, const Dot& dot,
                         std::vector<float>& onto);
+    // How bright each member's dots are, by its age and by how many newer ones there are.
+    void lightMembers(const ReceivedConstellation& received, const Dot& dot);
     // Those of `received` that are settled, as bright as they are now times the returned factor.
     float settle(const ReceivedConstellation& received, const Dot& dot);
 
+    std::vector<double> member_light_;  // as received.members()
     Settled settled_;
     std::vector<float> settled_light_;
     std::vector<float> light_;

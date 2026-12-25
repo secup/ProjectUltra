@@ -149,6 +149,32 @@ ULTRA_TEST(aConstellationLooksTheSameWhateverWasPaintedBefore) {
     CHECK(received.members().size() == 5);
 }
 
+// However long a burst, its square stays about as full as one dense member's; sparse members all
+// stay to be seen.
+ULTRA_TEST(aLongBurstsDotsDoNotRunTogether) {
+    constexpr std::size_t kMembers = 8;
+    for (const Modulation modulation : {Modulation::Qam16, Modulation::Qam32, Modulation::Qam64})
+        for (const std::size_t side : {200U, 400U}) {
+            const float radius = kDot * static_cast<float>(side) / 200.0F;
+            const auto light_after = [&](std::size_t members, std::size_t points) {
+                ReceivedConstellation received;
+                for (std::size_t k = 1; k <= members; ++k) {
+                    const auto end = static_cast<SampleTime>(k) * kMember;
+                    // Another noise in each: its points begin elsewhere in the made ones.
+                    engine::MemberPoints member = memberOf(modulation, -16.0, end);
+                    std::ranges::rotate(member.cells, member.cells.begin() + 97 * k);
+                    member.count = points;
+                    received.add(member, end);
+                    received.advance(end + samplesFromMs(300));
+                }
+                return spotOn(imageOf(received, side, radius), side).light;
+            };
+            const std::size_t dense = engine::MemberPoints{}.cells.size();
+            CHECK(light_after(kMembers, dense) < 1.2 * light_after(1, dense));
+            CHECK(light_after(kMembers, 60) > 1.8 * light_after(1, 60));
+        }
+}
+
 // A ring is as light wherever its centre falls between the pixels, and one past the edge is cut.
 ULTRA_TEST(constellationRingIsWholeWhereverItFalls) {
     constexpr std::size_t kPixels = 130;
