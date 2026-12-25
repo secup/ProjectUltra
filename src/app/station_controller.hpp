@@ -171,7 +171,10 @@ class StationController {
     bool setAnswering(session::Answering answering, std::string& error);
     // What a call gets now: what a frontend shows. After abort() that is Off, and the setting
     // stands: setAnswering(settings().answering) puts it back.
-    session::Answering answering() const { return station_ ? answering_ : settings_.answering; }
+    session::Answering answering() const {
+        if (aside_) return aside_->answering;
+        return station_ ? answering_ : settings_.answering;
+    }
     // The stations that call and wait for the operator (session::Answering::Ask), and the
     // operator's word on one of them. An accepted one is answered when it calls again.
     const std::vector<Caller>& callers() const { return callers_.waiting(); }

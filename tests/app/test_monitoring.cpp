@@ -10,6 +10,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -216,6 +217,24 @@ ULTRA_TEST(aStationThatWasOffStaysOffAfterTheListening) {
     computer.refusal.clear();
     CHECK(monitoring.start(error) && monitoring.stop(error));
     CHECK(station.snapshot().power == Power::Off);
+}
+
+// What the operator says of answering while the station stands aside holds when it is back.
+ULTRA_TEST(answeringChangedWhileListeningHolds) {
+    SimulatedComputer computer{1};
+    StationController station{operatorOf("K1ABC"), computer.machine()};
+    Monitoring monitoring{station, computer.machine(), {}};
+    std::string error;
+    for (const auto& [before, chosen] :
+         {std::pair{session::Answering::Automatic, session::Answering::Off},
+          std::pair{session::Answering::Off, session::Answering::Ask}}) {
+        CHECK(station.setAnswering(before, error) && station.start(error));
+        CHECK(monitoring.start(error) && station.setAnswering(chosen, error));
+        CHECK(station.answering() == chosen && monitoring.stop(error));
+        station.update();
+        CHECK(station.snapshot().power != Power::Off && station.answering() == chosen);
+        station.stopAtOnce();
+    }
 }
 
 // The card's thread never waits for the reading: what does not fit its queue is lost, counted, and

@@ -202,6 +202,7 @@ bool StationController::setAnswering(session::Answering answering, std::string& 
     }
     settings_.answering = answering;
     answering_ = answering;
+    if (aside_) aside_->answering = answering;
     return true;
 }
 
