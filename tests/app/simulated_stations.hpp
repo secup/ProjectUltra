@@ -52,14 +52,17 @@ class SimulatedComputer final : public sim::CardClient {
                 .seed = [this] { return seed_++; }};
     }
 
-    std::string fault;  // what the card says is wrong with it
+    std::string fault;    // what the card says is wrong with it
+    std::string refusal;  // why it does not start
 
    private:
     class Connector final : public Card {
        public:
         Connector(SimulatedComputer& computer, audio::CardCallback& station)
             : computer_(computer), opened_for_(station) {}
-        bool start(std::string& /*error*/) override {
+        bool start(std::string& error) override {
+            error = computer_.refusal;
+            if (!error.empty()) return false;
             computer_.station_ = &opened_for_;
             return true;
         }

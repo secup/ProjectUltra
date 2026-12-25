@@ -188,12 +188,10 @@ bool Desk::closed() const {
 }
 
 void Desk::close() {
-    if (std::exchange(closing_, true)) {
-        if (station_.snapshot().power == Power::Off) station_.radioIsReleased();
+    if (std::exchange(closing_, true))
         station_.stopAtOnce();
-    } else {
+    else
         station_.stop();
-    }
 }
 
 }  // namespace ultra::app::gui

@@ -164,8 +164,10 @@ before the card stops.
 - **A radio that does not answer its release** may be transmitting: `may_transmit` stands and every
   frontend says "Unkey the radio by hand" above all else. The station ends its call but does not turn
   off by itself, since its line goes on trying. Stopped at once, it waits up to three seconds for a
-  release, and a warning still true stands after the station is off, until the operator says the
-  radio is released or the next start releases it. The window does not close on its own over it.
+  release. A warning still true then stands until the operator says that the radio is released:
+  nothing else ends it, neither other settings nor closing the window again, which stays open and
+  says why. No station starts before that, on this radio or another. A start that fails says the
+  same of a switch that did not answer.
 - **Any other fault** of the switch turns the station off, as a card's does, with the reason: the
   radio was released.
 - **How long a command takes** is assumed until measured: `slowest_command_ms` is the longest so far,

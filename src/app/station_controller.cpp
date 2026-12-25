@@ -68,6 +68,10 @@ bool StationController::start(std::string& error) {
         error = "the station is already on";
         return false;
     }
+    if (snapshot_.may_transmit) {
+        error = "the radio may still be transmitting: unkey it by hand, then confirm it";
+        return false;
+    }
     std::optional<StationPlan> plan = planStation(settings_, error);
     if (!plan) return false;
     plan->station.threading = machine_.threading;
@@ -85,6 +89,11 @@ bool StationController::start(std::string& error) {
         }
     }
     if (!runs) {
+        // Its switch was told to release the radio, whatever that was left at.
+        if (radio_) {
+            radio_->stop();
+            snapshot_.may_transmit = radio_->mayTransmit();
+        }
         radio_.reset();
         station_.reset();
         return false;
