@@ -61,6 +61,8 @@ class Desk {
 
     // What the next call to the form's station takes, in words; empty: nothing.
     std::string queuedForCall() const;
+    // How long that should take; empty with nothing queued for it.
+    std::string timeForCall() const;
 
     // The last command's refusal, until one is accepted or it is dismissed.
     const std::string& refusal() const { return refusal_; }

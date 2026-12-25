@@ -111,6 +111,7 @@ void theLog(Pictures& pictures) {
     CHECK(on.a.sendFile("K1ABC", "schedule.txt", incompressible(900), error));
     CHECK(on.a.sendText("K1ABC", "Call me after the net.", error));
     const std::vector<std::uint64_t> queued = on.a.log().queued();
+    desk.form.to = "W1AW";  // heard just now: the next call's time is known
     pictures.take(view, "20-queued");
     view.log().choose(queued.front());
     pictures.take(view, "21-one-chosen");

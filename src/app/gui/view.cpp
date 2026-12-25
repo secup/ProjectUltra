@@ -10,6 +10,7 @@
 
 #include "app/gui/callers_panel.hpp"
 #include "app/gui/style.hpp"
+#include "app/gui/transfer_panel.hpp"
 #include "app/words.hpp"
 
 namespace ultra::app::gui {
@@ -222,8 +223,7 @@ void View::call() {
             "##to", "The station's callsign", &desk_.form.to,
             ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_CharsNoBlank |
                 ImGuiInputTextFlags_EnterReturnsTrue);
-        const std::string queued = desk_.queuedForCall();
-        if (!queued.empty()) quietText(queued);
+        drawTransfer(desk_);
         const float half =
             (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2.0F;
         const bool idle = now.power == Power::On && now.call.phase == CallPhase::Idle;

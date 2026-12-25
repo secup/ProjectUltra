@@ -144,6 +144,35 @@ std::string sentence(std::string text) {
     return text;
 }
 
+std::string durationText(double seconds) {
+    constexpr double kMinute = 60.0;
+    constexpr double kHour = 60.0 * kMinute;
+    if (seconds < 10.0) return "less than 10 s";
+    if (seconds < 0.95 * kMinute) return "about " + numberText(seconds / 10.0, 0) + "0 s";
+    if (seconds < 1.5 * kHour) return "about " + numberText(seconds / kMinute, 0) + " min";
+    return "about " + numberText(seconds / kHour, 0) + " h";
+}
+
+std::string forecastText(const std::string& peer, const Forecast& forecast) {
+    if (!forecast.snr_db) return "Not known how long: " + peer + " was not heard yet";
+    if (!forecast.time) return peer + " was last heard too weak for data";
+    return "Should take " + durationText(forecast.time->setup_s + forecast.time->data_s);
+}
+
+std::string transferText(const engine::TransferProgress& transfer) {
+    const std::string whole = transfer.total ? " of " + sizeText(*transfer.total) : "";
+    if (transfer.sending)
+        return transfer.done == 0 ? "Sending, waiting for the first receipt"
+                                  : "Confirmed: " + sizeText(transfer.done) + whole;
+    if (transfer.done == 0) return "Receiving, nothing whole yet";
+    return "Receiving: " + sizeText(transfer.done) + (whole.empty() ? " so far" : whole);
+}
+
+std::optional<double> partDone(const engine::TransferProgress& transfer) {
+    if (transfer.done == 0 || !transfer.total || *transfer.total == 0) return std::nullopt;
+    return static_cast<double>(transfer.done) / static_cast<double>(*transfer.total);
+}
+
 std::string queuedText(std::size_t next_call, std::size_t later) {
     if (next_call == 0) return {};
     std::string text = std::to_string(next_call) + (next_call == 1 ? " item goes" : " items go") +

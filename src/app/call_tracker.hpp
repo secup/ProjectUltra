@@ -25,7 +25,10 @@ struct CallStatus {
     std::optional<double> snr_db;
     std::optional<double> cfo_hz;
     std::optional<RungCode> rung;  // the call's latest data rung, once there is one
-    bool duty_exceeded = false;    // past the rig's rating, if the operator set one
+    // What the call moves now, in bytes of the encoded stream. `done` is 0 until a sender's first
+    // receipt and a receiver's first whole frame. The call's own first burst counts from its start.
+    std::optional<engine::TransferProgress> transfer;
+    bool duty_exceeded = false;  // past the rig's rating, if the operator set one
 };
 
 class CallTracker {
@@ -54,6 +57,8 @@ class CallTracker {
     bool carries(std::uint64_t id) const;
     // The other station of the call `event` is of; empty when its callsign is not known.
     std::string stationOf(const engine::StationEvent& event) const;
+    // The station's last signal heard, as its channel SNR; none when it never was.
+    std::optional<double> heardSnrDb(const std::string& peer) const;
     const CallStatus& status() const { return status_; }
     // What happened, in plain words, oldest first.
     const std::vector<std::string>& notices() const { return notices_; }
@@ -94,6 +99,7 @@ class CallTracker {
     void fail(const Batch& batch, const std::string& why);
     void heard(const engine::StationEvent& event);
     void showCall();
+    void showTransfer(const engine::StationStatus& now);
 
     ContactLog& log_;
     CallStatus status_;
@@ -102,6 +108,7 @@ class CallTracker {
     std::optional<Up> up_;
     std::vector<Batch> batches_;                  // without an outcome yet, oldest first
     std::map<std::uint32_t, std::string> names_;  // callsigns dialled or proven, by their hash
+    std::map<std::uint32_t, double> snr_db_;      // by the same
 };
 
 }  // namespace ultra::app

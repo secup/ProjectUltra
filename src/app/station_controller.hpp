@@ -18,6 +18,7 @@
 #include "app/operator_settings.hpp"
 #include "app/outbox.hpp"
 #include "app/received_constellation.hpp"
+#include "engine/send_time.hpp"
 #include "engine/station_core.hpp"
 
 namespace ultra::app {
@@ -38,6 +39,12 @@ struct StationSnapshot {
     std::string fault;            // why the station stopped, unasked; empty: it did not
     std::string capture;          // the devices opened, by name
     std::string playback;
+};
+
+// How long the next call to a station should take.
+struct Forecast {
+    std::optional<double> snr_db;                // how that station was last heard; none: never
+    std::optional<engine::SendEstimate> time{};  // none: not known, or nothing gets through
 };
 
 class StationController {
@@ -73,6 +80,9 @@ class StationController {
     bool sendAgain(std::uint64_t id, std::string& error) { return outbox_.sendAgain(id, error); }
     // What waits to be sent, and what a call has a hold on.
     const Outbox& outbox() const { return outbox_; }
+    // How long the call that takes what waits for `to` should last. The other station is taken to
+    // hear again after its own signal as soon as this one does.
+    Forecast forecast(const std::string& to);
     // Calls `to`, with what waits for it (Outbox::nextBatch).
     bool call(const std::string& to, std::string& error);
     bool hangUp(std::string& error);
@@ -111,6 +121,11 @@ class StationController {
     CallTracker tracker_{log_};
     Outbox outbox_{log_, tracker_};
     Callers callers_;
+    // forecast()'s last answer, and what it was worked out from.
+    struct Worked {
+        Forecast forecast;
+        std::size_t bytes = 0;
+    } worked_;
     std::uint32_t next_dial_ = 1;  // a number is never used again
     StationSnapshot snapshot_;
     ReceivedConstellation constellation_;

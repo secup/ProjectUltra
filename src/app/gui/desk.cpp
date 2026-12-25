@@ -127,6 +127,14 @@ std::string Desk::queuedForCall() const {
     return queuedText(going, station_.outbox().waiting(peer).size() - going);
 }
 
+std::string Desk::timeForCall() const {
+    const std::optional<wire::Callsign> to = wire::makeCallsign(form.to);
+    if (!to) return {};
+    const std::string peer = callsignText(*to);
+    if (station_.outbox().nextBatch(peer).empty()) return {};
+    return forecastText(peer, station_.forecast(peer));
+}
+
 void Desk::remove(const std::vector<std::uint64_t>& ids) {
     std::string error;
     took(station_.remove(ids, error), error);

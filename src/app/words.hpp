@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include "app/contact_log.hpp"
@@ -51,6 +52,15 @@ std::string numberText(double value, int decimals, bool signed_value = false);
 
 // `text`, one of the app layer's reasons or notices, as a sentence: "The station is off.".
 std::string sentence(std::string text);
+
+// "about 2 min", for a time ahead.
+std::string durationText(double seconds);
+// How long the next call to `peer` should take, or why that is not known.
+std::string forecastText(const std::string& peer, const Forecast& forecast);
+// "Confirmed: 1.2 kB of 5.0 kB".
+std::string transferText(const engine::TransferProgress& transfer);
+// The part of it that is done, for a bar; none before there is any, or without a size.
+std::optional<double> partDone(const engine::TransferProgress& transfer);
 
 // "2 items go with the next call, 1 with a later one"; empty when there are none.
 std::string queuedText(std::size_t next_call, std::size_t later);

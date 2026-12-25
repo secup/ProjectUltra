@@ -90,6 +90,7 @@ void CallTracker::showCall() {
         status_.peer = placed->name;
     } else {
         status_.rung.reset();
+        status_.transfer.reset();
     }
 }
 
@@ -137,6 +138,10 @@ void CallTracker::observe(const engine::StationEvent& event) {
             break;
         case Kind::KeyDownTooLong:
             notice("a transmission was longer than the rig's rating allows");
+            break;
+        case Kind::IncomingCall:
+            if (event.incoming && std::isfinite(event.incoming->channel_snr_db))
+                snr_db_[event.peer.value] = event.incoming->channel_snr_db;
             break;
         default:
             break;
@@ -222,8 +227,24 @@ void CallTracker::heard(const engine::StationEvent& event) {
     if (std::isfinite(event.evidence.cfo_hz)) status_.cfo_hz = event.evidence.cfo_hz;
 }
 
+// A sender's bytes are counted from its call's coming up; the burst that opens it is on its way
+// before that.
+void CallTracker::showTransfer(const engine::StationStatus& now) {
+    status_.transfer = now.transfer;
+    if (!status_.transfer && !batches_.empty())
+        status_.transfer = engine::TransferProgress{.sending = true};
+}
+
+std::optional<double> CallTracker::heardSnrDb(const std::string& peer) const {
+    const std::optional<wire::Callsign> callsign = wire::makeCallsign(peer);
+    if (!callsign) return std::nullopt;
+    const auto heard = snr_db_.find(wire::hashCallsign(*callsign).value);
+    return heard == snr_db_.end() ? std::nullopt : std::optional(heard->second);
+}
+
 void CallTracker::look(const engine::StationStatus& now) {
     if (now.call == session::CallState::Idle) return;
+    if (now.heard_snr_db) snr_db_[now.peer.value] = *now.heard_snr_db;
     if (now.callsign) {
         const std::string name = callsignText(*now.callsign);
         names_[now.peer.value] = name;
@@ -235,7 +256,9 @@ void CallTracker::look(const engine::StationStatus& now) {
     }
     const Dial* const placed = calling();
     const bool ours = up_ ? up_->peer == now.peer : placed != nullptr && placed->to == now.peer;
-    if (ours && now.rung != kNoRung) status_.rung = now.rung;
+    if (!ours) return;
+    if (now.rung != kNoRung) status_.rung = now.rung;
+    showTransfer(now);
 }
 
 void CallTracker::received(engine::ReceivedItem item) {

@@ -63,6 +63,7 @@ bool StationController::configure(const OperatorSettings& settings, std::string&
     }
     if (!planStation(settings, error)) return false;
     settings_ = settings;
+    worked_ = {};
     return true;
 }
 
@@ -151,6 +152,22 @@ bool StationController::removeQueued(const std::string& to, std::string& error) 
     if (to.empty()) return outbox_.removeQueued({}, core(), error);
     const std::optional<wire::Callsign> peer = stationNamed(to, error);
     return peer && outbox_.removeQueued(callsignText(*peer), core(), error);
+}
+
+Forecast StationController::forecast(const std::string& to) {
+    const std::size_t bytes = outbox_.batchBytes(to);
+    const std::optional<double> snr_db = tracker_.heardSnrDb(to);
+    if (bytes == worked_.bytes && snr_db == worked_.forecast.snr_db) return worked_.forecast;
+    worked_ = {.forecast = {.snr_db = snr_db}, .bytes = bytes};
+    std::string ignored;
+    const std::optional<StationPlan> plan = planStation(settings_, ignored);
+    if (!snr_db || !plan) return worked_.forecast;
+    const SampleTime deaf_after = audio::deafAfterBound(
+        plan->station.keying, static_cast<SampleTime>(plan->card.period_samples));
+    worked_.forecast.time =
+        engine::expectedSend(settings_.band, *snr_db, bytes,
+                             {.my_deaf_after = deaf_after, .peer_deaf_after = deaf_after});
+    return worked_.forecast;
 }
 
 bool StationController::call(const std::string& to, std::string& error) {

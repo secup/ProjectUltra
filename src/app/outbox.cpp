@@ -154,6 +154,13 @@ bool Outbox::handed(const std::string& peer) const {
     });
 }
 
+std::size_t Outbox::batchBytes(const std::string& peer) const {
+    std::size_t bytes = 0;
+    for (const std::uint64_t id : nextBatch(peer))
+        bytes += log_.entry(id).stream_bytes;
+    return bytes;
+}
+
 // The event names the station by its address alone, which the queue it was taken from resolves even
 // where no callsign has been shown yet.
 std::string Outbox::queueOf(const engine::StationEvent& event) const {

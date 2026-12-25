@@ -42,6 +42,8 @@ class Outbox {
     Ids waiting(const std::string& peer) const;
     // Those of them its next call takes: as many as one call's stream holds.
     Ids nextBatch(const std::string& peer) const;
+    // What those take of its stream.
+    std::size_t batchBytes(const std::string& peer) const;
 
     // Gives the core what it does not hold yet, in the log's order, as far as it has room.
     void hand(engine::StationCore& core);

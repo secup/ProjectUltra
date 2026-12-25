@@ -106,6 +106,20 @@ phy's table and the points.
 - **The caption** over it (`memberText`) gives the modulation, the EVM as "error -18 dB", and whether
   the member decoded. A warning about the input's level goes first where there is no room for both.
 
+## Progress
+
+`CallStatus::transfer` is the engine's count of the encoded stream (engine.md, Status), and names
+the direction. A sender's stays at 0 until the other station's first receipt, and says that it waits
+for one: a bar there would show a guess. A receiver has no whole to compare with when the turn
+announced no size, and no bar.
+
+`forecast(to)` is how long the next call to a station should take with what waits for it
+(`engine::expectedSend`), at the SNR that station was last heard at, in a call or calling. Never
+heard, the time is not known, and the words say so. It reads the sizes the items were encoded to when
+queued and encodes nothing, and is worked out again only when they, the SNR or the settings change.
+How soon the other station hears again after its own signal is not known before a call: it is
+taken to be as soon as this one.
+
 ## Answering
 
 A station answers nobody until its operator says so: Off, Ask or Automatic (session.md). Asked,
