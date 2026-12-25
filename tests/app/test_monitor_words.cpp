@@ -1,0 +1,70 @@
+// What the monitor hears, in the words every frontend shows.
+
+#include <array>
+#include <string>
+#include <vector>
+
+#include "app/monitor_words.hpp"
+#include "check.hpp"
+#include "monitor/heard.hpp"
+#include "wire/station.hpp"
+
+namespace ultra::app {
+
+namespace {
+
+wire::Callsign named(const char* text) {
+    return wire::makeCallsign(text).value_or(wire::Callsign{});
+}
+
+monitor::Heard heardFrom(const wire::Callsign& from, const wire::Callsign& to) {
+    return {.at = 0,
+            .band = Band::Wide,
+            .from = wire::hashCallsign(from),
+            .to = wire::hashCallsign(to),
+            .snr_db = 0.0,
+            .cfo_hz = 0.0,
+            .what = monitor::Unread{}};
+}
+
+}  // namespace
+
+ULTRA_TEST(aStationIsNamedOnlyOnceItsCallsignIsKnown) {
+    const wire::Callsign a = named("VE2ABC");
+    const wire::Callsign b = named("W1AW");
+    const monitor::Heard heard = heardFrom(a, b);
+    CHECK(heardText(heard, std::array{a, b}) == "VE2ABC to W1AW: transmission not readable");
+    const std::string hashed = heardText(heard, std::array{b});
+    CHECK(hashed.starts_with("#") && hashed.find(" to W1AW: ") == 7);
+}
+
+// Received text cannot move a terminal's cursor or fill its screen.
+ULTRA_TEST(aReceivedMessageStaysOnOneLine) {
+    monitor::Heard heard = heardFrom(named("VE2ABC"), named("W1AW"));
+    std::string text = "two\nlines\x1b[2J\x7f";
+    text.append(1000, 'x');
+    monitor::ItemRead read{.item = {}, .turn = 0, .described = true};
+    read.item.bytes.assign(text.begin(), text.end());
+    heard.what = read;
+    const std::string shown = heardText(heard, {});
+    CHECK(shown.size() < 300 && shown.find("message: two lines [2J ") != std::string::npos);
+    for (const char c : shown)
+        CHECK(static_cast<unsigned char>(c) >= 0x20U && c != '\x7f');
+    read.described = false;
+    heard.what = read;
+    CHECK(heardText(heard, {}).ends_with("name and type not heard"));
+}
+
+ULTRA_TEST(whatWasHeardOfAStreamIsToldInFull) {
+    const wire::Callsign a = named("VE2ABC");
+    const monitor::StreamRecord stream{.from = wire::hashCallsign(a),
+                                       .turn = 0,
+                                       .held = 4396,
+                                       .holes = 1,
+                                       .total = 6026,
+                                       .items = 0};
+    CHECK(streamText(stream, std::array{a}) ==
+          "VE2ABC sent 6026 bytes: 4396 bytes heard (72 %), 1 gap, 0 items whole");
+}
+
+}  // namespace ultra::app

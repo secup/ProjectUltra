@@ -44,6 +44,9 @@ accepted: the decoder goes on to its last iteration, so a right key loses nothin
 A DATA block the decoder gave twice running is set aside, bounded in bytes (`UnopenedBlocks`), and a
 key that comes later opens it.
 
+A request sealed with a key made from a callsign, one remembered or read in an Ident, needs no DATA to
+prove it.
+
 **Without frame 3 or 4**, whichever comes first:
 1. A remembered callsign (`Names`) of the callee. Every frame of a call but its Ident and
    descriptors is sealed with the callee's key, so any one of them opens the call as the callee
@@ -75,14 +78,18 @@ second [M]. With 24 keys held, each tried for the three turns ahead of its own o
   hears it. Behind one that stays, each byte is tried as an item header until its length and content
   CRC-32C fit. An item is shown or saved only if its CRC passes; any other as "heard 71 %".
   One whose name may have been missed is told so, and its name and type if they come later.
-  Live chunks (each complete by itself) will go the same way once `link` sends them.
+- **Live chunks** will be compressed behind the last 32 KiB of their turn: type 3 starts afresh, every
+  64 KiB, and type 4 goes on from it. So the search will keep that history from a type 3 on. A type 4
+  whose history has a hole is a chunk that cannot be read, not "no item": it is shown as a gap, and
+  reading goes on at the next type 3. It waits for `link` to send them.
 - **A live stream's end** will be a chunk of no bytes. A transfer that fails sends none, so a stream whose
   call ended, or was lost, before that chunk is shown as cut off, never as still running.
 - **Turns.** Offsets and keys restart with each turn. TurnOver names the turn; if it was missed, the
   next three turn numbers are tried. Each turn's stream is held and told by itself.
 - **ACKs.** `AckReceiver`, in the window after each burst, at the answerer's last CFO. With no frame
   heard from the answerer there is no CFO and no ACK is shown: the callee of a first burst sends no
-  frame of its own before its Ident or its turn, so its ACKs are missing until then.
+  frame of its own before its Ident or its turn, so its ACKs are missing until then. In its later
+  calls they are read.
 - **Both ends.** One keyless receiver a band reads either sender: every chirp brings its own CFO, a
   descriptor's burst its own channel pool. The clock model is the exception, one per receiver, so it
   starts anew when the sender changes. A receiver per direction could add what a station has beyond
@@ -165,12 +172,13 @@ deadline: the work runs on its own thread behind a ring, and samples lost to a f
   streams, bounded in count and bytes. No wall clock, no thread, no files, no transmit code.
 - **One code for a recording.** `readRecording` becomes this monitor fed from the file; with
   callsigns given it starts with them remembered. `writeIdent` stays in `engine`.
-- **`app`** adds the thread, UTC, the heard list, the remembered callsigns (a plain file) and saving,
-  through `safeFileName` and `saveWhole`. A callsign is learned only from a frame whose CRC is
-  proven. Received content is never opened.
+- **`app`** adds the thread, UTC, the heard list, the remembered callsigns (`names_file.hpp`, one a
+  line) and saving (`received_files.hpp`, through `safeFileName` and `saveWhole`; a name already
+  taken gets a number). A callsign is learned only from a frame whose CRC is proven. Received
+  content is never opened. What was heard has one wording for every frontend (`monitor_words.hpp`).
 - **Saving is off** unless the operator turns it on: nobody at this station asked for these files.
-  Turned on, it is bounded on the disk too, in bytes a day; an item past the bound is shown, not
-  saved.
+  Turned on, it is bounded on the disk too, in bytes a UTC day, counted from the program's start; an
+  item past the bound is shown, not saved.
 - **No keying.** While it monitors there is no `StationCore` and no PTT line, and the card is opened
   for capture alone. Refused in a call. Afterwards the station starts on its settings as they were.
 
@@ -185,4 +193,5 @@ deadline: the work runs on its own thread behind a ring, and samples lost to a f
 2. Built: late joins, holes, turns, remembered callsigns, the callee's key search. Left: the receiver
    per direction, for at most the 3 items in 60 of the table above; the Pi 5's cost.
 3. The recording reader and the command line on it.
-4. `app`: thread, files, heard list, sensor, the switch from station to monitor. Then the window.
+4. `app`. Built: the files and the wording. Left: thread, heard list, sensor, the switch from station
+   to monitor. Then the window.

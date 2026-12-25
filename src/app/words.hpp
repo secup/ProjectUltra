@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 
 #include "app/contact_log.hpp"
@@ -72,5 +73,7 @@ std::string queuedText(std::size_t next_call, std::size_t later);
 std::string progressText(const LogEntry& entry);
 // A message's text or a file's name on one line, cut to `limit` bytes at a character's edge.
 std::string summaryText(const LogEntry& entry, std::size_t limit);
+std::string summaryText(const link::ItemMetadata& content, std::span<const std::uint8_t> bytes,
+                        std::size_t limit);
 
 }  // namespace ultra::app

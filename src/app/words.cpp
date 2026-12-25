@@ -218,14 +218,20 @@ std::string progressText(const LogEntry& entry) {
 }
 
 std::string summaryText(const LogEntry& entry, std::size_t limit) {
+    return summaryText(entry.content, entry.bytes, limit);
+}
+
+std::string summaryText(const link::ItemMetadata& content, std::span<const std::uint8_t> bytes,
+                        std::size_t limit) {
     std::string text;
-    if (entry.content.type == link::ContentType::Message)
-        text.assign(entry.bytes.begin(), entry.bytes.begin() + static_cast<std::ptrdiff_t>(std::min(
-                                                                   entry.bytes.size(), limit + 1)));
-    else
-        text = entry.content.name.empty() ? "Data" : entry.content.name;
+    if (content.type == link::ContentType::Message) {
+        const auto shown = bytes.first(std::min(bytes.size(), limit + 1));
+        text.assign(shown.begin(), shown.end());
+    } else {
+        text = content.name.empty() ? "Data" : content.name;
+    }
     std::ranges::replace_if(
-        text, [](char c) { return static_cast<unsigned char>(c) < 0x20U; }, ' ');
+        text, [](char c) { return static_cast<unsigned char>(c) < 0x20U || c == '\x7F'; }, ' ');
     if (text.size() <= limit) return text;
     std::size_t end = limit;
     while (end > 0 && continues(text[end]))
