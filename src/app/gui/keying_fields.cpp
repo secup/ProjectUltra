@@ -28,29 +28,25 @@ void path(audio::PttConfig& ptt, const std::vector<std::string>& ports) {
         ptt.tcp_port = static_cast<std::uint16_t>(std::clamp(port, 0, 65535));
 }
 
-void commands(OperatorSettings& draft, std::optional<double> slowest_ms) {
+void commands(OperatorSettings& draft, const OperatorSettings& usual,
+              std::optional<double> slowest_ms) {
     const double first = firstCommandMs(draft.ptt.kind);
-    const std::string assumed = "Taken as " + numberText(first, 0) + " ms";
-    formOptional("Keying command takes", draft.command_latency_ms, "%.0f ms", first,
-                 assumed.c_str());
+    const std::string assumed = "Usually " + numberText(first, 0) + " ms";
+    formTime("Keying command takes", draft.command_latency_ms, first, assumed.c_str());
     if (slowest_ms) {
         formLabel("");
         quietText("The slowest one so far took " + numberText(*slowest_ms, 0) + " ms");
     }
-    formNumber("Radio's switching time", draft.tx_delay_ms, "%.0f ms");
-    formNumber("Keyed after the audio", draft.ptt_tail_ms, "%.0f ms");
+    formTime("Radio's switching time", draft.tx_delay_ms, usual.tx_delay_ms);
+    formTime("Keyed after the audio", draft.ptt_tail_ms, usual.ptt_tail_ms);
 }
 
-}  // namespace
-
-void drawKeyingFields(OperatorSettings& draft, const std::vector<std::string>& ports,
-                      std::optional<double> slowest_ms) {
+void kind(audio::PttConfig& ptt) {
     formLabel("Radio keyed by");
     ImGui::SetNextItemWidth(em(18.0F));
-    if (ImGui::BeginCombo("##kind", keyingText(draft.ptt.kind).c_str())) {
+    if (ImGui::BeginCombo("##kind", keyingText(ptt.kind).c_str())) {
         for (const audio::PttKind kind : kKinds)
-            if (ImGui::Selectable(keyingText(kind).c_str(), kind == draft.ptt.kind))
-                draft.ptt.kind = kind;
+            if (ImGui::Selectable(keyingText(kind).c_str(), kind == ptt.kind)) ptt.kind = kind;
         ImGui::EndCombo();
     }
     ImGui::SameLine();
@@ -58,14 +54,40 @@ void drawKeyingFields(OperatorSettings& draft, const std::vector<std::string>& p
     ImGui::BeginDisabled();
     ImGui::Button("Test");
     ImGui::EndDisabled();
-    if (draft.ptt.kind == audio::PttKind::Vox) {
-        formNumber("VOX attack", draft.vox_attack_ms, "%.0f ms");
-        formNumber("VOX hang", draft.vox_hang_ms, "%.0f ms");
-    } else {
-        path(draft.ptt, ports);
-        commands(draft, slowest_ms);
+}
+
+}  // namespace
+
+bool usualKeyingTimes(const OperatorSettings& settings) {
+    const OperatorSettings usual;
+    const bool keyed = settings.ptt.kind == audio::PttKind::Vox
+                           ? settings.vox_attack_ms == usual.vox_attack_ms
+                           : !settings.command_latency_ms &&
+                                 settings.tx_delay_ms == usual.tx_delay_ms &&
+                                 settings.ptt_tail_ms == usual.ptt_tail_ms;
+    return keyed && settings.rx_recovery_ms == usual.rx_recovery_ms;
+}
+
+void drawKeyingFields(OperatorSettings& draft, const std::vector<std::string>& ports,
+                      std::optional<double> slowest_ms, bool& times) {
+    const OperatorSettings usual;
+    if (beginForm("keying")) {
+        kind(draft.ptt);
+        // As the radio's own menu has it, so not among the times left alone.
+        if (draft.ptt.kind == audio::PttKind::Vox)
+            formTime("VOX hang", draft.vox_hang_ms, usual.vox_hang_ms);
+        else
+            path(draft.ptt, ports);
+        endForm();
     }
-    formNumber("Receiver's recovery", draft.rx_recovery_ms, "%.0f ms");
+    if (beginTiming("keying times", times)) {
+        if (draft.ptt.kind == audio::PttKind::Vox)
+            formTime("VOX attack", draft.vox_attack_ms, usual.vox_attack_ms);
+        else
+            commands(draft, usual, slowest_ms);
+        formTime("Receiver's recovery", draft.rx_recovery_ms, usual.rx_recovery_ms);
+        endForm();
+    }
 }
 
 }  // namespace ultra::app::gui

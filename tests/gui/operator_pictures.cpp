@@ -114,20 +114,4 @@ void theOperatorsPart(Pictures& pictures) {
     theRecording(pictures);
 }
 
-// The settings of a radio keyed by command.
-void theKeying(Pictures& pictures) {
-    for (const audio::PttKind kind : {audio::PttKind::SerialRts, audio::PttKind::Rigctld}) {
-        SimulatedComputer computer(1);
-        OperatorSettings settings = operatorOf("VE2ABC");
-        settings.ptt = {.kind = kind, .port = "/dev/cu.usbserial-10"};
-        settings.recording = settings.keep_open = kind == audio::PttKind::Rigctld;
-        settings.recording_folder = "/data/recordings";
-        StationController station(settings, computer.machine());
-        Desk desk(station, {});
-        View view(desk, twoCards);
-        view.openSettings();
-        pictures.take(view, std::string("52-settings-") + keyingName(kind));
-    }
-}
-
 }  // namespace ultra::app::gui

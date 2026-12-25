@@ -13,6 +13,8 @@ inline constexpr ImVec4 kQuiet{0.60F, 0.64F, 0.69F, 1.0F};
 inline constexpr ImVec4 kGood{0.42F, 0.78F, 0.52F, 1.0F};
 inline constexpr ImVec4 kWaiting{0.93F, 0.74F, 0.35F, 1.0F};
 inline constexpr ImVec4 kBad{0.96F, 0.50F, 0.46F, 1.0F};
+// What the station sends, in its pictures.
+inline constexpr ImVec4 kSent{0.93F, 0.42F, 0.19F, 1.0F};
 inline constexpr ImVec4 kFaultBack{0.55F, 0.13F, 0.12F, 1.0F};
 inline constexpr ImVec4 kRefusalBack{0.30F, 0.24F, 0.12F, 1.0F};
 // A picture's: where nothing is heard, the colour map's darkest, and the lines that measure it.

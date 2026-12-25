@@ -72,7 +72,8 @@ class Desk {
     // The operator closed the window: the station stops first, and closing again stops it at once.
     void close();
     bool closing() const { return closing_; }
-    // Not while the radio may be transmitting: the operator must see that first.
+    // Not while the radio may be transmitting: only radioIsReleased(), the operator's word, ends
+    // that, and closing once more does not.
     bool closed() const;
     void radioIsReleased() { station_.radioIsReleased(); }
 

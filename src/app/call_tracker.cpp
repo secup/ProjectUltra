@@ -43,6 +43,7 @@ void CallTracker::dialled(std::uint32_t number, const wire::Callsign& to,
     const std::string name = callsignText(to);
     names_[hash.value] = name;
     dials_.push_back({.number = number, .to = hash, .name = name, .announced = std::move(batch)});
+    if (!up_) status_.cfo_hz.reset();
     notice("calling " + name);
     showCall();
 }
@@ -171,6 +172,8 @@ void CallTracker::ended(const engine::StationEvent& event) {
     if (up_ && up_->dial == event.dial && event.kind == engine::StationEventKind::Disconnected)
         up_.reset();
     std::erase_if(dials_, [&event](const Dial& dial) { return dial.number == event.dial; });
+    // The next call's station is another; the one that called first was heard already.
+    if (!up_ && event.kind != engine::StationEventKind::Yielded) status_.cfo_hz.reset();
     showCall();
 }
 
@@ -224,7 +227,11 @@ void CallTracker::heard(const engine::StationEvent& event) {
         return;
     if (std::isfinite(event.evidence.channel_snr_db))
         status_.snr_db = event.evidence.channel_snr_db;
-    if (std::isfinite(event.evidence.cfo_hz)) status_.cfo_hz = event.evidence.cfo_hz;
+    // A frame from before this station's request is no answer to it. From there on the receiver
+    // accepts the called station's alone.
+    const Dial* const placed = calling();
+    if (std::isfinite(event.evidence.cfo_hz) && (up_ || placed == nullptr || placed->begun))
+        status_.cfo_hz = event.evidence.cfo_hz;
 }
 
 // A sender's bytes are counted from its call's coming up; the burst that opens it is on its way

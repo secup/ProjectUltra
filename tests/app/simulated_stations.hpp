@@ -52,14 +52,17 @@ class SimulatedComputer final : public sim::CardClient {
                 .seed = [this] { return seed_++; }};
     }
 
-    std::string fault;  // what the card says is wrong with it
+    std::string fault;    // what the card says is wrong with it
+    std::string refusal;  // why it does not start
 
    private:
     class Connector final : public Card {
        public:
         Connector(SimulatedComputer& computer, audio::CardCallback& station)
             : computer_(computer), opened_for_(station) {}
-        bool start(std::string& /*error*/) override {
+        bool start(std::string& error) override {
+            error = computer_.refusal;
+            if (!error.empty()) return false;
             computer_.station_ = &opened_for_;
             return true;
         }
@@ -129,6 +132,7 @@ inline std::vector<std::uint8_t> incompressible(std::size_t bytes) {
 struct Between {
     double snr_db = 20.0;
     std::optional<sim::FadingProfile> fading = std::nullopt;
+    double dial_hz = 7.3;  // how far VE2ABC's dial is above W1AW's: two radios never agree
 };
 
 // VE2ABC and W1AW hearing each other, both on.
@@ -174,7 +178,8 @@ struct SimulatedStations {
         radio.keying = {.mode = sim::KeyingMode::Vox, .vox_attack_s = 0.03, .vox_hang_s = 0.5};
         radio.transmitter.pep_amplitude = operatorOf("VE2ABC").tx_level;
         radio.receiver.noise_sigma = 0.01;
-        const std::array radios{radio, radio};
+        std::array radios{radio, radio};
+        radios[0].dial_error_hz = between.dial_hz;
         const auto pair = [this](std::size_t from, std::size_t to) {
             return sim::PairConfig{
                 .from = from, .to = to, .snr_db = between.snr_db, .fading = between.fading};
