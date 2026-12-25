@@ -42,6 +42,15 @@ constexpr double senseBinHz(std::size_t kept_bin) {
     return static_cast<double>(kSenseFirstBin + kept_bin) * kSenseBinHz;
 }
 
+// The channel's centre falls on a bin, so the baseband needs no mixer.
+inline constexpr std::size_t kCentreBin = 64;
+static_assert(static_cast<double>(kCentreBin) * kSenseBinHz == kChannelCentreHz);
+
+// Where a kept bin is in the baseband's transform.
+constexpr std::size_t basebandBin(std::size_t kept_bin) {
+    return (kSenseFirstBin + kept_bin + kSenseBasebandFft - kCentreBin) % kSenseBasebandFft;
+}
+
 // The kept bins of the band we would send in: all of them wideband; at 500 Hz the 1250-1750 Hz a
 // 500 Hz IF filter passes.
 SenseBins sentBins(Band band);

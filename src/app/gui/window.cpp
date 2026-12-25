@@ -2,13 +2,15 @@
 
 #include <SDL.h>
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <imgui.h>
 #include <imgui_impl_sdl2.h>
 #include <imgui_impl_sdlrenderer2.h>
-#include <string_view>
 #include <utility>
 
 #include "app/files.hpp"
+#include "app/gui/frame.hpp"
 #include "app/gui/style.hpp"
 #include "app/gui/view.hpp"
 
@@ -33,17 +35,16 @@ std::string nameOf(SDL_Renderer* renderer) {
 // driver that only Windows has, and SDL_RENDER_DRIVER in the environment goes before it; without
 // that driver SDL takes its first choice after all, and this the first of the others.
 SDL_Renderer* rendererOnScreen(SDL_Window* window) {
-    constexpr std::string_view kMayStayBlack = "direct3d";
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "direct3d11");
     // No wait for the display's refresh: a sleeping display never refreshes.
     SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, 0);
-    if (renderer == nullptr || nameOf(renderer) != kMayStayBlack ||
-        SDL_GetHint(SDL_HINT_RENDER_DRIVER) == kMayStayBlack)
+    if (renderer == nullptr || !mayStayBlack(nameOf(renderer)) ||
+        mayStayBlack(SDL_GetHint(SDL_HINT_RENDER_DRIVER)))
         return renderer;
     SDL_DestroyRenderer(renderer);
     for (int k = 0; k < SDL_GetNumRenderDrivers(); ++k) {
         SDL_RendererInfo info{};
-        if (SDL_GetRenderDriverInfo(k, &info) != 0 || info.name == kMayStayBlack) continue;
+        if (SDL_GetRenderDriverInfo(k, &info) != 0 || mayStayBlack(info.name)) continue;
         renderer = SDL_CreateRenderer(window, k, 0);
         if (renderer != nullptr) return renderer;
     }

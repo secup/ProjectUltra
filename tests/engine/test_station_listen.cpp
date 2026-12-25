@@ -30,6 +30,12 @@ StationSettings listening(StationSettings settings) {
     return settings;
 }
 
+StationSettings onBand(Band band, StationSettings settings) {
+    settings.band = band;
+    if (band == Band::Narrow) settings.data_rung = RungCode{5};  // 500 Hz has no rung 3
+    return settings;
+}
+
 // Two stations, and Morse dots that both hear while `morse`.
 struct Shared {
     Station a;
@@ -101,27 +107,36 @@ ULTRA_TEST(aCallWaitsUntilTheFrequencyIsClear) {
     s.morse = false;
     CHECK(s.until(30 * kSecond, [&] { return s.a.saw(Kind::Connected); }));
     CHECK(!frequencyOf(s.a).waiting_since);
-    CHECK(starts(s.a).at(0) >= over + FrequencyWatch::kFirstClear);
+    CHECK(starts(s.a).at(0) >= over + rx::ChannelSense::clearSamples(Band::Wide));
 }
+
+namespace {
+
+// When A keys in a call B never answers, up to its callsign at the end.
+std::vector<SampleTime> unansweredStarts(Band band, bool listens) {
+    auto of_a = onBand(band, settingsFor("K1ABC", 1));
+    of_a.short_attempts = 1;
+    of_a.listen_first = listens;
+    const auto of_b = onBand(band, settingsFor("W1AW", 2));
+    Shared s(of_a, of_b);
+    s.b.deaf_to_peer = true;
+    s.run(rx::ChannelSense::clearSamples(band) + 2 * kSecond);
+    CHECK(s.a.core.call(of_b.callsign));
+    CHECK(s.until(400 * kSecond, [&] { return s.a.saw(Kind::CallFailed); }));
+    CHECK(failureOf(s.a) == session::CallFailure::None);
+    s.run(30 * kSecond);
+    return starts(s.a);
+}
+
+}  // namespace
 
 // A station that has been listening finds a free frequency free: it keys the whole series of an
 // unanswered call, and its callsign at the end, when one that does not listen would.
 ULTRA_TEST(aFreeFrequencyDelaysNothing) {
-    std::vector<std::vector<SampleTime>> keyed;
-    for (const bool listens : {false, true}) {
-        auto of_a = settingsFor("K1ABC", 1);
-        of_a.short_attempts = 1;
-        const auto of_b = settingsFor("W1AW", 2);
-        Shared s(listens ? listening(of_a) : of_a, of_b);
-        s.b.deaf_to_peer = true;
-        s.run(5 * kSecond);
-        CHECK(s.a.core.call(of_b.callsign));
-        CHECK(s.until(200 * kSecond, [&] { return s.a.saw(Kind::CallFailed); }));
-        CHECK(failureOf(s.a) == session::CallFailure::None);
-        s.run(30 * kSecond);
-        keyed.push_back(starts(s.a));
+    for (const Band band : kBands) {
+        const std::vector<SampleTime> keyed = unansweredStarts(band, false);
+        CHECK(keyed.size() >= 3 && keyed == unansweredStarts(band, true));
     }
-    CHECK(keyed.at(0).size() >= 3 && keyed.at(0) == keyed.at(1));
 }
 
 // No clear frequency in the longest wait: the call fails, says why, and keyed nothing. Digital
@@ -204,25 +219,33 @@ ULTRA_TEST(aHangUpTakesAWaitingCallBack) {
     }
 }
 
+namespace {
+
+// When both key in a call with a file, others on the frequency from B's first frame on.
+std::vector<SampleTime> callStarts(Band band, bool listens) {
+    auto of_a = onBand(band, settingsFor("K1ABC", 1));
+    auto of_b = onBand(band, settingsFor("W1AW", 2));
+    of_a.listen_first = of_b.listen_first = listens;
+    Shared s(of_a, of_b);
+    s.run(rx::ChannelSense::clearSamples(band) + 2 * kSecond);
+    CHECK(s.a.core.sendFile(fileOf(200, 5)) && s.a.core.call(of_b.callsign));
+    CHECK(s.until(30 * kSecond, [&] { return s.b.sent > 0; }));
+    s.morse = true;
+    CHECK(s.until(120 * kSecond, [&] { return s.b.saw(Kind::Disconnected); }));
+    CHECK(s.a.saw(Kind::FileSent));
+    s.run(10 * kSecond);
+    std::vector<SampleTime> keyed = starts(s.a);
+    for (const SampleTime at : starts(s.b))
+        keyed.push_back(at);
+    return keyed;
+}
+
+}  // namespace
+
 // Inside a call nothing waits, whatever else is on the frequency: the other end is waiting.
 ULTRA_TEST(aCallThatIsUpNeverWaits) {
-    std::vector<std::vector<SampleTime>> keyed;
-    for (const bool listens : {false, true}) {
-        const auto of_a = settingsFor("K1ABC", 1);
-        const auto of_b = settingsFor("W1AW", 2);
-        Shared s(listens ? listening(of_a) : of_a, listens ? listening(of_b) : of_b);
-        s.run(5 * kSecond);
-        CHECK(s.a.core.sendFile(fileOf(200, 5)) && s.a.core.call(of_b.callsign));
-        CHECK(s.until(30 * kSecond, [&] { return s.b.sent > 0; }));
-        s.morse = true;
-        CHECK(s.until(120 * kSecond, [&] { return s.b.saw(Kind::Disconnected); }));
-        CHECK(s.a.saw(Kind::FileSent));
-        s.run(10 * kSecond);
-        keyed.push_back(starts(s.a));
-        for (const SampleTime at : starts(s.b))
-            keyed.back().push_back(at);
-    }
-    CHECK(keyed.at(0) == keyed.at(1));
+    for (const Band band : kBands)
+        CHECK(callStarts(band, false) == callStarts(band, true));
 }
 
 namespace {

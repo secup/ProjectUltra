@@ -29,6 +29,7 @@
 #include "engine/frequency_watch.hpp"
 #include "engine/frontend_events.hpp"
 #include "engine/member_points.hpp"
+#include "engine/received_items.hpp"
 #include "engine/receiver_request.hpp"
 #include "engine/render_ahead.hpp"
 #include "engine/station_core.hpp"
@@ -104,7 +105,6 @@ struct StationCore::Impl {
     void noteBurst(const DataOutcome& outcome, SampleTime air);
     void deliverAck(const rx::AckEvent& event, std::uint32_t turn, SampleTime at);
     bool senderEnded(SampleTime at);
-    void flushFiles(SampleTime at);
     void flushRequests();
     std::optional<RxItem> receiverApply(const ReceiverRequest& request);
     void reportControl(const session::ControlJobInfo& info, const audio::KeyDownReport& report);
@@ -125,6 +125,7 @@ struct StationCore::Impl {
     bool leaveCall();
     void abortCall(std::uint32_t cut);
     void keyWishedIdent(SampleTime take_until);
+    void tellIdentSettled(SampleTime at);
     session::CallClose lostCallClose();
     void releaseTeardown(const KeyedJob& job, const audio::KeyDownReport& report);
     void takeReports(SampleTime from);
@@ -246,15 +247,6 @@ struct StationCore::Impl {
     // exactly the bytes it announced, through retries and short-to-long fallback.
     std::optional<link::FileStream> pending_file;
     std::deque<PeerQueue> queues;
-    // The accepted dial's batch: its callsign's first `items` queued, taken only as the caller's
-    // setup installs the sender. A dial that ends first leaves them queued, in order. A sender of
-    // first bursts leaves `batch` here until it is answered, for the Connect that may follow.
-    struct Dialled {
-        wire::Callsign peer;
-        std::size_t items = 0;
-        std::optional<link::PreparedBatch> batch = std::nullopt;
-        std::uint32_t number = 0;  // the frontend's
-    };
     std::optional<Dialled> dialled;
     // The batch of a later turn than the call's first, frozen when that turn began: each attempt
     // of its grant sends it from its start.
@@ -288,6 +280,7 @@ struct StationCore::Impl {
     };
     std::optional<HeldTeardown> held_teardown;
     std::optional<SampleTime> ident_wished_until;  // sendOwedIdent()'s, until it is queued
+    bool ident_asked = false;                      // and until its IdentSettled
     FrequencyWatch watch;
     bool call_anyway = false;       // the operator's word on the call being placed
     std::uint32_t aborted_cut = 0;  // the last abort carried out (Playout::cut)
@@ -313,18 +306,16 @@ struct StationCore::Impl {
     // planned_end): a burst stopped early leaves its air silent to there, and nothing else of
     // ours keys in it (tx.md, The safe stop).
     SampleTime turn_held_until = 0;
-    std::uint32_t rx_ack_turn = 0;    // the receiver side's: the window it holds
-    Band rx_ack_band = Band::Wide;    // and its band: the other's receiver answers nothing
-    bool rx_in_call = false;          // the receiver side's: the last request had a call's band
-    bool reapply_acceptance = false;  // the receiver holds a data expectation control dropped
-    SampleTime step_from = 0;         // the control step's `from`
-    // Received files, kept until the frontend's queue takes them (FileReceived then).
-    std::deque<ReceivedItem> files_waiting;
-    audio::SpscQueue<ReceivedItem> files_out{4};  // control -> frontend
-    AcceptanceRequest applied{};                  // the acceptance last handed to the receiver
-    std::optional<Band> applied_band;             // and the band it was to follow
-    SampleTime period_size = 0;                   // the first period's; every period has it
-    SampleTime render_allowance = 0;              // renderAllowance at that period
+    std::uint32_t rx_ack_turn = 0;     // the receiver side's: the window it holds
+    Band rx_ack_band = Band::Wide;     // and its band: the other's receiver answers nothing
+    bool rx_in_call = false;           // the receiver side's: the last request had a call's band
+    bool reapply_acceptance = false;   // the receiver holds a data expectation control dropped
+    SampleTime step_from = 0;          // the control step's `from`
+    ReceivedItems received;            // control -> frontend, each with its FileReceived
+    AcceptanceRequest applied{};       // the acceptance last handed to the receiver
+    std::optional<Band> applied_band;  // and the band it was to follow
+    SampleTime period_size = 0;        // the first period's; every period has it
+    SampleTime render_allowance = 0;   // renderAllowance at that period
 
     audio::SpscQueue<Command> commands{64};  // frontend -> control
     FrontendEvents events_out{4096};         // control -> frontend

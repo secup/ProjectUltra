@@ -14,8 +14,6 @@ namespace ultra::engine {
 
 class FrequencyWatch {
    public:
-    // Nothing heard for this long before a call's first key-down: longer than a voice's pauses.
-    static constexpr SampleTime kFirstClear = samplesFromMs(3'000);
     // Stations that waited for one signal's end draw one of kSlots, each longer than the sensor
     // needs to hear another's chirp.
     static constexpr SampleTime kSlot = samplesFromMs(800);
@@ -23,7 +21,9 @@ class FrequencyWatch {
     // The sensor needs under 2 s of audio for a first verdict: with none by then, nothing comes in.
     static constexpr SampleTime kNoAudio = samplesFromMs(10'000);
 
-    explicit FrequencyWatch(std::uint64_t seed) : rng_(seed) {}
+    // `first_clear`: nothing heard for this long before a call's first key-down.
+    FrequencyWatch(std::uint64_t seed, SampleTime first_clear)
+        : rng_(seed), first_clear_(first_clear) {}
 
     // `receiving`: a frame is under way, which the receiver hears below what the sensor does.
     void note(const rx::ChannelReading& reading, bool receiving) {
@@ -51,6 +51,7 @@ class FrequencyWatch {
     rx::ChannelReading reading_;
     bool receiving_ = false;
     std::uint64_t rng_;
+    SampleTime first_clear_;
     std::optional<SampleTime> since_;
     SampleTime asked_ = 0;   // the latest step it was asked in
     SampleTime waited_ = 0;  // the call's earlier waits

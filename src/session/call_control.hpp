@@ -62,6 +62,8 @@ class CallControl {
         return state_ == CallState::Idle && naming_.owed() && jobs_.empty() && taken_.empty();
     }
     void sendOwedIdent();
+    // Whether an Ident is owed; nothing while one is queued or on the air.
+    std::optional<bool> identSettled() const;
     // The frequency stayed in use: the call fails; a lone Ident next to key is owed again.
     void giveUp(CallFailure why);
     void putIdentBack();
@@ -269,16 +271,14 @@ class CallControl {
         ControlJob kind, std::initializer_list<wire::FrameBody> bodies, SampleTime not_before,
         std::optional<wire::ControlCode> code = std::nullopt,
         sync::ChirpLength chirp = sync::ChirpLength::Full);
-    // The chirp this station names for the peer's next short-call frame from its reading of the
-    // peer (call_short.cpp): Short where rate's verdict pays at what a missed
-    // frame costs the call.
+    // The chirp named for the peer's next short-call frame (call_short.cpp): Short where rate's
+    // verdict on this station's reading of the peer pays at what a missed frame costs the call.
     sync::ChirpLength nameChirp(wire::ControlCode code, PeerReading reading) const;
     // The same verdict for the first DATA burst's anchor, at its rung's modulation and what a lost
     // first burst costs (CallSettings::first_burst_retry).
     sync::ChirpLength nameDataChirp(RungCode rung, PeerReading reading) const;
-    // The call ended: this station identifies, no earlier than `not_before`, if it keyed since its
-    // callsign was last on the air and nothing queued will: at a moment the peer keeps free for it
-    // (`in_place`, as `start_by` always is), or a lone one.
+    // The call ended: this station identifies from `not_before` on if it owes its callsign,
+    // `in_place` (as `start_by` always is) where the peer keeps the air free for it, else alone.
     bool identOwed() const;
     AirUse airUseOf(const QueuedJob& job) const;
     static QueuedJob identBehind(const QueuedJob& disconnect, bool answerable);

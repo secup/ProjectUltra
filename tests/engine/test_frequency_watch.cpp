@@ -16,6 +16,7 @@ namespace {
 using rx::ChannelUse;
 using session::AirUse;
 constexpr SampleTime kStep = samplesFromMs(10);
+constexpr SampleTime kFirstClear = samplesFromMs(3'000);
 
 // A watch whose sensor reads one thing at a time.
 struct Watched {
@@ -24,7 +25,7 @@ struct Watched {
     SampleTime clear_for = 0;
     bool receiving = false;
 
-    explicit Watched(std::uint64_t seed) : watch(seed) {}
+    explicit Watched(std::uint64_t seed) : watch(seed, kFirstClear) {}
 
     bool step(ChannelUse use, AirUse air) {
         now += kStep;
@@ -47,7 +48,7 @@ struct Watched {
 
 ULTRA_TEST(aFirstKeyDownWaitsLongerThanAVoicePauses) {
     Watched s(1);
-    CHECK(s.clearUntilFree(AirUse::Opens) == FrequencyWatch::kFirstClear);
+    CHECK(s.clearUntilFree(AirUse::Opens) == kFirstClear);
     Watched again(1);
     CHECK(!again.step(ChannelUse::Unknown, AirUse::Repeats));
     CHECK(again.clearUntilFree(AirUse::Repeats) == kStep);
@@ -56,7 +57,7 @@ ULTRA_TEST(aFirstKeyDownWaitsLongerThanAVoicePauses) {
 // A frame the receiver hears and the sensor does not holds it back too.
 ULTRA_TEST(aFrameUnderWayIsNoFreeFrequency) {
     Watched s(1);
-    CHECK(s.clearUntilFree(AirUse::Opens) == FrequencyWatch::kFirstClear);
+    CHECK(s.clearUntilFree(AirUse::Opens) == kFirstClear);
     s.receiving = true;
     CHECK(!s.step(ChannelUse::Clear, AirUse::Opens) && !s.step(ChannelUse::Clear, AirUse::Repeats));
     s.receiving = false;
@@ -69,7 +70,7 @@ ULTRA_TEST(behindASignalStationsDrawSlots) {
     for (std::uint64_t seed = 0; seed < 64; ++seed) {
         Watched s(seed);
         CHECK(!s.step(ChannelUse::Busy, AirUse::Opens));
-        const SampleTime slots = s.clearUntilFree(AirUse::Opens) - FrequencyWatch::kFirstClear;
+        const SampleTime slots = s.clearUntilFree(AirUse::Opens) - kFirstClear;
         CHECK(slots >= 0 && slots % FrequencyWatch::kSlot == 0);
         drawn.insert(slots / FrequencyWatch::kSlot);
     }
@@ -80,10 +81,10 @@ ULTRA_TEST(behindASignalStationsDrawSlots) {
 ULTRA_TEST(aSignalInsideTheSlotsStartsTheWaitAgain) {
     Watched s(3);
     CHECK(!s.step(ChannelUse::Busy, AirUse::Opens));
-    for (SampleTime t = 0; t < FrequencyWatch::kFirstClear - kStep; t += kStep)
+    for (SampleTime t = 0; t < kFirstClear - kStep; t += kStep)
         CHECK(!s.step(ChannelUse::Clear, AirUse::Opens));
     CHECK(!s.step(ChannelUse::Busy, AirUse::Opens));
-    CHECK(s.clearUntilFree(AirUse::Opens) >= FrequencyWatch::kFirstClear);
+    CHECK(s.clearUntilFree(AirUse::Opens) >= kFirstClear);
 }
 
 // A call's waits add up, across the key-downs between them; a new call starts from none.

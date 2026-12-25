@@ -2438,8 +2438,8 @@ a hump its audio frequency and its power over the noise.
 **How it decides.** The audio becomes 43 ms Hann spectra, one every 21 ms, 94-2906 Hz (at 500 Hz the
 1250-1750 Hz that the filter passes), and from the same spectra the band's complex baseband, each
 sample over its own magnitude. Eight spectra are a block (0.17 s), the shortest look; eight blocks
-(1.37 s) are the longest, so that it fits a caller's 1.5 s answer wait. After each block, eight
-tests:
+(1.37 s) are what every test but one works on, so that a caller's 1.5 s answer wait holds them.
+After each block, nine tests:
 
 - **Line** (a block, and the last eight): each spectrum over its own mean, so a crash or a gain step
   weighs as one spectrum; each bin against the greater of its two sides' medians, 3 to 10 bins off,
@@ -2447,8 +2447,13 @@ tests:
 - **Change**: the block over the seven before it, bin by bin, the rises summed. Hears a voice, which
   is spread over dozens of bins. Bins more than 6 dB under the band's median are past the filter's
   edges and left out.
-- **Hump** (wide only): the medians of 187.5 Hz groups against the third lowest, over 6 dB, what a
-  passband may do by itself.
+- **Voice**: the last 13 blocks, 2.2 s, as soon as eight are there. Cells of a block by 164 Hz, a
+  syllable by a formant, each over its own mean in the window; the rises summed. Each spectrum is
+  first held against the median of its groups, so a crash or a gain step divides out. It finds a
+  voice 4 to 6 dB below where Line and Change do. It reports as Change.
+- **Hump**: the medians of 187.5 Hz groups against the third lowest, over 6 dB, what a passband may
+  do by itself. At 500 Hz the groups in our band against those beside it; over 30 dB it is a 500 Hz
+  filter and not a signal.
 - **Chirp, spread, OFDM**: this modem's own structure. The chirp's sweep turned into a line; the
   spread signal's square, which has two lines a chip rate apart; OFDM's cyclic prefix, summed over
   the symbol period.
@@ -2457,79 +2462,163 @@ tests:
   An AGC creeping back passes neither: a slow one is no step, a fast one is back before the 11 s
   end. After 30 s, longer than any key-down, a rise is the band's new noise.
 
-All but the last compare the band with itself within 1.4 s, so a signal there from the first sample
+All but the last compare the band with itself within 2.2 s, so a signal there from the first sample
 is found, and no test reads an absolute level. The thresholds come from the noise's law (Gamma and
-order statistics; Chernoff's bound for Change) at one false alarm an hour, shared by the eight.
+order statistics; Chernoff's bound for Change and Voice) at one false alarm an hour, shared by the
+nine.
 Lines get 3 dB more, for a filter's ripple. Digital silence is nothing heard.
 
-**The receiver's own signals.** A line or hump unbroken for a minute, whose power moves only as the
-noise on it does, is the receiver's (a birdie, hum, its filter's shape) and stops counting until it
-has been gone for a minute. Keying, speech and fading keep a station's signal from being taken for
-one. A station that sends an unmodulated, unfading carrier for over a minute is.
+**A signal that reaches into our 500 Hz.** With the set's filter wide open, what lies beside our
+band is evidence too. The rule: a signal reaches into our band when our 500 Hz and what lies on one
+side of it are restless together, whichever side is looked at. Voice is asked for in nine groups,
+three in our band and three on each side, twice: without the side above, and without the side below.
+Both times the rest has to be restless, even without its strongest group. A signal wholly on one
+side is gone in one of the two; a CW or RTTY station on each side is one strong group each time. So
+a CW station 800 Hz away, RTTY beside us, or a voice that ends at 1050 Hz or begins at 1950 Hz
+leaves the channel Clear, up to 30 dB (tested); a strong voice that ends at 1400 Hz, 150 Hz inside
+our band, makes it Busy. Behind a 500 Hz filter the groups beside us are more than 6 dB down, and
+only our own band is asked, by the other tests.
+
+**The receiver's own signals.** A line or hump unbroken for a minute, whose power moves only as
+noise does, is the receiver's (a birdie, hum, its filter's shape) and stops counting until it has
+been gone for a minute. Its power is taken over the band's median, spectrum by spectrum, so gain
+changes divide out; it still counts as there at half the threshold. Its variance over its squared
+mean is held against the law: for a line, noise's less the square of the line's share; for a hump,
+that of a group of bins of noise. Keying, speech and fading vary more. A line too weak for the law
+to tell it from a keyed one is not forgiven: at 500 Hz one at -14 dB or below shows for some seconds
+in minutes. A station that sends an unmodulated, unfading carrier for over a minute is taken for the
+receiver's.
 
 **After our own transmission** the state is Unknown and the spectra start again; only Rise's memory
 of the noise is kept. It is safe: it only ever asks whether the band is louder than before we keyed,
 and an AGC coming back from 30 dB down (0.3, 1 and 3 s) approaches that level from below.
 
-**Measured** (`tests/rx/test_channel_sense*.cpp`, seeds 81301-81316, 7.3 Hz dial offset; SNR is peak
+**Measured** (`tests/rx/test_channel_sense*.cpp`, seeds 81701-81756, 7.3 Hz dial offset; SNR is peak
 envelope power over noise in 3 kHz). Every other-mode signal is made up in the test, voice and
 Morse included: no recording was used. The lowest level, in 3 dB steps from -15 to 15, from which
-at least 15 of 16 were heard: from the signal's *middle*, in the shortest listening of 1.39 s, and
-from its *start*, within its 4 s (an ACK or a chirp in its own length); and the delay from the start
-to Busy, median / 90 %. A dash: not up to 15 dB.
+at least 15 of 16 were heard, there and at every level above: from the signal's *middle*, a listening
+of 1.39 s begun at a random moment inside it (an ACK or a chirp is shorter: begun in its second
+quarter, to its end), and from its *start*, at a random moment of the sensor's block after 4 s of
+noise, within its first 4 s and never past its end; and the delay from the start to Busy, median /
+90 %. A dash: not up to 15 dB, or for a delay fewer than 15 heard.
 
 | Band | Signal | AWGN middle | AWGN start | Good middle | Good start | Delay, AWGN 0 dB | AWGN 9 dB | Good 9 dB |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| wide | carrier | -12 | -12 | -6 | -9 | 0.13 / 0.13 | 0.13 / 0.13 | 0.13 / 0.13 |
-| wide | CW, 20 wpm | -9 | -9 | 0 | -3 | 0.30 / 0.47 | 0.13 / 0.13 | 0.13 / 0.30 |
-| wide | SSB voice | 12 | 6 | 12 | 6 | - | 0.30 / 0.81 | 0.47 / 1.32 |
-| wide | RTTY, 170 Hz | -6 | -9 | 3 | -3 | 0.30 / 0.47 | 0.13 / 0.13 | 0.13 / 0.30 |
-| wide | PSK31 | -9 | -9 | -3 | -6 | 0.13 / 0.30 | 0.13 / 0.13 | 0.13 / 0.30 |
-| wide | 8 tones, 50 Hz | -9 | -12 | -3 | -6 | 0.13 / 0.13 | 0.13 / 0.13 | 0.13 / 0.13 |
-| wide | flat, 500 Hz | 12 | 6 | - | 12 | - | 0.30 / 0.30 | - |
+| wide | carrier | -12 | -12 | -3 | -6 | 0.13 / 0.19 | 0.13 / 0.19 | 0.13 / 0.19 |
+| wide | CW, 20 wpm | -6 | -9 | 0 | 0 | 0.13 / 0.23 | 0.13 / 0.19 | 0.13 / 0.19 |
+| wide | SSB voice | 6 | 3 | - | 6 | - | 0.30 / 0.62 | 0.43 / 1.39 |
+| wide | RTTY, 170 Hz | -6 | -9 | 3 | 0 | 0.13 / 0.19 | 0.13 / 0.19 | 0.13 / 0.19 |
+| wide | PSK31 | -9 | -9 | 0 | -3 | 0.19 / 0.26 | 0.13 / 0.19 | 0.13 / 0.19 |
+| wide | 8 tones, 50 Hz | -9 | -12 | 0 | -6 | 0.13 / 0.19 | 0.13 / 0.19 | 0.13 / 0.19 |
+| wide | flat, 500 Hz | 9 | 3 | - | 9 | - | 0.30 / 0.36 | 0.30 / 0.47 |
 | wide | flat, 2.4 kHz | - | 12 | - | 15 | - | - | - |
-| wide | tone ACK | 3 | -3 | 3 | 0 | 0.13 / 0.13 | 0.13 / 0.13 | 0.13 / 0.13 |
-| wide | our chirp | -9 | -9 | -6 | -6 | 0.13 / 0.13 | 0.13 / 0.13 | 0.13 / 0.13 |
-| wide | our spread | -3 | -3 | 6 | 3 | 0.47 / 0.64 | 0.13 / 0.13 | 0.13 / 0.13 |
-| wide | our OFDM | 0 | 0 | 3 | 3 | 1.15 / 1.32 | 0.30 / 0.30 | 0.30 / 0.64 |
-| 500 Hz | carrier | -9 | -12 | 0 | -3 | 0.30 / 0.30 | 0.13 / 0.13 | 0.13 / 0.30 |
-| 500 Hz | CW, 20 wpm | -3 | -6 | 6 | 0 | 0.47 / 0.98 | 0.30 / 0.64 | 0.30 / 0.98 |
-| 500 Hz | SSB voice | - | - | - | - | - | - | - |
-| 500 Hz | RTTY, 170 Hz | -6 | -9 | 3 | 0 | 0.30 / 0.30 | 0.30 / 0.30 | 0.30 / 0.30 |
-| 500 Hz | PSK31 | -9 | -9 | 3 | -3 | 0.30 / 0.30 | 0.13 / 0.30 | 0.30 / 0.30 |
-| 500 Hz | 8 tones, 50 Hz | -9 | -12 | 0 | -3 | 0.13 / 0.30 | 0.13 / 0.13 | 0.13 / 0.30 |
-| 500 Hz | flat, 500 Hz | - | 9 | - | 15 | - | 0.47 / 0.47 | - |
+| wide | tone ACK | 3 | -3 | 6 | 0 | 0.13 / 0.23 | 0.13 / 0.19 | 0.13 / 0.19 |
+| wide | our chirp | -6 | -6 | -3 | -3 | 0.13 / 0.19 | 0.13 / 0.19 | 0.13 / 0.19 |
+| wide | our spread | -3 | -3 | 6 | 3 | 0.43 / 0.60 | 0.13 / 0.19 | 0.15 / 0.26 |
+| wide | our OFDM | 3 | 0 | 9 | 6 | 1.30 / 1.43 | 0.30 / 0.36 | 0.36 / 0.81 |
+| 500 Hz | carrier | -9 | -12 | 3 | -6 | 0.19 / 0.28 | 0.19 / 0.28 | 0.19 / 0.28 |
+| 500 Hz | CW, 20 wpm | -3 | -6 | 6 | 0 | 0.23 / 0.45 | 0.23 / 0.30 | 0.26 / 0.47 |
+| 500 Hz | SSB voice | - | 12 | - | 15 | - | - | - |
+| 500 Hz | RTTY, 170 Hz | -6 | -9 | 6 | -3 | 0.28 / 0.30 | 0.19 / 0.30 | 0.26 / 0.30 |
+| 500 Hz | PSK31 | -9 | -9 | 3 | -6 | 0.28 / 0.30 | 0.19 / 0.28 | 0.26 / 0.30 |
+| 500 Hz | 8 tones, 50 Hz | -9 | -12 | 3 | -6 | 0.19 / 0.28 | 0.19 / 0.28 | 0.19 / 0.28 |
+| 500 Hz | flat, 500 Hz | 9 | 6 | - | 12 | - | 0.47 / 0.53 | - |
 | 500 Hz | flat, 2.4 kHz | - | 15 | - | - | - | - | - |
-| 500 Hz | tone ACK | 3 | -6 | 9 | 3 | 0.30 / 0.30 | 0.30 / 0.30 | 0.30 / 0.30 |
-| 500 Hz | our chirp | -9 | -9 | 3 | 0 | 0.30 / 0.30 | 0.13 / 0.30 | 0.30 / 0.30 |
-| 500 Hz | our spread | -6 | -6 | 6 | 0 | 0.30 / 0.30 | 0.30 / 0.30 | 0.30 / 0.30 |
-| 500 Hz | our OFDM | 0 | -3 | 9 | 6 | 0.30 / 1.15 | 0.30 / 0.30 | 0.30 / 1.32 |
+| 500 Hz | tone ACK | -3 | -6 | 6 | -3 | 0.30 / 0.36 | 0.28 / 0.30 | 0.28 / 0.30 |
+| 500 Hz | our chirp | -9 | -9 | -3 | -6 | 0.26 / 0.30 | 0.19 / 0.28 | 0.23 / 0.30 |
+| 500 Hz | our spread | -6 | -6 | 6 | 0 | 0.30 / 0.41 | 0.26 / 0.30 | 0.26 / 0.36 |
+| 500 Hz | our OFDM | 0 | -3 | 12 | 3 | 0.36 / 0.81 | 0.30 / 0.36 | 0.30 / 0.36 |
 
-Our chirp's delay is 0.30 / 0.47 s at -9 dB on wide AWGN, 0.30 / 0.47 s at -6 dB on wide Good,
-0.30 / 0.64 s at -9 dB on 500 Hz AWGN and 0.30 / 0.64 s at -3 dB on 500 Hz Good. The signals all
-began at one place in the sensor's block; another place adds up to 0.17 s. The tests check the
-levels in this table; the sweep that found them ran the same cells at every level.
+The tests check the levels in this table; the sweep that found them ran the same cells at every
+level.
 
-- False alarms: none in 10 hours of white noise on either band (the test repeats two). Set to be wrong once in 100 looks,
-  each test is wrong at most half as often as it claims. Ten minutes each through an IF filter,
-  through one tilted by 6 dB, with the noise swinging 12 dB in 20 s: none. With 400 static
-  crashes of 10 to 30 dB and 400 clicks in ten minutes, bare and through an AGC of 0.3, 1 and 3 s:
-  wide one block (0.2 s) each, 500 Hz none.
-- After a signal's end Busy lasts up to 1.5 s (the window), through a filter and an AGC of 1 s.
-- Inside a minute of our own signals, CW, RTTY or PSK31 at 6 dB and up it never read Clear. Inside
-  voice, whose made-up pauses last up to 1 s, up to 2.6 s wide at 6 dB, 1.0 s at 12 dB;
-  at 500 Hz up to 8.9 s at 12 dB.
-- Cost: 0.80 ms a second of audio wide, 0.62 ms at 500 Hz (Release, Apple M4 under other load).
-  Memory is fixed; the vendored FFT still allocates scratch inside each transform (README, an allocation-free
-  FFT).
+**How long to listen before a call.** The chance that a first transmission, at a moment of the
+operator's choosing, keys into a signal that has been on the air for 16 s or more, after `clear_for`
+has reached the time given; signals never heard count. In per cent, 16 signals of a minute a cell:
+
+| Band | Signal | SNR | 2 s | 3 s | 5 s | 8 s | 15 s |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| wide | voice, AWGN | 0 | 22.3 | 14.2 | 5.1 | 0.5 | 0.0 |
+| wide | voice, AWGN | 3 | 0.3 | 0.1 | 0.0 | 0.0 | 0.0 |
+| wide | voice, AWGN | 6 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| wide | CW, 20 wpm, AWGN | -9 | 0.1 | 0.0 | 0.0 | 0.0 | 0.0 |
+| wide | CW, 20 wpm, AWGN | -6 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| wide | RTTY, AWGN | -9 | 4.7 | 1.3 | 0.4 | 0.0 | 0.0 |
+| wide | RTTY, AWGN | -6 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| wide | flat, 500 Hz, AWGN | 6 | 100 | 100 | 100 | 100 | 100 |
+| wide | flat, 500 Hz, AWGN | 9 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| wide | flat, 2.4 kHz, AWGN | 12 | 100 | 100 | 100 | 100 | 98.3 |
+| wide | flat, 2.4 kHz, AWGN | 18 | 99.7 | 99.6 | 99.3 | 98.9 | 97.9 |
+| wide | voice, Good | 3 | 21.2 | 14.9 | 6.8 | 2.5 | 0.4 |
+| wide | voice, Good | 6 | 5.4 | 3.1 | 0.9 | 0.1 | 0.0 |
+| wide | voice, Good | 9 | 1.2 | 0.4 | 0.0 | 0.0 | 0.0 |
+| wide | voice, Good | 12 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| wide | CW, 20 wpm, Good | -3 | 6.9 | 3.7 | 1.2 | 0.2 | 0.0 |
+| wide | CW, 20 wpm, Good | 3 | 0.8 | 0.3 | 0.0 | 0.0 | 0.0 |
+| wide | RTTY, Good | -3 | 8.4 | 5.1 | 1.5 | 0.2 | 0.0 |
+| wide | RTTY, Good | 3 | 0.4 | 0.0 | 0.0 | 0.0 | 0.0 |
+| wide | flat, 500 Hz, Good | 6 | 57.4 | 51.4 | 40.7 | 28.7 | 11.4 |
+| wide | flat, 500 Hz, Good | 12 | 9.6 | 7.0 | 3.4 | 1.2 | 0.0 |
+| wide | flat, 500 Hz, Good | 18 | 0.1 | 0.0 | 0.0 | 0.0 | 0.0 |
+| wide | flat, 2.4 kHz, Good | 12 | 53.0 | 44.4 | 32.9 | 20.9 | 7.9 |
+| wide | flat, 2.4 kHz, Good | 18 | 21.0 | 12.1 | 4.2 | 0.9 | 0.0 |
+| 500 Hz | voice, AWGN | 6 | 96.9 | 95.8 | 93.3 | 89.2 | 80.2 |
+| 500 Hz | voice, AWGN | 9 | 42.4 | 31.7 | 17.5 | 6.4 | 0.4 |
+| 500 Hz | voice, AWGN | 12 | 7.7 | 3.3 | 0.6 | 0.0 | 0.0 |
+| 500 Hz | voice, AWGN | 15 | 1.3 | 0.3 | 0.0 | 0.0 | 0.0 |
+| 500 Hz | CW, 20 wpm, AWGN | -9 | 46.4 | 33.2 | 18.1 | 6.9 | 0.1 |
+| 500 Hz | CW, 20 wpm, AWGN | -6 | 0.4 | 0.0 | 0.0 | 0.0 | 0.0 |
+| 500 Hz | RTTY, AWGN | -9 | 20.0 | 10.4 | 2.8 | 0.1 | 0.0 |
+| 500 Hz | RTTY, AWGN | -6 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| 500 Hz | flat, 500 Hz, AWGN | 6 | 100 | 100 | 100 | 100 | 100 |
+| 500 Hz | flat, 500 Hz, AWGN | 9 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| 500 Hz | flat, 2.4 kHz, AWGN | 18 | 100 | 100 | 100 | 100 | 100 |
+| 500 Hz | voice, Good | 9 | 65.4 | 58.0 | 45.3 | 29.1 | 13.0 |
+| 500 Hz | voice, Good | 12 | 40.9 | 32.7 | 20.3 | 10.2 | 2.5 |
+| 500 Hz | voice, Good | 15 | 20.2 | 13.8 | 6.2 | 1.8 | 0.0 |
+| 500 Hz | voice, Good | 18 | 7.8 | 4.6 | 1.8 | 0.8 | 0.0 |
+| 500 Hz | CW, 20 wpm, Good | -3 | 18.7 | 13.7 | 7.1 | 3.5 | 0.3 |
+| 500 Hz | CW, 20 wpm, Good | 3 | 4.8 | 3.1 | 1.4 | 0.4 | 0.0 |
+| 500 Hz | CW, 20 wpm, Good | 9 | 1.4 | 0.6 | 0.0 | 0.0 | 0.0 |
+| 500 Hz | RTTY, Good | -3 | 12.8 | 9.3 | 5.0 | 2.0 | 0.0 |
+| 500 Hz | RTTY, Good | 3 | 1.2 | 0.7 | 0.1 | 0.0 | 0.0 |
+| 500 Hz | flat, 500 Hz, Good | 9 | 38.6 | 32.8 | 23.4 | 14.6 | 5.1 |
+| 500 Hz | flat, 500 Hz, Good | 15 | 5.8 | 3.4 | 1.3 | 0.8 | 0.0 |
+| 500 Hz | flat, 2.4 kHz, Good | 18 | 83.8 | 79.2 | 71.1 | 60.3 | 41.5 |
+
+`clearSamples(band)` is 3 s wide and 5 s at 500 Hz. Of these times 5 s is the least that keeps a
+500 Hz call out of a voice at 12 dB on AWGN 99 times in 100; wide 3 s does so down to 3 dB, and to
+9 dB on Good. A station that has been listening for as long already waits for nothing.
+On Good 500 Hz a voice at 12 dB is keyed into one time in five, and 15 s would still leave 2.5 %. Behind
+a 500 Hz filter no sensible wait is enough: at 12 dB 36 % after 5 s and 6 % after 15 s.
+
+**A voice in an operator's words.** Peak envelope power over noise in 3 kHz: ITU-R F.339-8 gives
+12 dB for a just usable SSB contact on a stable channel (13 fading), 21 dB for a marginally
+commercial one. The wide sensor holds a call through a voice from 3 dB on AWGN and 9 dB on Good:
+well below what an operator could copy. The 500 Hz one, filter open, does from 12 dB on AWGN and about 18 dB on
+Good.
+
+- False alarms: none in 10 hours of white noise on either band (the test repeats two). Set to be wrong
+  once in 100 looks, each test is wrong at most half as often as it claims. Ten minutes each through
+  an IF filter, through one tilted by 6 dB, with the noise swinging 12 dB in 20 s: none. An hour of
+  static crashes of 10 to 30 dB and clicks, 40 of each a minute, through an AGC of 0.3, 1 and 3 s:
+  wide three blocks (0.17 s) each, 500 Hz none.
+- After a signal's end Busy lasts up to 2.35 s (Voice's window), through a filter and an AGC of 1 s.
+- Inside a minute of our own signals at 6 dB and up it never read Clear.
+- Cost: 0.92 ms a second of audio wide, 0.70 ms at 500 Hz (Release, Apple M4 under other load).
+  Memory is fixed; the vendored FFT and the voice test allocate scratch as they run (README, an
+  allocation-free FFT).
 
 **Limits.** Another modem's signal that fills the band evenly and has a structure we do not know can
-only be found by its start. One already running is not heard at any level; nor is one whose
-receiver AGC holds noise and signal at the same loudness (none was, up to 20 dB, with the AGC's
-ceiling at the noise's peaks). At 500 Hz the same goes for any flat 500 Hz signal, and voice is
-heard on half the trials at 12 to 15 dB. The robust modes decode below what the sensor hears: a call
-under about -9 dB can go unheard. The operator's ear and the waterfall stay the last judge. Not
-verified: real recordings, a real receiver's AGC and noise blanker, a Pi 5's cost.
+only be found by its start. One already running is not heard at any level on a steady channel. Its
+band's edges cannot tell: a flat 2.4 kHz signal and a receiver's own 2.4 kHz filter have the same
+shape. Nor is one heard whose receiver AGC holds noise and signal at the same loudness (none was, up
+to 20 dB, with the AGC's ceiling at the noise's peaks). A flat 500 Hz signal is heard from its middle
+at either band, but not behind a 500 Hz filter, and one over 30 dB above what lies beside it is taken
+for that filter. Behind a 500 Hz filter whose stopband is less than 30 dB down, the channel reads Busy
+for the first minute, until the hump counts as the receiver's. The robust modes decode below what the
+sensor hears: a call under about -6 dB can go unheard. The operator's ear and the waterfall stay
+the last judge. Not verified: real recordings, a real receiver's AGC and noise blanker, a Pi 5's cost.
 
 ## Measured (sim, Release, Apple M-series)
 
