@@ -95,6 +95,10 @@ ULTRA_TEST(settingsComeBackFromTheirFileAsTheyWere) {
     settings.input_channel = 2;
     settings.recording = true;
     settings.recording_folder = "/recordings here";
+    settings.host_address = "0.0.0.0";
+    settings.host_port = 65534;
+    settings.ident_after_abort = false;
+    settings.received_folder = "/from the air";
     std::string error;
     CHECK(saveSettings(settings, file.path(), error));
     CHECK(loadSettings(file.path(), error) == settings);

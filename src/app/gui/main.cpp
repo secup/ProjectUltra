@@ -15,11 +15,11 @@
 #include <utility>
 
 #include "app/card.hpp"
-#include "app/files.hpp"
 #include "app/gui/checks.hpp"
 #include "app/gui/desk.hpp"
 #include "app/gui/view.hpp"
 #include "app/gui/window.hpp"
+#include "app/settings_file.hpp"
 #include "app/station_controller.hpp"
 #include "app/version.hpp"
 #include "audio/ptt.hpp"
@@ -36,8 +36,7 @@ std::optional<Devices> devicesHere(std::string& error) {
 }
 
 int run() {
-    const std::filesystem::path folder = settingsFolder();
-    const std::filesystem::path file = folder.empty() ? folder : folder / "station.settings";
+    const std::filesystem::path file = usualSettingsFile();
     std::string error;
     StationController station(settingsAtStart(file, error), thisMachine());
     Desk desk(station, file);

@@ -154,6 +154,17 @@ const char* refusedOf(const std::string& why) {
     return "radio";
 }
 
+// "127.0.0.1": four numbers up to 255.
+bool isAddress(const std::string& text) {
+    std::size_t numbers = 0;
+    std::istringstream parts(text);
+    for (std::string part; std::getline(parts, part, '.'); ++numbers)
+        if (part.empty() || part.size() > 3 ||
+            part.find_first_not_of("0123456789") != std::string::npos || std::stoi(part) > 255)
+            return false;
+    return numbers == 4 && text.back() != '.';
+}
+
 // The system's default would send the modem's signal to the loudspeakers: a device is chosen.
 bool cardsChosen(const OperatorSettings& s, const Refusal& fault) {
     if (s.capture.empty()) return fault.reject({"capture"}, "no sound card input is chosen");
@@ -319,6 +330,24 @@ std::optional<MonitorPlan> planMonitor(const OperatorSettings& settings, std::st
     plan.save_to = pathOf(settings.monitor_folder);
     plan.bytes_a_day = static_cast<std::uint64_t>(settings.monitor_mb_a_day * 1e6);
     return plan;
+}
+
+std::optional<HostPlan> planHost(const OperatorSettings& settings, std::string& error,
+                                 const SettingsSource& source) {
+    error.clear();
+    const Refusal fault{source, error, nullptr};
+    if (!isAddress(settings.host_address)) {
+        fault.reject({"host_address"},
+                     "\"" + settings.host_address + "\" is not an address such as 127.0.0.1");
+        return std::nullopt;
+    }
+    if (!within(Range{"host_port", "the host's port", static_cast<double>(settings.host_port), 1.0,
+                      65534.0, "(data takes the next one)"},
+                fault))
+        return std::nullopt;
+    return HostPlan{.address = settings.host_address,
+                    .port = static_cast<std::uint16_t>(settings.host_port),
+                    .received_to = pathOf(settings.received_folder)};
 }
 
 std::optional<RadioPlan> planRadio(const OperatorSettings& settings, std::string& error) {

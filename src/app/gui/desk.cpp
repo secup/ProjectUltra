@@ -20,10 +20,6 @@ OperatorSettings settingsAtStart(const std::filesystem::path& file, std::string&
 
 namespace {
 
-std::filesystem::path besideSettings(const std::filesystem::path& settings_file) {
-    return settings_file.empty() ? settings_file : settings_file.parent_path() / "heard.callsigns";
-}
-
 // A failure shows where the file is written.
 void makeFolderOf(const std::filesystem::path& file) {
     std::error_code refused;
@@ -35,7 +31,7 @@ void makeFolderOf(const std::filesystem::path& file) {
 Desk::Desk(StationController& station, std::filesystem::path settings_file)
     : station_(station),
       settings_file_(std::move(settings_file)),
-      monitoring_(station, station.machine(), besideSettings(settings_file_)),
+      monitoring_(station, station.machine(), callsignsBeside(settings_file_)),
       spectrum_(station.settings().band) {}
 
 CallStatus Desk::callStatus() const {

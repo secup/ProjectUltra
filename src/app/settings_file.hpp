@@ -10,6 +10,11 @@
 
 namespace ultra::app {
 
+// Where every frontend keeps its settings unless it is told another file, and beside a settings
+// file the callsigns the monitor remembers. Empty: the system names no place, or there is no file.
+std::filesystem::path usualSettingsFile();
+std::filesystem::path callsignsBeside(const std::filesystem::path& settings_file);
+
 // The file's settings, a name it does not hold at its default; none, and `error` naming the line,
 // for a file that cannot be read, an unknown or repeated name or a value that does not parse. A
 // station out of range still loads, so the operator can put it right before starting.

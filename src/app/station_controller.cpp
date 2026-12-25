@@ -184,6 +184,16 @@ bool StationController::sendFile(const std::string& to, const std::string& name,
     return outbox_.queue(*peer, std::move(entry), error);
 }
 
+bool StationController::sendData(const std::string& to, std::vector<std::uint8_t> bytes,
+                                 std::string& error) {
+    const std::optional<wire::Callsign> peer = stationNamed(to, error);
+    if (!peer) return false;
+    LogEntry entry;
+    entry.content.type = link::ContentType::Opaque;
+    entry.bytes = std::move(bytes);
+    return outbox_.queue(*peer, std::move(entry), error);
+}
+
 bool StationController::remove(std::span<const std::uint64_t> ids, std::string& error) {
     return outbox_.remove(ids, core(), error);
 }

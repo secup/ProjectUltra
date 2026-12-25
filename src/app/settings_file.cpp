@@ -144,6 +144,13 @@ void eachSetting(Settings& s, const Visit& visit) {
           "Set on to save the files the monitor reads. This requires a folder.");
     visit("monitor_folder", s.monitor_folder, "Folder for the monitor's files.");
     visit("monitor_mb_a_day", s.monitor_mb_a_day, "Most the monitor saves a day, 1 to 100000 MB.");
+    visit("host_address", s.host_address,
+          "Address where the TNC takes a host program. 127.0.0.1 is this computer alone.");
+    visit("host_port", s.host_port, "The TNC's command port, 1 to 65534. Data is on the next one.");
+    visit("ident_after_abort", s.ident_after_abort,
+          "Set on for the TNC to send the callsign it owes after a host's abort.");
+    visit("received_folder", s.received_folder,
+          "Folder for files other stations send to the TNC. Blank keeps none.");
     visit("duty_window_min", s.duty_window_min, "Duty meter window in minutes.");
     visit("duty_limit_pct", s.duty_limit_pct,
           "Duty limit in percent. Omit for no percentage limit.", "50");
@@ -329,6 +336,15 @@ std::optional<OperatorSettings> loadSettings(const std::filesystem::path& file, 
     if (!error.empty() || !resolveCards(settings, from, devices, error)) return std::nullopt;
     if (source) *source = std::move(from);
     return settings;
+}
+
+std::filesystem::path usualSettingsFile() {
+    const std::filesystem::path folder = settingsFolder();
+    return folder.empty() ? folder : folder / "station.settings";
+}
+
+std::filesystem::path callsignsBeside(const std::filesystem::path& settings_file) {
+    return settings_file.empty() ? settings_file : settings_file.parent_path() / "heard.callsigns";
 }
 
 bool createSettings(const std::filesystem::path& file, std::string& error) {

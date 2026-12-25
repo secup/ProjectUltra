@@ -77,6 +77,14 @@ struct OperatorSettings {
     bool monitor_save = false;
     std::string monitor_folder;
     double monitor_mb_a_day = 100.0;
+    // The TNC's (tnc.md): where a host program connects, its commands on `host_port` and its data
+    // on the next one. Another address than this computer's own lets others there run the station.
+    std::string host_address = "127.0.0.1";
+    int host_port = 8300;
+    // After a host's ABORT the station sends the callsign it then owes by itself.
+    bool ident_after_abort = true;
+    // Where a file that another station sends to the TNC goes; empty: it is not kept.
+    std::string received_folder;
     // The duty meter's window, and the rig's rating if either part of one is entered: no fraction
     // is 100 %, no longest key-down is the window.
     double duty_window_min = static_cast<double>(engine::kDefaultDutyWindow) / (60.0 * 48000.0);
@@ -141,6 +149,16 @@ bool checkSettings(const OperatorSettings& settings, std::string& error,
 std::optional<MonitorPlan> planMonitor(const OperatorSettings& settings, std::string& error,
                                        const SettingsSource& source = {},
                                        std::vector<std::string>* fields = nullptr);
+
+// Where the TNC takes a host program (tnc.md). Only the TNC asks: a wrong one keeps nobody else
+// from starting.
+struct HostPlan {
+    std::string address;                // IPv4
+    std::uint16_t port = 0;             // commands; data on the next one
+    std::filesystem::path received_to;  // empty: files from the air are not kept
+};
+std::optional<HostPlan> planHost(const OperatorSettings& settings, std::string& error,
+                                 const SettingsSource& source = {});
 
 // The radio alone, by the same check, whatever else is not set yet: `longest_key_down` is the
 // caller's to say.

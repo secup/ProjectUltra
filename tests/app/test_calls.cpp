@@ -196,6 +196,17 @@ void callsAcross(std::size_t periods, Band band, int limit) {
 
 }  // namespace
 
+ULTRA_TEST(dataWithNoNameArrivesInItsOrder) {
+    SimulatedStations on;
+    std::string error;
+    CHECK(on.a.sendData("W1AW", {0, 13, 10, 255}, error) && on.a.sendData("W1AW", {1}, error));
+    CHECK(!on.a.sendData("not a callsign", {1}, error) && !error.empty());
+    CHECK(on.a.call("W1AW", error) && on.runUntilIdle(120.0));
+    CHECK((receivedBy(on.b) == Texts{std::string("\0\r\n\xff", 4), "\x01"}) && delivered(on.a));
+    for (const LogEntry& entry : on.b.log().entries())
+        CHECK(entry.content.type == link::ContentType::Opaque && entry.content.name.empty());
+}
+
 // No program can read a card's latency. Unset, a call goes through at once from the quickest cards
 // there can be to slow ones: a short call takes some 10 s, one whose answer was refused 20 more.
 ULTRA_TEST(aCallNeedsNoLatencySetOnTheQuickestCards) {
