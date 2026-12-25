@@ -115,7 +115,7 @@ bool isHttp(std::string_view start) {
 }
 
 std::optional<Command> readCommand(const std::string& line) {
-    const auto control = [](char c) { return (c >= 0 && c < ' ' && c != '\t') || c == '\x7F'; };
+    const auto control = [](unsigned char c) { return (c < ' ' && c != '\t') || c == 0x7F; };
     if (std::ranges::any_of(line, control)) return std::nullopt;
     Command command{.verb = {}, .words = capitalWords(line), .rest = {}, .notice = {}};
     if (command.words.empty()) return std::nullopt;
