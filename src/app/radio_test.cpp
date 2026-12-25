@@ -110,7 +110,7 @@ std::optional<bool> holdAndAsk(rig::Radio* cat, Clock::time_point until, Over ov
     return says;
 }
 
-std::string howItWent(const StationPlan& plan, const Radio& radio, std::optional<bool> says) {
+std::string howItWent(const RadioPlan& plan, const Radio& radio, std::optional<bool> says) {
     const bool by_cat = plan.ptt.kind == audio::PttKind::Cat;
     std::string text =
         by_cat ? "The radio was keyed and released." : "The line was raised and dropped.";
@@ -130,7 +130,7 @@ std::string howItWent(const StationPlan& plan, const Radio& radio, std::optional
     return text;
 }
 
-RadioTestResult run(Machine machine, StationPlan plan, const std::atomic<bool>& cancelled) {
+RadioTestResult run(Machine machine, RadioPlan plan, const std::atomic<bool>& cancelled) {
     std::atomic<std::uint64_t> edges{0};  // odd: the radio is to be keyed
     machine.open = [&edges](const audio::SoundCardConfig&, audio::CardCallback&, std::string&) {
         return std::unique_ptr<Card>(std::make_unique<NoCard>(edges));
@@ -138,7 +138,7 @@ RadioTestResult run(Machine machine, StationPlan plan, const std::atomic<bool>& 
     plan.longest_key_down = kLongestTest;
     NoStation nobody;
     std::string error;
-    const std::unique_ptr<Radio> radio = Radio::open(machine, plan, nobody, error);
+    const std::unique_ptr<Radio> radio = Radio::open(machine, {}, nobody, error);
     if (!radio->connect(machine, plan, [] { return rig::RadioUse::Free; }, {}, error))
         return {.text = sentence(error)};
     if (cancelled) return {.text = "The test was stopped before the radio was keyed."};
@@ -179,7 +179,7 @@ RadioTestResult run(Machine machine, StationPlan plan, const std::atomic<bool>& 
 
 }  // namespace
 
-RadioTest::RadioTest(const Machine& machine, const StationPlan& plan)
+RadioTest::RadioTest(const Machine& machine, const RadioPlan& plan)
     : running_(std::async(std::launch::async, [this, machine = machine, plan = plan] {
           return run(machine, plan, cancelled_);
       })) {}

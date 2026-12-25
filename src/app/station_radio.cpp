@@ -145,7 +145,7 @@ bool StationController::testRadio(const OperatorSettings& settings, std::string&
         error = kUnkeyFirst;
     else if (settings.ptt.kind == audio::PttKind::Vox)
         error = "only sound keys a radio on VOX: there is no command to test";
-    else if (const std::optional<StationPlan> plan = planStation(settings, error)) {
+    else if (const std::optional<RadioPlan> plan = planRadio(settings, error)) {
         try {
             test_ = std::make_unique<RadioTest>(machine_, *plan);
         } catch (const std::system_error& refused) {

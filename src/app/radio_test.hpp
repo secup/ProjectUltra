@@ -36,7 +36,7 @@ class RadioTest {
    public:
     // Begins at once, on a thread of its own: reaching a radio on CAT may take seconds. The plan's
     // keying is not VOX, which nothing but sound can key.
-    RadioTest(const Machine& machine, const StationPlan& plan);
+    RadioTest(const Machine& machine, const RadioPlan& plan);
     ~RadioTest();  // cancel(), and waits for the release
     RadioTest(const RadioTest&) = delete;
     RadioTest& operator=(const RadioTest&) = delete;

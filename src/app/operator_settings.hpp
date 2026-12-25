@@ -77,12 +77,16 @@ struct OperatorSettings {
     friend bool operator==(const OperatorSettings&, const OperatorSettings&) = default;
 };
 
-struct StationPlan {
-    engine::StationSettings station;  // Threads; its seed is the caller's to draw
-    audio::SoundCardConfig card;
+// What keys the radio and asks it.
+struct RadioPlan {
     audio::PttConfig ptt;
     std::optional<rig::RadioConfig> radio;  // CAT's; none: only `ptt` and the card reach the radio
     SampleTime longest_key_down = 0;        // keyed any longer, something is wrong
+};
+
+struct StationPlan : RadioPlan {
+    engine::StationSettings station;  // Threads; its seed is the caller's to draw
+    audio::SoundCardConfig card;
 };
 
 // A keying kind as the settings file and a command line name it: "vox", "rts", "dtr", "cat".
@@ -107,5 +111,9 @@ CardLatency assumedLatency(const audio::SoundCardConfig& card);
 std::optional<StationPlan> planStation(const OperatorSettings& settings, std::string& error,
                                        const SettingsSource& source = {},
                                        std::vector<std::string>* fields = nullptr);
+
+// The radio alone, by the same check, whatever else is not set yet: `longest_key_down` is the
+// caller's to say.
+std::optional<RadioPlan> planRadio(const OperatorSettings& settings, std::string& error);
 
 }  // namespace ultra::app

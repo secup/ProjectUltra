@@ -42,18 +42,18 @@ class KeptSwitch final : public audio::PttSwitch {
 
 }  // namespace
 
-std::unique_ptr<Radio> Radio::open(const Machine& machine, const StationPlan& plan,
+std::unique_ptr<Radio> Radio::open(const Machine& machine, const audio::SoundCardConfig& config,
                                    audio::CardCallback& station, std::string& error) {
-    std::unique_ptr<Card> card = machine.open(plan.card, station, error);
+    std::unique_ptr<Card> card = machine.open(config, station, error);
     if (!card) return nullptr;
     return std::unique_ptr<Radio>(new Radio(std::move(card)));
 }
 
-bool RadioConnection::serves(const StationPlan& plan) const {
+bool RadioConnection::serves(const RadioPlan& plan) const {
     return keying && ptt.kind == plan.ptt.kind && ptt.port == plan.ptt.port && radio == plan.radio;
 }
 
-bool Radio::connect(const Machine& machine, const StationPlan& plan,
+bool Radio::connect(const Machine& machine, const RadioPlan& plan,
                     std::function<rig::RadioUse()> use, RadioConnection kept, std::string& error) {
     keys_ = plan.ptt.kind != audio::PttKind::Vox;
     if (kept.serves(plan)) {
@@ -73,7 +73,7 @@ bool Radio::connect(const Machine& machine, const StationPlan& plan,
     return true;
 }
 
-bool Radio::openConnection(const Machine& machine, const StationPlan& plan,
+bool Radio::openConnection(const Machine& machine, const RadioPlan& plan,
                            std::function<rig::RadioUse()> use, std::string& error) {
     std::unique_ptr<audio::PttSwitch> keying;
     if (keys_ && (!plan.radio || plan.radio->keying == rig::RadioKeying::Elsewhere)) {

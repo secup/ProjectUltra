@@ -246,7 +246,8 @@ int live(const Plan& plan) {
     Station station(opened.station);
     std::string error;
     const auto use = [&station] { return rig::radioUse(station.core); };
-    const std::unique_ptr<app::Radio> radio = app::Radio::open(machine, opened, station, error);
+    const std::unique_ptr<app::Radio> radio =
+        app::Radio::open(machine, opened.card, station, error);
     if (!radio || !radio->connect(machine, opened, use, {}, error)) {
         std::cerr << "station_live: " << error << "\n";
         return 1;

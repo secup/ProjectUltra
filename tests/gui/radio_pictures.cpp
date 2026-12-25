@@ -6,6 +6,7 @@
 
 #include "app/cat_station.hpp"
 #include "app/gui/style.hpp"
+#include "app/words.hpp"
 #include "pictures.hpp"
 
 namespace ultra::app::gui {
@@ -130,6 +131,40 @@ void theDial(Pictures& pictures) {
     window.take("85-radio-silent");
 }
 
+// Keyed by its VOX and asked by CAT, as the simulated air has it.
+void theCallWithTheDial(Pictures& pictures) {
+    rig::FakeRigctld rigctld;
+    SimulatedStations on;
+    Desk desk(on.a, {});
+    View view(desk, twoCards);
+    OperatorSettings settings = keyedBy(rigctld);
+    settings.ptt.kind = audio::PttKind::Vox;
+    std::string error;
+    CHECK(on.a.configure(settings, error));
+    CHECK(within(20.0, [&on] {
+        on.a.update();
+        return on.a.snapshot().power == Power::On;
+    }));
+    desk.form.to = "W1AW";
+    desk.form.text = "Good morning from the coast. The band opened about an hour ago.";
+    desk.queueText();
+    CHECK(on.a.sendFile("W1AW", "log.txt", incompressible(24'000), error));
+    CHECK(within(20.0, [&] {
+        CHECK(!on.runUntil(0.05, [] { return false; }));
+        return on.a.snapshot().radio->frequency_hz.has_value();
+    }));
+    desk.call();
+    CHECK(desk.refusal().empty());
+    CHECK(watch(on, desk, 90.0,
+                [&on] { return on.a.snapshot().call.phase == CallPhase::Connected; }));
+    CHECK(!watch(on, desk, 12.0, [] { return false; }));
+    CHECK(watch(on, desk, 90.0, [&on] {
+        return headlineOf(on.a.snapshot(), on.a.answering()).state == StationState::InContact;
+    }));
+    pictures.take(view, "88-in-a-call-with-the-dial");
+    CHECK(on.a.snapshot().call.phase == CallPhase::Connected);
+}
+
 void theRadioThatTransmits(Pictures& pictures) {
     CatStation on;
     on.rigctld.stuck = true;
@@ -187,6 +222,7 @@ void theTest(Pictures& pictures) {
 
 void theRadio(Pictures& pictures) {
     theDial(pictures);
+    theCallWithTheDial(pictures);
     theRadioThatTransmits(pictures);
     theTest(pictures);
 }

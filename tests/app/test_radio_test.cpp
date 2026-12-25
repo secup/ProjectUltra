@@ -157,6 +157,21 @@ ULTRA_TEST(voxHasNothingToTestAndARunningStationNone) {
     CHECK(!on.station.testRadio(on.station.settings(), on.error));
 }
 
+// An operator may set the radio up before anything else: only what keys it is looked at.
+ULTRA_TEST(theTestAsksForNothingButWhatKeysTheRadio) {
+    CatStation on;
+    OperatorSettings settings;
+    settings.ptt = on.station.settings().ptt;
+    settings.radio = on.station.settings().radio;
+    settings.tx_level = 7.0;
+    CHECK(settings.callsign.empty() && settings.capture.empty() && settings.playback.empty());
+    CHECK(on.station.testRadio(settings, on.error));
+    CHECK(finished(on.station).verdict == RadioTestVerdict::Passed);
+    settings.radio.clear();
+    CHECK(!on.station.testRadio(settings, on.error));
+    CHECK(on.error == "no radio is chosen, and CAT needs to know which it is");
+}
+
 ULTRA_TEST(hamlibsDummyRadioPassesTheTest) {
     SimulatedComputer computer(1);
     OperatorSettings settings = operatorOf("VE2ABC");
