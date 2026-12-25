@@ -315,9 +315,8 @@ warning on a large file at a low SNR. The TNC's stream (unknown size, typed text
 goes in compressed chunks, after a short wait to batch keystrokes (Windows).
 
 - Packages with everything included ([packaging](packaging/README.md)): those for macOS and Windows
-  are built and tried by the packages workflow. Left: the Linux and Raspberry Pi ones, `--window` in
-  the workflow's tries on macOS and Windows, a try on an
-  operator's own computer, the host interface's program, CAT in the operator's guide once the window
+  are built and tried by the packages workflow. Left: the Linux and Raspberry Pi ones, the first
+  hosted run of its window tries (macOS and Windows), a try on an operator's own computer, the host interface's program, CAT in the operator's guide once the window
   has it, and an icon.
 - Built: the library every frontend shares (docs/design/app.md): the operator's settings and their
   file, the station's controller, the contact log. Left on it: PTT by CAT or RTS/DTR, an incoming

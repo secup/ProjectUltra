@@ -96,7 +96,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           ditto -x -k package/*.zip package
-          sh packaging/try_package.sh package/ProjectUltra-*/
+          sh packaging/try_package.sh package/ProjectUltra-*/ --window
       - name: Try it (Windows)
         if: runner.os == 'Windows'
         run: |
@@ -104,4 +104,11 @@ jobs:
           $folder = (Get-ChildItem package -Directory).Name
           docker run --rm -v "${PWD}:C:\here" "${{ matrix.where }}" powershell -ExecutionPolicy Bypass `
             -File C:\here\packaging\try_package.ps1 "C:\here\package\$folder"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # A container has no screen, and the runner has one.
+      - name: Try its window (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          $folder = (Get-ChildItem package -Directory).Name
+          powershell -ExecutionPolicy Bypass -File packaging\try_package.ps1 "package\$folder" -Window
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
