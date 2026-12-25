@@ -323,8 +323,8 @@ goes in compressed chunks, after a short wait to batch keystrokes (Windows).
 
 - Packages with everything included ([packaging](packaging/README.md)): those for macOS and Windows
   are built and tried by the packages workflow. Left: the Linux and Raspberry Pi ones, the first
-  hosted run of its window tries (macOS and Windows), a try on an operator's own computer, the host interface's program, CAT in the operator's guide once the window
-  has it, and an icon.
+  hosted run of its window tries (macOS and Windows), a try on an operator's own computer, the host interface's program and an
+  icon.
 - Built: calls between two stations through the operating system's sound path, over virtual cables
   ([cable_calls](docs/design/tools.md#cable_calls)). Left: a run of hours, and two real sound cards,
   whose clocks differ.
@@ -332,8 +332,8 @@ goes in compressed chunks, after a short wait to batch keystrokes (Windows).
   file, the station's controller, the contact log. One channel of the sound input can be chosen, and
   calls work with no latency set on sound paths of 20 to 300 ms there and back, simulated
   ([audio.md](docs/design/audio.md)). Left: both on real sound cards of each system.
-- Left in the operator's guide (`packaging/GUIDE.txt`): CAT, the dial set from the window, listening
-  before a call, and a test on Windows over a USB sound card and a cable before any radio.
+- The operator's guide (`packaging/GUIDE.txt`) has four tests in order: Windows over a USB sound card
+  and a cable, one radio on a dummy load, two side by side, and the air. Left: all four.
 
 ### M9 Parity and cut-over
 

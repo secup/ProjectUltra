@@ -31,78 +31,195 @@ PARTS.txt says which system this package needs.
 
 2. FIRST SETTINGS
 
-Open Settings in the window.
+Press Settings. It has four pages. Save keeps them all.
 
+Station
   Your callsign            as the other station will see it.
-  Sound from the radio     the radio's USB sound device or your interface.
-  Sound to the radio       the same device. Never the computer's loudspeakers.
-  Radio keyed by           what makes the radio transmit:
-     Its VOX               the radio switches by itself when it hears sound.
-     Serial port, RTS/DTR  a line of a serial port, as many interfaces do it.
-     rigctld (Hamlib)      Hamlib's program rigctld, which you run yourself.
-  Transmit level           leave it for now. See part 3.
-  Radio's duty limit       what your radio's manual allows for long
-                           transmissions, often 50 % or less for data.
+  When a station calls     Answer no calls, Ask me first, or Answer calls (by
+                           itself).
+  Listen first             leave it on. See part 5.
+  Bandwidth                2.8 kHz, or 500 Hz for a narrow signal. Both stations
+                           must use the same.
 
-On the radio: SSB data mode (USB-D, DATA-U or alike), speech processor off,
-noise reduction off, and a filter of about 3 kHz. Both stations must use the
-same sideband and dial frequency. The program does not set the frequency.
+Sound
+  Sound from the radio     the radio's USB sound device or your interface.
+  Hear                     Both channels, Left or Right: where the radio's
+                           sound is. If only one side carries it, choose that
+                           one: with Both the sound is half as strong, and the
+                           empty side adds its noise.
+  Sound to the radio       the same device. Never the computer's loudspeakers.
+  Transmit level           leave it for now. See part 4.
+  Timing                   leave Input latency and Output latency unset. The
+                           program then assumes usual values, and a contact has
+                           room for sound devices that are slower.
+
+Radio
+  How the radio is keyed. See part 3.
+
+Limits and recording
+  Radio's duty limit       what your radio's manual allows for long
+                           transmissions, often 50 % or less for data. The
+                           program warns past it and does not stop.
+  Record                   keeps all that is heard and played, in the folder
+                           you name. Turn it on for every test.
+
+On the radio: SSB data mode on the upper sideband (USB-D, DATA-U or alike), on
+40 and 80 m too. Speech processor off, noise reduction off, noise blanker off,
+and a filter of about 3 kHz. Both stations use the same dial frequency.
 
 Turn off your computer's system sounds, or send them to another device.
 
 
-3. BEFORE THE FIRST TRANSMISSION: A DUMMY LOAD
+3. THE RADIO
+
+"Radio keyed by" says what makes the radio transmit:
+
+  CAT (its own command)    the radio's control port. The best choice where the
+                           radio has one.
+  Serial port, RTS or DTR  a line of a serial port, as many interfaces do it.
+  Its VOX                  the radio switches by itself when it hears sound.
+
+CAT
+  Hamlib, which speaks to the radio, is in this package. There is nothing to
+  install and no other program to start.
+  1. Radio on CAT: choose your model. Type a part of its name to find it. "Beta"
+     or alike beside a name is how far Hamlib's own work on that radio has come.
+  2. Serial port: the radio's. If you do not know which, unplug the radio, press
+     "List devices again", plug it in and press it once more: the new one is it.
+     Some radios make two; try the other if the first does not answer.
+  3. Its speed: as in the radio's own menu, or "The radio's own", which is the
+     usual one for that model.
+  4. Sends sound from: shown where the radio can choose. Data (USB or rear) is
+     right for a USB cable. With the wrong one the radio sends silence, or the
+     sound of the room.
+  No other program may use the radio's port at the same time.
+
+  rigctld, the other way. If another program must reach the radio too, run
+  Hamlib's program rigctld yourself (it is not in this package). Choose the
+  radio "Hamlib NET rigctl", and under Host and port where rigctld listens. Left
+  empty, that is this computer, 127.0.0.1:4532.
+
+RTS or DTR
+  Choose the serial port of the interface. You may choose the radio under Radio
+  on CAT as well: the window then shows and sets its frequency. Its CAT port is
+  the same port unless you name another.
+
+VOX
+  Set VOX hang to the time the radio's menu has. It stays keyed that long after
+  the sound ends, and hears nothing meanwhile: a short hang is better. Set the
+  radio's VOX so that its own noise does not trip it.
+
+THE TEST OF THE KEYING
+  Turn the station off. In Settings, Radio, press Test. It asks first, then keys
+  the radio for under a second. It sends no sound, so an SSB radio shows that it
+  transmits, but no power. VOX has no such test. Watch the radio: it must go to
+  transmit and come back. Then read the answer:
+
+  Green, "The radio says it transmitted"
+      Keying works. Go on.
+  Green, "Only the radio shows whether it transmitted"
+      The command went out, and this radio or line cannot tell more. If you saw
+      it transmit, go on. If not, the port, the line or the radio's menu is
+      wrong.
+  Amber, "says it did not transmit"
+      The radio took the command and stayed in receive. Look in its menu for USB
+      SEND or PTT, check its mode, and turn off transmit inhibit. Test again.
+  Amber, "did not say in time" or "did not say for sure that it receives"
+      Watch the radio. If it is back in receive, test again. If it stays amber,
+      try another speed, and watch the radio in the first calls.
+  Red, with a reason
+      The radio was not reached or not keyed. Check that it is on, the model,
+      the port, the speed and the cable, and that no other program has the port.
+  Red, "Unkey it by hand"
+      The radio may still be transmitting. Turn it off at once, or pull the
+      cable. Only then press "The radio is not transmitting".
+
+THE DIAL
+  With a radio on CAT the window shows its frequency and mode, also when you
+  turn the radio's own knob. To set it: turn the station on, and while no call
+  is up click the frequency, type it in MHz (such as 7.102) and press Set. You
+  can set USB data or USB there too. The mode turns amber when it is not on the
+  upper sideband: other stations would not understand you.
+  During a call the radio is not asked, so the reading may be old. Without CAT
+  you set the radio by hand, and the window shows no frequency.
+  The program does not know your band limits. You do.
+
+
+4. BEFORE THE FIRST TRANSMISSION: A DUMMY LOAD
 
 Do this once for every radio and cable, in this order.
 
   [ ] In the radio's menu set USB SEND (also called PC KEYING, or PTT by RTS or
       DTR) to OFF, or to the very line you chose in Settings. A radio told to
       key by another line may transmit as soon as the program connects.
+      For the same reason leave "Port's other lines" (under Timing) at Low,
+      unless your interface takes its power from them.
   [ ] Set the radio's own time-out timer (TOT) to 30 seconds, or to the shortest
       time it offers above that. ProjectUltra never transmits for longer than 25
       seconds at a time. If the computer crashes, loses power or logs you out in
-      the middle of a transmission, a radio keyed by CAT (rigctld) goes on
-      transmitting, and this timer is the only thing that stops it.
+      the middle of a transmission, a radio keyed by CAT goes on transmitting,
+      and this timer is the only thing that stops it.
   [ ] Connect a dummy load in place of the antenna. Set the power low, 5 W or
       less.
+  [ ] Unless it is keyed by VOX: press Test in Settings, Radio. See part 3.
   [ ] Press Turn on, with the radio in sight. It must stay in receive.
-  [ ] Listen: the waterfall must move with the radio's noise. If the window
-      says "Too loud", turn down the radio's audio output. If it says "No sound
-      at all", check the cable and the chosen sound device.
+  [ ] Look at Audio: the waterfall must move with the radio's noise. If the
+      window says "Too loud", turn down the radio's audio output. If it says "No
+      sound at all", check the cable and the chosen sound device.
   [ ] Call any callsign. The radio must transmit, and go back to receive in the
       pauses between the calls.
   [ ] While it transmits, watch the ALC meter. Lower Transmit level, or the
       radio's USB input level, until the ALC only just stays at zero. Too much
       drive distorts the signal, disturbs your neighbours and is harder to
       decode.
-  [ ] Hang up. Then try Stop at once: the radio must go back to receive.
+  [ ] Hang up. Then call again and try Stop at once in the middle of a
+      transmission: the radio must go back to receive.
 
 Now connect the antenna and set the power your radio stands for long
 transmissions.
 
 
-4. ON THE AIR
+5. ON THE AIR
 
-LISTEN FIRST, for a minute, on the frequency and beside it. The program does
-not check whether the frequency is free: you do. It sends a call as soon as you
-press the button. If in doubt, ask by voice or Morse whether it is in use.
+LISTEN FIRST, yourself, for a minute, on the frequency and beside it. If in
+doubt, ask by voice or Morse whether it is in use.
 
-  - Write a message or choose a file, enter the other callsign, and press Call.
-    The window shows how long it should take, once that station was heard.
-  - A call from another station is not answered unless you say so: Answer no
-    calls, Ask me first, or Answer calls (by itself). With Answer calls your
-    radio transmits when nobody is there: stay in control of it.
-  - Hang up ends the contact in good order. Stop at once cuts everything.
+The program listens too. Before a call it wants 3 seconds with nothing heard, 5
+seconds at 500 Hz. Otherwise it says "Waiting: the frequency is in use" and
+calls once it is quiet. Hang up takes a waiting call back.
+  - It hears most voices, Morse, carriers, teletype and other stations of this
+    program.
+  - IT CAN MISS A SIGNAL: a weak or fading one, a voice in its pauses, and
+    signals that sound like steady noise, as some data modes do. At 500 Hz it
+    misses more. It cannot know of a station that your radio does not hear.
+  "Nothing heard" therefore does not mean that the frequency is free. You decide
+  that, and your ears count for more than the window.
+  - "Call anyway" sends this one call whatever is heard. Use it only when you
+    know that what it hears is no station, such as a local noise.
+
+  - Write a message or choose a file, press Queue message or Queue file, enter
+    the other callsign, and press Call. The window shows how long it should
+    take, once that station was heard.
+  - A call from another station is not answered unless you say so. With Answer
+    calls your radio transmits when nobody is there: stay in control of it.
+  - Tuning, under Signal, says how far off the other station is. The program
+    corrects it. From 50 Hz on, one of you should retune.
+  - The contact ends by itself once all is delivered, unless Keep a call open
+    is on. Hang up ends it earlier, in good order.
+  - Stop at once goes off the air in the middle of whatever is sent. The station
+    stays on and answers no calls until you press Answer again. If it says
+    "Station ID not sent yet", press Send the ID.
   - Closing the window ends the contact first. Close it again to stop at once.
 
 
-5. WHAT THE WARNINGS MEAN
+6. WHAT THE WARNINGS MEAN
 
   "Unkey the radio by hand"
       The radio may be transmitting and does not answer the command that ends
       it. Act at once: turn the radio off, or pull its interface cable. Then
-      find out why (cable, serial port, rigctld) before you go on. The warning
-      stays until the radio answers or you say that it is not transmitting.
+      find out why (cable, serial port, speed) before you go on. The warning
+      stays until the radio answers, or until you turn the station off and press
+      "The radio is not transmitting".
   "The station stopped: ..."
       The sound card or the keying failed, with the reason. The radio was
       released. Correct the cause and press Turn on.
@@ -111,12 +228,222 @@ press the button. If in doubt, ask by voice or Morse whether it is in use.
   "No sound at all"
       The input is perfectly silent: a wrong device, a loose cable, or a
       microphone permission that was refused (macOS).
+  "No sound comes in"
+      A call was given up because the input stayed silent for 10 seconds. It is
+      the cable or the sound device, not the other station.
+  "Listen first: off"
+      Calls go out whoever is on the frequency. Turn it on again in Settings.
   "past the radio's limit"
       You transmitted for a larger part of the time than you set as the radio's
       duty limit. Give it a rest, or use less power.
 
 
-6. WHERE THINGS ARE
+7. TESTING, STEP BY STEP
+
+Four tests, each one harder than the last. Do them in this order, and go on only
+when one has passed. What goes wrong is then in the part you just added.
+
+BEFORE EVERY TEST
+  - Settings, Limits and recording: turn Record on and name a folder. An hour
+    takes some 700 MB.
+  - Set the computer's clock right. Recordings are named by UTC time.
+  - Write down the version. It is in the package's name, and station_live
+    --version says it.
+
+WHEN SOMETHING FAILS, keep these:
+  - what you did, what you expected and what you saw, with the UTC time;
+  - a picture of the whole window, with "What happened" and Signal in it;
+  - the recording. With two stations, the recordings of both;
+  - the sound device, the radio and its settings: mode, filter, power, ALC;
+  - station.settings (part 8 says where it is). Your callsign is in it, and in
+    the sound of a recording: send them only to people who may have them.
+
+
+TEST 1: WINDOWS, A USB SOUND CARD AND A CABLE. NO RADIO.
+
+Shows that the sound path and the program work on that computer. The window
+calls a second station on the same computer, through the cable.
+
+You need a USB sound card and a cable from its output to its input. Nothing is
+transmitted. Do not use the computer's own loudspeakers or microphone.
+
+   1. Unpack the zip and start ultra_gui.exe. Windows may warn; see part 1.
+      See: the window opens, with Settings in front of it.
+   2. In Windows' sound settings: the USB card is not the default device, its
+      output is at about half, and its input's "enhancements" are off.
+   3. Settings, Station: your callsign, Listen first on.
+      Settings, Sound: the USB card for both. Leave the latencies unset.
+      Settings, Radio: Its VOX, and no radio on CAT.
+      Settings, Limits and recording: Record on, and a folder. Save.
+   4. Press Turn on.
+      See: "Listening", and the waterfall moves.
+      If "No sound at all" stays: check the cable. Some cards send perfect
+      silence when nothing plays. Then turn Listen first off for this test only.
+   5. Open a command window in the program's folder: in Explorer type cmd in the
+      address line and press Enter. Type
+        station_live --self-test
+        station_live --list
+      See: "self-test passed", and the USB card under capture and playback.
+   6. Start the second station there. Write it on one line, with the card's two
+      names exactly as the list has them:
+        station_live --me N1CALL --take-calls 1 --seconds 3600
+          --capture "INPUT NAME" --playback "OUTPUT NAME"
+      See: "answering calls: yes". It runs for an hour; Ctrl+C ends it at once.
+   7. In the window: write a short message, press Queue message, enter N1CALL
+      and press Call.
+      See: TRANSMITTING, then "In contact with N1CALL" after some 10 to 20
+      seconds, and "Delivered" beside the message soon after. The contact then
+      ends by itself. The other window says Connected and FileReceived (a
+      message counts as one).
+   8. While the station sends, look at Audio. While it listens to the other one
+      it must not say "Too loud". If it does, turn the card's output down.
+   9. Try Hear on Left, then on Right, with a call each.
+      See: at least one of them works. Keep the better one. A card with a single
+      channel refuses Right, and says so.
+  10. Send a file of about 20 kB.
+      See: Speed under Signal rises, clear groups of points beside the
+      waterfall, "Delivered", and no line "Cut" under Signal.
+  11. Play a spoken recording through the USB card with another program, and
+      press Call meanwhile.
+      See: "Waiting: the frequency is in use". Stop the recording: the call goes
+      out by itself some seconds later. If Listen first is off, skip this.
+  12. Call, and press Stop at once in the middle of a transmission.
+      See: the sound ends at once. Press Answer again and Send the ID if they
+      are offered.
+  13. Turn off, close the window, start it again.
+      See: the settings are still there.
+
+  Passed: 7, 10, 11 and 12 as described, three times in a row.
+  Write down: the card's name, which channel, the received peak in dB, the
+  highest Speed, and how long the file took.
+  When it fails, also: the text of the command window, and Windows' sample rate
+  for the card's input and output.
+
+
+TEST 2: ONE RADIO ON A DUMMY LOAD.
+
+Shows that the program keys the radio, always lets it go, and drives it cleanly.
+
+You need the radio, its cable, and a dummy load that stands its power.
+
+   1. Do the whole list in part 4, with the radio at its lowest power.
+      See: green in the keying test, and the radio back in receive every time.
+   2. With CAT: turn the radio's knob.
+      See: the window follows within a few seconds.
+      Then click the frequency in the window and set another one, and USB data.
+      See: the radio follows.
+   3. Call N1CALL, which nobody answers, and let it try to the end.
+      See: several transmissions, receive between them, then "did not take the
+      call". The power meter moves, the ALC stays at zero.
+   4. If you have a second receiver, listen to it with little gain.
+      See: a clean signal, nothing beside it, no hum and no computer sounds.
+   5. While it transmits, press Stop at once.
+      See: receive, at once.
+   6. While it transmits, pull the USB cable. Be ready to turn the radio off.
+      See: the window says that the station stopped or asks you to unkey the
+      radio. A radio keyed by CAT may stay in transmit until its time-out timer
+      ends it. That is what the timer is for: see that it does.
+   7. Plug it in again and press Turn on.
+      See: all works again. If not, press "List devices again" in Settings.
+
+  Passed: the radio never stayed in transmit, but in step 6 until its timer.
+  Write down: model, how it is keyed, port and speed, the keying test's words
+  and milliseconds, Transmit level, the radio's USB levels, power and ALC.
+  When it fails, also: what the radio's display showed, a short video of the
+  radio and the window together, and the radio's CAT and USB menu settings.
+
+
+TEST 3: TWO RADIOS, EACH ON ITS DUMMY LOAD, SIDE BY SIDE.
+
+Shows a whole contact between two real radios.
+
+You need two radios that passed test 2, two dummy loads and two computers.
+
+  NEVER connect one radio's antenna socket to the other's by a cable. One
+  transmission would destroy the other's receiver. The little that leaks from
+  the dummy loads is enough.
+
+   1. Set both to about 1 W, or the lowest they have. Put them some metres
+      apart.
+   2. Set both to the same free frequency and to USB data.
+   3. Key one with a steady tone or carrier for a moment and read the other's
+      S meter.
+      See: about S5 to S9. If it shows more, the receiver is overloaded: turn
+      its preamplifier off and its attenuator on, turn its RF gain down, or put
+      more distance or a wall between them. Then do it the other way round.
+   4. On both: Record on, Turn on. On the second: Answer calls.
+      See: neither window says "Too loud".
+   5. Send a short message from the first. Then from the second, with Answer
+      calls on the first.
+      See: "In contact with", then "Delivered" and "Received", both ways.
+   6. Send a file of about 20 kB each way.
+      See: "Delivered", and under Signal a steady SNR and a Speed that rises.
+      Save the received file and compare it with the original.
+   7. Look at Tuning. Under 50 Hz is good. Then turn one radio 30 Hz off and
+      call again.
+      See: Tuning shows about 30 Hz more or less, and the message arrives.
+   8. Set both to 500 Hz and repeat steps 5 and 6 with a file of 2 kB.
+   9. On the second choose Ask me first, and call it.
+      See: it says who is calling. Press Accept: it answers the next call.
+  10. In the middle of a file turn the second station's power off.
+      See: the first one gives up by itself and goes back to receive.
+  11. Turn Keep a call open on, on both, and send now and then for half an hour.
+      See: no contact lost, no "Cut", and both radios stay cool.
+
+  Passed: steps 5 to 8 three times in a row, with every file the same as its
+  original.
+  Write down: S meter both ways, distance, SNR, Speed, Tuning and the time each
+  file took, for both bandwidths and both directions.
+  When it fails, also: which of the two transmitted last, and both recordings.
+  If only one direction fails, change the radios' places and try again.
+
+
+TEST 4: ON THE AIR, 40 OR 80 M, TWO QRP RADIOS SOME 200 KM APART.
+
+Shows how it does with real noise, fading and other stations.
+
+Each operator needs a licence for the band and stays at the radio. Agree on a
+way to talk outside the radio: a telephone.
+
+   1. Agree on the time, two or three frequencies and the bandwidth. Choose them
+      where your licence and band plan allow data of that width. 2.8 kHz is as
+      wide as a voice. The signal lies above the dial frequency.
+      80 m is the likelier band for 200 km, mostly in the morning, the evening
+      and at night. 40 m may work around midday. A low horizontal antenna helps.
+   2. Both check the antenna's SWR, set 5 W or less, and set the ALC again
+      as in part 4: an antenna is not a dummy load.
+   3. Both listen by ear for a minute. If anyone is there, move.
+   4. Try your voices first, on the same frequency, or Morse.
+      If you cannot hear each other at all, wait for another hour or change the
+      band. The program can work below what an ear can copy, but the first try
+      should not depend on it.
+   5. Both: Record on, Turn on. The second station: Answer calls.
+   6. The first sends one short message.
+      See: "In contact with", then "Delivered". Note SNR, Tuning and Speed at
+      both ends.
+   7. The same from the second station.
+   8. Send a file of 1 kB, then one of 5 kB, each way. The window says how long
+      it should take. On a weak path begin with 200 bytes.
+   9. Change to 500 Hz on both and repeat steps 6 to 8. Then go back.
+  10. Lower the power, half each time, until a message does not arrive. Note the
+      last one that did. This says more than any contact at full power.
+  11. Do it again at another time of day, and on the other band.
+
+  What is normal: SNR moves up and down, Speed follows it, parts are sent again,
+  and a call may need more than one try. What is not: a message shown as
+  "Delivered" that did not arrive, a file that differs, a radio that stays in
+  transmit, or a program that stops.
+
+  Passed: messages both ways in three sessions on different days, and every file
+  that was "Delivered" the same as its original.
+  Write down for every try: UTC time, frequency, bandwidth, power and antenna at
+  both ends, SNR, Tuning, Speed, size, and how long it took or why it ended.
+  When it fails, also: both recordings, what each of you heard by ear, and the
+  noise and other stations on the frequency. A failed call with two good
+  recordings is worth more than ten that worked.
+
+
+8. WHERE THINGS ARE
 
   Settings     station.settings, in this folder:
      Windows   %APPDATA%\ProjectUltra
@@ -131,7 +458,7 @@ To remove the program, delete its folder (or the application) and that settings
 folder. It puts nothing else on the computer.
 
 
-7. THE COMMAND LINE
+9. THE COMMAND LINE
 
 station_live runs one station without the window. It is in the same folder; on
 macOS in ProjectUltra.app/Contents/MacOS, started from Terminal.
