@@ -143,6 +143,27 @@ std::string safeFileName(const std::string& name) {
     return isDeviceName(safe) ? "_" + safe : safe;
 }
 
+std::filesystem::path numberedPath(const std::filesystem::path& file, std::size_t number) {
+    if (number == 1) return file;
+    std::filesystem::path name = file.stem();
+    name += " (" + std::to_string(number) + ")";
+    name += file.extension();
+    return file.parent_path() / name;
+}
+
+std::optional<std::filesystem::path> keepAside(const std::filesystem::path& file,
+                                               std::string& error) {
+    std::error_code refused;
+    std::size_t number = 2;
+    while (std::filesystem::exists(numberedPath(file, number), refused))
+        ++number;
+    std::filesystem::path aside = numberedPath(file, number);
+    if (!refused) std::filesystem::rename(file, aside, refused);
+    if (!refused) return aside;
+    error = "\"" + pathText(file) + "\" cannot be kept under another name";
+    return std::nullopt;
+}
+
 Saved saveWhole(const std::filesystem::path& file, std::span<const std::uint8_t> bytes,
                 Existing existing, std::string& error) {
     const bool replace = existing == Existing::Replace;

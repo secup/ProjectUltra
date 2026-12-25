@@ -4,7 +4,8 @@
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
-#include <optional>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -42,6 +43,11 @@ struct ScratchFolder {
     }
 };
 
+std::string textOf(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
 link::DeliveredItem item(const std::string& name, std::size_t bytes) {
     link::DeliveredItem out{};
     out.metadata.type = link::ContentType::File;
@@ -55,23 +61,46 @@ link::DeliveredItem item(const std::string& name, std::size_t bytes) {
 ULTRA_TEST(rememberedCallsignsComeBackInTheirOrder) {
     const ScratchFile file("heard.txt");
     std::string error;
-    const auto none = loadNames(file.path(), error);
-    CHECK(none && none->empty() && error.empty());
+    NamesFile none(file.path());
+    CHECK(none.names().empty() && none.problem().empty());
     std::vector<wire::Callsign> names;
     for (const char* text : {"W1AW", "VE2ABC-10", "K1ABC"})
         names.push_back(wire::makeCallsign(text).value_or(wire::Callsign{}));
-    CHECK(saveNames(names, file.path(), error));
-    CHECK(loadNames(file.path(), error) == names);
+    CHECK(none.save(names, error));
+    CHECK(NamesFile(file.path()).names() == names);
     file.write("W1AW\r\n\r\nVE2ABC-10\r\nK1ABC");  // as an editor may leave it
-    CHECK(loadNames(file.path(), error) == names);
+    CHECK(NamesFile(file.path()).names() == names);
 }
 
-ULTRA_TEST(aLineThatIsNoCallsignIsNamedNotDropped) {
-    const ScratchFile file("heard.txt");
-    file.write("W1AW\nno such call\n");
+// A slip of the operator's costs its own line, and not even that: the file is kept as it was.
+ULTRA_TEST(aLineThatIsNoCallsignCostsNoOther) {
+    const ScratchFolder folder("remembered");
+    const std::filesystem::path path = folder.path / "heard.txt";
+    const std::string written = "W1AW\nno such call\nVE2ABC\n?\nK1ABC\n";
+    std::ofstream(path, std::ios::binary) << written;
+    NamesFile file(path);
+    CHECK(file.names().size() == 3);
+    CHECK(file.problem().find("2 lines") != std::string::npos);
+    CHECK(file.problem().find("line 2") != std::string::npos);
     std::string error;
-    CHECK(!loadNames(file.path(), error) && error.find("line 2") != std::string::npos);
-    CHECK(!loadNames(scratchFolder(), error) && !error.empty());  // a folder, not a file
+    CHECK(file.save(file.names(), error) && file.save(file.names(), error));
+    CHECK(folder.names() == std::vector<std::string>({"heard (2).txt", "heard.txt"}));
+    CHECK(file.problem().find("heard (2).txt") != std::string::npos);
+    CHECK(textOf(folder.path / "heard (2).txt") == written);
+    CHECK(textOf(path) == "W1AW\nVE2ABC\nK1ABC\n");
+}
+
+// Whatever stands in the file's place and cannot be read, here a folder, is moved, not replaced.
+ULTRA_TEST(aFileThatCannotBeReadIsKept) {
+    const ScratchFolder folder("remembered");
+    const std::filesystem::path path = folder.path / "heard.txt";
+    std::filesystem::create_directory(path);
+    std::ofstream(path / "inside") << "x";
+    NamesFile file(path);
+    CHECK(file.names().empty() && !file.problem().empty());
+    std::string error;
+    CHECK(file.save(file.names(), error));
+    CHECK(textOf(folder.path / "heard (2).txt" / "inside") == "x");
 }
 
 ULTRA_TEST(aReceivedFileNeverReplacesAnotherNorLeavesItsFolder) {

@@ -21,7 +21,7 @@ std::optional<std::filesystem::path> saveReceived(const std::filesystem::path& f
                                                   std::string& error);
 
 // Saves as they come, with nobody watching: so many bytes a UTC day and no more, since others
-// decide what is sent. The day's count is this run's.
+// decide what is sent. The day's count is this object's.
 class ReceivedFiles {
    public:
     ReceivedFiles(std::filesystem::path folder, std::uint64_t bytes_a_day)

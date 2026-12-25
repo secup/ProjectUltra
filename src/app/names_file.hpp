@@ -1,10 +1,9 @@
 #pragma once
 
 // The callsigns the monitor remembers, on disk: one a line, the least recently heard first. The
-// operator can read it, add to it and take from it.
+// operator can read it, and change it while nothing monitors.
 
 #include <filesystem>
-#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -13,14 +12,28 @@
 
 namespace ultra::app {
 
-// The file's callsigns; none yet where there is no file. No value, and `error` naming the line, for
-// a file that cannot be read or a line that is no callsign: such a file is the operator's to put
-// right, not to be replaced.
-std::optional<std::vector<wire::Callsign>> loadNames(const std::filesystem::path& file,
-                                                     std::string& error);
+class NamesFile {
+   public:
+    // Reads the file; none yet is no problem. A line that is no callsign is left out, and the rest
+    // kept.
+    explicit NamesFile(std::filesystem::path file);
 
-// Replaces the file whole (saveWhole).
-bool saveNames(std::span<const wire::Callsign> names, const std::filesystem::path& file,
-               std::string& error);
+    const std::vector<wire::Callsign>& names() const { return names_; }
+    // What could not be read, in plain words, and where the file was then kept; empty when
+    // everything was.
+    const std::string& problem() const { return problem_; }
+
+    // Replaces the file whole (saveWhole). One that was not read whole is first kept under another
+    // name, so nothing the operator wrote is lost; where that fails nothing is saved.
+    bool save(std::span<const wire::Callsign> names, std::string& error);
+
+   private:
+    void read();
+
+    std::filesystem::path file_;
+    std::vector<wire::Callsign> names_;
+    std::string problem_;
+    bool unread_ = false;  // the file on the disk holds something names_ does not
+};
 
 }  // namespace ultra::app

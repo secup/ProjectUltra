@@ -3,6 +3,7 @@
 // The operator's files, for every frontend: what is read to be sent, where what was received goes,
 // and where the settings live. A path in text is UTF-8 on every system.
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -28,6 +29,12 @@ std::optional<std::vector<std::uint8_t>> readToSend(const std::filesystem::path&
 // A name the other station gave, as one safe to save under here: no folder, no character a system
 // refuses, never empty.
 std::string safeFileName(const std::string& name);
+
+// The `number`th file of one name, side by side: "photo.jpg", "photo (2).jpg".
+std::filesystem::path numberedPath(const std::filesystem::path& file, std::size_t number);
+// Names a file anew beside itself, with the first number that is free. Its new path; else `error`.
+std::optional<std::filesystem::path> keepAside(const std::filesystem::path& file,
+                                               std::string& error);
 
 enum class Existing : std::uint8_t { Refuse, Replace };
 enum class Saved : std::uint8_t { Yes, Exists, Failed };

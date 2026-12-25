@@ -12,14 +12,6 @@ namespace {
 // looks at one more file.
 constexpr std::size_t kSameName = 1000;
 
-std::filesystem::path numbered(const std::filesystem::path& file, std::size_t number) {
-    if (number == 1) return file;
-    std::filesystem::path name = file.stem();
-    name += " (" + std::to_string(number) + ")";
-    name += file.extension();
-    return file.parent_path() / name;
-}
-
 }  // namespace
 
 std::optional<std::filesystem::path> saveReceived(const std::filesystem::path& folder,
@@ -27,7 +19,7 @@ std::optional<std::filesystem::path> saveReceived(const std::filesystem::path& f
                                                   std::string& error) {
     const std::filesystem::path file = folder / pathOf(safeFileName(item.metadata.name));
     for (std::size_t number = 1; number <= kSameName; ++number) {
-        std::filesystem::path free = numbered(file, number);
+        std::filesystem::path free = numberedPath(file, number);
         const Saved saved = saveWhole(free, item.bytes, Existing::Refuse, error);
         if (saved == Saved::Yes) return free;
         if (saved == Saved::Failed) return std::nullopt;
