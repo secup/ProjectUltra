@@ -12,8 +12,8 @@ namespace ultra::app {
 
 // The file's settings, a name it does not hold at its default; none, and `error` naming the line,
 // for a file that cannot be read, an unknown or repeated name or a value that does not parse. A
-// value parses here and is judged by planStation: a station out of range still loads, to be put
-// right. When supplied, source keeps the file and line of each value. Resolve both devices against
+// station out of range still loads, so the operator can put it right before starting.
+// When supplied, source keeps the file and line of each value. Resolve both devices against
 // the supplied list, or list locally only for numbered choices and leave names for the card to
 // open.
 std::optional<OperatorSettings> loadSettings(const std::filesystem::path& file, std::string& error,

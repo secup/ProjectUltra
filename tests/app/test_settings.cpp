@@ -217,8 +217,8 @@ ULTRA_TEST(theRefusalNamesTheFileAndLineEvenWhenTheStationJudgesTheValue) {
     for (const std::string& line : std::vector<std::string>{
              "tx_levl = 0.5", "callsign = BRAVO", "tx_level = 1.01", "bandwidth_hz = 2300",
              "keep_open = later", "keying = rts", "recording = on", "take_calls = never",
-             "tnc_command_port = 8301", "tnc_data_port = 65536", "tnc_bind = localhost",
-             "vox_hang_ms = 2540", "recording_folder = a\rb", std::string("capture = a\0b", 13)}) {
+             "tnc_data_port = 65536", "vox_hang_ms = 2540", "recording_folder = a\rb",
+             std::string("capture = a\0b", 13)}) {
         file.write("# heading\ncallsign = ALPHA\n" + line + "\n");
         const auto settings = loadSettings(file.path(), error, &source);
         if (settings) CHECK(!planStation(*settings, error, source));
@@ -253,27 +253,58 @@ ULTRA_TEST(aTimingRefusalNamesBothFileLinesButNeverAnOverride) {
     CHECK(error.find("line 3: output_latency_ms") != std::string::npos);
 }
 
-ULTRA_TEST(onlyUsableHostPortsAndNumericAddressesReachTheStationPlan) {
-    const ScratchFile file("ultra_settings_ports.txt");
+ULTRA_TEST(aStationStartsEvenWhenTheHostCannot) {
+    OperatorSettings settings = plain();
+    std::string error;
+    settings.tnc_data_port = settings.tnc_command_port;
+    CHECK(planStation(settings, error) && error.empty());
+    CHECK(!hostSettings(settings, error) && error == "use different command and data ports");
+    settings = plain();
+    settings.tnc_bind = "localhost";
+    CHECK(planStation(settings, error) && error.empty());
+    CHECK(!hostSettings(settings, error) && !error.empty());
+    CHECK(hostSettings(plain(), error) && error.empty());
+}
+
+ULTRA_TEST(theTransmitLevelIncludesBothLimits) {
+    const ScratchFile file("ultra_settings_level.txt");
     std::string error;
     SettingsSource source;
     for (const char* level : {"0.001", "1.0"}) {
-        file.write(
-            "callsign = ALPHA\ntnc_bind = 192.0.2.1\ntnc_command_port = 1\n"
-            "tnc_data_port = 65535\ntx_level = " +
-            std::string(level));
+        file.write("callsign = ALPHA\ntx_level = " + std::string(level));
         const auto settings = loadSettings(file.path(), error, &source);
         CHECK(settings && planStation(*settings, error, source));
         if (!settings) return;
         CHECK(saveSettings(*settings, file.path(), error));
         CHECK(loadSettings(file.path(), error) == settings);
     }
-    CHECK(refused([](OperatorSettings& s) { s.tnc_command_port = 0; }));
-    CHECK(refused([](OperatorSettings& s) { s.tnc_data_port = 0; }));
-    CHECK(refused([](OperatorSettings& s) { s.tnc_data_port = s.tnc_command_port; }));
+}
+
+ULTRA_TEST(theHostChecksItsOwnAddressAndPorts) {
+    const ScratchFile file("ultra_settings_ports.txt");
+    SettingsSource source;
+    std::string error;
+    for (const char* line : {"tnc_bind = localhost", "tnc_command_port = 8301",
+                             "tnc_data_port = 8300", "tnc_command_port = 0", "tnc_data_port = 0"}) {
+        file.write("callsign = ALPHA\n" + std::string(line));
+        const auto settings = loadSettings(file.path(), error, &source);
+        CHECK(settings && planStation(*settings, error, source));
+        if (!settings) return;
+        CHECK(!hostSettings(*settings, error, source));
+        CHECK(error.starts_with(pathText(file.path()) + ", line 2: tnc_"));
+    }
+    file.write("tnc_bind = 192.0.2.1\ntnc_command_port = 1\ntnc_data_port = 65535\n");
+    const auto settings = loadSettings(file.path(), error, &source);
+    CHECK(settings && hostSettings(*settings, error, source));
+    if (!settings) return;
+    CHECK(saveSettings(*settings, file.path(), error));
+    CHECK(loadSettings(file.path(), error) == settings);
+    OperatorSettings host = *settings;
     for (const char* bad : {"", "1.2.3", ".2.3.4", "1.2..4", "1.2.3.", "1.2.3.4.", "01.2.3.4",
-                            "127.0.0.256", "127.0.0.1:1", "+1.2.3.4", "::1"})
-        CHECK(refused([bad](OperatorSettings& s) { s.tnc_bind = bad; }));
+                            "127.0.0.256", "127.0.0.1:1", "+1.2.3.4", "::1"}) {
+        host.tnc_bind = bad;
+        CHECK(!hostSettings(host, error) && !error.empty());
+    }
 }
 
 ULTRA_TEST(listNumbersBecomeUniqueNamesAndStayNamesWhenTheListChanges) {

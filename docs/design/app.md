@@ -10,11 +10,12 @@ one library, so a change here reaches all of them. It holds no modem logic and n
 - **`app/operator_settings.hpp`:** `OperatorSettings`, in an operator's units (callsign, sound card
   names, VOX times, transmit level, band, how calls are answered, the duty rating).
   `planStation` turns them into the engine's settings and the card's, or refuses them in plain
-  words. It is the only such check: `station_live` runs it too.
+  words. The window and `station_live` need only this check. The TNC first checks its IPv4
+  address and two distinct ports with `hostSettings`. These fields have no bearing on the radio.
 - **`app/settings_file.hpp`** reads one `name = value` per line. Blank lines and lines starting
   with `#` after whitespace are ignored. A value can contain `#` and `=`. An unknown or repeated
   name or an unreadable value fails the file. `SettingsSource` keeps the original line for each
-  setting so `planStation` can point to a value out of range. Overrides drop their source entry.
+  setting so a refusal can point to the value out of range. Overrides drop their source entry.
   `createSettings` writes commented defaults from the same list of fields as `saveSettings`
   and refuses even an empty existing file. An ordinary save still replaces the file.
   A device number counts from one in its direction's list. Only the full unique name is saved.

@@ -1,7 +1,6 @@
 #pragma once
 
-// What an operator sets, in an operator's units, and the station it makes: every frontend reads
-// the same settings and refuses the same ones (docs/design/app.md).
+// Every frontend reads the same settings and checks the station it makes (docs/design/app.md).
 
 #include <cstddef>
 #include <cstdint>
@@ -81,6 +80,10 @@ const char* keyingName(audio::PttKind kind);
 std::optional<audio::PttKind> keyingNamed(const std::string& name);
 // What a command of this kind is taken to need until one is measured.
 double firstCommandMs(audio::PttKind kind);
+
+// Only the TNC needs an address and two ports. Check them before planning its station.
+bool hostSettings(const OperatorSettings& settings, std::string& error,
+                  const SettingsSource& source = {});
 
 // The station and card of `settings`, checked before any device opens; none, and `error` in plain
 // words, when a value is out of range or no station may run on them.
