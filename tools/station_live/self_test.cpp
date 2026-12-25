@@ -54,16 +54,17 @@ void keyingChecks() {
     std::string error;
     const auto vox = planOf({"--me", "VE2ABC"}, error);
     expect(vox && vox->station.ptt.kind == audio::PttKind::Vox && !vox->keep_open &&
-               !vox->station.station.record_to,
-           "VOX, no recording and a call that ends, unless asked for");
-    const auto serial = planOf({"--me", "VE2ABC", "--keying", "rts", "--keying-port", "COM3",
-                                "--keep-open", "1", "--recording-folder", "here"},
-                               error);
+               !vox->station.station.record_to && vox->station.station.listen_first,
+           "VOX, listening first, no recording and a call that ends, unless asked for");
+    const auto serial =
+        planOf({"--me", "VE2ABC", "--keying", "rts", "--keying-port", "COM3", "--keep-open", "1",
+                "--listen-first", "0", "--recording-folder", "here"},
+               error);
     expect(serial && serial->station.ptt.kind == audio::PttKind::SerialRts &&
                serial->station.ptt.port == "COM3" && serial->keep_open &&
-               serial->station.station.record_to &&
+               serial->station.station.record_to && !serial->station.station.listen_first &&
                serial->station.station.keying.method == audio::KeyingMethod::Ptt,
-           "a serial line, a call kept open and a recording");
+           "a serial line, a call kept open, no listening and a recording");
     expect(refused({"--me", "VE2ABC", "--keying", "dtr"}), "a serial line with no port");
     expect(refused({"--me", "VE2ABC", "--keying", "cat"}), "an unknown keying");
     expect(refused({"--me", "VE2ABC", "--keying", "rigctld", "--rigctld-port", "0"}),

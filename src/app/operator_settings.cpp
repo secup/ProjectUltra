@@ -203,6 +203,7 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
     station.band = settings.band;
     station.ofdm_rate = engine::ofdmRatePolicy(settings.band);
     station.answering = settings.answering;
+    station.listen_first = settings.listen_first;
     station.decode_bound = kDecodeBound;
     station.keying = keyingOf(settings, plan.card);
     setDuty(settings, station);

@@ -48,6 +48,9 @@ struct OperatorSettings {
     Band band = Band::Wide;
     // What a station that calls gets: only when the operator says so is it answered.
     session::Answering answering = session::Answering::Off;
+    // Hears that the frequency is free before it places a call (engine.md, Listening first). Every
+    // frontend says so for as long as it is off.
+    bool listen_first = true;
     // A call this station places stays up once its items are received, and the turn passes between
     // the stations until one of them hangs up (link.md, Turn hand-over).
     bool keep_open = false;

@@ -14,6 +14,8 @@ one library, so a change here reaches all of them. It holds no modem logic and n
   the settings behind the first refusal, including every active term in a joint timing limit.
   These names match the settings file even when the operator entered a value in the window.
   On success the list is empty.
+  A station made here listens before it calls (engine.md, Listening first) unless `listen_first` is
+  off, and every frontend says so for as long as it is off.
 - **`app/settings_file.hpp`** reads one `name = value` per line. Blank lines and lines starting
   with `#` after whitespace are ignored. A value can contain `#` and `=`. An unknown or repeated
   name or an unreadable value fails the file. `SettingsSource` keeps the original line for each
