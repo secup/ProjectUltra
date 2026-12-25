@@ -1128,8 +1128,9 @@ digital; a frontend sets it, and shows it while it is off.
 - The receiving side feeds `rx::ChannelSense` (rx.md, Is the frequency in use), on the band this
   station calls on, every sample with whether the radio could hear it. Its reading reaches control
   with the receiver's progress. `FrequencyWatch` decides, in each step such a key-down is due.
-- **A call's first key-down and a lone Ident** (`AirUse::Opens`) need `Clear` for 3 s, longer than a
-  voice pauses. A station that has been running has listened already, so on a free frequency nobody
+- **A call's first key-down and a lone Ident** (`AirUse::Opens`) need `Clear` for
+  `ChannelSense::clearSamples(band)`, 3 s wide and 5 s at 500 Hz: a voice reads clear in its pauses,
+  and a weak one between its louder words (rx.md has the odds). A station that has been running has listened already, so on a free frequency nobody
   waits. **A call's again** (`Repeats`) needs `Clear` alone: the sensor's verdict after this station's
   own signal comes inside the reply wait. The whole series of an unanswered call keys at the same
   moments as without listening (test_station_listen). A frame under way (`receiving`) holds back

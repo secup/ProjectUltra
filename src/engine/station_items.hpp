@@ -31,8 +31,8 @@ namespace ultra::engine {
 // that starts at t (its input period [t, t + P) already buffered, the card's contract) delivers
 // what is stamped at or before t + P. Control then decides at that callback's start, t.
 struct RxItem {
-    std::optional<rx::RxEvent> event;
-    std::optional<rx::AckEvent> ack;  // an ACK window's outcome
+    std::optional<rx::RxEvent> event = std::nullopt;
+    std::optional<rx::AckEvent> ack = std::nullopt;  // an ACK window's outcome
     SampleTime decided_through = 0;
     SampleTime at = 0;
     // The progress item's alone: queued after its push's events, it proves they all reached

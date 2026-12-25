@@ -17,6 +17,7 @@
 #include "rx/sense_prefix.hpp"
 #include "rx/sense_spectrum.hpp"
 #include "rx/sense_sweep.hpp"
+#include "rx/sense_voice.hpp"
 
 namespace {
 
@@ -28,6 +29,7 @@ constexpr bool kMeasuring = ultra::test::kMeasuringBuild;
 constexpr double kChance = 1e-2;
 constexpr std::size_t kFrames = 8;
 constexpr std::size_t kBlocks = 8;
+constexpr std::size_t kVoiceBlocks = 13;
 
 // Every test of the sensor on one stream, each wrong with probability kChance a block.
 struct Tests {
@@ -40,6 +42,7 @@ struct Tests {
           prefix(band, kBlocks, kChance),
           level(kFrames, sent.count(), kChance),
           change(kFrames, kFrames * (kBlocks - 1), sent.count(), kChance),
+          voice(band, kFrames, kVoiceBlocks, kChance),
           block_limit(lineLimit(kFrames)),
           window_limit(lineLimit(kFrames * kBlocks)),
           past(sent.count()) {}
@@ -54,6 +57,7 @@ struct Tests {
         chips.add(spectrum.phases());
         prefix.add(spectrum.phases());
         const auto band = spectrum.power().subspan(sent.first, sent.count());
+        voice.add(spectrum.power());
         level.add(std::accumulate(band.begin(), band.end(), 0.0F));
     }
 
@@ -62,6 +66,7 @@ struct Tests {
         sweep.close();
         chips.close();
         prefix.close();
+        voice.close();
         level.close(true);
     }
 
@@ -71,7 +76,7 @@ struct Tests {
         return false;
     }
 
-    std::array<bool, 7> wrong() {
+    std::array<bool, 8> wrong() {
         for (std::size_t k = 0; k < past.size(); ++k)
             past[k] = lines.window()[sent.first + k] - lines.block()[sent.first + k];
         const auto block = lines.block().subspan(sent.first, sent.count());
@@ -81,7 +86,8 @@ struct Tests {
                 sweep.strength() > 1.0,
                 chips.strength() > 1.0,
                 prefix.strength() > 1.0,
-                level.strength() > 1.0};
+                level.strength() > 1.0,
+                voice.strength() > 1.0};
     }
 
     SenseBins sent;
@@ -92,6 +98,7 @@ struct Tests {
     PrefixSense prefix;
     LevelSense level;
     ChangeSense change;
+    VoiceSense voice;
     double block_limit;
     double window_limit;
     std::vector<float> past;
@@ -101,7 +108,7 @@ ULTRA_TEST(channelSenseLaws) {
     const int looks = kMeasuring ? 20000 : 1500;
     for (const Band band : kBands) {
         Tests tests(band);
-        std::array<int, 7> wrong{};
+        std::array<int, 8> wrong{};
         sim::Random random(81451);
         std::vector<float> hop(kSenseHopSamples);
         for (int look = 0; look < looks;) {
