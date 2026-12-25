@@ -22,16 +22,22 @@ def programs_in(folder):
     return [path for path in sorted(folder.iterdir()) if path.is_file()]
 
 
-def loads(binary):
-    """{library: where it was found, or None}, those of its libraries included."""
+def loaded(said):
+    """{library: where it was found, or None} from what ldd says."""
     found = {}
-    for line in run("ldd", binary).splitlines():
-        words = line.split()
-        if "=>" in words:
-            found[words[0]] = None if "not found" in line else Path(words[2])
-        elif words:
-            found[Path(words[0]).name] = Path(words[0])
+    for line in said.splitlines():
+        line = re.sub(r" \(0x[0-9a-f]+\)$", "", line.strip())  # where it was loaded
+        name, arrow, place = line.partition(" => ")
+        if arrow:
+            found[name] = None if place == "not found" else Path(place)
+        elif ".so" in line:
+            found[Path(line).name] = Path(line)
     return found
+
+
+def loads(binary):
+    """The libraries `binary` loads, those of its libraries included."""
+    return loaded(run("ldd", binary))
 
 
 def lay_out(programs, package, _version):

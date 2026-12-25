@@ -28,7 +28,8 @@ Every package holds `ultra_gui`, `station_live`, `GUIDE.txt` for the operator, `
 - **`try_package.sh`, `try_package.ps1`** run an unpacked package on a machine without the build
   tools: each program starts and says the version, lists sound devices and radios, and passes its
   self-test. They open no sound card and no port. With `--window` (`-Window`), for a machine with a
-  screen, the real window opens too and reads its picture back (`ultra_gui --check-window`). A Windows container has no screen: that try is for the runner itself.
+  screen, the real window opens too and reads its picture back (`ultra_gui --check-window`). A
+  Windows container has no screen: that try is for the runner itself.
 - **On Windows the packaged SDL2 must hold its Direct3D 11 renderer**, or `package.py` refuses the
   package: with Direct3D 9, SDL2's own first choice, the window stayed black.
 - **CI:** `.github/workflows/packages.yml`, started by hand only: ci.yml with `packages` ticked. It
