@@ -1,8 +1,9 @@
 # Runs an unpacked Windows package as a new operator's machine would: with a path that leads to
-# Windows alone. No sound card and no serial port is opened.
+# Windows alone. No sound card and no serial port is opened. Where there is a screen, -Window also
+# opens the real window, which reads its own picture back.
 #
-#   powershell -File packaging\try_package.ps1 FOLDER
-param([Parameter(Mandatory)][string]$Folder)
+#   powershell -File packaging\try_package.ps1 FOLDER [-Window]
+param([Parameter(Mandatory)][string]$Folder, [switch]$Window)
 $ErrorActionPreference = 'Stop'
 
 $package = (Resolve-Path $Folder).Path
@@ -34,6 +35,7 @@ Test-Program 'playback' 'station_live.exe' '--list'
 Test-Program 'Yaesu FT-891' 'station_live.exe' '--radios'
 Test-Program '' 'station_live.exe' '--self-test'
 Test-Program '' 'ultra_gui.exe' '--self-test'
+if ($Window) { Test-Program '' 'ultra_gui.exe' '--check-window' }
 foreach ($file in 'GUIDE.txt', 'licences\LGPL-2.1.txt') {
     if (-not (Test-Path "$package\$file")) { throw "$file is missing" }
 }

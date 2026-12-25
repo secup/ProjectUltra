@@ -33,6 +33,14 @@ class Packaging(unittest.TestCase):
         for name in ("VCRUNTIME140.dll", "MSVCP140.dll", "VCRUNTIME140_1.dll", "SDL2.dll"):
             self.assertIsNone(windows.PLAIN.fullmatch(name))
 
+    def test_a_window_that_cannot_draw_with_direct3d_11_is_refused(self):
+        window = self.package / "ultra_gui.exe"
+        program = (self.package / "rigctl.exe").read_bytes()
+        window.write_bytes(program)
+        self.assertEqual(len(windows.missing_libraries(self.package)), 1)
+        window.write_bytes(program + b"\0d3d11.dll\0")
+        self.assertEqual(windows.missing_libraries(self.package), [])
+
     def test_every_library_has_its_licence_and_an_unknown_one_is_refused(self):
         bundled = [path.name for path in self.package.glob("*.dll")]
         parts.write(self.package, "1.0", "windows", bundled, "Windows")

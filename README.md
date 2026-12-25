@@ -312,7 +312,8 @@ warning on a large file at a low SNR. The TNC's stream (unknown size, typed text
 goes in compressed chunks, after a short wait to batch keystrokes (Windows).
 
 - Packages with everything included ([packaging](packaging/README.md)): the macOS one is built and
-  tried. Left: the first run of the packages workflow (Windows, Linux, Raspberry Pi and the pinned
+  tried. Left: `--window` in the workflow's tries on macOS and Windows once the window knows
+  `--check-window`, the first run of the packages workflow (Windows, Linux, Raspberry Pi and the pinned
   libraries are untried), a try on an operator's own computer, the host interface's program, CAT in
   the operator's guide once the window has it, a licence for v2 itself, which it still lacks, and an
   icon.

@@ -81,9 +81,19 @@ def imports(binary):
     return names
 
 
+def can_draw(window):
+    """Whether SDL2 in it has its Direct3D 11 renderer: nothing else in SDL2 loads this DLL, and it
+    does so as it runs, so no import table names it. With Direct3D 9 the window may stay black."""
+    return b"\0d3d11.dll\0" in window.read_bytes()
+
+
 def missing_libraries(package):
     inside = {path.name.lower() for path in package.iterdir()}
-    return [f"{binary.name} loads {name}"
-            for binary in sorted(package.iterdir()) if binary.suffix.lower() in (".exe", ".dll")
-            for name in imports(binary)
-            if name.lower() not in inside and not PLAIN.fullmatch(name)]
+    faults = [f"{binary.name} loads {name}"
+              for binary in sorted(package.iterdir()) if binary.suffix.lower() in (".exe", ".dll")
+              for name in imports(binary)
+              if name.lower() not in inside and not PLAIN.fullmatch(name)]
+    window = package / "ultra_gui.exe"
+    if window.is_file() and not can_draw(window):
+        faults.append(f"{window.name} holds an SDL2 without its Direct3D 11 renderer")
+    return faults

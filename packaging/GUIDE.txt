@@ -58,7 +58,11 @@ Do this once for every radio and cable, in this order.
   [ ] In the radio's menu set USB SEND (also called PC KEYING, or PTT by RTS or
       DTR) to OFF, or to the very line you chose in Settings. A radio told to
       key by another line may transmit as soon as the program connects.
-  [ ] Set the radio's own transmit time-out, if it has one, to a few minutes.
+  [ ] Set the radio's own time-out timer (TOT) to 30 seconds, or to the shortest
+      time it offers above that. ProjectUltra never transmits for longer than 25
+      seconds at a time. If the computer crashes, loses power or logs you out in
+      the middle of a transmission, a radio keyed by CAT (rigctld) goes on
+      transmitting, and this timer is the only thing that stops it.
   [ ] Connect a dummy load in place of the antenna. Set the power low, 5 W or
       less.
   [ ] Press Turn on, with the radio in sight. It must stay in receive.

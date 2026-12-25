@@ -1,9 +1,10 @@
 #!/bin/sh
 # Runs an unpacked macOS or Linux package as a new operator's machine would: no home, none of this
 # shell's environment, and on macOS nothing of Homebrew's in reach. No sound card and no serial port
-# is opened, and nothing is written.
+# is opened, and nothing is written. Where there is a screen, --window also opens the real window,
+# which reads its own picture back.
 #
-#   sh packaging/try_package.sh FOLDER
+#   sh packaging/try_package.sh FOLDER [--window]
 set -eu
 
 package=$(cd "$1" && pwd)
@@ -47,6 +48,9 @@ try "playback" station_live --list
 try "Yaesu FT-891" station_live --radios
 try "" station_live --self-test
 try "" ultra_gui --self-test
+if [ "${2:-}" = --window ]; then
+    try "" ultra_gui --check-window
+fi
 test -s "$package/GUIDE.txt"
 test -s "$package/licences/LGPL-2.1.txt"
 echo "The package runs."
