@@ -21,6 +21,7 @@ namespace ultra::rig {
 struct RadioStep {
     enum class Kind : std::uint8_t {
         Connect,
+        Release,
         ReadPtt,
         ReadFrequency,
         ReadMode,
@@ -36,13 +37,17 @@ struct RadioStep {
 struct RadioAnswer {
     bool done = false;
     bool answered = false;   // the radio did answer, if only to refuse
-    bool connected = false;  // the connection is still good
+    bool connected = false;  // the connection is still open, answered or not
     std::string error{};
     std::optional<std::int64_t> frequency_hz{};
     std::optional<std::string> mode{};
     std::optional<bool> transmitting{};
     std::chrono::steady_clock::duration took{};
 };
+
+// Between the two looks at whether a radio just opened transmits: the line pulse of the opening is
+// over by then.
+inline constexpr std::chrono::milliseconds kSettles{300};
 
 class RadioDesk {
    public:
@@ -56,8 +61,9 @@ class RadioDesk {
     // PttLine's thread: the command to send now, if any; answer() must follow it.
     std::optional<RadioStep> next(Clock::time_point now);
     void answer(const RadioStep& step, const RadioAnswer& got, Clock::time_point now);
-    // The same thread: a key command's outcome, and the line's end.
-    void keyed(bool connected, const std::string& error);
+    // The same thread: a key command's outcome, `opened` when it had to open the connection for
+    // it, and the line's end.
+    void keyed(bool connected, bool opened, const std::string& error);
     void closed();
 
     // Any thread.
@@ -66,6 +72,7 @@ class RadioDesk {
     RadioState state(Clock::time_point now) const;
 
    private:
+    void openedAgain(bool released);
     std::optional<RadioStep> choose(RadioUse allowed, Clock::time_point now);
     void drop();
     bool busy() const;  // a wish is not done: no other is taken, so every step out is its own
@@ -79,6 +86,9 @@ class RadioDesk {
     std::string link_fault_;        // until the radio does as it is told again
     std::string wish_fault_;        // the operator's last wish: said until the next one
     std::size_t read_next_ = 0;     // the reads by themselves take turns
+    bool release_owed_ = false;     // a connection opened again: the opening may have keyed it
+    int looks_owed_ = 0;            // and whether it transmits is asked, pause or not
+    bool looking_ = false;          // the step out is one of these
     int on_air_ = 0;                // readings in a row of a released radio that transmits
     RadioState known_;
     std::optional<Clock::time_point> read_at_;  // the frequency's last reading
@@ -87,6 +97,7 @@ class RadioDesk {
     Clock::time_point look_at_{};               // nothing to decide before it
     Clock::time_point read_due_{};
     Clock::time_point connect_due_{};
+    Clock::time_point check_due_{};  // what an opening left owed
     Clock::time_point held_until_{};
 };
 

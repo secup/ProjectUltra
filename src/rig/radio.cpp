@@ -36,6 +36,9 @@ RadioAnswer carryOut(HamlibLink& link, const RadioStep& step) {
         case Kind::Connect:
             got.done = link.open(kAnswerConnecting);
             break;
+        case Kind::Release:
+            got.done = link.key(false);
+            break;
         case Kind::ReadPtt:
             got.transmitting = link.transmitting();
             got.done = got.transmitting.has_value();
@@ -62,10 +65,6 @@ RadioAnswer carryOut(HamlibLink& link, const RadioStep& step) {
     return got;
 }
 
-// Between the two looks at whether a radio just opened transmits: the line pulse of the opening is
-// over by then.
-constexpr std::chrono::milliseconds kSettles{300};
-
 std::string warningOf(const RadioConfig& config) {
     const RadioModel* model = findRadioModel(config.model);
     if (model == nullptr || !holdsRts(*model)) return {};
@@ -90,9 +89,10 @@ class RadioSwitch : public audio::PttSwitch {
     bool set(bool keyed) override {
         if (!keys_) return !beside_ || beside_->set(keyed);
         const auto sent = Clock::now();
-        const bool ready = link_->isOpen() || link_->open(kAnswerConnecting);
-        const bool done = ready && Clock::now() - sent < kConnectedInTime && link_->key(keyed);
-        radio_->desk_->keyed(link_->isOpen(), link_->error());
+        const bool opened = !link_->isOpen() && link_->open(kAnswerConnecting);
+        const bool done =
+            link_->isOpen() && Clock::now() - sent < kConnectedInTime && link_->key(keyed);
+        radio_->desk_->keyed(link_->isOpen(), opened, link_->error());
         return done;
     }
 
@@ -147,7 +147,7 @@ std::optional<OpenedRadio> Radio::open(const RadioConfig& config, std::function<
     }
     const std::shared_ptr<Radio> radio(
         new Radio(std::make_unique<RadioDesk>(std::move(use), keys, warningOf(config))));
-    radio->desk_->keyed(true, {});
+    radio->desk_->keyed(true, false, {});
     const auto read = [&](Kind kind) {
         const RadioStep step{.kind = kind};
         if (link->isOpen()) radio->desk_->answer(step, carryOut(*link, step), Clock::now());

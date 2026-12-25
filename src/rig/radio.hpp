@@ -23,7 +23,7 @@ inline constexpr std::chrono::milliseconds kReadEvery{500};
 inline constexpr const char* kStuckOnAir = "The radio is transmitting. Unkey it by hand.";
 
 struct RadioState {
-    bool connected = false;
+    bool connected = false;  // open: with an error beside it the radio did not answer the last time
     std::optional<std::int64_t> frequency_hz{};  // as last read
     std::string mode{};                          // Hamlib's name for it: USB, PKTUSB; empty: unread
     std::optional<double> age_s{};               // since the frequency was read

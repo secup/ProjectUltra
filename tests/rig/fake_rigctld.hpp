@@ -32,6 +32,7 @@ class FakeRigctld {
     std::atomic<int> delay_ms{0};          // before every answer
     std::atomic<bool> stuck{false};        // it transmits, whatever it is told
     std::atomic<bool> keyed{false};        // the radio, as last told
+    std::atomic<int> openings{0};  // by Hamlib, which asks for the radio's state once in each
     std::atomic<int> key_commands{0};
     std::atomic<int> reads{0};  // of PTT, frequency and mode
     std::atomic<std::int64_t> hz{7'074'000};

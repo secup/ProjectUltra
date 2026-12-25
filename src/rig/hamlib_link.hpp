@@ -26,6 +26,9 @@ inline constexpr std::chrono::milliseconds kClosing{220};
 // The longest a network radio's host may take to accept a connection.
 inline constexpr std::chrono::milliseconds kReach{300};
 
+// Whether a command that ended with Hamlib's `code` leaves the connection of no more use.
+bool losesConnection(RadioPort port, int code);
+
 class HamlibLink {
    public:
     // Checks `config` and looks its host up, once: a later connection waits for no look-up. None,
@@ -35,7 +38,7 @@ class HamlibLink {
     HamlibLink(const HamlibLink&) = delete;
     HamlibLink& operator=(const HamlibLink&) = delete;
 
-    // Connects, waiting `answer` for each of the radio's answers.
+    // Connects, waiting `answer` for each of the radio's answers. A connection still open stays.
     bool open(std::chrono::milliseconds answer);
     void close();
     bool isOpen() const { return rig_ != nullptr; }
