@@ -110,7 +110,7 @@ void theFullPages(Pictures& pictures) {
     theSettingsOf(pictures, settings, SettingsPage::Limits, "63-settings-limits");
     settings.ptt = {.kind = audio::PttKind::SerialRts, .port = "/dev/cu.usbserial-10"};
     theSettingsOf(pictures, settings, SettingsPage::Radio, "64-settings-rts");
-    settings.ptt.kind = audio::PttKind::Rigctld;
+    settings.ptt.kind = audio::PttKind::Cat;
     settings.command_latency_ms = 5000.0;
     theSettingsOf(pictures, settings, SettingsPage::Radio, "65-settings-radio-wrong");
 }

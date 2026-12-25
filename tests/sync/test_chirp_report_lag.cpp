@@ -10,6 +10,7 @@
 #include "chirp_air.hpp"
 #include "sim/noise.hpp"
 #include "sync/chirp.hpp"
+#include "sync/chirp_correlator.hpp"
 #include "sync/chirp_detector.hpp"
 
 namespace ultra::sync {
@@ -177,6 +178,31 @@ ULTRA_TEST(aShortCallsBoundIsMetAt500Hz) {
     for (const Air& air : airs) {
         checkOnTimeAt500Hz(air, kBound);
         checkOnTimeAt500Hz(air, least);
+    }
+}
+
+// A chirp waits for its rivals from when its second sweep is known, the correlator's lag after that
+// sweep's start and the tracker's closing, until it is reported, with no gap. What a station leaves
+// its radio alone by (chirpWaiting).
+ULTRA_TEST(aChirpHeardWholeWaitsUntilItIsReported) {
+    for (const ChirpGeometry* geometry : {&kWideChirp, &kNarrowChirp}) {
+        const Air air{.snr_db = 0.0, .seed = 3, .geometry = geometry, .quiet_samples = 240'000};
+        const std::vector<float> audio = received(air);
+        ChirpDetector detector(*geometry, 1.0);
+        std::vector<ChirpDetection> found;
+        std::optional<SampleTime> waits;
+        for (std::size_t at = 0; at < audio.size() && found.empty(); ++at) {
+            detector.push(std::span(audio).subspan(at, 1), found);
+            const bool waiting = detector.chirpWaiting(0);
+            CHECK(!waits || waiting || !found.empty());
+            if (waiting && !waits) waits = static_cast<SampleTime>(at);
+        }
+        CHECK(waits && found.size() == 1);
+        if (!waits || found.empty()) return;
+        const SampleTime known =
+            found[0].start + sweepSpacingSamples(*geometry) + ChirpCorrelator(*geometry).lag();
+        CHECK(*waits > known && *waits <= known + 3 * kChirpMargin);
+        CHECK(!detector.chirpWaiting(0));
     }
 }
 

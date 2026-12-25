@@ -60,11 +60,6 @@ bool read(const std::string& text, audio::PttKind& value) {
     value = kind.value_or(value);
     return kind.has_value();
 }
-bool read(const std::string& text, std::uint16_t& value) {
-    const char* const end = text.data() + text.size();
-    const auto result = std::from_chars(text.data(), end, value);
-    return result.ec == std::errc{} && result.ptr == end;
-}
 bool read(const std::string& text, Band& value) {
     value = text == "500" ? Band::Narrow : Band::Wide;
     return text == "500" || text == "2800";
@@ -88,9 +83,6 @@ std::optional<std::string> written(session::Answering value) {
 std::optional<std::string> written(audio::PttKind value) {
     return keyingName(value);
 }
-std::optional<std::string> written(std::uint16_t value) {
-    return std::to_string(value);
-}
 std::optional<std::string> written(Band value) {
     return value == Band::Narrow ? "500" : "2800";
 }
@@ -103,8 +95,10 @@ void eachSetting(Settings& s, const Visit& visit) {
     visit("playback", s.playback);
     visit("keying", s.ptt.kind);
     visit("keying_port", s.ptt.port);
-    visit("rigctld_host", s.ptt.host);
-    visit("rigctld_port", s.ptt.tcp_port);
+    visit("radio", s.radio);
+    visit("keying_baud", s.keying_baud);
+    visit("keying_audio", s.keying_audio);
+    visit("cat_lines", s.cat_lines);
     visit("command_latency_ms", s.command_latency_ms);
     visit("tx_delay_ms", s.tx_delay_ms);
     visit("ptt_tail_ms", s.ptt_tail_ms);
@@ -166,6 +160,15 @@ void readOldNames(std::map<std::string, Line>& lines) {
     lines.erase(old);
 }
 
+// Files from before a rigctld was one radio among all that CAT reaches.
+void refuseRigctld(const std::map<std::string, Line>& lines, std::string& error) {
+    const auto keying = lines.find("keying");
+    if (keying == lines.end() || keying->second.value != "rigctld") return;
+    error = "line " + std::to_string(keying->second.number) +
+            ": keying cannot be \"rigctld\" any more: write `keying = cat`, `radio = rigctld` and "
+            "`keying_port = host:port`, and leave out rigctld_host and rigctld_port";
+}
+
 }  // namespace
 
 std::optional<OperatorSettings> loadSettings(const std::filesystem::path& file,
@@ -177,6 +180,7 @@ std::optional<OperatorSettings> loadSettings(const std::filesystem::path& file,
         return std::nullopt;
     }
     std::map<std::string, Line> lines = linesOf(in, error);
+    if (error.empty()) refuseRigctld(lines, error);
     if (in.bad()) error = "cannot read " + pathText(file);
     readOldNames(lines);
     OperatorSettings settings;

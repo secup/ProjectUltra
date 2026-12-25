@@ -68,8 +68,11 @@ ULTRA_TEST(settingsComeBackFromTheirFileAsTheyWere) {
     settings.band = Band::Narrow;
     settings.answering = session::Answering::Ask;
     settings.duty_limit_pct = 50.0;
-    settings.ptt = {
-        .kind = audio::PttKind::SerialDtr, .port = "/dev/radio", .host = "shack", .tcp_port = 4533};
+    settings.ptt = {.kind = audio::PttKind::Cat, .port = "/dev/radio"};
+    settings.radio = "Yaesu FT-891";
+    settings.keying_baud = "38400";
+    settings.keying_audio = "data";
+    settings.cat_lines = "high";
     settings.command_latency_ms = 35.0;
     settings.tx_delay_ms = 15.0;
     settings.ptt_tail_ms = 5.0;
@@ -104,7 +107,7 @@ ULTRA_TEST(aSettingsFileWithAnythingUnreadableIsRefusedWhole) {
     CHECK(!loadSettings(file.path(), error) && !error.empty());  // no such file
     for (const char* text :
          {"callsign VE2ABC\n", "colour = red\n", "tx_level = loud\n", "take_calls = maybe\n",
-          "answering = maybe\n", "keying = cat\n", "rigctld_port = 70000\n",
+          "answering = maybe\n", "keying = radio\n", "rigctld_port = 4532\n",
           "answering = ask\ntake_calls = yes\n", "bandwidth_hz = 300\n", "vox_hang_ms = 5s\n",
           "tx_level = 0.5\ntx_level = 0.6\n"}) {
         file.write(text);
@@ -112,6 +115,39 @@ ULTRA_TEST(aSettingsFileWithAnythingUnreadableIsRefusedWhole) {
     }
     file.write("\n  callsign=VE2ABC \r\n");
     CHECK(loadSettings(file.path(), error) == plain());
+}
+
+ULTRA_TEST(anOldRigctldFileIsToldWhatToWrite) {
+    const ScratchFile file("ultra_settings_rigctld.txt");
+    file.write("rigctld_host = shack\nkeying = rigctld\n");
+    std::string error;
+    CHECK(!loadSettings(file.path(), error));
+    CHECK(error.starts_with("line 2: ") && error.find("keying = cat") != std::string::npos);
+}
+
+ULTRA_TEST(aRadioOnCatIsReadFromItsTexts) {
+    std::string error;
+    OperatorSettings settings = plain();
+    settings.radio = "ft891";
+    CHECK(!planStation(settings, error) &&
+          error == "no serial port is chosen for the Yaesu FT-891");
+    settings.ptt.port = "/dev/radio";
+    // Keyed by its VOX, and asked by CAT.
+    const auto beside = planStation(settings, error);
+    CHECK(beside && beside->radio && beside->radio->keying == rig::RadioKeying::Elsewhere);
+    CHECK(beside && beside->station.keying.method == audio::KeyingMethod::Vox);
+    settings.ptt.kind = audio::PttKind::Cat;
+    settings.keying_baud = "38400";
+    settings.cat_lines = "high";
+    const auto plan = planStation(settings, error);
+    CHECK(plan && plan->radio && plan->radio->baud == 38400 &&
+          plan->radio->cat_lines == rig::CatLines::High);
+    CHECK(plan && plan->station.keying.method == audio::KeyingMethod::Ptt);
+    settings.keying_baud = "fast";
+    CHECK(!planStation(settings, error) && !error.empty());
+    settings = plain();
+    settings.radio = "no such radio";
+    CHECK(!planStation(settings, error) && error.starts_with("no radio is named"));
 }
 
 ULTRA_TEST(aRecordingNeedsItsFolderAndIsOffByDefault) {

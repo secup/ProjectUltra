@@ -7,6 +7,8 @@
 #include "app/files.hpp"
 #include "base/sample_time.hpp"
 #include "engine/data_geometry.hpp"
+#include "rig/radio_models.hpp"
+#include "rig/radio_settings.hpp"
 
 namespace ultra::app {
 
@@ -22,7 +24,7 @@ struct KeyingName {
 };
 constexpr std::array kKeyingNames{
     KeyingName{audio::PttKind::Vox, "vox"}, KeyingName{audio::PttKind::SerialRts, "rts"},
-    KeyingName{audio::PttKind::SerialDtr, "dtr"}, KeyingName{audio::PttKind::Rigctld, "rigctld"}};
+    KeyingName{audio::PttKind::SerialDtr, "dtr"}, KeyingName{audio::PttKind::Cat, "cat"}};
 
 struct Range {
     const char* what;
@@ -86,15 +88,32 @@ audio::KeyingTiming keyingOf(const OperatorSettings& s, const audio::SoundCardCo
     return keying;
 }
 
-bool canKey(const audio::PttConfig& ptt, std::string& error) {
-    const bool serial =
-        ptt.kind == audio::PttKind::SerialRts || ptt.kind == audio::PttKind::SerialDtr;
-    if (serial && ptt.port.empty())
-        error = "no serial port is chosen for keying";
-    else if (ptt.kind == audio::PttKind::Rigctld && (ptt.host.empty() || ptt.tcp_port == 0))
-        error = "rigctld's computer and port are not set";
-    else
-        return true;
+// The radio on CAT, into `radio`, none where the settings name none. False, and `error`, when what
+// keys the radio, or reaches it, is not all there.
+bool readKeying(const OperatorSettings& s, std::optional<rig::RadioConfig>& radio,
+                std::string& error) {
+    const bool by_line =
+        s.ptt.kind == audio::PttKind::SerialRts || s.ptt.kind == audio::PttKind::SerialDtr;
+    if (s.radio.empty()) {
+        if (s.ptt.kind == audio::PttKind::Cat)
+            error = "no radio is chosen, and CAT needs to know which it is";
+        else if (by_line && s.ptt.port.empty())
+            error = "no serial port is chosen for keying";
+        else
+            return true;
+        return false;
+    }
+    radio = rig::radioConfigOf({.radio = s.radio,
+                                .keying = keyingName(s.ptt.kind),
+                                .keying_port = s.ptt.port,
+                                .keying_baud = s.keying_baud,
+                                .keying_audio = s.keying_audio,
+                                .cat_lines = s.cat_lines},
+                               error);
+    if (!radio) return false;
+    const rig::RadioModel* const model = rig::findRadioModel(radio->model);
+    if (model->port != rig::RadioPort::Serial || !radio->port.empty()) return true;
+    error = "no serial port is chosen for the " + rig::radioTitle(*model);
     return false;
 }
 
@@ -128,12 +147,12 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
                                           : "\"" + settings.callsign + "\" is not a valid callsign";
         return std::nullopt;
     }
-    if (!inRange(settings, error) || !canKey(settings.ptt, error)) return std::nullopt;
+    StationPlan plan{};
+    if (!inRange(settings, error) || !readKeying(settings, plan.radio, error)) return std::nullopt;
     if (settings.recording && settings.recording_folder.empty()) {
         error = "no folder is chosen for the recording";
         return std::nullopt;
     }
-    StationPlan plan{};
     plan.ptt = settings.ptt;
     plan.card.capture = settings.capture;
     plan.card.playback = settings.playback;
@@ -150,7 +169,8 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
     if (settings.recording) station.record_to = pathOf(settings.recording_folder);
     // A second over what the protocol and the radio's own timing can add up to.
     plan.longest_key_down = engine::kMaxKeyDownSpanSamples + station.keying.command_latency +
-                            station.keying.tx_delay + station.keying.ptt_tail + samplesFromMs(1000);
+                            station.keying.tx_delay + station.keying.ptt_tail +
+                            station.keying.vox_attack + samplesFromMs(1000);
     const auto period = static_cast<SampleTime>(plan.card.period_samples);
     if (!engine::withinAnswerEnvelope(station, period)) {
         error =

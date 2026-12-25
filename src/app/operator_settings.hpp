@@ -10,6 +10,7 @@
 #include "audio/sound_card.hpp"
 #include "base/band.hpp"
 #include "engine/station_core.hpp"
+#include "rig/radio_config.hpp"
 
 namespace ultra::app {
 
@@ -18,8 +19,15 @@ struct OperatorSettings {
     // A sound card's name, or a part of it no other holds; empty: the system default.
     std::string capture;
     std::string playback;
-    // What keys the radio: its VOX, a serial port's line, or a running rigctld.
+    // What keys the radio: its VOX, a serial port's line, or the radio's own command (CAT). `port`
+    // is the serial port, or a network radio's host:port.
     audio::PttConfig ptt;
+    // The radio on CAT, as rig::RadioSettings takes each (rig.md, The settings). `radio`: empty
+    // when CAT reaches none, which a radio keyed by CAT cannot do without; the others only say how.
+    std::string radio;
+    std::string keying_baud;
+    std::string keying_audio;
+    std::string cat_lines;
     // Keyed by VOX: audio the radio swallows before it transmits, and how long it stays keyed after
     // the last.
     double vox_attack_ms = 30.0;
@@ -58,10 +66,11 @@ struct StationPlan {
     engine::StationSettings station;  // Threads; its seed is the caller's to draw
     audio::SoundCardConfig card;
     audio::PttConfig ptt;
-    SampleTime longest_key_down = 0;  // keyed any longer, something is wrong
+    std::optional<rig::RadioConfig> radio;  // CAT's; none: only `ptt` and the card reach the radio
+    SampleTime longest_key_down = 0;        // keyed any longer, something is wrong
 };
 
-// A keying kind as the settings file and a command line name it: "vox", "rts", "dtr", "rigctld".
+// A keying kind as the settings file and a command line name it: "vox", "rts", "dtr", "cat".
 const char* keyingName(audio::PttKind kind);
 std::optional<audio::PttKind> keyingNamed(const std::string& name);
 // What a command of this kind is taken to need until one is measured.

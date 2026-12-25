@@ -1,6 +1,5 @@
 #include "app/gui/keying_fields.hpp"
 
-#include <algorithm>
 #include <array>
 #include <imgui.h>
 
@@ -13,19 +12,11 @@ namespace ultra::app::gui {
 namespace {
 
 constexpr std::array kKinds{audio::PttKind::Vox, audio::PttKind::SerialRts,
-                            audio::PttKind::SerialDtr, audio::PttKind::Rigctld};
+                            audio::PttKind::SerialDtr, audio::PttKind::Cat};
 
-void path(audio::PttConfig& ptt, const std::vector<std::string>& ports) {
-    if (ptt.kind != audio::PttKind::Rigctld) {
-        formChoice("Serial port", ptt.port, ports, "None chosen");
-        return;
-    }
-    formText("rigctld's computer", ptt.host, "127.0.0.1");
-    formLabel("rigctld's port");
-    ImGui::SetNextItemWidth(em(8.0F));
-    int port = ptt.tcp_port;
-    if (ImGui::InputInt("##tcp port", &port, 0))
-        ptt.tcp_port = static_cast<std::uint16_t>(std::clamp(port, 0, 65535));
+void path(OperatorSettings& draft, const std::vector<std::string>& ports) {
+    if (draft.ptt.kind == audio::PttKind::Cat) formText("Radio", draft.radio, "Yaesu FT-891");
+    formChoice("Serial port", draft.ptt.port, ports, "None chosen");
 }
 
 void commands(OperatorSettings& draft, const OperatorSettings& usual,
@@ -77,7 +68,7 @@ void drawKeyingFields(OperatorSettings& draft, const std::vector<std::string>& p
         if (draft.ptt.kind == audio::PttKind::Vox)
             formTime("VOX hang", draft.vox_hang_ms, usual.vox_hang_ms);
         else
-            path(draft.ptt, ports);
+            path(draft, ports);
         endForm();
     }
     if (beginTiming("keying times", times)) {

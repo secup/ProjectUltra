@@ -1,6 +1,7 @@
 #include "app/station_controller.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <span>
 #include <system_error>
@@ -8,6 +9,7 @@
 
 #include "audio/playout.hpp"
 #include "link/item_metadata.hpp"
+#include "rig/radio_use.hpp"
 
 namespace ultra::app {
 
@@ -30,7 +32,9 @@ std::optional<wire::Callsign> stationNamed(const std::string& text, std::string&
 class StationController::Station final : public audio::CardCallback {
    public:
     Station(const StationPlan& plan, HeardQueue& heard)
-        : core(plan.station), tap_(heard, plan.card.period_samples) {}
+        : core(plan.station),
+          answering(plan.station.answering),
+          tap_(heard, plan.card.period_samples) {}
     bool period(std::span<const float> heard, std::span<float> played) override {
         const SampleTime first = core.now();
         tap_.listen(heard.size(), [this, first](std::size_t i) {
@@ -40,7 +44,10 @@ class StationController::Station final : public audio::CardCallback {
         tap_.period(heard, played);
         return keyed;
     }
+    // What its radio may be asked now, from any thread.
+    rig::RadioUse use() const { return rig::radioUse(core, answering); }
     engine::StationCore core;
+    std::atomic<session::Answering> answering;  // what `core` was last given
 
    private:
     HeardTap tap_;
@@ -81,7 +88,9 @@ bool StationController::start(std::string& error) {
     plan->station.seed = machine_.seed();
     station_ = std::make_unique<Station>(*plan, heard_);
     radio_ = Radio::open(machine_, *plan, *station_, error);
-    bool runs = radio_ != nullptr;
+    bool runs =
+        radio_ != nullptr &&
+        radio_->connect(machine_, *plan, [&station = *station_] { return station.use(); }, error);
     if (runs) {
         try {
             station_->core.start();
@@ -226,6 +235,7 @@ bool StationController::setAnswering(session::Answering answering, std::string& 
         return false;
     }
     settings_.answering = answering;
+    if (station_) station_->answering = answering;
     return true;
 }
 

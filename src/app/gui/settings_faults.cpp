@@ -26,6 +26,10 @@ OperatorSettings onlyFrom(SettingsPage page, const OperatorSettings& s) {
             break;
         case SettingsPage::Radio:
             only.ptt = s.ptt;
+            only.radio = s.radio;
+            only.keying_baud = s.keying_baud;
+            only.keying_audio = s.keying_audio;
+            only.cat_lines = s.cat_lines;
             only.vox_attack_ms = s.vox_attack_ms;
             only.vox_hang_ms = s.vox_hang_ms;
             only.command_latency_ms = s.command_latency_ms;

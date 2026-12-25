@@ -436,11 +436,14 @@ add_test(NAME lts_null_report
                  $<TARGET_FILE:lts_null>)
 
 # station_live: one station on a real sound card. CI has no card: it checks the command line.
-add_executable(station_live station_live/main.cpp station_live/plan.cpp station_live/self_test.cpp)
-target_include_directories(station_live PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(station_live PRIVATE sweep_common ultra_app ultra_audio ultra_engine)
-ultra_apply_standards(station_live)
-add_test(NAME station_live_self_test COMMAND station_live --self-test)
+if(TARGET ultra_app)
+  add_executable(station_live station_live/main.cpp station_live/plan.cpp station_live/self_test.cpp)
+  target_include_directories(station_live PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(station_live PRIVATE sweep_common ultra_app ultra_audio ultra_engine)
+  ultra_apply_standards(station_live)
+  ultra_ship_hamlib(station_live)
+  add_test(NAME station_live_self_test COMMAND station_live --self-test)
+endif()
 
 # ofdm_peak_probe: tx's OFDM peak control measured on phy's frames, before any channel.
 add_executable(ofdm_peak_probe ofdm_peak_probe/main.cpp ofdm_peak_probe/measure.cpp)

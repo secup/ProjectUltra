@@ -160,10 +160,15 @@ Automatic and Off, and saved in the new form.
 
 ## Keying
 
-The radio is keyed by its VOX, a serial port's RTS or DTR, or a running rigctld (audio.md, PTT): one
-setting, from which the station's timing follows. `Radio` holds the card and the `PttLine` that
-follows its PTT, for the window, the host interface and `station_live` alike, and lets the switch go
-before the card stops.
+The radio is keyed by its VOX, a serial port's RTS or DTR (audio.md, PTT), or its own command, CAT
+(rig.md): one setting, from which the station's timing follows. `radio` names the radio CAT reaches,
+in the texts `rig::RadioSettings` takes. A radio keyed by CAT must be named; one keyed by VOX, RTS or
+DTR may be, and CAT then only reads and tunes it. `keying_port` is one port for both: RTS and DTR are
+then lines of the CAT port itself. Without Hamlib the build leaves `app` out.
+
+`Radio` holds the card, the `PttLine` that follows its PTT, and the radio on CAT, for the window, the
+host interface and `station_live` alike, and lets the radio go before the card stops. `open` takes
+the card; `connect` reaches the radio, which on CAT may take seconds.
 
 - **A radio that does not answer its release** may be transmitting: `may_transmit` stands and every
   frontend says "Unkey the radio by hand" above all else. The station ends its call but does not turn
@@ -179,7 +184,8 @@ before the card stops.
 - **A key-down** longer than the protocol's longest and the radio's own timing, by a second, is cut:
   something is wrong with the station.
 
-No test opens a port: `Machine::open_ptt` is a test's own switch there.
+No test opens a serial port: `Machine::open_ptt` is a test's own switch there, and CAT reaches a
+rigctld that the test runs itself.
 
 ## Recording and keeping a call open
 
@@ -331,7 +337,8 @@ refused for another call, a hang-up mid-transfer, what is deleted during a call,
 a lost card, refused commands, a file whose receiver raises the speed, the constellation a file
 comes on; the settings' refusals and their file. `thisMachine()` opens real devices and is not run in
 a test.
-`test_keying`: a switch of the test's own, that fails and hangs. `test_recording`: a folder written
+`test_keying`: a switch of the test's own, that fails and hangs. `test_cat`: a radio on CAT, by rig's
+fake rigctld. `test_recording`: a folder written
 to, and one that cannot be. `test_outbox`: a core that answers late, spoken for by the test.
 `test_spectrum`: a carrier's bin and leakage, a chirp followed, one picture from -40 to +10 dB of
 gain, noise calmed while a weak carrier and a weak chirp stay. `test_heard_audio`: a full queue,

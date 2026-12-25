@@ -1,5 +1,9 @@
 # The window over the shared app layer (docs/design/app.md, The window).
 
+if(NOT TARGET ultra_app)
+  return()
+endif()
+
 # What it does, without one: always built, so it is tested wherever app is.
 add_library(ultra_desk STATIC colour_map.cpp constellation_image.cpp desk.cpp frame.cpp settings_faults.cpp
                               waterfall_image.cpp)
@@ -23,6 +27,7 @@ ultra_apply_standards(ultra_gui)
 if(MSVC)  # a window, with no console behind it, entered at main all the same
   target_link_options(ultra_gui PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
 endif()
+ultra_ship_hamlib(ultra_gui)
 add_test(NAME ultra_gui_self_test COMMAND ultra_gui --self-test)
 # The check of the window on the screen, where there is none.
 add_test(NAME ultra_gui_check_window COMMAND ultra_gui --check-window)

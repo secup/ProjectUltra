@@ -65,10 +65,17 @@ void keyingChecks() {
                serial->station.station.keying.method == audio::KeyingMethod::Ptt,
            "a serial line, a call kept open and a recording");
     expect(refused({"--me", "VE2ABC", "--keying", "dtr"}), "a serial line with no port");
-    expect(refused({"--me", "VE2ABC", "--keying", "cat"}), "an unknown keying");
-    expect(refused({"--me", "VE2ABC", "--keying", "rigctld", "--rigctld-port", "0"}),
-           "rigctld's port 0");
-    expect(refused({"--me", "VE2ABC", "--rigctld-port", "45.5"}), "a port that is not whole");
+    expect(refused({"--me", "VE2ABC", "--keying", "rigctld"}), "an unknown keying");
+    expect(refused({"--me", "VE2ABC", "--keying", "cat"}), "CAT with no radio");
+    expect(
+        refused({"--me", "VE2ABC", "--keying", "cat", "--radio", "2", "--keying-port", "here:0"}),
+        "a network radio's port 0");
+    const auto cat =
+        planOf({"--me", "VE2ABC", "--keying", "cat", "--radio", "2", "--keying-port", "shack:4533"},
+               error);
+    expect(cat && cat->station.radio && cat->station.radio->host == "shack" &&
+               cat->station.radio->tcp_port == 4533,
+           "a rigctld on another computer");
 }
 
 }  // namespace

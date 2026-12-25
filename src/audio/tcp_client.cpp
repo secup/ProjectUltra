@@ -1,6 +1,6 @@
 #include "audio/tcp_client.hpp"
 
-#include <algorithm>
+#include <array>
 #include <utility>
 
 #if defined(_WIN32)
@@ -23,9 +23,7 @@ using Clock = std::chrono::steady_clock;
 
 #if defined(_WIN32)
 using Handle = SOCKET;
-using Length = int;
 constexpr Handle kNoHandle = INVALID_SOCKET;
-constexpr int kSendFlags = 0;
 void closeHandle(Handle handle) {
     closesocket(handle);
 }
@@ -52,13 +50,7 @@ struct Network {
 };
 #else
 using Handle = int;
-using Length = std::size_t;
 constexpr Handle kNoHandle = -1;
-#if defined(MSG_NOSIGNAL)
-constexpr int kSendFlags = MSG_NOSIGNAL;  // a closed peer is an answer, not a signal
-#else
-constexpr int kSendFlags = 0;  // macOS: SO_NOSIGPIPE, on the socket
-#endif
 void closeHandle(Handle handle) {
     (void)::close(handle);
 }
@@ -66,7 +58,7 @@ bool unblock(Handle handle) {
     return fcntl(handle, F_SETFL, O_NONBLOCK) == 0;
 }
 bool wouldBlock() {
-    return errno == EINPROGRESS || errno == EAGAIN;
+    return errno == EINPROGRESS;
 }
 int waitOn(pollfd& on, int ms) {
     return ::poll(&on, 1, ms);
@@ -76,24 +68,20 @@ struct Network {
 };
 #endif
 
-// Waits until `handle` can read or write, no later than `until`.
-bool ready(Handle handle, short events, Clock::time_point until) {
+// Waits until `handle` is connected or refused, no later than `until`.
+bool settled(Handle handle, Clock::time_point until) {
     const auto left =
         std::chrono::duration_cast<std::chrono::milliseconds>(until - Clock::now()).count();
     pollfd on{};
     on.fd = handle;
-    on.events = events;
-    return left > 0 && waitOn(on, static_cast<int>(left)) == 1 && (on.revents & events) != 0;
+    on.events = POLLOUT;
+    return left > 0 && waitOn(on, static_cast<int>(left)) == 1 && (on.revents & POLLOUT) != 0;
 }
 
 bool connected(Handle handle, const addrinfo& to, Clock::time_point until) {
     if (!unblock(handle)) return false;
-#if defined(SO_NOSIGPIPE)
-    const int on = 1;
-    (void)setsockopt(handle, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
-#endif
     if (::connect(handle, to.ai_addr, static_cast<socklen_t>(to.ai_addrlen)) == 0) return true;
-    if (!wouldBlock() || !ready(handle, POLLOUT, until)) return false;
+    if (!wouldBlock() || !settled(handle, until)) return false;
     int failed = 0;
     socklen_t size = sizeof(failed);
     return getsockopt(handle, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&failed), &size) == 0 &&
@@ -161,27 +149,15 @@ std::unique_ptr<TcpClient> TcpClient::connect(const Addresses& to, std::chrono::
 TcpClient::TcpClient(std::unique_ptr<Socket> socket) : socket_(std::move(socket)) {}
 TcpClient::~TcpClient() = default;
 
-std::optional<std::string> TcpClient::ask(const std::string& line,
-                                          std::chrono::milliseconds limit) {
-    const auto until = Clock::now() + limit;
-    const std::string sent = line + "\n";
-    for (std::size_t at = 0; at < sent.size();) {
-        if (!ready(socket_->handle, POLLOUT, until)) return std::nullopt;
-        const auto n = ::send(socket_->handle, sent.data() + at,
-                              static_cast<Length>(sent.size() - at), kSendFlags);
-        if (n <= 0) return std::nullopt;
-        at += static_cast<std::size_t>(n);
-    }
-    constexpr std::size_t kLongestAnswer = 256;
-    std::string answer;
-    while (answer.size() < kLongestAnswer) {
-        if (!ready(socket_->handle, POLLIN, until)) return std::nullopt;
-        char one = '\0';
-        if (::recv(socket_->handle, &one, 1, 0) != 1) return std::nullopt;
-        if (one == '\n') return answer;
-        if (one != '\r') answer.push_back(one);
-    }
-    return std::nullopt;
+std::string TcpClient::address() const {
+    sockaddr_storage peer{};
+    socklen_t size = sizeof(peer);
+    std::array<char, NI_MAXHOST> host{};
+    if (getpeername(socket_->handle, reinterpret_cast<sockaddr*>(&peer), &size) != 0 ||
+        getnameinfo(reinterpret_cast<const sockaddr*>(&peer), size, host.data(),
+                    static_cast<socklen_t>(host.size()), nullptr, 0, NI_NUMERICHOST) != 0)
+        return {};
+    return host.data();
 }
 
 }  // namespace ultra::audio

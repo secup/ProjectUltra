@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -163,6 +164,34 @@ ULTRA_TEST(aReceiverOfOneBandFollowsIt) {
           }));
     CHECK(receiver.decisionLag() == plain.decisionLag());
     CHECK(receiver.longestReportLag() == plain.longestReportLag());
+}
+
+// A frame is under way from its chirp to its event, with no moment between: the detector's wait for
+// rivals, the step that takes the chirp and the decode all count. It starts long before the
+// detector would report the chirp.
+ULTRA_TEST(aFrameIsUnderWayFromItsChirpToItsEvent) {
+    const std::array bands{Band::Wide, Band::Narrow};
+    const test::Transmission sent = framesOn(bands);
+    const test::Heard heard = test::overTheAir(sent.audio, {.snr_db = 0.0, .seed = 7});
+    const std::span<const float> audio(heard.audio);
+    std::size_t at = 0;
+    for (std::size_t k = 0; k < bands.size(); ++k) {
+        BandReceiver receiver(bothBands(), test::sentBlocks(sent.infos));
+        receiver.follow(bands[k]);
+        const std::size_t from = at;
+        const auto start = static_cast<SampleTime>(sent.frame_starts[k] + heard.delay - from);
+        std::vector<RxEvent> events;
+        std::optional<SampleTime> rose;
+        for (; events.empty() && at + 100 <= audio.size(); at += 100) {
+            receiver.push(audio.subspan(at, 100), events);
+            const bool under_way = receiver.frameUnderWay();
+            CHECK(!rose || under_way || !events.empty());
+            if (under_way && !rose) rose = static_cast<SampleTime>(at - from);
+        }
+        CHECK(rose && events.size() == 1 && !receiver.frameUnderWay());
+        if (!rose) return;
+        CHECK(*rose > start && *rose < start + receiver.longestReportLag() - 24'000);
+    }
 }
 
 }  // namespace ultra::rx

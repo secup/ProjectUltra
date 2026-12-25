@@ -1,6 +1,5 @@
 #include "station_live/plan.hpp"
 
-#include <cmath>
 #include <set>
 
 #include "app/operator_settings.hpp"
@@ -24,8 +23,10 @@ std::optional<Options> optionsOf(const std::vector<std::string>& args, std::stri
                                               "peak",
                                               "keying",
                                               "keying-port",
-                                              "rigctld-host",
-                                              "rigctld-port",
+                                              "radio",
+                                              "keying-baud",
+                                              "keying-audio",
+                                              "cat-lines",
                                               "command-latency-ms",
                                               "tx-delay-ms",
                                               "ptt-tail-ms",
@@ -101,25 +102,20 @@ void textOf(const Options& options, const char* key, std::string& text) {
     if (const auto found = options.find(key); found != options.end()) text = found->second;
 }
 
-bool keyingOf(const Options& options, audio::PttConfig& ptt, std::string& error) {
+bool keyingOf(const Options& options, app::OperatorSettings& settings, std::string& error) {
     if (const auto kind = options.find("keying"); kind != options.end()) {
         const std::optional<audio::PttKind> named = app::keyingNamed(kind->second);
         if (!named) {
-            error = "--keying must be vox, rts, dtr or rigctld";
+            error = "--keying must be vox, rts, dtr or cat";
             return false;
         }
-        ptt.kind = *named;
+        settings.ptt.kind = *named;
     }
-    textOf(options, "keying-port", ptt.port);
-    textOf(options, "rigctld-host", ptt.host);
-    double port = ptt.tcp_port;
-    if (const auto given = options.find("rigctld-port"); given != options.end())
-        port = parseNumber(given->second).value_or(0.0);
-    if (port < 1.0 || port > 65535.0 || port != std::floor(port)) {
-        error = "--rigctld-port must be a whole number from 1 to 65535";
-        return false;
-    }
-    ptt.tcp_port = static_cast<std::uint16_t>(port);
+    textOf(options, "keying-port", settings.ptt.port);
+    textOf(options, "radio", settings.radio);
+    textOf(options, "keying-baud", settings.keying_baud);
+    textOf(options, "keying-audio", settings.keying_audio);
+    textOf(options, "cat-lines", settings.cat_lines);
     return true;
 }
 
@@ -158,7 +154,7 @@ std::optional<Plan> planOf(const std::vector<std::string>& args, std::string& er
     bool take_calls = false;
     if (!switchOf(*options, "take-calls", take_calls, error) ||
         !switchOf(*options, "keep-open", plan.keep_open, error) ||
-        !keyingOf(*options, settings.ptt, error))
+        !keyingOf(*options, settings, error))
         return std::nullopt;
     if (take_calls) settings.answering = session::Answering::Automatic;
     textOf(*options, "capture", settings.capture);

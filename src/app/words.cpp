@@ -97,8 +97,8 @@ std::string keyingText(audio::PttKind kind) {
             return "Serial port, RTS";
         case audio::PttKind::SerialDtr:
             return "Serial port, DTR";
-        case audio::PttKind::Rigctld:
-            return "rigctld (Hamlib)";
+        case audio::PttKind::Cat:
+            return "CAT (the radio's own command)";
     }
     return "?";
 }

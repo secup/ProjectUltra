@@ -128,6 +128,17 @@ inline std::vector<std::uint8_t> incompressible(std::size_t bytes) {
     return file;
 }
 
+// A radio's line keeps real time, whatever the simulated card does.
+template <typename Done>
+bool within(double seconds, Done done) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+    while (!done()) {
+        if (std::chrono::steady_clock::now() > until) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return true;
+}
+
 // How two stations hear each other.
 struct Between {
     double snr_db = 20.0;
