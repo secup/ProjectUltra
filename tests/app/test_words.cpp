@@ -52,6 +52,32 @@ ULTRA_TEST(aStationsHeadlineIsWhatItDoesNow) {
     CHECK(headlineOf(unnamed, kAnswers).text == "In contact with a station not known by name");
 }
 
+ULTRA_TEST(theFrequencyIsNeverCalledFree) {
+    constexpr auto kAnswers = session::Answering::Automatic;
+    rx::ChannelReading clear;
+    clear.use = rx::ChannelUse::Clear;
+    CHECK(heardText({}).empty() && heardText(clear) == "nothing heard");
+    rx::ChannelReading busy;
+    busy.use = rx::ChannelUse::Busy;
+    busy.signal = rx::HeardSignal{
+        .kind = rx::ChannelSignal::Line, .frequency_hz = 1450.2, .over_noise_db = 12.1};
+    CHECK(heardText(busy) == "in use, 1450 Hz, 12 dB over the noise");
+    StationSnapshot calling = stationThat(Power::On, CallPhase::Calling);
+    CHECK(waitingText(calling).empty());
+    calling.frequency = {.reading = busy, .waiting_s = 8.0};
+    CHECK(waitingText(calling) ==
+          "Waiting: the frequency is in use, 1450 Hz, 12 dB over the noise, for 8 s");
+    calling.frequency = {.reading = clear, .waiting_s = 9.0};
+    CHECK(headlineOf(calling, kAnswers).detail == "Waiting: it listens a moment longer");
+    // In no call it is the ID that waits, and a signal may have no frequency of its own.
+    busy.signal =
+        rx::HeardSignal{.kind = rx::ChannelSignal::Ofdm, .frequency_hz = {}, .over_noise_db = {}};
+    StationSnapshot owing = stationThat(Power::On, CallPhase::Idle);
+    owing.frequency = {.reading = busy, .waiting_s = 3.0};
+    CHECK(headlineOf(owing, kAnswers).detail ==
+          "The station ID waits: the frequency is in use, another modem like this one, for 3 s");
+}
+
 ULTRA_TEST(aRecordingSaysWhatItLacks) {
     StationSnapshot snapshot;
     CHECK(recordingText(snapshot).empty());

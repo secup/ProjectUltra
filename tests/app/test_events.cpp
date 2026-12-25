@@ -216,6 +216,31 @@ ULTRA_TEST(anItemIsBookedByItsOwnCall) {
     CHECK(booked(13) == 0 && reader->back().peer == "VE2ABC" && log.entries().size() == 3);
 }
 
+// A call that was held back or silenced, and one that nobody answered: three ends.
+ULTRA_TEST(aCallThatFailsSaysWhatStoodInItsWay) {
+    using session::CallFailure;
+    for (const auto& [failure, end] :
+         {std::pair{CallFailure::FrequencyBusy, CallEnd::FrequencyBusy},
+          std::pair{CallFailure::NoAudio, CallEnd::NoAudio},
+          std::pair{CallFailure::None, CallEnd::NotPlaced}}) {
+        ContactLog log;
+        EventFeed feed;
+        const EventFeed::Reader reader = feed.open();
+        CallTracker tracker(log, feed);
+        const wire::Callsign to = wire::makeCallsign("W1AW").value_or(wire::Callsign{});
+        const std::uint32_t number = tracker.newNumber();
+        tracker.dialled(number, to, {});
+        engine::StationEvent event{};
+        event.kind = engine::StationEventKind::CallFailed;
+        event.peer = wire::hashCallsign(to);
+        event.dial = number;
+        event.call_failure = failure;
+        tracker.take(event);
+        CHECK(reader->back().kind == EventKind::Ended && reader->back().end == end);
+        CHECK(tracker.notices().back().find("did not take") == std::string::npos);
+    }
+}
+
 // The caller proves its name after the call is up, and the call is over at the first look.
 ULTRA_TEST(aCallersNameIsToldHoweverLateTheLook) {
     Told told;

@@ -211,6 +211,24 @@ caller is not shown again while it goes on calling.
 `answering()` is what a call gets now, from the engine's own state. After an abort that is Off while
 the setting stands; `setAnswering(settings().answering)` puts it back.
 
+## Listening before a call
+
+A station listens before it calls (engine.md, Listening first) unless the operator turned that off.
+`StationSnapshot::frequency` is the engine's reading and, while a call or the station ID waits, for
+how long; it is absent while listening is off.
+
+- **The words** (`heardText`, `waitingText`): "Waiting: the frequency is in use, 1450 Hz, 12 dB over
+  the noise, for 8 s". A signal that fills the band has no frequency, and is named by its kind. Clear
+  reads "nothing heard", never that the frequency is free: some signals the sensor cannot hear.
+- **`hangUp()`** takes a waiting call back with nothing sent. **`callAnyway()`** lets the one being
+  placed go, its retries too, whatever is heard; the next call listens again. In the window it has
+  Call's place while the call waits.
+- **There is no bound** on a wait: the operator sees it and ends it. After 10 s of digital silence the
+  call ends by itself, `CallEnd::NoAudio`, and the notice points to the cable and the sound card, not to
+  the other station.
+- **"Listen first: off"** stands over the call, in amber, as long as it is off, also while the station
+  is.
+
 ## New settings
 
 `configure` works on a station that is on, if it is idle: the station is closed and opened again on
@@ -274,7 +292,8 @@ calls decides; one that is called takes part in either case.
 `abort()` is the operator's stop, the window's red button: off the air by the card's next period, in
 the middle of whatever is sent (engine.md, Abort). The call ends without a word to the other
 station. The station stays on and listens, answers nobody, and may owe its ID: the window says both,
-each with a button (`setAnswering`, `sendOwedIdent`). Whatever happens, it ends the transmission:
+each with a button (`setAnswering`, `sendOwedIdent`). `sendOwedIdent` may follow an abort at
+once: it is refused only when the engine did not take it. Whatever happens, it ends the transmission:
 
 - **The control thread is behind:** the card's own thread cuts the transmission and does not wait.
 - **The command queue is full:** the station is turned off.

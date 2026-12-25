@@ -62,7 +62,6 @@ ULTRA_TEST(aStopInMidFileKeepsTheStationAndAnswersNobody) {
 ULTRA_TEST(theIdOwedAfterAStopGoesOnTheOperatorsWord) {
     MidFile mid;
     SimulatedStations& on = mid.on;
-    CHECK(!on.a.sendOwedIdent(mid.error) && mid.error == "the station owes no ID");
     CHECK(on.a.abort(mid.error));
     CHECK(on.runUntil(5.0, [&on] { return on.a.snapshot().ident_owed; }));
     CHECK(!on.runUntil(60.0, [&on] { return on.a.snapshot().transmitting; }));

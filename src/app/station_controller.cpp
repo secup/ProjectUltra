@@ -325,6 +325,7 @@ void StationController::turnOff() {
     constellation_.clear();
     snapshot_.call = tracker_.status();
     snapshot_.speed = {};
+    snapshot_.frequency.reset();
 }
 
 void StationController::measure(SampleTime now) {
@@ -343,6 +344,13 @@ void StationController::refresh() {
     const engine::StationStatus now = core.status();
     answering_ = now.answering;
     snapshot_.ident_owed = now.ident_owed;
+    snapshot_.frequency.reset();
+    if (now.frequency) {
+        const std::optional<SampleTime> since = now.frequency->waiting_since;
+        Frequency frequency{.reading = now.frequency->reading};
+        if (since) frequency.waiting_s = secondsFromSamples(core.now() - *since);
+        snapshot_.frequency = frequency;
+    }
     snapshot_.call = tracker_.status();
     measure(core.now());
     snapshot_.transmitting = core.transmitting();

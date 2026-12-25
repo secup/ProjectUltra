@@ -31,10 +31,6 @@ const char* reasonOf(engine::TransferEnd end) {
     return "no reason given";
 }
 
-std::string shown(const std::string& peer) {
-    return peer.empty() ? "a station not known by name" : peer;
-}
-
 }  // namespace
 
 void CallTracker::dialled(std::uint32_t number, const wire::Callsign& to,
@@ -67,6 +63,11 @@ const CallTracker::Dial* CallTracker::calling() const {
         return dial.begun || dial.left == CallEnd::None;
     });
     return last == dials_.rend() ? nullptr : &*last;
+}
+
+std::string CallTracker::shownStation(const engine::StationEvent& event) const {
+    const std::string name = stationOf(event);
+    return name.empty() ? "a station not known by name" : name;
 }
 
 std::string CallTracker::stationOf(const engine::StationEvent& event) const {
@@ -189,53 +190,6 @@ std::uint32_t CallTracker::numberOf(const engine::StationEvent& event) const {
     return up_ && up_->dial == 0 ? up_->number : 0;
 }
 
-void CallTracker::tellEnd(const engine::StationEvent& event) {
-    using Kind = engine::StationEventKind;
-    const std::uint32_t number = numberOf(event);
-    if (number == 0) return;  // one that never came up, and was not told of
-    const Dial* const placed = dial(event.dial);
-    Event end{.kind = EventKind::Ended,
-              .call = number,
-              .peer = stationOf(event),
-              .placed = placed != nullptr};
-    const CallEnd left = placed != nullptr ? placed->left : up_ ? up_->left : CallEnd::None;
-    if (event.kind == Kind::Yielded) {
-        end.end = CallEnd::Crossed;
-    } else if (left != CallEnd::None) {
-        end.end = left;
-    } else if (event.kind == Kind::CallFailed) {
-        end.end = placed != nullptr && !placed->begun ? CallEnd::NotPlaced : CallEnd::NotTaken;
-    } else if (failed_call_ == number) {
-        end.end = CallEnd::Failed;
-        end.why = failed_why_;
-    } else {
-        end.end = CallEnd::Over;
-    }
-    feed_.tell(end);
-}
-
-// A dial's one end, or that of the call that came in. What its sender never took is queued still;
-// what it took has an outcome of its own, before or after this.
-void CallTracker::ended(const engine::StationEvent& event) {
-    const std::string name = shown(stationOf(event));
-    const Dial* const placed = dial(event.dial);
-    if (event.kind == engine::StationEventKind::Yielded)
-        notice(name + " called at the same time: its call is answered first");
-    else if (event.kind == engine::StationEventKind::Disconnected)
-        notice("the call with " + name + " ended");
-    else if (placed != nullptr && !placed->begun)
-        notice(name + " was not called: another call was under way");
-    else
-        notice(name + " did not take the call");
-    tellEnd(event);
-    if (up_ && up_->dial == event.dial && event.kind == engine::StationEventKind::Disconnected)
-        up_.reset();
-    std::erase_if(dials_, [&event](const Dial& dial) { return dial.number == event.dial; });
-    // The next call's station is another; the one that called first was heard already.
-    if (!up_ && event.kind != engine::StationEventKind::Yielded) status_.cfo_hz.reset();
-    showCall();
-}
-
 void CallTracker::taken(const engine::StationEvent& event, std::vector<std::uint64_t> entries) {
     for (Dial& dial : dials_)
         if (dial.number == event.dial) dial.announced.clear();
@@ -284,8 +238,7 @@ void CallTracker::transferFailed(const engine::StationEvent& event) {
     failed_why_ = reasonOf(event.transfer_end);
     const auto batch = batchOf(event);
     if (batch == batches_.end()) {
-        notice("what " + shown(stationOf(event)) +
-               " was sending did not arrive whole: " + failed_why_);
+        notice("what " + shownStation(event) + " was sending did not arrive whole: " + failed_why_);
         return;
     }
     fail(*batch, failed_why_);

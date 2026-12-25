@@ -43,14 +43,16 @@ enum class EventKind : std::uint8_t {
 // Why a call ended, as far as this station knows.
 enum class CallEnd : std::uint8_t {
     None,
-    Over,        // with nothing under way: all of it done, the other station gone, or not heard
-    Failed,      // with what was being sent or received: `why`
-    HungUp,      // by this operator
-    Aborted,     // by this operator, in the middle of whatever was sent
-    NotTaken,    // nobody answered
-    Crossed,     // the other station called at the same time: its call goes first
-    NotPlaced,   // another call was under way
-    StationOff,  // the station was turned off
+    Over,           // with nothing under way: all of it done, the other station gone, or not heard
+    Failed,         // with what was being sent or received: `why`
+    HungUp,         // by this operator
+    Aborted,        // by this operator, in the middle of whatever was sent
+    NotTaken,       // nobody answered
+    Crossed,        // the other station called at the same time: its call goes first
+    NotPlaced,      // another call was under way
+    FrequencyBusy,  // the frequency stayed in use
+    NoAudio,        // nothing came in to judge the frequency by: the sound card or the radio
+    StationOff,     // the station was turned off
 };
 
 struct Event {

@@ -100,8 +100,11 @@ class CallTracker {
 
     const Dial* dial(std::uint32_t number) const;
     const Dial* calling() const;
+    std::string shownStation(const engine::StationEvent& event) const;
     std::uint32_t numberOf(const engine::StationEvent& event) const;
+    CallEnd endOf(const engine::StationEvent& event, std::uint32_t number) const;
     void tellEnd(const engine::StationEvent& event);
+    void noteEnd(const engine::StationEvent& event);
     void progress(std::uint64_t id, std::uint32_t call, Progress now, const std::string& why = {});
     std::vector<Batch>::iterator batchOf(const engine::StationEvent& event);
     void observe(const engine::StationEvent& event);

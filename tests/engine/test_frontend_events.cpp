@@ -101,6 +101,7 @@ ULTRA_TEST(aFullEventQueueKeepsTheCallsNumberToItsEnd) {
         event.dial = 9;
         event.items = 3;
         event.turn = 5;
+        event.call_failure = session::CallFailure::NoAudio;
         events.emit(result(Kind::FrameHeard));
         events.emit(std::move(event));
     }
@@ -110,7 +111,7 @@ ULTRA_TEST(aFullEventQueueKeepsTheCallsNumberToItsEnd) {
         events.flush();
         if (events.poll(got) != 1 || got[0].kind == Kind::FrameHeard) continue;
         CHECK(got[0].kind == kinds.at(next++) && got[0].dial == 9 && got[0].items == 3 &&
-              got[0].turn == 5);
+              got[0].turn == 5 && got[0].call_failure == session::CallFailure::NoAudio);
     }
     CHECK(next == kinds.size());
 }

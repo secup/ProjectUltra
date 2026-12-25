@@ -41,6 +41,7 @@ class Desk {
     void sendOwedIdent();
     void call();
     void hangUp();
+    void callAnyway();  // without waiting for the frequency
     void setAnswering(session::Answering answering);
     void accept(const std::string& caller);
     void refuseCaller(const std::string& caller);

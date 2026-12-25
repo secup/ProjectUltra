@@ -58,6 +58,7 @@ class FrontendEvents {
               at(e.at),
               peer(e.peer),
               reason(e.transfer_end),
+              failure(e.call_failure),
               seq(e.seq),
               rung(e.data_rung),
               code(e.short_code),
@@ -75,6 +76,7 @@ class FrontendEvents {
             e.at = at;
             e.peer = peer;
             e.transfer_end = reason;
+            e.call_failure = failure;
             e.seq = seq;
             e.data_rung = rung;
             e.short_code = code;
@@ -92,6 +94,7 @@ class FrontendEvents {
         SampleTime at;
         wire::StationHash peer;
         TransferEnd reason;
+        session::CallFailure failure;
         std::uint16_t seq;
         RungCode rung;
         std::optional<wire::ControlCode> code;
