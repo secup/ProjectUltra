@@ -303,11 +303,13 @@ shown with its error and its last frequency, and the station goes on: what canno
   (`RadioConnection`): opening a port may pulse its lines, and so key the radio. Another radio is
   reached as at a start, and the first one is let go before that.
 - **`tuneRadio`** sets the frequency, the mode or both, with the station on and no call up.
-- **`testRadio`** keys the radio for a moment with no sound, the station off, once the operator has
-  said that it may (`RadioTest`). It is the station's own path, a `Radio` whose card plays nothing:
-  0.4 s from the radio's answer, released no later than 0.9 s after the key-up was sent, or as soon as
-  a slower command returns. `Power::Testing` stands meanwhile. The result says what happened, how long
-  the slower command took and what the radio reads after. VOX has nothing to test.
+- **`testRadio`** keys the radio for a moment with no sound, the station off, once the operator
+  has said that it may (`RadioTest`). It asks only for what keys the radio (`planRadio`, which
+  `planStation` shares): the callsign and the sound devices may still be missing. It is the
+  station's own path, a `Radio` whose card plays nothing: 0.4 s from the radio's answer, released
+  no later than 0.9 s after the key-up was sent, or as soon as a slower command returns.
+  `Power::Testing` stands meanwhile. The result says what happened, how long the slower command
+  took and what the radio reads after. VOX has nothing to test.
 - **While the test keys it, the radio is asked whether it transmits** (`rig::Radio::transmitsNow`),
   again until it says so or the 0.4 s are over. An answer that takes longer is waited for within the
   0.9 s, and one that hangs keeps no release from its time (rig.md, The test of the keying). A radio

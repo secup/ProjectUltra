@@ -30,22 +30,22 @@ struct RadioConnection {
     std::shared_ptr<rig::Radio> cat;
 
     // Whether it is what `plan` asks for.
-    bool serves(const StationPlan& plan) const;
+    bool serves(const RadioPlan& plan) const;
 };
 
 class Radio {
    public:
-    // Opens the plan's card, that will call `station`, which outlives this; none, and `error`, when
+    // Opens the card, that will call `station`, which outlives this; none, and `error`, when
     // it cannot be.
-    static std::unique_ptr<Radio> open(const Machine& machine, const StationPlan& plan,
+    static std::unique_ptr<Radio> open(const Machine& machine, const audio::SoundCardConfig& card,
                                        audio::CardCallback& station, std::string& error);
     // Before start: reaches what keys the radio and its CAT, and releases it. False, and `error`,
     // when that fails. A radio on CAT may take seconds, so any one thread may do it. `use`: what
     // the radio may be asked now (rig::radioUse), called from two threads until stop().
     // `kept`: what another Radio, stopped, had open, for this one to go on with if it serves the
     // plan, at once then and with the `use` it has; closed before anything is opened if not.
-    bool connect(const Machine& machine, const StationPlan& plan,
-                 std::function<rig::RadioUse()> use, RadioConnection kept, std::string& error);
+    bool connect(const Machine& machine, const RadioPlan& plan, std::function<rig::RadioUse()> use,
+                 RadioConnection kept, std::string& error);
 
     bool start(std::string& error) { return card_->start(error); }
     // Releases the radio, then stops the card. A release that does not get through is tried for up
@@ -76,7 +76,7 @@ class Radio {
    private:
     explicit Radio(std::unique_ptr<Card> card) : card_(std::move(card)) {}
 
-    bool openConnection(const Machine& machine, const StationPlan& plan,
+    bool openConnection(const Machine& machine, const RadioPlan& plan,
                         std::function<rig::RadioUse()> use, std::string& error);
 
     std::unique_ptr<Card> card_;

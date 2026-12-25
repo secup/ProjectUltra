@@ -96,7 +96,7 @@ bool StationController::open(session::Answering answering, RadioConnection kept,
     plan->station.answering = answering;
     deaf_after_ = deafAfter(*plan);
     station_ = std::make_unique<Station>(*plan, heard_);
-    radio_ = Radio::open(machine_, *plan, *station_, error);
+    radio_ = Radio::open(machine_, plan->card, *station_, error);
     if (!radio_ || !reachRadio(*plan, std::move(kept), error)) {
         radio_.reset();
         station_.reset();

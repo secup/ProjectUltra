@@ -150,10 +150,10 @@ bool cardsChosen(const OperatorSettings& s, const Refusal& fault) {
     return true;
 }
 
-// The radio on CAT, into `radio`, none where the settings name none. False when what keys the
-// radio, or reaches it, is not all there.
-bool readKeying(const OperatorSettings& s, std::optional<rig::RadioConfig>& radio,
-                const Refusal& fault) {
+// What keys the radio, and the one on CAT where the settings name one. False when either is not all
+// there.
+bool readKeying(const OperatorSettings& s, RadioPlan& plan, const Refusal& fault) {
+    plan.ptt = s.ptt;
     if (keyedByLine(s.ptt.kind) && s.ptt.port.empty())
         return fault.reject({"keying_port"}, "no serial port is chosen for keying", "keying");
     if (s.radio.empty()) {
@@ -163,17 +163,17 @@ bool readKeying(const OperatorSettings& s, std::optional<rig::RadioConfig>& radi
         return true;
     }
     std::string why;
-    radio = rig::radioConfigOf({.radio = s.radio,
-                                .keying = keyingName(s.ptt.kind),
-                                .keying_port = s.ptt.port,
-                                .keying_baud = s.keying_baud,
-                                .keying_audio = s.keying_audio,
-                                .cat_lines = s.cat_lines,
-                                .cat_port = s.cat_port},
-                               why);
-    if (!radio) return fault.reject({refusedOf(why)}, why);
-    const rig::RadioModel* const model = rig::findRadioModel(radio->model);
-    if (model->port != rig::RadioPort::Serial || !radio->port.empty()) return true;
+    plan.radio = rig::radioConfigOf({.radio = s.radio,
+                                     .keying = keyingName(s.ptt.kind),
+                                     .keying_port = s.ptt.port,
+                                     .keying_baud = s.keying_baud,
+                                     .keying_audio = s.keying_audio,
+                                     .cat_lines = s.cat_lines,
+                                     .cat_port = s.cat_port},
+                                    why);
+    if (!plan.radio) return fault.reject({refusedOf(why)}, why);
+    const rig::RadioModel* const model = rig::findRadioModel(plan.radio->model);
+    if (model->port != rig::RadioPort::Serial || !plan.radio->port.empty()) return true;
     return fault.reject({"keying_port"},
                         "no serial port is chosen for the " + rig::radioTitle(*model), "radio");
 }
@@ -236,13 +236,12 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
     }
     StationPlan plan{};
     if (!cardsChosen(settings, fault) || !inRange(settings, fault) ||
-        !readKeying(settings, plan.radio, fault))
+        !readKeying(settings, plan, fault))
         return std::nullopt;
     if (settings.recording && settings.recording_folder.empty()) {
         fault.reject({"recording_folder"}, "no folder is chosen for the recording", "recording");
         return std::nullopt;
     }
-    plan.ptt = settings.ptt;
     plan.card.capture = settings.capture;
     plan.card.playback = settings.playback;
     engine::StationSettings& station = plan.station;
@@ -263,6 +262,13 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
                             station.keying.vox_attack + samplesFromMs(1000);
     const auto period = static_cast<SampleTime>(plan.card.period_samples);
     if (!timingFits(station, period, fault)) return std::nullopt;
+    return plan;
+}
+
+std::optional<RadioPlan> planRadio(const OperatorSettings& settings, std::string& error) {
+    error.clear();
+    RadioPlan plan;
+    if (!readKeying(settings, plan, Refusal{{}, error, nullptr})) return std::nullopt;
     return plan;
 }
 
