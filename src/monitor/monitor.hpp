@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <memory>
 #include <optional>
@@ -43,8 +44,10 @@ class Monitor {
 
     // Callsigns heard on other days: a call to one of them opens from any of its frames.
     void remember(std::span<const wire::Callsign> callsigns);
-    // Those and every one learned since, the least recently heard first.
+    // Those and every one learned since, the least recently heard first, and how often one was new.
     std::span<const Names::Name> names() const { return keys_.names().all(); }
+
+    std::uint64_t namesAdded() const { return keys_.names().added(); }
 
     OnAir air() const { return air_.air(); }
     NewestPoints& points() { return points_; }

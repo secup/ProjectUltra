@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <span>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -14,6 +15,7 @@
 #include "app/names_file.hpp"
 #include "app/received_files.hpp"
 #include "check.hpp"
+#include "monitor/names.hpp"
 #include "scratch.hpp"
 #include "wire/station.hpp"
 
@@ -138,6 +140,22 @@ ULTRA_TEST(emptyFilesCountTowardsTheDaysLimit) {
     for (std::size_t k = 0; k < 40; ++k)
         static_cast<void>(files.save(item("f" + std::to_string(k), k % 2), kToday, error));
     CHECK(folder.names().size() == 24);  // of 4 kB each
+}
+
+// A list longer than the monitor remembers is used in part, said so, and kept as it was written.
+ULTRA_TEST(aListOfTooManyCallsignsIsKept) {
+    const ScratchFolder folder("remembered");
+    const std::filesystem::path path = folder.path / "heard.txt";
+    std::string written;
+    for (std::size_t k = 0; k < monitor::Names::kMaxNames + 1; ++k)
+        written += "W" + std::to_string(k % 10) + static_cast<char>('A' + k / 260) +
+                   static_cast<char>('A' + k / 10 % 26) + "\n";
+    std::ofstream(path, std::ios::binary) << written;
+    NamesFile file(path);
+    CHECK(file.problem().find("4097 callsigns, only the last 4096") != std::string::npos);
+    std::string error;
+    CHECK(file.save(std::span(file.names()).last(monitor::Names::kMaxNames), error));
+    CHECK(textOf(folder.path / "heard (2).txt") == written);
 }
 
 }  // namespace ultra::app

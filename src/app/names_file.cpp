@@ -9,6 +9,7 @@
 
 #include "app/contact_log.hpp"
 #include "app/files.hpp"
+#include "monitor/names.hpp"
 
 namespace ultra::app {
 
@@ -16,6 +17,10 @@ NamesFile::NamesFile(std::filesystem::path file) : file_(std::move(file)) {
     std::error_code unknown;
     if (!std::filesystem::exists(file_, unknown) && !unknown) return;
     read();
+    if (problem_.empty() && names_.size() > monitor::Names::kMaxNames)
+        problem_ = pathText(file_) + ": " + std::to_string(names_.size()) +
+                   " callsigns, only the last " + std::to_string(monitor::Names::kMaxNames) +
+                   " are used";
     unread_ = !problem_.empty();
 }
 

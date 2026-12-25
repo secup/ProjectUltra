@@ -22,6 +22,7 @@
 #include "audio/wav_file.hpp"
 #include "check.hpp"
 #include "engine/recording.hpp"
+#include "monitor/names.hpp"
 #include "scratch.hpp"
 #include "simulated_stations.hpp"
 #include "three_stations.hpp"
@@ -235,6 +236,32 @@ ULTRA_TEST(answeringChangedWhileListeningHolds) {
         CHECK(station.snapshot().power != Power::Off && station.answering() == chosen);
         station.stopAtOnce();
     }
+}
+
+// A callsign heard for the first time is on the disk at once, also where the list is full.
+ULTRA_TEST(aFullListStillLearnsAtOnce) {
+    const Folder folder;
+    const std::filesystem::path path = folder.path / "heard.txt";
+    std::vector<wire::Callsign> many;
+    for (std::size_t k = 0; k < monitor::Names::kMaxNames; ++k) {
+        std::string name = "W" + std::to_string(k % 10);
+        name += static_cast<char>('A' + k / 260);
+        name += static_cast<char>('A' + k / 10 % 26);
+        many.push_back(wire::makeCallsign(name).value_or(wire::Callsign{}));
+    }
+    std::string error;
+    CHECK(NamesFile(path).save(many, error));
+    Three air;
+    CHECK(air.monitoring.start(error) && air.a.sendText("W1AW", "good evening", error));
+    CHECK(air.a.call("W1AW", error));
+    CHECK(air.runUntil(120.0, [&] {
+        const auto& calls = air.monitoring.heard().calls();
+        return !calls.empty() && calls.back().record.end.has_value();
+    }));
+    const std::vector<wire::Callsign> kept = NamesFile(path).names();
+    CHECK(kept.size() == monitor::Names::kMaxNames);
+    CHECK(std::ranges::find(kept, wire::makeCallsign("VE2ABC")) != kept.end());
+    CHECK(air.monitoring.stop(error));
 }
 
 // The card's thread never waits for the reading: what does not fit its queue is lost, counted, and

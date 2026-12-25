@@ -40,6 +40,7 @@ class Listener final : public audio::CardCallback {
         std::vector<monitor::Heard> heard;
         std::vector<monitor::CallRecord> calls;
         std::vector<wire::Callsign> names;  // all it remembers; empty: nothing was told
+        bool learned = false;               // one of them is new
         monitor::OnAir air;                 // as of the audio read last
         // The newest OFDM member's constellation since then, and the end of the last robust frame.
         std::optional<engine::MemberPoints> points;
@@ -77,6 +78,7 @@ class Listener final : public audio::CardCallback {
     // The reading thread's; the callback's when inline.
     monitor::Monitor monitor_;
     std::vector<monitor::Heard> heard_;
+    std::uint64_t names_added_ = 0;  // as told last
     engine::MemberPoints points_;
     // Between the reading thread and the frontend's, never the card's.
     std::mutex mutex_;

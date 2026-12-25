@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "app/card.hpp"
 #include "app/heard_audio.hpp"
@@ -19,6 +20,7 @@
 #include "app/received_constellation.hpp"
 #include "app/received_files.hpp"
 #include "app/station_controller.hpp"
+#include "wire/station.hpp"
 
 namespace ultra::app {
 
@@ -32,8 +34,9 @@ class Monitoring {
     Monitoring& operator=(const Monitoring&) = delete;
 
     // The station stands aside, and the card only listens. False, and `error`, when the station
-    // cannot now (StationController::standAside), the settings do not allow it (planMonitor) or the
-    // card does not open: the station is then as it was.
+    // cannot now (StationController::standAside) or the settings do not allow it (planMonitor): the
+    // station is then as it was. So it is when the card does not open, unless it does not open for
+    // the station any more either: that is then off, and `error` says both.
     bool start(std::string& error);
     // The station again, as it was before.
     bool stop(std::string& error);
@@ -79,6 +82,7 @@ class Monitoring {
     Machine machine_;
     std::filesystem::path names_file_;
     HeardList list_;
+    std::vector<wire::Callsign> callsigns_;  // remembered, the least recently heard first
     HeardQueue shown_;
     std::optional<NamesFile> names_;
     std::optional<ReceivedFiles> files_;

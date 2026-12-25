@@ -27,11 +27,14 @@ class Names {
     void add(const wire::Callsign& callsign);
     // Every one remembered with this hash: 24 bits, so two stations can share it.
     std::vector<Name> of(wire::StationHash station) const;
+    // How many times one was added that was not remembered.
+    std::uint64_t added() const { return added_; }
     // The least recently heard first.
     std::span<const Name> all() const { return names_; }
 
    private:
     std::vector<Name> names_;
+    std::uint64_t added_ = 0;
 };
 
 }  // namespace ultra::monitor

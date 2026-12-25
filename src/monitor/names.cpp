@@ -8,7 +8,7 @@ void Names::add(const wire::Callsign& callsign) {
     const Name name{.station = wire::hashCallsign(callsign),
                     .key = wire::callsignKey(callsign),
                     .callsign = callsign};
-    std::erase_if(names_, [&](const Name& n) { return n.callsign == callsign; });
+    if (std::erase_if(names_, [&](const Name& n) { return n.callsign == callsign; }) == 0) ++added_;
     if (names_.size() == kMaxNames) names_.erase(names_.begin());
     names_.push_back(name);
 }
