@@ -207,6 +207,8 @@ from the detector's verdict on it, 0.28 s and 0.13 s were left.
   second wish is taken before the first one's last answer.
 - **Placing a call** is a key-up out of idleness: a frontend waits for `readyToCall()` first,
   true once no wish is left and nothing is under way; only then is the radio held for the call.
+  Nor is it true after a first answer that the radio transmits: it is asked again 0.3 s later,
+  which either raises the alarm, and the frontend places no call, or clears it.
 - **A fault ends by a success of its own kind.** Silence ends with an answer, a release that was not
   taken as said above, a failed key-up with one that works, a wish's with the next wish. A good
   reading hides none of the others. The error shows them in that order.

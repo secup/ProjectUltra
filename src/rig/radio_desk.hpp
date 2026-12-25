@@ -99,7 +99,7 @@ class RadioDesk {
     std::string key_fault_;      // the last key-up: until one works
     std::size_t read_next_ = 0;  // the reads by themselves take turns
     bool release_owed_ = false;  // a connection opened again: the opening may have keyed it
-    int looks_owed_ = 0;         // and whether it transmits is asked, pause or not
+    int looks_owed_ = 0;         // whether it transmits is asked, pause or not: then, and in doubt
     bool looking_ = false;       // the step out is one of these
     int on_air_ = 0;             // readings in a row of a released radio that transmits
     int receives_ = 0;  // and of one that does not, since it was last opened, keyed or released
@@ -111,7 +111,7 @@ class RadioDesk {
     Clock::time_point look_at_{};               // nothing to decide before it
     Clock::time_point read_due_{};
     Clock::time_point connect_due_{};
-    Clock::time_point check_due_{};  // what an opening left owed
+    Clock::time_point check_due_{};  // what is owed
     Clock::time_point held_until_{};
 };
 

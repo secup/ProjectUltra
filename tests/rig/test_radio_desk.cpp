@@ -155,6 +155,31 @@ ULTRA_TEST(aConnectionOpenedAgainIsReleasedAndLookedAt) {
     }
 }
 
+// One answer that it transmits is no alarm yet, and no leave to call.
+ULTRA_TEST(aRadioInDoubtIsAskedAgainBeforeACall) {
+    for (const bool stuck : {false, true}) {
+        Asked radio;
+        radio.use = RadioUse::Free;
+        const auto ptt_read = [&radio] {
+            const int before = radio.count(Kind::ReadPtt);
+            const auto from = radio.now;
+            while (radio.count(Kind::ReadPtt) == before && radio.now < from + 10s)
+                (void)radio.readsIn(10ms, 0ms, Far::Answers);
+            return radio.now - from;
+        };
+        (void)ptt_read();
+        CHECK(radio.desk.holdForCall(radio.now));
+        radio.on_air = true;
+        (void)ptt_read();
+        CHECK(!radio.desk.holdForCall(radio.now) && radio.desk.state(radio.now).alarm.empty());
+        radio.on_air = stuck;
+        const auto again = ptt_read();
+        CHECK(again >= 300ms && again <= 320ms);
+        CHECK(radio.desk.holdForCall(radio.now));
+        CHECK(radio.desk.state(radio.now).alarm.empty() == !stuck);
+    }
+}
+
 // Whatever the station does by then: a radio left transmitting hears nobody.
 ULTRA_TEST(theReleaseAfterAnOpeningIsRepeatedUntilItIsTaken) {
     Asked radio;
