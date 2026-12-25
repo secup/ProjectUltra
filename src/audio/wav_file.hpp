@@ -45,8 +45,11 @@ class WavWriter {
     std::vector<char> bytes_;
 };
 
-// Writes the audio as one channel of 16-bit PCM, the format every player takes. false on an
-// I/O error.
+// One channel of 16-bit PCM. writeWav replaces an existing file.
 bool writeWav(const std::filesystem::path& path, const WavAudio& audio);
+
+// Claims the name at open. An existing file is left alone. On a failed write or close, removes
+// the incomplete file and reports any cleanup error.
+bool createWav(const std::filesystem::path& path, const WavAudio& audio, std::string& error);
 
 }  // namespace ultra::audio

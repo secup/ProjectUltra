@@ -96,6 +96,11 @@ may block and the callback never may.
 
 ## Recording
 
+`createWav` exports one mono recording to a free name. It opens the destination exclusively and
+writes through that same handle. Only the writer that claimed the name removes a partial file on
+write or close failure. `writeWav` still replaces its destination. Both use the growing recorder's
+PCM conversion and WAV header.
+
 `Recorder` writes what a station hears and plays, whole, so that a test on the air can be studied
 and replayed afterwards. Off unless `engine::StationSettings::record_to` names a folder.
 
