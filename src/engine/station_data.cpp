@@ -196,6 +196,22 @@ void StationCore::Impl::failTransfer(SampleTime at, TransferEnd why) {
     hangUpCall(false);
 }
 
+// Leaving its own call: the peer may still answer what this station sent, and hears again only
+// after that. True while the end of a burst it committed is unknown: its report then says when
+// (releaseTeardown).
+bool StationCore::Impl::leaveCall() {
+    if (!data_generation || calls->setupGeneration() != data_generation) return false;
+    SampleTime ready = peer_ready;
+    if (data_tx) ready = std::max(ready, data_tx->peerFreeBound());
+    if (data_rx)
+        ready = std::max(ready, data_rx->openBurstAnswerBound(settings.keying.input_latency));
+    calls->peerBusyUntil(ready);
+    if (!data_tx || !data_tx->awaitingEnd()) return false;
+    held_teardown = HeldTeardown{*data_generation, data_tx->timing(),
+                                 data_tx->ackShape().rendered_samples, data_tx->lateBy()};
+    return true;
+}
+
 // Every hang-up (the operator's, a transfer's end, link loss): the call's Disconnect waits until
 // the peer surely hears again, an answer still on its way included. A transfer's end hangs up only
 // its own call; the operator's ends whatever call session holds.
@@ -221,17 +237,7 @@ void StationCore::Impl::hangUpCall(bool operator_command) {
         enterClosing();
         return;
     }
-    const bool hold = own_call && data_tx && data_tx->awaitingEnd();
-    if (own_call) {
-        SampleTime ready = peer_ready;
-        if (data_tx) ready = std::max(ready, data_tx->peerFreeBound());
-        if (data_rx)
-            ready = std::max(ready, data_rx->openBurstAnswerBound(settings.keying.input_latency));
-        calls->peerBusyUntil(ready);
-    }
-    if (hold)
-        held_teardown = HeldTeardown{*data_generation, data_tx->timing(),
-                                     data_tx->ackShape().rendered_samples, data_tx->lateBy()};
+    const bool hold = leaveCall();
     if (own_call || operator_command) calls->hangUp(lostCallClose());
     // The burst on the air ends we know not when: its report sets the Disconnect's time.
     if (hold) calls->retimeDisconnect(kHeldJob);

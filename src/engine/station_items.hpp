@@ -72,6 +72,8 @@ struct Command {
     enum class Kind : std::uint8_t {
         Call,
         HangUp,
+        Abort,
+        SendOwedIdent,
         TakeCalls,
         AcceptCall,
         RefuseCall,
@@ -87,6 +89,7 @@ struct Command {
     Band band = Band::Wide;                                  // and its band
     std::uint32_t dial = 0;                                  // Call: the frontend's number
     bool keep_open = false;                                  // and whether the turn passes
+    std::uint32_t cut = 0;                                   // Abort: Playout's number
 };
 
 struct PeerQueue {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <initializer_list>
 #include <sstream>
 
 #include "app/files.hpp"
@@ -9,6 +10,12 @@
 #include "engine/data_geometry.hpp"
 
 namespace ultra::app {
+
+std::string SettingsSource::at(const std::string& name) const {
+    const auto line = lines.find(name);
+    if (line == lines.end()) return {};
+    return file + ", line " + std::to_string(line->second) + ": " + name + ": ";
+}
 
 namespace {
 
@@ -24,12 +31,32 @@ constexpr std::array kKeyingNames{
     KeyingName{audio::PttKind::Vox, "vox"}, KeyingName{audio::PttKind::SerialRts, "rts"},
     KeyingName{audio::PttKind::SerialDtr, "dtr"}, KeyingName{audio::PttKind::Rigctld, "rigctld"}};
 
+// The window needs the field even when the setting has no line in the file. A missing value
+// can still be explained at the line that requires it, such as the choice of serial keying.
+struct Refusal {
+    const SettingsSource& source;
+    std::string& error;
+    std::vector<std::string>* fields;
+
+    bool reject(std::initializer_list<const char*> names, const std::string& why,
+                const char* required_by = nullptr) const {
+        if (fields) fields->assign(names.begin(), names.end());
+        for (const char* name : names)
+            error += source.at(name);
+        if (error.empty() && required_by) error = source.at(required_by);
+        error += why;
+        return false;
+    }
+};
+
 struct Range {
+    const char* name;
     const char* what;
     std::optional<double> value;  // none: left to its default
     double low;
     double high;
     const char* unit;
+    bool used = true;
 };
 
 // NaN fails both comparisons.
@@ -37,28 +64,30 @@ bool holds(const Range& range) {
     return !range.value || (*range.value >= range.low && *range.value <= range.high);
 }
 
-bool inRange(const OperatorSettings& s, std::string& error) {
+bool inRange(const OperatorSettings& s, const Refusal& fault) {
+    const bool vox = s.ptt.kind == audio::PttKind::Vox;
     const std::array ranges{
-        Range{"the transmit level", s.tx_level, 1e-3, 1.0, "of full scale"},
-        Range{"the VOX attack", s.vox_attack_ms, 0.0, 1000.0, "ms"},
-        Range{"the VOX hang", s.vox_hang_ms, 0.0, 2550.0, "ms"},
-        Range{"the keying command", s.command_latency_ms, 0.0, 1000.0, "ms"},
-        Range{"the radio's switching time", s.tx_delay_ms, 0.0, 1000.0, "ms"},
-        Range{"the time keyed after the audio", s.ptt_tail_ms, 0.0, 1000.0, "ms"},
-        Range{"the receiver's recovery", s.rx_recovery_ms, 0.0, 2550.0, "ms"},
-        Range{"the input latency", s.input_latency_ms, 0.0, 1000.0, "ms"},
-        Range{"the output latency", s.output_latency_ms, 0.0, 1000.0, "ms"},
-        Range{"the duty window", s.duty_window_min, 1.0, 60.0, "minutes"},
-        Range{"the duty limit", s.duty_limit_pct, 1.0, 100.0, "%"},
-        Range{"the longest key-down", s.duty_longest_s, 1.0, 3600.0, "s"},
+        Range{"tx_level", "the transmit level", s.tx_level, 1e-3, 1.0, "of full scale"},
+        Range{"vox_attack_ms", "the VOX attack", s.vox_attack_ms, 0.0, 1000.0, "ms", vox},
+        Range{"vox_hang_ms", "the VOX hang", s.vox_hang_ms, 0.0, 2550.0, "ms", vox},
+        Range{"command_latency_ms", "the keying command", s.command_latency_ms, 0.0, 1000.0, "ms",
+              !vox},
+        Range{"tx_delay_ms", "the radio's switching time", s.tx_delay_ms, 0.0, 1000.0, "ms", !vox},
+        Range{"ptt_tail_ms", "the time keyed after the audio", s.ptt_tail_ms, 0.0, 1000.0, "ms",
+              !vox},
+        Range{"rx_recovery_ms", "the receiver's recovery", s.rx_recovery_ms, 0.0, 2550.0, "ms"},
+        Range{"input_latency_ms", "the input latency", s.input_latency_ms, 0.0, 1000.0, "ms"},
+        Range{"output_latency_ms", "the output latency", s.output_latency_ms, 0.0, 1000.0, "ms"},
+        Range{"duty_window_min", "the duty window", s.duty_window_min, 1.0, 60.0, "minutes"},
+        Range{"duty_limit_pct", "the duty limit", s.duty_limit_pct, 1.0, 100.0, "%"},
+        Range{"duty_longest_s", "the longest key-down", s.duty_longest_s, 1.0, 3600.0, "s"},
     };
     for (const Range& range : ranges) {
-        if (holds(range)) continue;
+        if (!range.used || holds(range)) continue;
         std::ostringstream text;
         text << range.what << " must be from " << range.low << " to " << range.high << " "
              << range.unit;
-        error = text.str();
-        return false;
+        return fault.reject({range.name}, text.str());
     }
     return true;
 }
@@ -74,28 +103,52 @@ audio::KeyingTiming keyingOf(const OperatorSettings& s, const audio::SoundCardCo
     const auto latency = [buffered](const std::optional<double>& ms) {
         return ms ? samplesOfMs(*ms) : buffered;
     };
-    const double command_ms = s.command_latency_ms.value_or(firstCommandMs(s.ptt.kind));
+    // Only the selected method's values are bounded and safe to convert to samples.
+    const bool vox = s.ptt.kind == audio::PttKind::Vox;
+    const double command_ms = vox ? 0.0 : s.command_latency_ms.value_or(firstCommandMs(s.ptt.kind));
     audio::KeyingTiming keying = audio::keyedThrough(s.ptt.kind, samplesOfMs(command_ms), {});
-    keying.tx_delay = samplesOfMs(s.tx_delay_ms);
-    keying.ptt_tail = samplesOfMs(s.ptt_tail_ms);
-    keying.vox_attack = samplesOfMs(s.vox_attack_ms);
-    keying.vox_hang = samplesOfMs(s.vox_hang_ms);
+    if (vox) {
+        keying.vox_attack = samplesOfMs(s.vox_attack_ms);
+        keying.vox_hang = samplesOfMs(s.vox_hang_ms);
+    } else {
+        keying.tx_delay = samplesOfMs(s.tx_delay_ms);
+        keying.ptt_tail = samplesOfMs(s.ptt_tail_ms);
+    }
     keying.rx_recovery = samplesOfMs(s.rx_recovery_ms);
     keying.input_latency = latency(s.input_latency_ms);
     keying.output_latency = latency(s.output_latency_ms);
     return keying;
 }
 
-bool canKey(const audio::PttConfig& ptt, std::string& error) {
+bool canKey(const audio::PttConfig& ptt, const Refusal& fault) {
     const bool serial =
         ptt.kind == audio::PttKind::SerialRts || ptt.kind == audio::PttKind::SerialDtr;
     if (serial && ptt.port.empty())
-        error = "no serial port is chosen for keying";
-    else if (ptt.kind == audio::PttKind::Rigctld && (ptt.host.empty() || ptt.tcp_port == 0))
-        error = "rigctld's computer and port are not set";
-    else
-        return true;
-    return false;
+        return fault.reject({"keying_port"}, "no serial port is chosen for keying", "keying");
+    if (ptt.kind == audio::PttKind::Rigctld && (ptt.host.empty() || ptt.tcp_port == 0))
+        return fault.reject({ptt.host.empty() ? "rigctld_host" : "rigctld_port"},
+                            "rigctld's computer and port are not set", "keying");
+    return true;
+}
+
+// The bound is on the whole path, so point to all of its settings in the file.
+bool timingFits(const engine::StationSettings& station, SampleTime period, const Refusal& fault) {
+    const bool vox = station.keying.method == audio::KeyingMethod::Vox;
+    if (!engine::withinAnswerEnvelope(station, period)) {
+        const char* why = "the station needs shorter latencies or faster keying to answer in time";
+        if (vox)
+            return fault.reject({"input_latency_ms", "output_latency_ms", "vox_attack_ms"}, why);
+        return fault.reject(
+            {"input_latency_ms", "output_latency_ms", "command_latency_ms", "tx_delay_ms"}, why);
+    }
+    if (engine::validStationSettings(station, period)) return true;
+    // What the checks above leave is how long the radio is deaf after its own signal.
+    const char* why =
+        "the radio takes longer to hear again after it transmits than the protocol allows";
+    if (vox) return fault.reject({"rx_recovery_ms", "vox_hang_ms"}, why);
+    // keyedThrough sets command spread to command latency, so in deafAfterBound the tail plus
+    // spread always covers the command less the nonnegative output latency.
+    return fault.reject({"rx_recovery_ms", "ptt_tail_ms", "command_latency_ms"}, why);
 }
 
 void setDuty(const OperatorSettings& s, engine::StationSettings& station) {
@@ -121,16 +174,22 @@ double firstCommandMs(audio::PttKind kind) {
     return secondsFromSamples(audio::firstCommandLatency(kind)) * 1000.0;
 }
 
-std::optional<StationPlan> planStation(const OperatorSettings& settings, std::string& error) {
+std::optional<StationPlan> planStation(const OperatorSettings& settings, std::string& error,
+                                       const SettingsSource& source,
+                                       std::vector<std::string>* fields) {
+    error.clear();
+    if (fields) fields->clear();
+    const Refusal fault{source, error, fields};
     const std::optional<wire::Callsign> callsign = wire::makeCallsign(settings.callsign);
     if (!callsign) {
-        error = settings.callsign.empty() ? "no callsign is set"
-                                          : "\"" + settings.callsign + "\" is not a valid callsign";
+        fault.reject({"callsign"}, settings.callsign.empty()
+                                       ? "no callsign is set"
+                                       : "\"" + settings.callsign + "\" is not a valid callsign");
         return std::nullopt;
     }
-    if (!inRange(settings, error) || !canKey(settings.ptt, error)) return std::nullopt;
+    if (!inRange(settings, fault) || !canKey(settings.ptt, fault)) return std::nullopt;
     if (settings.recording && settings.recording_folder.empty()) {
-        error = "no folder is chosen for the recording";
+        fault.reject({"recording_folder"}, "no folder is chosen for the recording", "recording");
         return std::nullopt;
     }
     StationPlan plan{};
@@ -152,19 +211,7 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
     plan.longest_key_down = engine::kMaxKeyDownSpanSamples + station.keying.command_latency +
                             station.keying.tx_delay + station.keying.ptt_tail + samplesFromMs(1000);
     const auto period = static_cast<SampleTime>(plan.card.period_samples);
-    if (!engine::withinAnswerEnvelope(station, period)) {
-        error =
-            "these latencies and the radio's keying make the station answer later than the "
-            "protocol "
-            "allows";
-        return std::nullopt;
-    }
-    // What the checks above leave: the time the radio is deaf after its own signal, as its frames
-    // announce it.
-    if (!engine::validStationSettings(station, period)) {
-        error = "the radio takes longer to hear again after it transmits than the protocol allows";
-        return std::nullopt;
-    }
+    if (!timingFits(station, period, fault)) return std::nullopt;
     return plan;
 }
 

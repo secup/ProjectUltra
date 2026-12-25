@@ -19,6 +19,7 @@ constexpr float kEmPerSecond = 0.75F;
 
 constexpr ImU32 kEdge = IM_COL32(235, 240, 245, 150);
 constexpr ImU32 kTrace = IM_COL32(150, 200, 245, 255);
+constexpr ImU32 kSentTrace = IM_COL32(255, 150, 20, 255);
 
 // The room the picture has, and where a frequency falls in it.
 struct Plot {
@@ -38,15 +39,18 @@ struct Plot {
 // Taller than the colours: a carrier's strength past the lightest shows here.
 constexpr float kTraceDb = 55.0F;
 
-void drawTrace(ImDrawList& list, const Plot& plot, const SpectrumLevels& levels) {
+void drawTrace(ImDrawList& list, const Plot& plot, const Spectrum& spectrum) {
+    const bool sent = spectrum.newest() == Sound::Sent;
+    const float lowest = sent ? kDarkestSentDb : kDarkestDb;
+    const SpectrumLevels& levels = spectrum.average();
     std::array<ImVec2, kSpectrumBins> points;
     const float height = plot.middle - plot.corner.y - 3.0F;
     for (std::size_t k = 0; k < kSpectrumBins; ++k)
-        points.at(k) = {
-            plot.x(static_cast<double>(k) * kSpectrumBinHz),
-            plot.middle - 1.5F -
-                std::clamp((levels.at(k) - kDarkestDb) / kTraceDb, 0.0F, 1.0F) * height};
-    list.AddPolyline(points.data(), static_cast<int>(points.size()), kTrace, 0, em(0.12F));
+        points.at(k) = {plot.x(static_cast<double>(k) * kSpectrumBinHz),
+                        plot.middle - 1.5F -
+                            std::clamp((levels.at(k) - lowest) / kTraceDb, 0.0F, 1.0F) * height};
+    list.AddPolyline(points.data(), static_cast<int>(points.size()), sent ? kSentTrace : kTrace, 0,
+                     em(0.12F));
 }
 
 void drawScale(ImDrawList& list, const Plot& plot, Band band) {
@@ -132,8 +136,8 @@ void WaterfallPanel::draw(const Desk& desk, const ImVec2& room, SDL_Renderer* re
                       {1.0F, (newest + static_cast<float>(rows)) / whole_ring});
     }
     drawScale(list, plot, desk.station().settings().band);
-    if (desk.spectrum().count() != 0 && !desk.spectrum().deaf())
-        drawTrace(list, plot, desk.spectrum().average());
+    if (desk.spectrum().count() != 0 && desk.spectrum().newest() != Sound::NotHeard)
+        drawTrace(list, plot, desk.spectrum());
 }
 
 }  // namespace ultra::app::gui

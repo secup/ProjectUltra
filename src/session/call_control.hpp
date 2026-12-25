@@ -41,6 +41,7 @@ class CallControl {
 
     // A change ends every incoming call still waiting for the operator.
     void takeCalls(Answering answering);
+    Answering answering() const { return answering_; }
     // The operator's word on the IncomingCall of this caller, seq and band, if it waits.
     void acceptCall(const wire::Callsign& caller, std::uint16_t seq, Band band);
     void refuseCall(const wire::Callsign& caller, std::uint16_t seq, Band band);
@@ -53,6 +54,14 @@ class CallControl {
     // Ends the call: if connected, a Disconnect once the peer hears again, this station's Ident
     // behind it; else an Ident if owed (session.md, Identification). Work not yet taken is dropped.
     void hangUp(CallClose close = {});
+    // Ends the call and keys nothing by itself again: an Ident it owes stays owed, and no call is
+    // taken until takeCalls().
+    void abort();
+    // An Ident is owed and nothing will key it: sendOwedIdent() queues it.
+    bool owesIdent() const {
+        return state_ == CallState::Idle && naming_.owed() && jobs_.empty() && taken_.empty();
+    }
+    void sendOwedIdent();
     // What a hang-up left queued (the Disconnect, or the closing Ident where it keys none) keys no
     // earlier than `not_before`. The engine holds it while a DATA burst it committed is on the air
     // and its end unknown, then sets the peer's latest possible answer's end. Jobs behind it wait.
@@ -80,6 +89,7 @@ class CallControl {
     SampleTime namingOver() const { return naming_.over(); }
     // Air still owed to a previous turn, even across a redial to another station.
     void holdJobsUntil(SampleTime free_at) { air_free_at_ = std::max(air_free_at_, free_at); }
+    SampleTime airFreeAt() const { return std::max(air_free_at_, return_ident_.until); }
     // A held Disconnect never keys, but dropping it may release an Ident or a redial.
     bool closingWork() const;
 
@@ -232,7 +242,6 @@ class CallControl {
     // over, and nothing committed goes first or, on the air, may still extend one. An answer that
     // `names_me` takes a closing Ident's place (queue).
     bool airFreeBy(SampleTime due, bool names_me) const;
-    SampleTime airFreeAt() const { return std::max(air_free_at_, return_ident_.until); }
     void endReturnIdentWait(const wire::Callsign& caller, SampleTime due);
     void waitForCrossedAnswer(const Heard& heard);
     void answerAgain(const Heard& heard);
@@ -379,6 +388,7 @@ class CallControl {
     std::deque<QueuedJob> jobs_;                               // to take
     // The last call\'s, encoded for its peer, until another call has something on the air.
     std::optional<QueuedJob> closing_ident_;
+    bool aborted_ = false;        // no closing Ident by itself, until the next job is taken
     std::deque<TakenJob> taken_;  // taken, awaiting their report
     std::deque<CallEvent> events_;
     bool keep_open_ = false;                // this call's caller, its operator's wish

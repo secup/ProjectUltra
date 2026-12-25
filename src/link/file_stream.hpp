@@ -49,6 +49,13 @@ class FileAssembler {
     // content item. The saturated count names a lower bound, never an offset limit.
     explicit FileAssembler(wire::StationHash caller, std::uint16_t payload_bytes = 0)
         : expected_(caller), advertised_(payload_bytes) {}
+    // A later turn's stream, of no announced size: any number of items, complete at each item's end
+    // until a further byte is seen.
+    static FileAssembler openEnded() {
+        FileAssembler sink;
+        sink.open_ = true;
+        return sink;
+    }
     std::optional<wire::Callsign> caller() const { return caller_; }
     // Whether the stream itself names its caller, at offset zero.
     bool namesCaller() const { return expected_ != wire::kNoStation; }
@@ -82,6 +89,8 @@ class FileAssembler {
     std::span<const std::uint8_t> file() const;
 
    private:
+    // One item, whose own header gives the stream's end.
+    bool single() const { return advertised_ == 0 && !open_; }
     // Writes [offset, offset + bytes.size()) where not held, comparing where held; false on a
     // mismatch.
     bool place(std::size_t offset, std::span<const std::uint8_t> bytes);
@@ -94,7 +103,8 @@ class FileAssembler {
     std::optional<wire::Callsign> caller_;
 
     std::uint16_t advertised_ = 0;
-    std::size_t observed_end_ = 0;    // lower bound where no end is announced
+    bool open_ = false;
+    std::size_t observed_end_ = 0;    // lower bound where no exact end is announced
     std::size_t cursor_ = 0;          // first unparsed byte
     std::size_t original_bytes_ = 0;  // checked before each allocation, across bursts
     std::optional<ItemMetadata> metadata_;

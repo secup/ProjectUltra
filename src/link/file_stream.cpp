@@ -97,7 +97,7 @@ std::optional<FileStream> encodeFile(std::span<const std::uint8_t> file) {
 }
 
 void FileAssembler::observeEnd(std::size_t end) {
-    if (advertised_ == 0 || advertised_ == kSaturated) observed_end_ = std::max(observed_end_, end);
+    if (open_ || advertised_ == kSaturated) observed_end_ = std::max(observed_end_, end);
 }
 
 void FileAssembler::add(std::uint32_t offset, std::span<const std::uint8_t> bytes) {
@@ -202,9 +202,10 @@ void FileAssembler::settle() {
 }
 
 // Only a contiguous prefix can prove a boundary. Parse each completed record once, keeping
-// its original bytes for overlap checks. A stream whose end was not announced, or only
-// bounded from below, can go on after a complete boundary.
+// its original bytes for overlap checks. A saturated count can reach further records after
+// a complete boundary. An unannounced single item cannot.
 bool FileAssembler::settleContent(std::size_t covered) {
+    if (single() && status_ == Status::Complete) return stream_.size() == cursor_;
     status_ = Status::Receiving;
     while (covered - cursor_ >= kFileHeaderBytes) {
         const auto rest = std::span<const std::uint8_t>(stream_).subspan(cursor_);
@@ -218,6 +219,7 @@ bool FileAssembler::settleContent(std::size_t covered) {
         const auto size = (flags == kCompressed ? kCompressedHeader : kFileHeaderBytes) + stored;
         const auto end = cursor_ + size;
         if (end > limit() || (metadata && limit() - end < kFileHeaderBytes)) return false;
+        if (single() && !metadata && stream_.size() > end) return false;
         if (end > covered) break;
         if (!accept(rest.first(size), flags)) return false;
         cursor_ = end;

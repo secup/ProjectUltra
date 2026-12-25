@@ -26,6 +26,7 @@ Desk::Desk(StationController& station, std::filesystem::path settings_file)
 void Desk::update() {
     station_.update();
     spectrum_.listenOn(station_.settings().band);
+    spectrum_.sendAt(station_.settings().tx_level);
     HeardBlock block;
     while (station_.takeHeard(block)) {
         spectrum_.take(block);
@@ -187,12 +188,10 @@ bool Desk::closed() const {
 }
 
 void Desk::close() {
-    if (std::exchange(closing_, true)) {
-        if (station_.snapshot().power == Power::Off) station_.radioIsReleased();
+    if (std::exchange(closing_, true))
         station_.stopAtOnce();
-    } else {
+    else
         station_.stop();
-    }
 }
 
 }  // namespace ultra::app::gui

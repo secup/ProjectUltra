@@ -263,6 +263,8 @@ bool StationCore::Impl::mayKey(SampleTime take_until) const {
 }
 
 void StationCore::Impl::submitJobs(SampleTime take_until) {
+    if (keyed.empty()) playout.resume(aborted_cut);
+    keyWishedIdent(take_until);
     // A job Playout could not key this period stays in session, where a hang-up still revokes it.
     while (mayKey(take_until)) {
         const std::optional<SampleTime> due = calls->nextJobAt();

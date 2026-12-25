@@ -31,6 +31,11 @@ struct StationStatus {
     session::CallState call = session::CallState::Idle;
     // A frame's chirp was heard and the frame is not decided yet, in a call or out of one.
     bool receiving = false;
+    // What an incoming call gets now: the settings' until takeCalls(), Off after abort().
+    session::Answering answering = session::Answering::Off;
+    // This station keyed without its callsign, and nothing will name it by itself: after abort(),
+    // or a closing Ident that missed its place. sendOwedIdent(), or the operator by voice.
+    bool ident_owed = false;
     // Only in a call, from here on.
     wire::StationHash peer = wire::kNoStation;
     std::optional<wire::Callsign> callsign;  // the peer's: as dialled, or as it named itself

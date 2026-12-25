@@ -1038,8 +1038,9 @@ Rules:
     new epoch can already prove that the batch continues. Remember the largest end it proves.
     The batch stays open until the parser reaches at least that offset on an item boundary.
     Only ARQ release supplies bytes to the parser. Earlier items keep their receipts.
-    A stream without an announcement, as every turn after a call's first sends it, is complete at
-    each item boundary that no frame held or staged reaches past, and later records open it again.
+    A single finite item without an announcement gets its end from its own header. A turn after
+    the call's first announces nothing and may carry any number of items: its stream is complete
+    at the end of each, until a frame proves that it goes on.
 - **The stream's size (Codex P2-b).** The sender plans the exact encoded stream, every header and
   the callsign item included, before it accepts a batch: it never exceeds `kStreamLimit` (2^24, the
   frames' offset reach), so no offset wraps. Items join in queue order while they fit; the first

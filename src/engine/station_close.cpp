@@ -58,6 +58,18 @@ void StationCore::Impl::enterClosing() {
     calls->retimeDisconnect(kHeldJob);
 }
 
+// The operator's stop. Playout has cut the transmitter already, or does at its next period, and
+// keys nothing until every key-down handed to it is reported (submitJobs).
+void StationCore::Impl::abortCall(std::uint32_t cut) {
+    aborted_cut = cut;
+    ident_wished_until.reset();
+    abandonDial(step_from, TransferEnd::HungUp);
+    if (closing) endClosing();
+    (void)leaveCall();
+    calls->abort();
+    dropStaleData();
+}
+
 // The closing call is over: its data goes, and rx returns to session's acceptance.
 void StationCore::Impl::endClosing() {
     closing = false;

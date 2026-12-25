@@ -1,10 +1,12 @@
 // The frontend's commands: queued for the control thread (StationCore's interface), and carried
 // out by it.
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <utility>
 
+#include "base/sample_time.hpp"
 #include "engine/station_impl.hpp"
 
 namespace ultra::engine {
@@ -14,6 +16,22 @@ bool StationCore::Impl::command(Command given) {
     if (queued) commands_sent.fetch_add(1, std::memory_order_release);
     wakeControl();
     return queued;
+}
+
+// A wish older than this no longer answers the command: the Ident stays owed.
+constexpr SampleTime kIdentWish = samplesFromMs(60'000);
+
+// The owed Ident a frontend asked for, once it can key at once and no frame is being heard: until
+// then it stays a wish, which runs out and which a stop takes back.
+void StationCore::Impl::keyWishedIdent(SampleTime take_until) {
+    if (!ident_wished_until) return;
+    if (step_from > *ident_wished_until || !calls->owesIdent()) {
+        ident_wished_until.reset();
+    } else if (!receiving && !closing && mayKey(take_until) &&
+               keysNow(std::max(calls->airFreeAt(), turn_held_until), take_until)) {
+        ident_wished_until.reset();
+        calls->sendOwedIdent();
+    }
 }
 
 // The operator's commands, in their order.
@@ -32,6 +50,12 @@ void StationCore::Impl::takeCommands() {
                 break;
             case Command::Kind::HangUp:
                 hangUpCall(true);
+                break;
+            case Command::Kind::Abort:
+                abortCall(command.cut);
+                break;
+            case Command::Kind::SendOwedIdent:
+                ident_wished_until = step_from + kIdentWish;
                 break;
             case Command::Kind::TakeCalls:
                 calls->takeCalls(command.answering);
@@ -57,6 +81,17 @@ bool StationCore::call(const wire::Callsign& to, std::uint32_t dial, bool keep_o
 
 bool StationCore::hangUp() {
     return impl_->command({.kind = Command::Kind::HangUp});
+}
+
+// Off the air by the card's next period, however far behind the control thread is. The command's
+// place in the queue parts what was asked before it, which goes, from what is asked after it.
+bool StationCore::abort() {
+    if (impl_->commands.size() == impl_->commands.capacity()) return false;
+    return impl_->command({.kind = Command::Kind::Abort, .cut = impl_->playout.cut()});
+}
+
+bool StationCore::sendOwedIdent() {
+    return impl_->command({.kind = Command::Kind::SendOwedIdent});
 }
 
 bool StationCore::takeCalls(session::Answering answering) {
