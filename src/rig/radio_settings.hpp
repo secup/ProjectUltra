@@ -30,6 +30,9 @@ struct RadioSettings {
     std::string keying_baud{};   // a serial port's speed; the radio's own by default
     std::string keying_audio{};  // data | mic
     std::string cat_lines{};     // low | high
+    // The radio's CAT port, as keying_port, where RTS or DTR of another port keys it; empty: the
+    // same port. Vox and cat have keying_port alone.
+    std::string cat_port{};
 };
 
 // None, and `error` in plain words, when a text means nothing. What the radio itself cannot do is

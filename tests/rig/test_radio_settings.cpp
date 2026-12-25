@@ -111,6 +111,22 @@ ULTRA_TEST(theSettingsTextsMakeARadio) {
     CHECK(mic && mic->audio == RadioAudio::Microphone);
 }
 
+// RTS or DTR of another port: CAT has its own, and only asks.
+ULTRA_TEST(aCatPortApartFromTheKeyingLinesIsTheRadios) {
+    std::string error;
+    const auto serial = radioConfigOf(
+        {.radio = "FT-891", .keying = "rts", .keying_port = "COM3", .cat_port = "COM4"}, error);
+    CHECK(serial && serial->port == "COM4" && serial->keying == RadioKeying::Elsewhere);
+    const auto net = radioConfigOf(
+        {.radio = "2", .keying = "dtr", .keying_port = "COM3", .cat_port = "shack:4540"}, error);
+    CHECK(net && net->host == "shack" && net->tcp_port == 4540);
+    CHECK(net && net->port.empty() && net->keying == RadioKeying::Elsewhere);
+    const auto cat = radioConfigOf(
+        {.radio = "FT-891", .keying = "cat", .keying_port = "COM3", .cat_port = "COM4"}, error);
+    CHECK(cat && cat->port == "COM3" && cat->keying == RadioKeying::Cat);
+    CHECK(holds(refusalOf({.radio = "2", .keying = "rts", .cat_port = "shack:x"}), "cat_port is"));
+}
+
 ULTRA_TEST(aNetworkRadioIsNamedByHostAndPort) {
     struct Case {
         const char* radio;
