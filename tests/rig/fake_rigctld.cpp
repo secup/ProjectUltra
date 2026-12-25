@@ -5,8 +5,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #if defined(_WIN32)
 #include <winsock2.h>
@@ -125,6 +128,10 @@ void FakeRigctld::serve(std::intptr_t client) {
             line.push_back(one);
             continue;
         }
+        {
+            const std::scoped_lock lock(asked_mutex_);
+            asked_.push_back({line, std::chrono::steady_clock::now()});
+        }
         if (silent || (hangs_keyed && keyed && line == "t")) {
             line.clear();
             continue;
@@ -135,6 +142,11 @@ void FakeRigctld::serve(std::intptr_t client) {
         if (answer.empty()) return;
         (void)::send(handle, answer.data(), static_cast<Length>(answer.size()), 0);
     }
+}
+
+std::vector<FakeRigctld::Asked> FakeRigctld::takeAsked() {
+    const std::scoped_lock lock(asked_mutex_);
+    return std::exchange(asked_, {});
 }
 
 std::string FakeRigctld::answerTo(const std::string& line) {

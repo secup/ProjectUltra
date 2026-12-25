@@ -7,8 +7,10 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace ultra::rig {
 
@@ -21,6 +23,13 @@ class FakeRigctld {
     FakeRigctld& operator=(const FakeRigctld&) = delete;
 
     std::uint16_t port() const { return port_; }
+
+    // What it was asked since the last call, in order, and when the line had arrived.
+    struct Asked {
+        std::string line;
+        std::chrono::steady_clock::time_point at;
+    };
+    std::vector<Asked> takeAsked();
 
     std::atomic<bool> silent{false};         // takes connections and commands, answers nothing
     std::atomic<bool> dies_at_key{false};    // closes the connection when it is told to key
@@ -51,6 +60,8 @@ class FakeRigctld {
     // The answer to `line`; empty: hang up on it.
     std::string answerTo(const std::string& line);
     std::unique_ptr<Net> net_;
+    std::mutex asked_mutex_;
+    std::vector<Asked> asked_;
     std::uint16_t port_ = 0;
     std::chrono::steady_clock::time_point released_{};  // the last time; the thread's own
     std::atomic<bool> stop_{false};

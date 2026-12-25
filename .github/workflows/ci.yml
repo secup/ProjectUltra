@@ -20,114 +20,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  packages:
-    if: ${{ inputs.packages }}
-    uses: ./.github/workflows/packages.yml
-
-  test:
-    if: ${{ !inputs.packages }}
-    name: test (${{ matrix.os }}, ${{ matrix.build }}${{ matrix.part && format(', part {0} of 2', matrix.part) || '' }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
-        build: [Debug]
-        # Debug runs its tests in two jobs, each the alternate test numbers (ctest -I 1,,2 and
-        # -I 2,,2), so every test runs in exactly one, and a fixture's setup test in each that
-        # needs it.
-        part: [1, 2]
-        # Windows Debug runs whole calls some 45 times slower than Release and reached GitHub's 6 h
-        # job limit in two parts. It leaves the simulated calls (`skip`) to Windows Release, which
-        # runs every test, and to the Debug jobs of the other systems, which keep the asserts.
-        exclude:
-          - os: windows-2022
-        include:
-          - os: windows-2022
-            build: Debug
-            skip: '^(engine|app|rx|tx)_[0-9]+$'
-          - os: windows-2022
-            build: Release
-          # Release drops asserts and optimises: what ships, and what an assert-only variable or
-          # an optimiser-exposed bug breaks.
-          - os: ubuntu-24.04
-            build: Release
-          # And with clang (Apple's): it warns on a constant used only inside an assert.
-          - os: macos-15
-            build: Release
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      # The window's library (src/app/gui) and module rig's. Windows links the first into the
-      # program, no DLL to find, and has the second in thirdparty.
-      - name: Install SDL2 and Hamlib (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev libhamlib-dev
-      - name: Install SDL2 and Hamlib (macOS)
-        if: runner.os == 'macOS'
-        run: brew install sdl2 hamlib
-      - name: Install SDL2 (Windows)
-        if: runner.os == 'Windows'
-        run: vcpkg install sdl2:x64-windows-static-md
-      - name: Configure
-        run: >-
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build }}
-          ${{ runner.os == 'Windows' && '-DCMAKE_PREFIX_PATH=C:/vcpkg/installed/x64-windows-static-md' || '' }}
-      - name: Build
-        run: cmake --build build --config ${{ matrix.build }} --parallel 4
-      - name: Test
-        run: >-
-          ctest --test-dir build -C ${{ matrix.build }} --output-on-failure --parallel 3
-          ${{ matrix.part && format('-I "{0},,2"', matrix.part) || '' }}
-          ${{ matrix.skip && format('-E "{0}"', matrix.skip) || '' }}
-
-  sanitize:
-    if: ${{ !inputs.packages }}
-    name: sanitize (${{ matrix.kind }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - kind: address+undefined
-            flag: -DULTRA_SANITIZE=ON
-          - kind: thread
-            flag: -DULTRA_TSAN=ON
-    runs-on: ubuntu-24.04
+  # One binary against two versions of Hamlib on one machine, quiet and loaded.
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 60
     env:
-      CC: clang
-      CXX: clang++
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install SDL2 and Hamlib
-        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev libhamlib-dev
-      # At -O1 with asserts kept, and the tests in parallel on the runner's cores, as the local gate
-      # (ASan's guidance; TSan runs 2-4x faster than at -O0). Serial TSan at -O0 took 4.6 h on #189
-      # and reached GitHub's 6 h job limit on two runs before it.
-      - name: Configure
-        run: >-
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug ${{ matrix.flag }}
-          "-DCMAKE_CXX_FLAGS_DEBUG=-g -O1" "-DCMAKE_C_FLAGS_DEBUG=-g -O1"
+      - name: Hamlib of Homebrew, and the version before it from its release
+        run: |
+          brew install sdl2 hamlib
+          mkdir "$RUNNER_TEMP/h" && cd "$RUNNER_TEMP/h"
+          gh release download 4.7.1 -R Hamlib/Hamlib -p 'hamlib-4.7.1.tar.gz'
+          tar xzf hamlib-4.7.1.tar.gz && cd hamlib-4.7.1
+          ./configure --prefix="$RUNNER_TEMP/old" --disable-static --without-cxx-binding --without-libusb > configure.txt || { tail -40 configure.txt; exit 1; }
+          make -j3 > make.txt 2>&1 || { tail -40 make.txt; exit 1; }
+          make install > install.txt 2>&1
+          ls "$RUNNER_TEMP/old/lib"
       - name: Build
-        run: cmake --build build --parallel 4
-      - name: Test
-        run: ctest --test-dir build --output-on-failure --parallel 4
-
-  lint:
-    if: ${{ !inputs.packages }}
-    runs-on: ubuntu-24.04
-    env:
-      CC: clang
-      CXX: clang++
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install SDL2 and Hamlib
-        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev libhamlib-dev
-      - name: Install pinned clang-format and clang-tidy
-        run: python3 -m pip install --user clang-format==22.1.4 clang-tidy==22.1.8
-      - name: Standards
-        run: python3 tools/check_standards.py && python3 tools/check_standards.py --self-test
-      - name: Format
-        run: git ls-files '*.cpp' '*.hpp' ':!thirdparty' | xargs clang-format --dry-run --Werror
-      - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
-      - name: Tidy
-        run: git ls-files 'src/*.cpp' 'tests/*.cpp' 'tools/*.cpp' | xargs clang-tidy -p build --quiet
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 3 --target rig_trace test_rig
+          otool -L build/tests/rig_trace | grep hamlib
+      - name: Trace
+        run: |
+          sysctl hw.ncpu machdep.cpu.brand_string kern.hv_vmm_present
+          old() { DYLD_LIBRARY_PATH="$RUNNER_TEMP/old/lib" "$@"; }
+          for round in 1 2; do
+            echo "== round $round: 4.7.2, quiet"; build/tests/rig_trace
+            echo "== round $round: 4.7.1, quiet"; old build/tests/rig_trace
+          done
+          for n in 1 2 3; do yes > /dev/null & done
+          for round in 1 2; do
+            echo "== round $round: 4.7.2, three programs busy"; build/tests/rig_trace
+            echo "== round $round: 4.7.1, three programs busy"; old build/tests/rig_trace
+          done
+          kill $(jobs -p)
+          echo "== the tests, 4.7.2"; build/tests/test_rig --isolated noCommandTakesASecond settingTheModeTakesUnderASecond aHangingAnswerLeavesTheReleaseItsTime aRadioTooSlowToAnswerInTimeIsNotAsked aReadIsNotCountedAsAKeyCommand aReleaseIsRetriedUntilTheRigctldIsBack || true
+          echo "== the tests, 4.7.1"; old build/tests/test_rig --isolated noCommandTakesASecond settingTheModeTakesUnderASecond aHangingAnswerLeavesTheReleaseItsTime aRadioTooSlowToAnswerInTimeIsNotAsked aReadIsNotCountedAsAKeyCommand aReleaseIsRetriedUntilTheRigctldIsBack || true

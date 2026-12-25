@@ -183,3 +183,7 @@ add_test(NAME standards_self_test
          COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_standards.py --self-test)
 add_test(NAME packaging
          COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/packaging/test_packaging.py)
+
+add_executable(rig_trace probe/rig_trace.cpp rig/fake_rigctld.cpp)
+target_include_directories(rig_trace PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(rig_trace PRIVATE ultra_rig ultra_hamlib)
