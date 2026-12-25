@@ -141,6 +141,13 @@ const char* refusedOf(const std::string& why) {
     return "radio";
 }
 
+// The system's default would send the modem's signal to the loudspeakers: a device is chosen.
+bool cardsChosen(const OperatorSettings& s, const Refusal& fault) {
+    if (s.capture.empty()) return fault.reject({"capture"}, "no sound card input is chosen");
+    if (s.playback.empty()) return fault.reject({"playback"}, "no sound card output is chosen");
+    return true;
+}
+
 // The radio on CAT, into `radio`, none where the settings name none. False when what keys the
 // radio, or reaches it, is not all there.
 bool readKeying(const OperatorSettings& s, std::optional<rig::RadioConfig>& radio,
@@ -226,7 +233,9 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
         return std::nullopt;
     }
     StationPlan plan{};
-    if (!inRange(settings, fault) || !readKeying(settings, plan.radio, fault)) return std::nullopt;
+    if (!cardsChosen(settings, fault) || !inRange(settings, fault) ||
+        !readKeying(settings, plan.radio, fault))
+        return std::nullopt;
     if (settings.recording && settings.recording_folder.empty()) {
         fault.reject({"recording_folder"}, "no folder is chosen for the recording", "recording");
         return std::nullopt;

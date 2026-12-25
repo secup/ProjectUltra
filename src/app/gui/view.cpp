@@ -106,7 +106,11 @@ void fitted(const std::string& text, float most, float room, int lines) {
 }  // namespace
 
 View::View(Desk& desk, DeviceLister devices) : desk_(desk), settings_(std::move(devices)) {
-    if (desk_.station().settings().callsign.empty()) openSettings();
+    const OperatorSettings& settings = desk_.station().settings();
+    if (settings.callsign.empty())
+        openSettings();
+    else if (settings.capture.empty() || settings.playback.empty())
+        openSettings(SettingsPage::Sound);
 }
 
 void View::draw(SDL_Renderer* renderer) {

@@ -14,6 +14,10 @@ one library, so a change here reaches all of them. It holds no modem logic and n
   the settings behind the first refusal, including every active term in a joint timing limit.
   These names match the settings file even when the operator entered a value in the window.
   On success the list is empty.
+  **No station runs on a sound device nobody chose:** an empty `capture` or `playback` is refused.
+  The system's default is the computer's microphone and loudspeakers, and a station on it would play
+  its signal into the room while the radio stays silent. Whoever wants that device names it. A card
+  that opened any other device than the one named is closed again (`openedAsNamed`).
   A station made here listens before it calls (engine.md, Listening first) unless `listen_first` is
   off, and every frontend says so for as long as it is off.
 - **`app/settings_file.hpp`** reads one `name = value` per line. Blank lines and lines starting

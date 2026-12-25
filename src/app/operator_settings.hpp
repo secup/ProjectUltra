@@ -26,7 +26,8 @@ struct SettingsSource {
 
 struct OperatorSettings {
     std::string callsign;
-    // A sound card's name, or a part of it no other holds; empty: the system default.
+    // The radio's sound devices by their whole names. No station runs without both: the system's
+    // default is the computer's own microphone and loudspeakers.
     std::string capture;
     std::string playback;
     // What keys the radio: its VOX, a serial port's line, or the radio's own command (CAT). `port`

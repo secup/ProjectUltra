@@ -1861,7 +1861,7 @@ It prints the station's events (with each frame's SNR and CFO readings) as they 
 
 ```
 station_live --version | --list | --radios | --self-test
-station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--seconds 120]
+station_live --me VE2ABC --capture NAME --playback NAME [--call W1AW] [--seconds 120]
              [--take-calls 0|1] [--peak 0.5] [--vox-attack-ms 30] [--vox-hang-ms 500]
              [--keying vox|rts|dtr|cat] [--radio NAME] [--keying-port PORT|HOST:PORT]
              [--keying-baud B] [--keying-audio data|mic] [--cat-lines low|high]
@@ -1877,8 +1877,8 @@ station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--sec
 - **Checked before any device opens.** An unknown, repeated or valueless option, a number that
   does not parse whole or lies outside its range, a VOX hang plus recovery past the wire's
   2550 ms, or latencies that would answer later than the protocol's envelope
-  (`engine::withinAnswerEnvelope`) exit 2. A device name must be exact or held by one device
-  only.
+  (`engine::withinAnswerEnvelope`) exit 2. Both sound devices are named
+  in full, as `--list` writes them: neither is guessed from a part, nor taken from the system.
 - **Answering is opt-in:** the station answers a call only with `--take-calls 1`.
 - **It listens first** (engine.md, Listening first). `--listen-first 0` turns that off, as two
   stations on a virtual cable need: its digital silence is no audio, and the call would fail.

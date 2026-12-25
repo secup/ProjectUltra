@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "app/card.hpp"
 #include "app/operator_settings.hpp"
 #include "app/settings_file.hpp"
 #include "check.hpp"
@@ -13,6 +14,7 @@ namespace ultra::app {
 ULTRA_TEST(aRefusalNamesTheFieldEvenWithoutAFile) {
     OperatorSettings s;
     s.callsign = "ALPHA";
+    s.capture = s.playback = "USB Audio CODEC";
     std::string error;
     std::vector<std::string> fields;
     const auto names = [&](const char* name) {
@@ -57,6 +59,40 @@ ULTRA_TEST(aRefusalNamesTheFieldEvenWithoutAFile) {
     CHECK(planStation(s, error, {}, &fields) && fields.empty() && error.empty());
 }
 
+// The system's default would be the computer's microphone and loudspeakers.
+ULTRA_TEST(noStationRunsOnASoundDeviceNobodyChose) {
+    const ScratchFile file("ultra_settings_no_cards.txt");
+    file.write("callsign = ALPHA\ncapture =\nplayback =\n");
+    std::string error;
+    SettingsSource source;
+    auto settings = loadSettings(file.path(), error, &source);
+    CHECK(settings);
+    if (!settings) return;
+    std::vector<std::string> fields;
+    CHECK(!planStation(*settings, error, source, &fields));
+    CHECK(fields == std::vector<std::string>{"capture"});
+    CHECK(error.ends_with("line 2: capture: no sound card input is chosen"));
+    settings->capture = "Rig";
+    CHECK(!planStation(*settings, error, source, &fields));
+    CHECK(fields == std::vector<std::string>{"playback"});
+    CHECK(error.ends_with("line 3: playback: no sound card output is chosen"));
+    settings->playback = "Rig";
+    CHECK(planStation(*settings, error));
+}
+
+ULTRA_TEST(aCardThatOpensOtherDevicesThanItWasToldIsRefused) {
+    std::string error;
+    audio::SoundCardConfig named{.capture = "Rig in", .playback = "Rig out"};
+    CHECK(openedAsNamed(named, "Rig in", "Rig out", error) && error.empty());
+    CHECK(!openedAsNamed(named, "Microphone", "Rig out", error));
+    CHECK(error.find("\"Rig in\"") != std::string::npos);
+    CHECK(error.find("\"Microphone\"") != std::string::npos);
+    CHECK(!openedAsNamed(named, "Rig in", "Speakers", error));
+    CHECK(!openedAsNamed({}, "", "", error));  // nobody named it
+    named.capture_only = true;
+    CHECK(openedAsNamed(named, "Rig in", "", error));
+}
+
 ULTRA_TEST(onlyTheSelectedKeyingSetsTheRadiosTiming) {
     const ScratchFile file("ultra_settings_inactive.txt");
     std::string error;
@@ -64,6 +100,7 @@ ULTRA_TEST(onlyTheSelectedKeyingSetsTheRadiosTiming) {
                             audio::PttKind::SerialDtr, audio::PttKind::Cat}) {
         OperatorSettings settings;
         settings.callsign = "ALPHA";
+        settings.capture = settings.playback = "USB Audio CODEC";
         settings.ptt.kind = kind;
         settings.ptt.port = "radio";
         settings.radio = kind == audio::PttKind::Cat ? "Yaesu FT-891" : "";
@@ -96,6 +133,7 @@ ULTRA_TEST(onlyTheSelectedKeyingSetsTheRadiosTiming) {
 ULTRA_TEST(aTimingFaultNamesOnlyTheSettingsThatCanAffectTheLimit) {
     OperatorSettings s;
     s.callsign = "ALPHA";
+    s.capture = s.playback = "USB Audio CODEC";
     std::vector<std::string> fields;
     std::string error;
     const auto refused = [&](const std::vector<std::string>& names) {

@@ -25,6 +25,8 @@ namespace {
 OperatorSettings plain() {
     OperatorSettings settings;
     settings.callsign = "VE2ABC";
+    settings.capture = "in";
+    settings.playback = "out";
     return settings;
 }
 
@@ -38,7 +40,7 @@ bool refused(Change change) {
 
 }  // namespace
 
-ULTRA_TEST(aCallsignAloneMakesAStationThatAnswersNobody) {
+ULTRA_TEST(aCallsignAndItsSoundDevicesMakeAStationThatAnswersNobody) {
     std::string error;
     const auto plan = planStation(plain(), error);
     CHECK(plan.has_value());
@@ -120,7 +122,7 @@ ULTRA_TEST(aSettingsFileWithAnythingUnreadableIsRefusedWhole) {
         file.write(text);
         CHECK(!loadSettings(file.path(), error) && error.find("line ") != std::string::npos);
     }
-    file.write("\n  callsign=VE2ABC \r\n");
+    file.write("\n  callsign=VE2ABC \r\ncapture = in\nplayback=out");
     CHECK(loadSettings(file.path(), error) == plain());
 }
 
@@ -134,7 +136,9 @@ ULTRA_TEST(anOldRigctldFileIsToldWhatToWrite) {
         CHECK(error.find("keying = cat, radio = 2") != std::string::npos);
     }
     // What it says to write is taken.
-    file.write("callsign = VE2ABC\nkeying = cat\nradio = 2\nkeying_port = shack:4533\n");
+    file.write(
+        "callsign = VE2ABC\nkeying = cat\nradio = 2\nkeying_port = shack:4533\n"
+        "capture = in\nplayback = out\n");
     const auto settings = loadSettings(file.path(), error);
     const auto plan = settings ? planStation(*settings, error) : std::nullopt;
     CHECK(plan && plan->radio && plan->radio->host == "shack" && plan->radio->tcp_port == 4533);
@@ -270,7 +274,7 @@ ULTRA_TEST(theRefusalNamesTheFileAndLineEvenWhenTheStationJudgesTheValue) {
              "tx_levl = 0.5", "callsign = BRAVO", "tx_level = 1.01", "bandwidth_hz = 2300",
              "keep_open = later", "keying = rts", "recording = on", "take_calls = never",
              "vox_hang_ms = 2540", "recording_folder = a\rb", std::string("capture = a\0b", 13)}) {
-        file.write("# heading\ncallsign = ALPHA\n" + line + "\n");
+        file.write("# heading\ncallsign = ALPHA\n" + line + "\ncapture = in\nplayback = out\n");
         const auto settings = loadSettings(file.path(), error, &source);
         if (settings) CHECK(!planStation(*settings, error, source));
         CHECK(error.find(pathText(file.path())) != std::string::npos);
@@ -288,7 +292,9 @@ ULTRA_TEST(theRefusalNamesTheFileAndLineEvenWhenTheStationJudgesTheValue) {
 
 ULTRA_TEST(aTimingRefusalNamesBothFileLinesButNeverAnOverride) {
     const ScratchFile file("ultra_settings_timing.txt");
-    file.write("callsign = ALPHA\ninput_latency_ms = 900\noutput_latency_ms = 900\n");
+    file.write(
+        "callsign = ALPHA\ninput_latency_ms = 900\noutput_latency_ms = 900\n"
+        "capture = in\nplayback = out\n");
     SettingsSource source;
     std::string error;
     auto settings = loadSettings(file.path(), error, &source);
@@ -327,7 +333,8 @@ ULTRA_TEST(theTransmitLevelIncludesBothLimits) {
     std::string error;
     SettingsSource source;
     for (const char* level : {"0.001", "1.0"}) {
-        file.write("callsign = ALPHA\ntx_level = " + std::string(level));
+        file.write("callsign = ALPHA\ncapture = in\nplayback = out\ntx_level = " +
+                   std::string(level));
         const auto settings = loadSettings(file.path(), error, &source);
         CHECK(settings && planStation(*settings, error, source));
         if (!settings) return;
