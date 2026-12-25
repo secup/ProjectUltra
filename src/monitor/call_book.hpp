@@ -35,8 +35,8 @@ class CallBook {
     Call* ofSeq(wire::StationHash a, wire::StationHash b, std::uint16_t seq);
     Call* find(CallNumber number);
 
-    // The open calls with nothing heard since `before`.
-    std::vector<CallNumber> silentSince(SampleTime before) const;
+    // The open calls on `band` with nothing heard since `before`.
+    std::vector<CallNumber> silentSince(Band band, SampleTime before) const;
 
     const std::deque<Call>& calls() const { return calls_; }
 

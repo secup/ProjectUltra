@@ -73,10 +73,11 @@ Call* CallBook::find(CallNumber number) {
     return found != calls_.end() ? &*found : nullptr;
 }
 
-std::vector<CallNumber> CallBook::silentSince(SampleTime before) const {
+std::vector<CallNumber> CallBook::silentSince(Band band, SampleTime before) const {
     std::vector<CallNumber> silent;
     for (const Call& call : calls_)
-        if (!call.record.end && call.record.last < before) silent.push_back(call.record.number);
+        if (!call.record.end && call.record.band == band && call.record.last < before)
+            silent.push_back(call.record.number);
     return silent;
 }
 

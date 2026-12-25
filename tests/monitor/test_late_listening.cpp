@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "engine/data_geometry.hpp"
 #include "monitor/listened_air.hpp"
 #include "sim/path.hpp"
 #include "wire/control_frame.hpp"
@@ -79,6 +80,27 @@ ULTRA_TEST(aCallJoinedLateOpens) {
     CHECK(lostOf(readable, stranger) == 0 && stranger.frames.size() == readable.size());
     CHECK(anyLate(stranger));
     CHECK(stranger.calls.size() == 1 && stranger.calls.front().end == CallEnd::Disconnected);
+}
+
+// A call is given up by what the receiver has decided: a burst that begins just inside the time a
+// station would wait is still being read when that time is over.
+ULTRA_TEST(aBurstBegunInTimeKeepsItsCall) {
+    const Air whole = play({.dials = {{.from = 0, .to = 1, .bytes = 8000}}, .seed = 27});
+    const std::vector<SampleTime> bursts = burstTimes(listen(whole.heard));
+    CHECK(bursts.size() >= 2);
+    if (bursts.size() < 2) return;
+    const auto cut = whole.heard.begin() + (bursts[1] - samplesFromMs(20));
+    const Listened before = listen({whole.heard.begin(), cut});
+    CHECK(before.calls.size() == 1);
+    const SampleTime begins =
+        before.calls.front().last + engine::kLinkLostSamples - samplesFromMs(100);
+    std::vector<float> audio(whole.heard.begin(), cut);
+    audio.resize(audio.size() + static_cast<std::size_t>(begins - bursts[1]));
+    audio.insert(audio.end(), cut, whole.heard.end());
+    const Listened listened = listen(audio);
+    CHECK(listened.calls.size() == 1);
+    CHECK(listened.calls.front().end == CallEnd::Disconnected);
+    CHECK(listened.frames.size() == listen(whole.heard).frames.size());
 }
 
 // The request of a short call is lost and its answer heard: the callee's key is found from it, and

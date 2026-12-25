@@ -70,9 +70,13 @@ void Monitor::step(std::span<const float> audio, std::vector<Heard>& heard) {
 
 void Monitor::endStep(std::vector<Heard>& heard) {
     if (callees_.busy()) tryCallees(heard);
-    for (const CallNumber silent : book_.silentSince(now_ - engine::kLinkLostSamples))
-        if (Call* call = book_.find(silent))
-            end(*call, CallEnd::Lost, toldAt(now_, call->record.band), heard);
+    // A frame begun in time may still be read: only what the receiver has decided is silence.
+    for (const Side& side : sides_) {
+        const SampleTime before = side.ear->decidedThrough() - engine::kLinkLostSamples;
+        for (const CallNumber silent : book_.silentSince(side.ear->band(), before))
+            if (Call* call = book_.find(silent))
+                end(*call, CallEnd::Lost, toldAt(now_, call->record.band), heard);
+    }
 }
 
 void Monitor::finish(std::vector<Heard>& heard) {
