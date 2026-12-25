@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "audio/ptt.hpp"
@@ -61,6 +62,10 @@ struct Machine {
 // None may stand in for another: the station would play to it.
 bool openedAsNamed(const audio::SoundCardConfig& named, const std::string& capture,
                    const std::string& playback, std::string& error);
+
+// This computer's sound devices and serial ports, a name a line; none, and `error`, when its sound
+// cannot be asked.
+std::optional<std::string> devicesText(std::string& error);
 
 // This computer: its sound cards, the station's own threads, a seed off its clock.
 Machine thisMachine();

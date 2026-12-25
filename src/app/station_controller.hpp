@@ -137,7 +137,7 @@ class StationController {
     bool sendFile(const std::string& to, const std::string& name, std::vector<std::uint8_t> bytes,
                   std::string& error);
     // Queues bytes that are neither: content with no name, which the other station's log shows as
-    // data. What each call carries of them keeps their order (docs/design/tnc.md).
+    // data. What each call carries of them keeps their order (docs/design/app.md, The TNC).
     bool sendData(const std::string& to, std::vector<std::uint8_t> bytes, std::string& error);
     // Takes entries off the log. One still queued is never sent, and goes once the station has let
     // go of it; one a call under way carries is refused, and all of `ids` with it.

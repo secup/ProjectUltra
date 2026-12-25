@@ -56,23 +56,12 @@ using Clock = std::chrono::steady_clock;
 
 int list() {
     std::string error;
-    const std::optional<audio::CardDevices> devices = audio::listCardDevices(error);
+    const std::optional<std::string> devices = app::devicesText(error);
     if (!devices) {
         std::cerr << "station_live: " << error << "\n";
         return 1;
     }
-    const auto heading = [](const char* direction, bool known) {
-        std::cout << direction << (known ? " (the system's default first):\n" : ":\n");
-    };
-    heading("capture", devices->capture_default);
-    for (const std::string& name : devices->capture)
-        std::cout << "  " << name << "\n";
-    heading("playback", devices->playback_default);
-    for (const std::string& name : devices->playback)
-        std::cout << "  " << name << "\n";
-    std::cout << "serial ports:\n";
-    for (const std::string& name : audio::listSerialPorts())
-        std::cout << "  " << name << "\n";
+    std::cout << *devices;
     return 0;
 }
 

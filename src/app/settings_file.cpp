@@ -97,9 +97,9 @@ std::optional<std::string> written(Band value) {
     return value == Band::Narrow ? "500" : "2800";
 }
 
-// Every setting by name, once: what load reads and save writes.
+// The station's name, its sound devices, its radio and their times.
 template <typename Settings, typename Visit>
-void eachSetting(Settings& s, const Visit& visit) {
+void eachRadioSetting(Settings& s, const Visit& visit) {
     visit("callsign", s.callsign, "Your callsign, with an optional SSID from 1 to 15.");
     visit("capture", s.capture,
           "Sound input the radio is connected to: a full name or list number. No station runs "
@@ -133,6 +133,12 @@ void eachSetting(Settings& s, const Visit& visit) {
     visit("output_latency_ms", s.output_latency_ms,
           "Output latency in ms. Omit for the card's buffering.", "30");
     visit("tx_level", s.tx_level, "Peak drive as a fraction of full scale, 0.001 to 1.");
+}
+
+// Every setting by name, once: what load reads and save writes.
+template <typename Settings, typename Visit>
+void eachSetting(Settings& s, const Visit& visit) {
+    eachRadioSetting(s, visit);
     visit("bandwidth_hz", s.band, "Choose 500 or 2800 Hz.");
     visit("answering", s.answering, "Choose off, ask or automatic.");
     visit("listen_first", s.listen_first,

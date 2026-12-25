@@ -9,26 +9,6 @@ namespace ultra::app {
 
 namespace {
 
-const char* modulationText(Modulation modulation) {
-    switch (modulation) {
-        case Modulation::Spread:
-            return "spread spectrum";
-        case Modulation::Dqpsk:
-            return "DQPSK";
-        case Modulation::Qpsk:
-            return "QPSK";
-        case Modulation::Psk8:
-            return "8PSK";
-        case Modulation::Qam16:
-            return "16QAM";
-        case Modulation::Qam32:
-            return "32QAM";
-        case Modulation::Qam64:
-            return "64QAM";
-    }
-    return "?";
-}
-
 std::string onLine(const char* doing, const std::string& peer) {
     return std::string(doing) + (peer.empty() ? "a station not known by name" : peer);
 }
@@ -62,16 +42,36 @@ const char* kindText(rx::ChannelSignal kind) {
     return "a signal over the noise";
 }
 
-std::string rateText(const CodeRate& rate) {
-    return std::to_string(rate.numerator) + "/" + std::to_string(rate.denominator);
-}
-
 // A byte inside a UTF-8 character, not its first.
 bool continues(char byte) {
     return (static_cast<unsigned char>(byte) & 0xC0U) == 0x80U;
 }
 
 }  // namespace
+
+const char* modulationText(Modulation modulation) {
+    switch (modulation) {
+        case Modulation::Spread:
+            return "spread spectrum";
+        case Modulation::Dqpsk:
+            return "DQPSK";
+        case Modulation::Qpsk:
+            return "QPSK";
+        case Modulation::Psk8:
+            return "8PSK";
+        case Modulation::Qam16:
+            return "16QAM";
+        case Modulation::Qam32:
+            return "32QAM";
+        case Modulation::Qam64:
+            return "64QAM";
+    }
+    return "?";
+}
+
+std::string rateText(const CodeRate& rate) {
+    return std::to_string(rate.numerator) + "/" + std::to_string(rate.denominator);
+}
 
 Headline headlineOf(const StationSnapshot& snapshot, session::Answering answering) {
     const CallStatus& call = snapshot.call;

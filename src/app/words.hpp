@@ -55,6 +55,9 @@ std::string recordingText(const StationSnapshot& snapshot);
 std::string keyingText(audio::PttKind kind);
 // How a caller is heard and how long there is to accept it.
 std::string callerText(const Caller& caller);
+// "16QAM"; "2/3".
+const char* modulationText(Modulation modulation);
+std::string rateText(const CodeRate& rate);
 // "OFDM 16QAM, rate 2/3".
 std::string rungText(RungCode rung);
 // "16QAM 2/3".

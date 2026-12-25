@@ -2,7 +2,9 @@
 
 #include <chrono>
 #include <optional>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "audio/card_watchdog.hpp"
 #include "base/sample_time.hpp"
@@ -84,6 +86,24 @@ bool openedAsNamed(const audio::SoundCardConfig& named, const std::string& captu
         return false;
     };
     return same(named.capture, capture) && (named.capture_only || same(named.playback, playback));
+}
+
+std::optional<std::string> devicesText(std::string& error) {
+    const std::optional<audio::CardDevices> devices = audio::listCardDevices(error);
+    if (!devices) return std::nullopt;
+    const auto listed = [](std::string heading, const std::vector<std::string>& names) {
+        heading += ":\n";
+        for (const std::string& name : names)
+            heading += "  " + name + "\n";
+        return heading;
+    };
+    const auto cards = [&listed](const char* direction, bool known, const auto& names) {
+        return listed(std::string(direction) + (known ? " (the system's default first)" : ""),
+                      names);
+    };
+    return cards("capture", devices->capture_default, devices->capture) +
+           cards("playback", devices->playback_default, devices->playback) +
+           listed("serial ports", audio::listSerialPorts());
 }
 
 Machine thisMachine() {

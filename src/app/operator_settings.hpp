@@ -77,8 +77,9 @@ struct OperatorSettings {
     bool monitor_save = false;
     std::string monitor_folder;
     double monitor_mb_a_day = 100.0;
-    // The TNC's (tnc.md): where a host program connects, its commands on `host_port` and its data
-    // on the next one. Another address than this computer's own lets others there run the station.
+    // The TNC's (app.md, The TNC): where a host program connects, its commands on `host_port` and
+    // its data on the next one. Another address than this computer's own lets others there run the
+    // station.
     std::string host_address = "127.0.0.1";
     int host_port = 8300;
     // After a host's ABORT the station sends the callsign it then owes by itself.
@@ -150,8 +151,8 @@ std::optional<MonitorPlan> planMonitor(const OperatorSettings& settings, std::st
                                        const SettingsSource& source = {},
                                        std::vector<std::string>* fields = nullptr);
 
-// Where the TNC takes a host program (tnc.md). Only the TNC asks: a wrong one keeps nobody else
-// from starting.
+// Where the TNC takes a host program (app.md, The TNC). Only the TNC asks: a wrong one keeps nobody
+// else from starting.
 struct HostPlan {
     std::string address;                // IPv4
     std::uint16_t port = 0;             // commands; data on the next one
