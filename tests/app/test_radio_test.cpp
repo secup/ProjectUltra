@@ -9,6 +9,7 @@
 
 #include "cat_station.hpp"
 #include "check.hpp"
+#include "on_time.hpp"
 #include "rig/dummy_radio.hpp"
 
 namespace ultra::app {
@@ -54,9 +55,7 @@ ULTRA_TEST(theTestKeysTheRadioForAMomentAndTellsWhatItSays) {
     CHECK(!on.station.start(on.error) && !on.station.testRadio(settings, on.error));
     CHECK(!on.station.configure(settings, on.error));
     CHECK(within(10.0, [&on] { return on.rigctld.keyed.load(); }));
-    const auto keyed = Clock::now();
     CHECK(within(10.0, [&on] { return !on.rigctld.keyed; }));
-    CHECK(Clock::now() - keyed < std::chrono::seconds(1));
     const RadioTestResult& result = finished(on.station);
     CHECK(result.verdict == RadioTestVerdict::Passed && !result.may_transmit);
     CHECK(says(result.text, "The radio says it transmitted") && says(result.text, "7.074.000 MHz"));
@@ -100,22 +99,21 @@ ULTRA_TEST(aRadioThatTakesTheCommandAndDoesNotTransmitIsSaid) {
 // Its relays may follow the command late.
 ULTRA_TEST(aRadioThatTransmitsALittleLaterPasses) {
     CatStation on;
-    on.rigctld.muted = true;
+    on.rigctld.follows_late = 1;
     CHECK(on.station.testRadio(on.station.settings(), on.error));
-    CHECK(within(10.0, [&on] { return on.rigctld.keyed.load(); }));
-    on.rigctld.muted = false;
     CHECK(finished(on.station).verdict == RadioTestVerdict::Passed);
 }
 
 // The release comes in its time all the same.
 ULTRA_TEST(aRadioThatDoesNotAnswerWhileKeyedIsReleasedInTime) {
+    test::OnTime on_time;
     CatStation on;
     on.rigctld.hangs_keyed = true;
     CHECK(on.station.testRadio(on.station.settings(), on.error));
     CHECK(within(10.0, [&on] { return on.rigctld.keyed.load(); }));
     const auto keyed = Clock::now();
     CHECK(within(10.0, [&on] { return !on.rigctld.keyed; }));
-    CHECK(Clock::now() - keyed < std::chrono::seconds(1));
+    CHECK_ON_TIME(on_time, Clock::now() - keyed < std::chrono::seconds(1));
     const RadioTestResult& result = finished(on.station);
     CHECK(result.verdict == RadioTestVerdict::Unsure && !result.may_transmit);
     CHECK(says(result.text, "did not say in time") && says(result.text, "watch the radio"));

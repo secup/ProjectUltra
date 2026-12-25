@@ -128,6 +128,9 @@ endforeach()
 if(TARGET test_rig)
   target_link_libraries(test_rig PRIVATE ultra_hamlib)  # its own names for the settings
   ultra_ship_hamlib(test_rig)
+  if(ULTRA_SANITIZE)
+    target_sources(test_rig PRIVATE rig_leaks.cpp)  # what Hamlib itself never frees
+  endif()
 endif()
 # app's keep a radio on CAT, by rig's fake of one.
 if(TARGET test_app)

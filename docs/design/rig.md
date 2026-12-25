@@ -72,7 +72,7 @@ from 250 to 200 ms:
 
 | The other end | macOS | Windows |
 | --- | --- | --- |
-| Answers at once | under 1 ms | under 1 ms |
+| Answers at once | 0.06 s, of which Hamlib sleeps 0.05 s after the command | not measured again |
 | Takes the command, never answers | 0.62 s: 0.4 s, and Hamlib sleeps 0.2 s as it closes | 0.64 s |
 | Accepts the new connection, never answers | 0.74 s | 0.90 s, 0.75 s expected now |
 | Dies in mid command | 0.22 s | 0.22 s |
@@ -83,9 +83,16 @@ from 250 to 200 ms:
 rigctld's mode lock is on, and may do so when the rigctld does not know the lock command, since it
 then reads a variable it never set. So the mode is read before and after
 (`aModeTheRadioDidNotTakeIsSaid`). That takes 0.62 s with a silent radio and 0.40 s with a rigctld
-that does not know the lock. Hamlib asks nine or ten things for one mode, so a network radio that
-takes 100 ms an answer needs 0.96 s, and a slower one more than a second. It happens only on the
-operator's wish.
+that does not know the lock: Hamlib reads a second line after the lock's, and a refusal has none.
+Five things are asked for one mode, so a network radio needs five times its answer's delay, 0.28 s
+at 50 ms each. It happens only on the operator's wish.
+
+**A computer whose timers are late** adds to each of Hamlib's waits, and nothing here can prevent
+it. On a hosted virtual Mac a plain sleep of 10 ms took up to 88 ms and one of 50 up to 195, and a
+key command 0.06 to 0.19 s, the same with Hamlib 4.7.1 and 4.7.2 and with the same questions asked.
+So the tests hold what is ours everywhere: how much is asked in one turn, the time that is given,
+and what comes of it. The clock is judged only where a sleep of 10 ms ends less than 25 ms late all
+through the test (`tests/on_time.hpp`).
 
 **Not bounded by this:** a new connection asks about six things in turn, 200 ms each at most. A
 rigctld that answers each in over 150 ms takes up to 1.3 s to connect again. That happens only after

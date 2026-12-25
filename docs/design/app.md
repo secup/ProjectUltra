@@ -311,12 +311,12 @@ shown with its error and its last frequency, and the station goes on: what canno
   `Power::Testing` stands meanwhile. The result says what happened, how long the slower command
   took and what the radio reads after. VOX has nothing to test.
 - **While the test keys it, the radio is asked whether it transmits** (`rig::Radio::transmitsNow`),
-  again until it says so or the 0.4 s are over. An answer that takes longer is waited for within the
-  0.9 s, and one that hangs keeps no release from its time (rig.md, The test of the keying). A radio
-  that took the command and says that it did not transmit is `RadioTestVerdict::Unsure`, shown
-  amber, with the usual reasons: its USB SEND menu, its mode, transmit inhibit. Of a radio that
-  cannot be asked, and of a line of the CAT port, whose state might pass for the radio's, the
-  operator is told to watch the radio.
+  again until it says so or the 0.4 s are over, and twice at least before a no is believed. An
+  answer that takes longer is waited for within the 0.9 s, and one that hangs keeps no release from
+  its time (rig.md, The test of the keying). A radio that took the command and says that it did not
+  transmit is `RadioTestVerdict::Unsure`, shown amber, with the usual reasons: its USB SEND menu,
+  its mode, transmit inhibit. Of a radio that cannot be asked, and of a line of the CAT port, whose
+  state might pass for the radio's, the operator is told to watch the radio.
 - **After its release it is asked until it is sure** (`RadioState::receives`, or its alarm): one good
   answer may be of the moment before. A radio that stays unsure is `Unsure`, and to be watched.
 

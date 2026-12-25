@@ -5,8 +5,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #if defined(_WIN32)
 #include <winsock2.h>
@@ -125,7 +128,12 @@ void FakeRigctld::serve(std::intptr_t client) {
             line.push_back(one);
             continue;
         }
-        if (silent || (hangs_keyed && keyed && line == "t")) {
+        const bool mute = silent || (hangs_keyed && keyed && line == "t");
+        {
+            const std::scoped_lock lock(asked_mutex_);
+            asked_.push_back({line, !mute});
+        }
+        if (mute) {
             line.clear();
             continue;
         }
@@ -137,13 +145,18 @@ void FakeRigctld::serve(std::intptr_t client) {
     }
 }
 
+std::vector<FakeRigctld::Asked> FakeRigctld::takeAsked() {
+    const std::scoped_lock lock(asked_mutex_);
+    return std::exchange(asked_, {});
+}
+
 std::string FakeRigctld::answerTo(const std::string& line) {
     if (line == "\\chk_vfo") return "0\n";
     if (line == "\\dump_state") {
         ++openings;
         return kState;
     }
-    if (line == "\\get_lock_mode" && knows_lock) return mode_locked ? "1\n" : "0\n";
+    if (line == "\\get_lock_mode" && knows_lock) return mode_locked ? "1\nRPRT 0\n" : "0\nRPRT 0\n";
     if (line.starts_with("q")) return {};
     if (line.starts_with("T")) {
         const int asked = line.back() - '0';
@@ -162,7 +175,9 @@ std::string FakeRigctld::answerTo(const std::string& line) {
     if (line == "t") {
         const bool lingers = std::chrono::steady_clock::now() - released_ <
                              std::chrono::milliseconds(lingers_ms.load());
-        return (keyed && !muted) || stuck || lingers ? "1\n" : "0\n";
+        const bool late = keyed && follows_late > 0;
+        if (late) --follows_late;
+        return (keyed && !muted && !late) || stuck || lingers ? "1\n" : "0\n";
     }
     if (line == "f") return std::to_string(hz.load()) + "\n";
     if (line == "m" && !tells_mode) return "RPRT -11\n";

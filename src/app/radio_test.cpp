@@ -28,7 +28,8 @@ constexpr auto kAnswers = std::chrono::seconds(4);
 // In the sound card's place: it plays nothing, and its periods are this computer's clock.
 class NoCard final : public Card {
    public:
-    explicit NoCard(const std::atomic<std::uint64_t>& edges) : edges_(edges) {}
+    NoCard(const std::atomic<std::uint64_t>& edges, SampleTime longest)
+        : edges_(edges), longest_(longest) {}
     bool start(std::string& /*error*/) override { return true; }
     void stop() override {}
     std::string fault() override { return {}; }
@@ -36,12 +37,13 @@ class NoCard final : public Card {
     std::uint64_t periods() const override {
         return static_cast<std::uint64_t>((Clock::now() - began_) / std::chrono::milliseconds(10));
     }
-    SampleTime stallBound() const override { return kLongestTest; }
+    SampleTime stallBound() const override { return longest_; }
     std::string captureName() const override { return {}; }
     std::string playbackName() const override { return {}; }
 
    private:
     const std::atomic<std::uint64_t>& edges_;
+    SampleTime longest_;
     Clock::time_point began_ = Clock::now();
 };
 
@@ -92,18 +94,20 @@ std::string whatItSays(const rig::RadioState& radio, bool tells_ptt) {
     return text + ".";
 }
 
-// Holds a radio just keyed for its moment, and asks it meanwhile whether it transmits; its answer
-// may take longer, and never past `until` with the release after it.
+// Holds a radio just keyed for its moment, and asks it meanwhile whether it transmits; its answers
+// may take longer, and never past `until` with the release after them. No is taken for its word
+// once it said so twice.
 template <typename Over>
 std::optional<bool> holdAndAsk(rig::Radio* cat, Clock::time_point until, Over over) {
     const auto enough = std::min(until, Clock::now() + kKeyed);
     std::optional<bool> says;
-    while (cat != nullptr && says != true) {
+    for (int asked = 1; cat != nullptr && says != true; ++asked) {
         const std::optional<bool> told =
             cat->transmitsNow(std::chrono::floor<std::chrono::milliseconds>(until - Clock::now()));
         if (!told) break;
         says = told;
-        if (waitUntil(std::min(enough, Clock::now() + kAskAgain), over) || Clock::now() >= enough)
+        const auto last = asked < 2 ? until : enough;
+        if (waitUntil(std::min(last, Clock::now() + kAskAgain), over) || Clock::now() >= last)
             break;
     }
     (void)waitUntil(enough, over);
@@ -132,10 +136,12 @@ std::string howItWent(const RadioPlan& plan, const Radio& radio, std::optional<b
 
 RadioTestResult run(Machine machine, RadioPlan plan, const std::atomic<bool>& cancelled) {
     std::atomic<std::uint64_t> edges{0};  // odd: the radio is to be keyed
-    machine.open = [&edges](const audio::SoundCardConfig&, audio::CardCallback&, std::string&) {
-        return std::unique_ptr<Card>(std::make_unique<NoCard>(edges));
+    const SampleTime longest = machine.longest_radio_test;
+    machine.open = [&edges, longest](const audio::SoundCardConfig&, audio::CardCallback&,
+                                     std::string&) {
+        return std::unique_ptr<Card>(std::make_unique<NoCard>(edges, longest));
     };
-    plan.longest_key_down = kLongestTest;
+    plan.longest_key_down = longest;
     NoStation nobody;
     std::string error;
     const std::unique_ptr<Radio> radio = Radio::open(machine, {}, nobody, error);
@@ -143,7 +149,7 @@ RadioTestResult run(Machine machine, RadioPlan plan, const std::atomic<bool>& ca
         return {.text = sentence(error)};
     if (cancelled) return {.text = "The test was stopped before the radio was keyed."};
     edges = 1;
-    const auto until = Clock::now() + std::chrono::milliseconds(kLongestTest / kSamplesPerMs);
+    const auto until = Clock::now() + std::chrono::milliseconds(longest / kSamplesPerMs);
     const auto over = [&] { return cancelled || !radio->fault().empty(); };
     const bool keyed = waitUntil(until, [&] { return radio->keyed() || over(); }) && radio->keyed();
     const std::optional<bool> says =

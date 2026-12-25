@@ -49,6 +49,9 @@ struct Machine {
         open_ptt{};
     // A station's session seed: another one at every start (engine::StationSettings::seed).
     std::function<std::uint64_t()> seed;
+    // The longest the test of the keying asks for the radio to be up, its answers and the release
+    // included (radio_test.hpp). The line cuts it there by itself.
+    SampleTime longest_radio_test = samplesFromMs(900);
 };
 
 // Whether a card opened the devices it was told to, by their names as it says them; else `error`.

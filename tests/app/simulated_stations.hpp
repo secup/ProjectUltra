@@ -50,7 +50,9 @@ class SimulatedComputer final : public sim::CardClient {
                     opened = config;
                     return std::make_unique<Connector>(*this, callback);
                 },
-                .seed = [this] { return seed_++; }};
+                .seed = [this] { return seed_++; },
+                // Room for a slow computer: what the test of the keying says is then the radio's.
+                .longest_radio_test = samplesFromMs(10'000)};
     }
 
     std::string fault;              // what the card says is wrong with it

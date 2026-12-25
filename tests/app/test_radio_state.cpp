@@ -107,6 +107,9 @@ namespace {
 void fallSilentOnTheAir(CatStation& on) {
     CHECK(on.turnOn() && on.station.call("W1AW", on.error) && on.runUntilKeyed(true));
     on.rigctld.silent = true;
+    // To the burst's end first: only what the radio does then takes real time.
+    for (int k = 0; k < 3000 && on.period(); ++k) {
+    }
     CHECK(within(20.0, [&on] {
         on.period();
         return on.station.snapshot().alarm == rig::kReleaseUnconfirmed;

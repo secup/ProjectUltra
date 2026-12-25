@@ -12,12 +12,8 @@
 
 #include "app/card.hpp"
 #include "app/operator_settings.hpp"
-#include "base/sample_time.hpp"
 
 namespace ultra::app {
-
-// The longest the test asks for the radio to be keyed. The line cuts it there by itself.
-inline constexpr SampleTime kLongestTest = samplesFromMs(900);
 
 enum class RadioTestVerdict : std::uint8_t {
     Failed,
