@@ -105,7 +105,8 @@ struct KeyDownReport {
     // The audio the radio radiates, [on_air_start, on_air_end): from the lead-in past a VOX's
     // attack (a render wait's tone included; a PTT lead whole) to the last sample played. On SSB
     // the PA dissipates only while there is audio, so this is the key-down's load (the duty
-    // meter's span). on_air_end is frame_end unless the audio ended inside the lead-in.
+    // meter's span). on_air_end is frame_end unless the audio ended inside the lead-in, or a cut
+    // released PTT: the PA may work until the command's latest arrival.
     SampleTime on_air_start;
     SampleTime on_air_end;
     SampleTime frame_start;  // the frames' first sample on the air
@@ -114,7 +115,7 @@ struct KeyDownReport {
     // than its producer planned (a key-down handed over late): Playout keys it at once and the
     // difference is the late key.
     SampleTime scheduled_start;
-    SampleTime frame_end;  // one past the last sample played
+    SampleTime frame_end;  // one past the last sample played, or that a cut surely let out
     // Where the frames were announced to end: frame_start plus the key-down's capacity less its
     // lead-in. frame_end on a whole key-down; later when it was closed early or a fault ended it.
     // The peer answers there, so the ACK window opens there.
@@ -171,6 +172,12 @@ class Playout {
     // so they reach back far beyond any capture delay.
     bool deaf(SampleTime t) const;
 
+    // Any thread: takes the transmitter off the air at once. From the next period on nothing keys
+    // or plays: the key-down under way ends there, unfinished, and those waiting are skipped. Until
+    // the control thread, every report read, says resume() with the number this returned.
+    std::uint32_t cut() { return cuts_.fetch_add(1, std::memory_order_acq_rel) + 1; }
+    void resume(std::uint32_t cut) { resumed_.store(cut, std::memory_order_release); }
+
     // Audio callback: a key-down is keyed or waiting.
     bool busy() const;
     // Control thread: whether a key-down submitted now could key in the period starting at
@@ -210,8 +217,13 @@ class Playout {
     SampleTime radiatedStart(SampleTime lead_air);
     void startNext(SampleTime now, SampleTime end);
     void playInto(SampleTime now, std::span<float> played);
-    void endAudio(SampleTime next_card);  // the key-down's last sample played was before this
-    void skip(SampleTime frames);         // the active key-down cannot start in time
+    // The key-down's last sample played was before `next_card`.
+    void endAudio(SampleTime next_card);
+    void stopNow(SampleTime now);  // cut(): the key-down under way
+    bool cutting() const {
+        return cuts_.load(std::memory_order_acquire) != resumed_.load(std::memory_order_acquire);
+    }
+    void skip(SampleTime frames);  // the active key-down cannot start in time
     void finish(SampleTime released);
     bool line(SampleTime now, std::span<float> played);  // period()'s work
     void goDeaf(SampleTime from);
@@ -242,6 +254,8 @@ class Playout {
     std::atomic<SampleTime> on_air_start_{-1};
     std::atomic<SampleTime> on_air_end_{-1};
     std::atomic<bool> line_up_{false};
+    std::atomic<std::uint32_t> cuts_{0};
+    std::atomic<std::uint32_t> resumed_{0};    // the last cut the control thread is done with
     std::array<DeafSpan, kDeafSpans> deaf_{};  // a ring; deaf_last_ is the newest
     std::size_t deaf_last_ = 0;
 };

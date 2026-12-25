@@ -10,10 +10,18 @@ one library, so a change here reaches all of them. It holds no modem logic and n
 - **`app/operator_settings.hpp`:** `OperatorSettings`, in an operator's units (callsign, sound card
   names, VOX times, transmit level, band, how calls are answered, the duty rating).
   `planStation` turns them into the engine's settings and the card's, or refuses them in plain
-  words. It is the only such check: `station_live` runs it too.
-- **`app/settings_file.hpp`:** the settings on disk, one `name = value` a line. A file with an
-  unknown name or an unreadable value is refused whole; a value out of range loads, and
-  `planStation` refuses it.
+  words. The window and `station_live` use the same check. The optional `fields` output names
+  the settings behind the first refusal, including every active term in a joint timing limit.
+  These names match the settings file even when the operator entered a value in the window.
+  On success the list is empty.
+- **`app/settings_file.hpp`** reads one `name = value` per line. Blank lines and lines starting
+  with `#` after whitespace are ignored. A value can contain `#` and `=`. An unknown or repeated
+  name or an unreadable value fails the file. `SettingsSource` keeps the original line for each
+  setting so a refusal can point to the value out of range. Overrides drop their source entry.
+  `createSettings` writes commented defaults from the same list of fields as `saveSettings`
+  and refuses even an empty existing file. An ordinary save still replaces the file.
+  A device number counts from one in its direction's list. Only the full unique name is saved.
+  `name:2` names a card called 2. Only settings the station acts on appear in the file.
 - **`app/station_controller.hpp`:** `StationController` owns the settings, the sound card and the
   `StationCore`. Commands: `configure`, `start`, `stop`, `stopAtOnce`, `sendText`, `sendFile`,
   `call`, `hangUp`, `setAnswering`, `acceptCall`, `refuseCall`. `update()` takes what the station
@@ -169,6 +177,11 @@ then lines of the CAT port itself. Without Hamlib the build leaves `app` out.
 `Radio` holds the card, the `PttLine` that follows its PTT, and the radio on CAT, for the window, the
 host interface and `station_live` alike, and lets the radio go before the card stops. `open` takes
 the card; `connect` reaches the radio, which on CAT may take seconds.
+
+Only the selected keying method sets the timing. A station on VOX keeps the command latency,
+switching time and tail in the file without checking their ranges or converting them to samples.
+Command keying treats VOX attack and hang the same way. Changing methods checks the values
+that come into use. Every value must still parse when the file is read.
 
 - **A radio that does not answer its release** may be transmitting: `may_transmit` stands and every
   frontend says "Unkey the radio by hand" above all else. The station ends its call but does not turn

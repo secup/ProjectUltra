@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <deque>
 #include <limits>
 #include <optional>
@@ -34,6 +35,16 @@ struct ReceiverGate {
         if (!s.calls->takeJob()) return false;
         s.installSetups(from);
         return s.data_rx != nullptr;
+    }
+
+    // One period of control and card, the receiver's word being whether a frame is heard; whether
+    // the card keys.
+    static bool stepControl(StationCore& core, SampleTime at, SampleTime period, bool receiving) {
+        auto& s = *core.impl_;
+        RxItem progress{.decided_through = at, .at = at + period, .receiving = receiving};
+        s.controlStep({&progress, 1}, at + period, at + period);
+        std::vector<float> played(static_cast<std::size_t>(period));
+        return s.playout.period(at, played);
     }
 
     static void deliver(StationCore& core, const rx::RxEvent& event, SampleTime at) {

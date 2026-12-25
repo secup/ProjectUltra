@@ -1,10 +1,12 @@
 #pragma once
 
-// What an operator sets, in an operator's units, and the station it makes: every frontend reads
-// the same settings and refuses the same ones (docs/design/app.md).
+// Every frontend reads the same settings and checks the station it makes (docs/design/app.md).
 
+#include <cstddef>
+#include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "audio/ptt.hpp"
 #include "audio/sound_card.hpp"
@@ -13,6 +15,14 @@
 #include "rig/radio_config.hpp"
 
 namespace ultra::app {
+
+// Kept beside the settings. An override removes its entry so a later refusal names only the
+// values still coming from the file.
+struct SettingsSource {
+    std::string file;
+    std::map<std::string, std::size_t> lines;
+    std::string at(const std::string& name) const;
+};
 
 struct OperatorSettings {
     std::string callsign;
@@ -77,7 +87,10 @@ std::optional<audio::PttKind> keyingNamed(const std::string& name);
 double firstCommandMs(audio::PttKind kind);
 
 // The station and card of `settings`, checked before any device opens; none, and `error` in plain
-// words, when a value is out of range or no station may run on them.
-std::optional<StationPlan> planStation(const OperatorSettings& settings, std::string& error);
+// words, when a value is out of range or no station may run on them. The optional list holds
+// the names behind the first fault even for values entered in the window. Empty on success.
+std::optional<StationPlan> planStation(const OperatorSettings& settings, std::string& error,
+                                       const SettingsSource& source = {},
+                                       std::vector<std::string>* fields = nullptr);
 
 }  // namespace ultra::app

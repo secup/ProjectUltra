@@ -81,7 +81,7 @@ QueuedJob CallControl::identBehind(const QueuedJob& disconnect, bool answerable)
 
 // The closing Ident names the call it is owed for, whatever call was begun and cancelled since.
 void CallControl::identifyAtEnd(SampleTime not_before, SampleTime start_by) {
-    if (!identOwed()) return;
+    if (aborted_ || !identOwed()) return;
     if (!closing_ident_) {
         if (!queue(ControlJob::Ident, {ident()}, 0)) return;
         closing_ident_ = std::move(jobs_.back());
@@ -93,6 +93,32 @@ void CallControl::identifyAtEnd(SampleTime not_before, SampleTime start_by) {
     closing_ident_->job.start_by = std::min(closing_ident_->job.start_by, start_by);
     jobs_.push_back(*closing_ident_);
     jobs_.back().job.not_before = not_before;
+}
+
+void CallControl::abort() {
+    const bool in_call = state_ != CallState::Idle;
+    const bool connected =
+        state_ == CallState::Connected || state_ == CallState::Answered || by_burst_;
+    const auto left = std::ranges::find(jobs_, ControlJob::Disconnect, &QueuedJob::kind);
+    if (left != jobs_.end()) closing_ident_ = identBehind(*left, true);
+    jobs_.clear();
+    aborted_ = true;
+    takeCalls(Answering::Off);
+    if (!in_call) return;
+    // The peer may still answer what it heard: a redial waits until it hears again.
+    holdJobsUntil(std::max(peer_free_at_, turns_.fence().value_or(0)));
+    leaveReplyTurn();
+    endExchange();
+    state_ = CallState::Idle;
+    peer_in_call_ = connected;
+    emit(CallEventKind::Disconnected);
+}
+
+void CallControl::sendOwedIdent() {
+    if (!owesIdent()) return;
+    aborted_ = false;
+    if (closing_ident_) closing_ident_->job.start_by = kNoLatest;
+    identifyAtEnd(0);
 }
 
 bool CallControl::closingWork() const {
@@ -117,6 +143,7 @@ std::optional<tx::TxJob> CallControl::takeJob() {
     QueuedJob queued = std::move(jobs_.front());
     queued.job.not_before = *due;
     jobs_.pop_front();
+    aborted_ = false;
     // A Disconnect's report may ask for its Ident again; anything else keyed is another call's.
     if (queued.kind == ControlJob::Disconnect)
         closing_ident_ = identBehind(queued, true);

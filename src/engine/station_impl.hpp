@@ -118,6 +118,9 @@ struct StationCore::Impl {
     bool pastLinkLost(SampleTime air) const;
     void noteEvidence(SampleTime air);
     void hangUpCall(bool operator_command);
+    bool leaveCall();
+    void abortCall(std::uint32_t cut);
+    void keyWishedIdent(SampleTime take_until);
     session::CallClose lostCallClose();
     void releaseTeardown(const KeyedJob& job, const audio::KeyDownReport& report);
     void takeReports(SampleTime from);
@@ -278,6 +281,8 @@ struct StationCore::Impl {
         SampleTime late_by;      // its answer's latest key past its end (DataSender::lateBy)
     };
     std::optional<HeldTeardown> held_teardown;
+    std::optional<SampleTime> ident_wished_until;  // sendOwedIdent()'s, until it is queued
+    std::uint32_t aborted_cut = 0;                 // the last abort carried out (Playout::cut)
     // This station hung up where only the peer may start: session's call is over and its Disconnect
     // held (station_close.cpp). A receiver stays, answering the call's bursts with Close; a sender
     // in the peer's grant stays for its last burst's answer.

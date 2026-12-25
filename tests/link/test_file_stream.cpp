@@ -115,30 +115,21 @@ ULTRA_TEST(aDamagedOrOverlongStreamIsCorrupt) {
         damaged.add(piece.offset, piece.bytes);
     CHECK(damaged.status() == FileAssembler::Status::Corrupt);
 
-    const std::size_t size = link::kFileHeaderBytes + file.size();
-    FileAssembler overlong(wire::kNoStation, static_cast<std::uint16_t>(size));
+    FileAssembler overlong;
     for (const auto& piece : piecesOf(file, 30))
         overlong.add(piece.offset, piece.bytes);
     CHECK(overlong.status() == FileAssembler::Status::Complete);
-    overlong.add(static_cast<std::uint32_t>(size), std::vector<std::uint8_t>{0});
+    overlong.add(static_cast<std::uint32_t>(link::kFileHeaderBytes + file.size()),
+                 std::vector<std::uint8_t>{0});
     CHECK(overlong.status() == FileAssembler::Status::Corrupt);
 }
 
-// Bytes the header does not count: damage at once where the end is announced. Where it is not, they
-// may begin a next item, until they make a header no item has.
 ULTRA_TEST(aPayloadRunningPastTheLengthIsCorrupt) {
     std::vector<std::uint8_t> stream = piecesOf(noiseFile(10), 64)[0].bytes;
-    const std::size_t size = stream.size();
-    stream.push_back(0xEE);
-    FileAssembler announced(wire::kNoStation, static_cast<std::uint16_t>(size));
-    announced.add(0, stream);
-    CHECK(announced.status() == FileAssembler::Status::Corrupt);
-    FileAssembler open;
-    open.add(0, stream);
-    CHECK(open.status() == FileAssembler::Status::Receiving);
-    open.add(static_cast<std::uint32_t>(size),
-             std::vector<std::uint8_t>(link::kFileHeaderBytes, 0xEE));
-    CHECK(open.status() == FileAssembler::Status::Corrupt);
+    stream.push_back(0xEE);  // one byte the header does not count
+    FileAssembler assembler;
+    assembler.add(0, stream);
+    CHECK(assembler.status() == FileAssembler::Status::Corrupt);
 }
 
 ULTRA_TEST(aFrameLostOnEverySendFailsTheTransferInBoundedTime) {

@@ -82,8 +82,10 @@ void StationCore::Impl::releaseTeardown(const KeyedJob& job, const audio::KeyDow
         return;
     const link::ReplyWindow window = link::replyWindow(report.planned_end + held_teardown->late_by,
                                                        held_teardown->timing.my_deaf_after);
-    calls->retimeDisconnect(link::afterLatestAnswer(window, held_teardown->ack_samples,
-                                                    held_teardown->timing.peer_deaf_after));
+    const SampleTime free_at = link::afterLatestAnswer(window, held_teardown->ack_samples,
+                                                       held_teardown->timing.peer_deaf_after);
+    calls->retimeDisconnect(free_at);
+    calls->holdJobsUntil(free_at);  // an aborted call queued none, and a redial waits as long
     held_teardown.reset();
 }
 

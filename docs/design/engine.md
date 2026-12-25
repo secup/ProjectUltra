@@ -1074,6 +1074,47 @@ number, 0 at the station that was called, and receipts for two batches can have 
 a frontend matches by turn. A batch both of whose answers are lost ends in one `TransferFailed` and
 is not queued again: it may have arrived.
 
+**The live stream** (design, not built). A host program writes bytes and reads bytes, with no
+message or file around them. It exists only inside a call kept open.
+
+- **On the air it is items that exist already:** each turn's bytes go as opaque contents
+  (link.md, metadata type 2, no name), each complete in itself. The receiver appends them in
+  order. No content runs on over a turn, so nothing of one has to be remembered between turns, and
+  a message or a file can go between two of them. The cost is 18 bytes for each chunk, 22 when
+  compressed. An opaque content of no bytes is the stream's end.
+- **Writing:** `writeStream(seq, bytes)` returns how many it took, from none to all. `seq` is the
+  call's, from its `Connected`: bytes meant for a call that is over are never taken into the next.
+- **Credit:** the bytes taken and not yet received by the peer never exceed 64 KiB, staged and on the
+  air together. What is left is the credit. It returns as the peer's receipts come, a chunk at a time.
+- **Progress:** `streamStatus()` gives the call's seq, the bytes taken, the bytes the peer has
+  received and the credit, all in the host's own bytes, never compressed ones. Taken less received
+  is what a host is told it still has queued. An end of the call resets none of it, so what was not
+  received stays readable until the next call.
+- **When it goes:** a station given the turn takes everything staged. One that already holds the
+  turn waits until the host has written nothing for half a second, or two seconds have passed since
+  the first byte: a host writes one line in several pieces, and each would else cost a turn. Bytes
+  that come during a turn wait for the next one.
+- **The end:** `endStream(seq)` takes no more bytes and sends the end behind the last of them. The
+  peer's frontend then sees `StreamEnded`. A call that ends in any other way with a stream begun
+  gives `StreamInterrupted`, at both stations. A frontend that wants to hang up once all has
+  arrived ends the stream and waits for its receipt.
+- **Reading:** `readStream(seq, into)` returns the bytes received and accepted, in order, each once.
+  Those already received stay readable after the call. A peer's receipt says that the station has
+  them, not that the host has read them. A host that leaves 1 MiB unread ends the call.
+- **No replay.** Nothing written for one call is sent in another. A batch that fails, or whose
+  receipts are lost, leaves a hole no later byte may follow, so it ends the call: the bytes past
+  the count received may or may not have arrived, and the host decides what to send again.
+
+A chunk's size sets how often progress moves against what compression loses; to be measured on the
+sample corpus.
+
+**Abort.** `abort()` is the operator's stop: the transmitter is released in the card period that
+reads it, whatever it was sending cut off, the end still in the card included, and nothing keys until every key-down handed over is
+reported (`Playout::cut`, `resume`). The call ends, its unsent data dropped, and an Ident asked for before it is no longer wished; what is queued for the
+peer and not yet taken stays, as at a hang-up. The station stays up and
+listens, and answers no call until `takeCalls()`. The peer is told
+nothing and no closing Ident is keyed: session.md, An aborted call.
+
 **The latest start.** A key-down carries `start_by` (audio.md): a grantee's burst whose answer would
 pass the span, a reply past its place, an ACK past the answer envelope. Playout checks it as it
 keys, so a control thread that stalled between its decision and the card puts nothing on the air.
