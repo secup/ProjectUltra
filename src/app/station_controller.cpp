@@ -343,7 +343,9 @@ void StationController::refresh() {
     if (now.frequency) {
         const std::optional<SampleTime> since = now.frequency->waiting_since;
         Frequency frequency{.reading = now.frequency->reading};
-        if (since) frequency.waiting_s = secondsFromSamples(core.now() - *since);
+        // The engine shows a wait for one step more once it is over.
+        if (since && !core.transmitting())
+            frequency.waiting_s = secondsFromSamples(core.now() - *since);
         snapshot_.frequency = frequency;
     }
     snapshot_.call = tracker_.status();
