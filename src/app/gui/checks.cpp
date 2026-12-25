@@ -70,6 +70,7 @@ std::optional<Frame> sameInMemory(const Frame& shown, std::string& error) {
 int selfTest() {
     OperatorSettings settings;
     settings.callsign = "N0CALL";
+    settings.capture = settings.playback = "none";
     StationController station(settings, noCard());
     Desk desk(station, {});
     std::string error;

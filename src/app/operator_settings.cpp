@@ -100,12 +100,24 @@ SampleTime samplesOfMs(double ms) {
     return samplesFromSeconds(ms / 1000.0);
 }
 
+}  // namespace
+
+// The output's is the card's buffering, an estimate, and the input's the least it can be: a sample
+// waits for its period to fill. Taken longer than it is, this station would hear signals end before
+// they do and answer too early, where no window looks; taken shorter, it answers late by the
+// difference. The radio adds its own to both (its IF filter, its USB codec), which no operator
+// knows and the protocol's guard absorbs.
+CardLatency assumedLatency(const audio::SoundCardConfig& card) {
+    const auto period = static_cast<SampleTime>(card.period_samples);
+    return {.input = period, .output = period * card.periods};
+}
+
+namespace {
+
 audio::KeyingTiming keyingOf(const OperatorSettings& s, const audio::SoundCardConfig& card) {
-    // Unset, a latency is the card's buffering, an estimate: the radio adds its own (its IF
-    // filter, its USB codec), which no operator knows and the protocol's guard absorbs.
-    const auto buffered = static_cast<SampleTime>(card.period_samples) * card.periods;
-    const auto latency = [buffered](const std::optional<double>& ms) {
-        return ms ? samplesOfMs(*ms) : buffered;
+    const CardLatency assumed = assumedLatency(card);
+    const auto latency = [](const std::optional<double>& ms, SampleTime unset) {
+        return ms ? samplesOfMs(*ms) : unset;
     };
     // Only the selected method's values are bounded and safe to convert to samples.
     const bool vox = s.ptt.kind == audio::PttKind::Vox;
@@ -119,8 +131,8 @@ audio::KeyingTiming keyingOf(const OperatorSettings& s, const audio::SoundCardCo
         keying.ptt_tail = samplesOfMs(s.ptt_tail_ms);
     }
     keying.rx_recovery = samplesOfMs(s.rx_recovery_ms);
-    keying.input_latency = latency(s.input_latency_ms);
-    keying.output_latency = latency(s.output_latency_ms);
+    keying.input_latency = latency(s.input_latency_ms, assumed.input);
+    keying.output_latency = latency(s.output_latency_ms, assumed.output);
     return keying;
 }
 
@@ -129,6 +141,13 @@ const char* refusedOf(const std::string& why) {
     for (const char* name : {"keying_port", "keying_baud", "keying_audio", "cat_lines", "cat_port"})
         if (why.starts_with(name)) return name;
     return "radio";
+}
+
+// The system's default would send the modem's signal to the loudspeakers: a device is chosen.
+bool cardsChosen(const OperatorSettings& s, const Refusal& fault) {
+    if (s.capture.empty()) return fault.reject({"capture"}, "no sound card input is chosen");
+    if (s.playback.empty()) return fault.reject({"playback"}, "no sound card output is chosen");
+    return true;
 }
 
 // The radio on CAT, into `radio`, none where the settings name none. False when what keys the
@@ -216,7 +235,9 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
         return std::nullopt;
     }
     StationPlan plan{};
-    if (!inRange(settings, fault) || !readKeying(settings, plan.radio, fault)) return std::nullopt;
+    if (!cardsChosen(settings, fault) || !inRange(settings, fault) ||
+        !readKeying(settings, plan.radio, fault))
+        return std::nullopt;
     if (settings.recording && settings.recording_folder.empty()) {
         fault.reject({"recording_folder"}, "no folder is chosen for the recording", "recording");
         return std::nullopt;

@@ -87,6 +87,9 @@ void theFaultsPages() {
     wrong.callsign.clear();
     only(wrong, SettingsPage::Station);
     wrong = good;
+    wrong.playback.clear();
+    only(wrong, SettingsPage::Sound);
+    wrong = good;
     wrong.input_latency_ms = 2000.0;
     only(wrong, SettingsPage::Sound);
     wrong = good;

@@ -51,6 +51,11 @@ struct Machine {
     std::function<std::uint64_t()> seed;
 };
 
+// Whether a card opened the devices it was told to, by their names as it says them; else `error`.
+// None may stand in for another: the station would play to it.
+bool openedAsNamed(const audio::SoundCardConfig& named, const std::string& capture,
+                   const std::string& playback, std::string& error);
+
 // This computer: its sound cards, the station's own threads, a seed off its clock.
 Machine thisMachine();
 

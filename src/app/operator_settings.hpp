@@ -26,7 +26,8 @@ struct SettingsSource {
 
 struct OperatorSettings {
     std::string callsign;
-    // A sound card's name, or a part of it no other holds; empty: the system default.
+    // The radio's sound devices by their whole names. No station runs without both: the system's
+    // default is the computer's own microphone and loudspeakers.
     std::string capture;
     std::string playback;
     // The input's channel that carries the radio, from 1; 0: all of them, averaged. Averaged with
@@ -53,7 +54,7 @@ struct OperatorSettings {
     double tx_delay_ms = 30.0;
     double ptt_tail_ms = 20.0;
     double rx_recovery_ms = 20.0;  // released, until it hears again
-    // The air to the card's input and its output to the radio. Unset, the card's own buffering.
+    // The air to the card's input and its output to the radio. Unset: assumedLatency().
     std::optional<double> input_latency_ms;
     std::optional<double> output_latency_ms;
     double tx_level = 0.5;  // the transmit envelope's peak, as a fraction of full scale
@@ -95,6 +96,13 @@ constexpr bool keyedByLine(audio::PttKind kind) {
 }
 // What a command of this kind is taken to need until one is measured.
 double firstCommandMs(audio::PttKind kind);
+
+// What a card's latencies are taken as until they are entered.
+struct CardLatency {
+    SampleTime input = 0;
+    SampleTime output = 0;
+};
+CardLatency assumedLatency(const audio::SoundCardConfig& card);
 
 // The station and card of `settings`, checked before any device opens; none, and `error` in plain
 // words, when a value is out of range or no station may run on them. The optional list holds
