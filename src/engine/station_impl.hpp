@@ -26,6 +26,7 @@
 #include "engine/data_reducers.hpp"
 #include "engine/data_sender.hpp"
 #include "engine/duty_meter.hpp"
+#include "engine/frequency_watch.hpp"
 #include "engine/frontend_events.hpp"
 #include "engine/member_points.hpp"
 #include "engine/receiver_request.hpp"
@@ -37,6 +38,7 @@
 #include "link/queued_content.hpp"
 #include "rx/ack_receiver.hpp"
 #include "rx/band_receiver.hpp"
+#include "rx/channel_sense.hpp"
 #include "session/call_control.hpp"
 #include "tx/ofdm_render_cache.hpp"
 
@@ -51,6 +53,8 @@ SampleTime leadInOf(const audio::KeyingTiming& keying);
 inline constexpr SampleTime kAnalyticDelayBound = 2048;
 // Link lost (docs/design/link.md): 180 s, v1's bound, with nothing of the call from the peer.
 inline constexpr SampleTime kLinkLostSamples = samplesFromMs(180'000);
+// A wish for an Ident older than this no longer answers the command: the Ident stays owed.
+inline constexpr SampleTime kIdentWish = samplesFromMs(60'000);
 
 struct StationCore::Impl {
     explicit Impl(const StationSettings& s);
@@ -142,6 +146,8 @@ struct StationCore::Impl {
     double namedPriorBound(const HeardChirp& frame, SampleTime samples) const;
     bool mayKey(SampleTime take_until) const;
     void submitJobs(SampleTime take_until);
+    void senseChannel(std::span<const float> samples);
+    bool mayUseAir(const session::ControlJobInfo& job);
     bool keysNow(SampleTime not_before, SampleTime end) const;
     audio::KeyDown keyDownAt(SampleTime not_before, SampleTime take_until,
                              std::optional<SampleTime> streamed = std::nullopt) const;
@@ -282,7 +288,9 @@ struct StationCore::Impl {
     };
     std::optional<HeldTeardown> held_teardown;
     std::optional<SampleTime> ident_wished_until;  // sendOwedIdent()'s, until it is queued
-    std::uint32_t aborted_cut = 0;                 // the last abort carried out (Playout::cut)
+    FrequencyWatch watch;
+    bool call_anyway = false;       // the operator's word on the call being placed
+    std::uint32_t aborted_cut = 0;  // the last abort carried out (Playout::cut)
     // This station hung up where only the peer may start: session's call is over and its Disconnect
     // held (station_close.cpp). A receiver stays, answering the call's bursts with Close; a sender
     // in the peer's grant stays for its last burst's answer.
@@ -333,6 +341,7 @@ struct StationCore::Impl {
     std::vector<rx::AckEvent> stale_acks;  // an ended call's, on the other band
     std::vector<RxItem> step;
     audio::NewestSlot<MemberPoints> constellation;  // receiver -> frontend
+    std::optional<rx::ChannelSense> sense;          // while listen_first
     SampleTime rx_consumed = 0;  // the stream position of the receiver's next sample
 
     // Inline.

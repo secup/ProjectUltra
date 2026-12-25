@@ -273,9 +273,10 @@ Gate: a three-station monitor test; file transfers with 500 ms VOX. Station ID, 
 call's DATA and ACKs are sealed to the callee's full callsign, wire.md: a monitor reads a full call
 from its Connect and ConnectAck, but a short call carries only hashes, so the monitor needs the
 callee's callsign from elsewhere), VOX handling. Whether the frequency is in use is written in rx
-([rx.md](docs/design/rx.md#is-the-frequency-in-use); Mac). Left of it: the engine's use before each
-unasked transmission ([session.md](docs/design/session.md#a-short-call), Listening before
-transmitting), its show in the frontends, and a check on real recordings. Manual accept is written
+([rx.md](docs/design/rx.md#is-the-frequency-in-use); Mac), and the engine asks it before a call or a
+lone Ident ([engine.md](docs/design/engine.md#listening-first); Windows). Left of
+it: the operator's setting and its show in the frontends (Mac), the clear time per band, and a check
+on real recordings. Manual accept is written
 (session.md, The operator accepts; Windows). The periodic Ident inside a long
 contact is written: both stations name themselves at least every ten minutes, with no setting
 (session.md, Inside a long contact; Windows). Turn

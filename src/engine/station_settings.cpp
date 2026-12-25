@@ -123,6 +123,7 @@ bool validStationSettings(const StationSettings& settings) {
         costs_valid = costs_valid && row.read >= 0 && row.pass >= 0;
         first_read = std::max(first_read, row.read);
     }
+    if (settings.longest_wait && *settings.longest_wait <= 0) return false;
     if (!costs_valid || settings.decode_bound < first_read || settings.render_bound < 0 ||
         settings.frame_render_bound <= 0 || settings.short_attempts < 0 ||
         settings.render_costs.frame < 0 ||
