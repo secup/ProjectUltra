@@ -23,8 +23,8 @@ std::optional<std::filesystem::path> saveReceived(const std::filesystem::path& f
 // Whether a file can be made in `folder`: tried.
 bool takesFiles(const std::filesystem::path& folder, std::string& error);
 
-// Saves as they come, with nobody watching: so many bytes a UTC day and no more, since others
-// decide what is sent. The day's count is this object's.
+// Saves as they come, with nobody watching: so many bytes of the disk a UTC day and no more, since
+// others decide what is sent. The day's count is this object's.
 class ReceivedFiles {
    public:
     ReceivedFiles(std::filesystem::path folder, std::uint64_t bytes_a_day)

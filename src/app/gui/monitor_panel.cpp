@@ -21,10 +21,6 @@ namespace {
 constexpr std::size_t kRowBytes = 200;
 constexpr float kStationsWidth = 22.1F;
 
-std::span<const std::uint8_t> bytesOf(const std::string& text) {
-    return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
-}
-
 // A station by name; quiet where the name is only remembered.
 void drawStation(const HeardList& heard, wire::StationHash station) {
     const std::string marked = markedText(heard, station);

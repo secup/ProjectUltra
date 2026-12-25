@@ -1,21 +1,11 @@
 // Text others sent, as it is shown: safe, and told apart from what is none.
 
-#include <cstdint>
 #include <string>
-#include <vector>
 
 #include "app/shown_text.hpp"
 #include "check.hpp"
 
 namespace ultra::app {
-
-namespace {
-
-std::vector<std::uint8_t> bytesOf(const std::string& text) {
-    return {text.begin(), text.end()};
-}
-
-}  // namespace
 
 ULTRA_TEST(whatAPersonWroteIsShownAsItIs) {
     const std::string text = "Caf\xC3\xA9 at 5\n\t73, \xF0\x9F\x93\xBB";
@@ -40,9 +30,13 @@ ULTRA_TEST(whatCouldDeceiveIsWrittenOut) {
 }
 
 ULTRA_TEST(aLongTextIsCutAndSaysSo) {
-    const std::vector<std::uint8_t> text = bytesOf("aaa\xC3\xA9zz");
+    const std::string letters = "aaa\xC3\xA9zz";
+    const auto text = bytesOf(letters);
     CHECK(shownText(text, 4) == "aaa\n... first 3 bytes of 7 bytes shown");
-    CHECK(shownText(text, 7) == "aaa\xC3\xA9zz");
+    CHECK(shownText(text, 7) == letters);
+    CHECK(cutAt(text, 4) == 3 && cutAt(text, 5) == 5 && cutAt(text, 0) == 0);
+    CHECK(cutAt(bytesOf("a\r\nb"), 2) == 1 && cutAt(bytesOf("a\r\nb"), 3) == 3);
+    CHECK(cutAt(bytesOf("\x80\x80\x80\x80\x80\x80"), 5) == 5);  // no character to go back to
 }
 
 }  // namespace ultra::app

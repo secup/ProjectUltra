@@ -120,14 +120,24 @@ ULTRA_TEST(aReceivedFileNeverReplacesAnotherNorLeavesItsFolder) {
 
 ULTRA_TEST(savingStopsAtTheDaysLimit) {
     const ScratchFolder folder("received");
-    ReceivedFiles files(folder.path, 100);
+    ReceivedFiles files(folder.path, 100'000);
     std::string error;
-    CHECK(files.save(item("a", 60), kToday, error));
-    CHECK(!files.save(item("b", 41), kToday, error) && !error.empty());
-    CHECK(files.save(item("c", 40), kToday, error));
-    CHECK(!files.save(item("d", 1), kToday, error));
-    CHECK(files.save(item("e", 100), kToday + std::chrono::days{1}, error));
+    CHECK(files.save(item("a", 60'000), kToday, error));
+    CHECK(!files.save(item("b", 41'000), kToday, error) && !error.empty());
+    CHECK(files.save(item("c", 32'000), kToday, error));
+    CHECK(!files.save(item("d", 8'000), kToday, error));
+    CHECK(files.save(item("e", 98'000), kToday + std::chrono::days{1}, error));
     CHECK(folder.names() == std::vector<std::string>({"a", "c", "e"}));
+}
+
+// Files of nothing, or next to it, take room on the disk too.
+ULTRA_TEST(emptyFilesCountTowardsTheDaysLimit) {
+    const ScratchFolder folder("received");
+    ReceivedFiles files(folder.path, 100'000);
+    std::string error;
+    for (std::size_t k = 0; k < 40; ++k)
+        static_cast<void>(files.save(item("f" + std::to_string(k), k % 2), kToday, error));
+    CHECK(folder.names().size() == 24);  // of 4 kB each
 }
 
 }  // namespace ultra::app
