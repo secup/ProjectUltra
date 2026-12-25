@@ -184,21 +184,40 @@ void theSender(Band band, Pictures& pictures, const std::string& name) {
     pictures.take(others, name + "-after-its-answer");
 }
 
-// A message at the slowest speed, seen by the station that calls and by the one that is called.
+// A call on a channel too poor for OFDM: the called station while its data comes in, then both.
 void theRobustCall(Pictures& pictures) {
-    SimulatedStations on(Band::Wide, {.snr_db = -5.0});
+    SimulatedStations on(Band::Wide, {.snr_db = -6.0});
     Desk desk(on.a, {});
     Desk other(on.b, {});
     View view(desk, twoCards);
     View others(other, twoCards);
     std::string error;
-    CHECK(on.a.sendText("W1AW", "Good evening.", error) && on.a.call("W1AW", error));
-    CHECK(watch(on, desk, 300.0, [&] {
-        other.update();
-        return on.a.log().entry(0).progress == Progress::Delivered;
-    }));
+    CHECK(on.a.sendText("W1AW", "Weak here, but every word comes through.", error));
+    CHECK(on.a.call("W1AW", error));
+    const auto both = [&](double seconds, auto done) {
+        return watch(on, desk, seconds, [&] {
+            other.update();
+            return done();
+        });
+    };
+    CHECK(both(120.0, [&] { return stateOf(on.b) == StationState::InContact; }));
+    CHECK(!both(10.0, [] { return false; }));
+    CHECK(on.b.constellation().latest() == nullptr);
+    pictures.take(others, "37-not-ofdm");
+    CHECK(both(300.0, [&] { return on.a.log().entry(0).progress == Progress::Delivered; }));
     pictures.take(view, "42-robust-caller");
     pictures.take(others, "43-robust-called");
+}
+
+// A caller whose dial is far off, though not too far to be heard.
+void theRetuning(Pictures& pictures) {
+    SimulatedStations on(Band::Wide, {.dial_hz = -62.0});
+    Desk desk(on.b, {});
+    View view(desk, twoCards);
+    std::string error;
+    CHECK(on.a.call("W1AW", error));
+    CHECK(watch(on, desk, 60.0, [&on] { return stateOf(on.b) == StationState::InContact; }));
+    pictures.take(view, "44-retune");
 }
 
 // What the called station shows once `wanted` holds of the newest OFDM member, others before it.
@@ -351,6 +370,7 @@ int run(const Canvas& canvas, const std::filesystem::path& folder) {
     theSender(Band::Wide, pictures, "40-wide");
     theSender(Band::Narrow, pictures, "41-500-hz");
     theRobustCall(pictures);
+    theRetuning(pictures);
     theConstellations(pictures);
     theAir(pictures);
     theDrag(pictures);

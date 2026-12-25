@@ -46,6 +46,7 @@ void CallTracker::dialled(const wire::Callsign& to, std::vector<std::uint64_t> b
     dial_ = Dial{.to = hash, .batch = std::move(batch)};
     status_.phase = CallPhase::Calling;
     status_.peer = callsignText(to);
+    status_.cfo_hz.reset();
     notice("calling " + status_.peer);
 }
 

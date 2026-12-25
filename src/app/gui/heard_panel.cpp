@@ -104,7 +104,8 @@ void HeardPanel::draw(const Desk& desk, SDL_Renderer* renderer) {
     waterfall_.draw(desk, room, renderer);
     if (!both) return;
     ImGui::SameLine();
-    constellation_.draw(desk.station().constellation(), side, renderer);
+    constellation_.draw(desk.station().constellation(), desk.spectrum().newest() == Sound::Received,
+                        side, renderer);
 }
 
 }  // namespace ultra::app::gui

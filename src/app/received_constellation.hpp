@@ -1,13 +1,11 @@
 #pragma once
 
 // The OFDM constellation the station is receiving, ready to draw (docs/design/app.md, The
-// constellation): the newest member's points, the ideal points of its modulation, and a smooth
-// density of the recent members' that fades with time. No window: a frontend shows density() as a
-// texture, or draws the points itself.
+// constellation): the points of the recent members with their ages, and the ideal points of their
+// modulation. No window: a frontend draws the points as it likes.
 
-#include <cstddef>
-#include <span>
-#include <vector>
+#include <cstdint>
+#include <deque>
 
 #include "base/sample_time.hpp"
 #include "engine/member_points.hpp"
@@ -18,11 +16,11 @@ namespace ultra::app {
 
 class ReceivedConstellation {
    public:
-    // The density's side in cells. Its narrowest dot is about three cells wide, so a square of 300
-    // to 600 pixels shows it smooth with linear filtering.
-    static constexpr std::size_t kSide = 256;
-
-    ReceivedConstellation();
+    struct Member {
+        engine::MemberPoints received;
+        SampleTime shown_from = 0;  // when it came to be shown
+        std::uint64_t number = 0;   // of the members added here
+    };
 
     // What the station did, and its clock. A robust frame carries no constellation: one decoded
     // ends what an earlier OFDM member left.
@@ -31,41 +29,34 @@ class ReceivedConstellation {
     void advance(SampleTime now);
     void clear();
 
-    // The newest member's points and measurements; null when there are none to show: no member yet,
-    // a robust frame since, or the last one faded.
-    const engine::MemberPoints* latest() const { return showing_ ? &latest_ : nullptr; }
+    // Those still to be seen, the newest last, all of one modulation. None: no member yet, a robust
+    // frame since, or the last one faded.
+    const std::deque<Member>& members() const { return members_; }
+    // The newest one's points and measurements, or null.
+    const engine::MemberPoints* latest() const {
+        return members_.empty() ? nullptr : &members_.back().received;
+    }
 
-    // For latest()'s modulation, and only with one:
+    // How long ago a member ended.
+    double ageSeconds(const Member& member) const;
+    // How brightly it shows for its age, 0 to 1: it comes up over a moment, then fades.
+    double strength(const Member& member) const;
+    bool risen(const Member& member) const;
+
+    // With a member to show:
     const phy::Constellation& ideal() const { return ideal_; }
-    // The square drawn: I and Q from -reach to +reach, on the ideal points' scale.
+    // The square to draw: I and Q from -reach to +reach, on the ideal points' scale. A point may
+    // lie outside it.
     double reach() const { return reach_; }
 
-    // kSide x kSide values in [0, 1], row by row from the top (+Q), I rising to the right. A
-    // member's own peak is 1, whatever its modulation; recent members average, and with none coming
-    // it fades. All zero without latest().
-    std::span<const float> density() const { return shown_; }
-
    private:
-    // What is left at `now` of a density that was whole at `since`.
-    double fade(SampleTime since, SampleTime now) const;
-    double historyKept(SampleTime now) const;
-    double newestWeight(SampleTime now) const;
-    void foldNewest(SampleTime now);
-    double kernelCells(std::span<const engine::ReceivedPoint> points) const;
-    void drawNewest();
+    double fade(const Member& member) const;
 
-    bool showing_ = false;  // latest_ is there to show
-    engine::MemberPoints latest_;
+    std::deque<Member> members_;
+    std::uint64_t added_ = 0;
     phy::Constellation ideal_;
     double reach_ = 1.0;
-    std::vector<float> newest_;   // latest_'s density
-    SampleTime newest_from_ = 0;  // when it came to be shown
-    // The members' before it, added up: `history_weight_` of them, as of `history_at_`.
-    std::vector<float> history_;
-    double history_weight_ = 0.0;
-    SampleTime history_at_ = 0;
-    std::vector<float> shown_;
-    std::vector<float> scratch_;
+    SampleTime now_ = 0;
     SampleTime robust_end_ = 0;  // the last robust frame's
 };
 

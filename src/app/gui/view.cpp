@@ -4,11 +4,13 @@
 #include <array>
 #include <imgui.h>
 #include <imgui_stdlib.h>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "app/gui/style.hpp"
+#include "app/tuning.hpp"
 #include "app/words.hpp"
 
 namespace ultra::app::gui {
@@ -46,6 +48,17 @@ void reading(const char* name, const std::string& value, const ImVec4* colour = 
     if (colour != nullptr) ImGui::PopStyleColor();
 }
 
+void tuning(const Tuning& off) {
+    reading("Tuning", tuningText(off), off.retune ? &colour::kWaiting : nullptr);
+    ImGui::SetItemTooltip(
+        "How far the other station is from your frequency.\n"
+        "Plus: it is heard above yours. Minus: below.\n"
+        "Corrected: the modem removed it, nothing is lost.\n"
+        "Past %.0f Hz one of you should retune, by that much:\n"
+        "at %.0f Hz the modem no longer finds the call.",
+        kRetuneFromHz, sync::kMaxChirpCfoHz);
+}
+
 bool beginPanel(const char* id, float height, float width = 0.0F) {
     return ImGui::BeginChild(id, {width, height},
                              ImGuiChildFlags_AlwaysUseWindowPadding |
@@ -56,8 +69,8 @@ bool beginPanel(const char* id, float height, float width = 0.0F) {
 float logRoom() {
     return em(16.5F);
 }
-// The signal's four readings with one on two lines, or three where the window is short.
-constexpr float kReadings = 10.2F;
+// The signal's five readings with one on two lines, or three where the window is short.
+constexpr float kReadings = 11.8F;
 constexpr float kReadingsLeast = 7.0F;
 
 // Text on one line, as large as `most` times the usual size and no wider than `room`.
@@ -274,12 +287,8 @@ void View::signal() {
         if (ImGui::BeginTable("readings", 2)) {
             ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed, em(4.0F));
             ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
-            std::string here;
-            if (now.call.snr_db) here = "SNR " + numberText(*now.call.snr_db, 1) + " dB";
-            if (now.call.cfo_hz)
-                here +=
-                    (here.empty() ? "" : ", ") + numberText(*now.call.cfo_hz, 1, true) + " Hz off";
-            if (!here.empty()) reading("Heard", here);
+            if (now.call.snr_db) reading("Heard", "SNR " + numberText(*now.call.snr_db, 1) + " dB");
+            if (const std::optional<Tuning> off = tuningOf(now.call)) tuning(*off);
             if (now.call.rung) reading("Speed", rungText(*now.call.rung));
             const std::string duty = numberText(now.duty * 100.0, 0) + " %";
             reading("Duty", now.call.duty_exceeded ? duty + ", past the radio's limit" : duty,
