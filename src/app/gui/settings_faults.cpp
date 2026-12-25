@@ -48,10 +48,12 @@ OperatorSettings onlyFrom(SettingsPage page, const OperatorSettings& s) {
     return only;
 }
 
-// Empty: a station runs on them, and the monitor.
-std::string faultOf(const OperatorSettings& settings) {
+// Empty: a station runs on them, and the monitor, once it has an input: listening asks for that.
+std::string faultOf(OperatorSettings settings) {
     std::string error;
-    return checkSettings(settings, error) && planMonitor(settings, error) ? std::string{} : error;
+    if (!checkSettings(settings, error)) return error;
+    if (settings.capture.empty()) settings.capture = "any";
+    return planMonitor(settings, error) ? std::string{} : error;
 }
 
 }  // namespace

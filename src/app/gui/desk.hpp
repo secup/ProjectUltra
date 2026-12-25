@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "app/files.hpp"
@@ -41,6 +42,8 @@ class Desk {
     // is. A listening that stopped by itself leaves it in the monitor: toMonitor() listens again.
     void toMonitor();
     void toStation();
+    // True once after listening was refused because no sound card input is chosen.
+    bool takeInputWanted() { return std::exchange(input_wanted_, false); }
     bool inMonitor() const { return in_monitor_; }
     const Monitoring& monitoring() const { return monitoring_; }
     void clearHeard() { monitoring_.clearHeard(); }
@@ -107,6 +110,7 @@ class Desk {
     std::filesystem::path settings_file_;
     Monitoring monitoring_;
     bool in_monitor_ = false;
+    bool input_wanted_ = false;
     Spectrum spectrum_;
     InputLevel level_;
     std::string refusal_;

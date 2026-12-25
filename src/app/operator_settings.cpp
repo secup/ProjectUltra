@@ -232,6 +232,10 @@ std::optional<MonitorPlan> planMonitor(const OperatorSettings& settings, std::st
     error.clear();
     if (fields) fields->clear();
     const Refusal fault{source, error, fields};
+    if (settings.capture.empty()) {
+        fault.reject({"capture"}, "no sound card input is chosen");
+        return std::nullopt;
+    }
     MonitorPlan plan{};
     plan.card.capture = settings.capture;
     plan.card.capture_only = true;

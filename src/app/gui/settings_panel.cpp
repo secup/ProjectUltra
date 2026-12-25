@@ -70,9 +70,8 @@ void SettingsPanel::station() {
 
 void SettingsPanel::sound() {
     if (beginForm("sound")) {
-        constexpr const char* kSystems = "The system's default";
-        formChoice("Sound from the radio", draft_.capture, devices_.cards.capture, kSystems);
-        formChoice("Sound to the radio", draft_.playback, devices_.cards.playback, kSystems);
+        formChoice("Sound from the radio", draft_.capture, devices_.cards.capture, "Choose ...");
+        formChoice("Sound to the radio", draft_.playback, devices_.cards.playback, "Choose ...");
         double level_pct = draft_.tx_level * 100.0;
         formNumber("Transmit level", level_pct, "%.1f %%");
         draft_.tx_level = level_pct / 100.0;

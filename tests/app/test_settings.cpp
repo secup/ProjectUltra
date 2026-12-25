@@ -342,13 +342,16 @@ ULTRA_TEST(noCardOrSeveralNeverFallsBackToTheDefault) {
 ULTRA_TEST(theMonitorNeedsOnlyACardToHear) {
     std::string error;
     OperatorSettings settings;
+    std::vector<std::string> fields;
+    CHECK(!planMonitor(settings, error, {}, &fields));  // never a device nobody chose
+    CHECK(fields == std::vector<std::string>{"capture"});
+    CHECK(error == "no sound card input is chosen");
     settings.capture = "the radio";
     settings.playback = "gone";
     const auto plan = planMonitor(settings, error);
     CHECK(plan && plan->card.capture == "the radio" && plan->card.capture_only);
     CHECK(plan && plan->card.playback.empty() && !plan->save_to);
     settings.monitor_save = true;
-    std::vector<std::string> fields;
     CHECK(!planMonitor(settings, error, {}, &fields));
     CHECK(fields == std::vector<std::string>{"monitor_folder"} && !error.empty());
     settings.monitor_folder = "received";

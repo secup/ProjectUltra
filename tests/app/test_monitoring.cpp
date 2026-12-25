@@ -108,19 +108,30 @@ ULTRA_TEST(aListeningStationReadsTheOthersCallAndComesBack) {
     CHECK(!heard.remembered(heard.stations().front().hash));
     CHECK(air.monitoring.air().channel.use != rx::ChannelUse::Unknown);
 
-    // Settings it does not use leave it be; another folder is taken at once, and listens on.
     CHECK(air.monitoring.takeSettings(error) && heard.calls().size() == 1);
+    CHECK(air.monitoring.stop(error) && !air.monitoring.on());
+    CHECK(air.meter.sounds == sounds);
+    CHECK(!NamesFile(folder.path / "heard.txt").names().empty());
+    CHECK(air.c.snapshot().power == Power::On);
+    CHECK(air.c.answering() == session::Answering::Ask);
+}
+
+// What it does not use leaves it be; another bound is taken at once, and it listens on.
+ULTRA_TEST(aListenerTakesChangedSettings) {
+    const Folder folder;
+    Three air;
+    std::string error;
+    OperatorSettings saving = air.c.settings();
+    saving.monitor_save = true;
+    saving.monitor_folder = pathText(folder.path);
+    CHECK(air.c.configure(saving, error) && air.monitoring.start(error));
     saving.monitor_mb_a_day = 5.0;
     CHECK(air.c.configure(saving, error) && air.monitoring.takeSettings(error));
     CHECK(air.monitoring.on() && air.c.snapshot().power == Power::Off);
     saving.monitor_folder.clear();
     CHECK(air.c.configure(saving, error) && !air.monitoring.takeSettings(error));
     CHECK(air.monitoring.on() && error.find("no folder") != std::string::npos);
-    CHECK(air.monitoring.stop(error) && !air.monitoring.on());
-    CHECK(air.meter.sounds == sounds);
-    CHECK(!NamesFile(folder.path / "heard.txt").names().empty());
-    CHECK(air.c.snapshot().power == Power::On);
-    CHECK(air.c.answering() == session::Answering::Ask);
+    CHECK(air.monitoring.stop(error));
 }
 
 ULTRA_TEST(aStationInACallDoesNotStandAside) {
@@ -170,7 +181,10 @@ ULTRA_TEST(aListenerNeedsNoCallsign) {
     settings.input_latency_ms = 20.0;
     settings.monitor_mb_a_day = 10.0;
     CHECK(station.configure(settings, error) && station.settings() == settings);
-    CHECK(monitoring.start(error) && monitoring.on() && monitoring.stop(error));
+    CHECK(!monitoring.start(error) && error == "no sound card input is chosen");
+    settings.capture = "simulated";
+    CHECK(station.configure(settings, error) && monitoring.start(error) && monitoring.on());
+    CHECK(monitoring.stop(error));
     settings.callsign = "no such call";
     CHECK(!station.configure(settings, error));
     CHECK(!station.start(error) && error == "no callsign is set");

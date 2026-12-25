@@ -45,8 +45,9 @@ class Mouse {
     // Clicks down the window at `x` until `done`; false when nothing there did it.
     template <typename Done>
     bool clickDown(float x, float from, float to, Done done) {
-        for (float y = from; y < to; y += textHeights(0.8F)) {
-            click(x, y);
+        const float step = textHeights(0.8F);
+        for (int k = 0; from + step * static_cast<float>(k) < to; ++k) {
+            click(x, from + step * static_cast<float>(k));
             if (done()) return true;
         }
         return false;
@@ -68,8 +69,21 @@ void theFirstStart(Pictures& pictures) {
     Desk desk(station, {});
     View view(desk, twoCards);
     pictures.take(view, "70-first-start");
+    const auto modal = [] { return ImGui::GetTopMostPopupModal() != nullptr; };
     {
         Mouse mouse(pictures, view);
+        CHECK(mouse.clickDown(textHeights(3.0F), 0.0F, textHeights(8.0F), modal));
+        CHECK(!desk.inMonitor());
+        pictures.take(view, "81-monitor-wants-input");
+        for (const bool down : {true, false}) {
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, down);
+            pictures.settle(view);
+        }
+        CHECK(!modal());
+        OperatorSettings settings = station.settings();
+        settings.capture = "simulated";
+        std::string error;
+        CHECK(desk.apply(settings, error));
         CHECK(mouse.clickDown(textHeights(3.0F), 0.0F, textHeights(8.0F),
                               [&desk] { return desk.inMonitor(); }));
     }

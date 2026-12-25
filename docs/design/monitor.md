@@ -153,8 +153,10 @@ Beyond the clean calls the gate holds: a call joined after its second burst, wit
 as a stranger's; a request lost and its answer heard; both turns of a call kept open, and the second
 alone; the items behind a stretch of silence (`tests/monitor/test_late_listening.cpp`).
 
-Noise gives nothing. Of twelve signals of other modes and our own pieces, 40 s each at 20 dB on both
-bands, none gave a frame or a call; voice gave two false chirps a band, told as unread.
+Ten minutes of noise give nothing. Of twelve signals of other modes and our own pieces, 40 s each at
+20 dB on both bands, none gave a frame or a call; voice gave two false chirps a band, told as unread.
+Nine are told once as on the air and not readable. An ACK and a chirp are too short, and a flat
+2.4 kHz signal that is there from the first sample is the band's noise to the sensor.
 
 ## Cost
 
@@ -232,9 +234,10 @@ One `Monitoring` beside its `StationController`, given the callsigns' file, from
 
 The settings are the shared file's: `capture`, `monitor_save` (off unless set), `monitor_folder`,
 `monitor_mb_a_day`. `planMonitor` checks them, and `start` calls it: it asks for no callsign, output
-or keying. `StationController::configure` takes any settings without a callsign too, as long as the
-station is off (`checkSettings`); turning it on asks for one. `takeSettings()` after a change listens
-on by it, at once where nothing the monitor uses is another.
+or keying, and refuses an empty input, so no device is opened that nobody chose.
+`StationController::configure` takes any settings without a callsign too, as long as the station is
+off (`checkSettings`); turning it on asks for one. `takeSettings()` after a change listens on by it,
+at once where nothing the monitor uses is another.
 
 More for a frontend that shows the band:
 
@@ -257,7 +260,8 @@ call, with the reason, and the station comes back as it was, answering as it did
   and the constellation, where they were; the stations heard, the latest first, with their last time,
   best SNR and last speed; the messages and files, each with whether it is checked.
 - **On demand**, a tab away: the calls, with their length, the frames read and missed, how they ended
-  and, chosen, what was heard of each turn; and everything, a line a transmission, with its SNR and tuning.
+  and, chosen, what was heard of each turn; and everything, a line a transmission, with its SNR and
+  tuning.
 - **What is chosen** shows under the table. A message is there in full, a file can be saved, and
   viewed where it is text. A file that a system may run is marked in red. Nothing is ever opened.
 - **The newest line** stays in sight until the operator scrolls away; a button leads back to it.
@@ -268,6 +272,7 @@ call, with the reason, and the station comes back as it was, answering as it did
   a day beside it. The header says which it is.
 - **Without a callsign** the window's lower half offers both ways: a station of one's own, or to
   listen now. Every setting can be changed and is kept.
+- **With no input chosen** listening is refused, and the settings open on their Sound page.
 
 ## Slices
 

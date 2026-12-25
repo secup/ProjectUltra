@@ -78,9 +78,8 @@ std::string questionBeforeClearing(const HeardList& heard) {
         return std::holds_alternative<monitor::ItemRead>(line.heard.what) && !line.on_disk;
     });
     if (lost == 0) return {};
-    return (lost == 1 ? std::string("A message or file heard is lost")
-                      : std::to_string(lost) + " messages and files heard are lost") +
-           ", unless you saved it yourself.";
+    if (lost == 1) return "A message or file heard is lost, unless you saved it yourself.";
+    return std::to_string(lost) + " messages and files heard are lost, unless you saved them.";
 }
 
 }  // namespace
@@ -331,7 +330,7 @@ void MonitorPanel::below(const HeardList& heard) {
     }
     if (page_ == Page::Calls)
         for (const HeardList::Call& call : heard.calls())
-            if (call.record.number == *chosen_) callBelow(heard, call.record);
+            if (call.record.number == chosen_) callBelow(heard, call.record);
 }
 
 void MonitorPanel::callBelow(const HeardList& heard, const monitor::CallRecord& call) {

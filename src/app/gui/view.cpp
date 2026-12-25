@@ -119,6 +119,7 @@ void View::draw(SDL_Renderer* renderer) {
             firstStart();
         else
             body();
+        if (desk_.takeInputWanted()) openSettings(SettingsPage::Sound);
         settings_.draw(desk_);
     }
     ImGui::End();

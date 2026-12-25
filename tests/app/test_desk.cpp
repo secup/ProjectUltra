@@ -197,7 +197,14 @@ ULTRA_TEST(theMonitorTakesTheStationsPlaceAndGivesItBack) {
     StationController station(OperatorSettings{}, computer.machine());
     Desk desk(station, file.path());
     desk.toMonitor();
-    CHECK(desk.inMonitor() && desk.hears() && desk.refusal().empty());
+    CHECK(!desk.inMonitor() && desk.refusal() == "no sound card input is chosen");
+    CHECK(desk.takeInputWanted() && !desk.takeInputWanted());
+    std::string error;
+    OperatorSettings settings = station.settings();
+    settings.capture = "simulated";
+    CHECK(desk.apply(settings, error));
+    desk.toMonitor();
+    CHECK(desk.inMonitor() && desk.hears() && desk.refusal().empty() && !desk.takeInputWanted());
     const std::vector<float> audio = noiseOf(1.0, 0.01);
     std::vector<float> played(480);
     for (std::size_t at = 0; at + played.size() <= audio.size(); at += played.size()) {
@@ -205,8 +212,6 @@ ULTRA_TEST(theMonitorTakesTheStationsPlaceAndGivesItBack) {
         desk.update();
     }
     CHECK(desk.spectrum().count() != 0 && desk.level().peakDb().has_value());
-    std::string error;
-    OperatorSettings settings = station.settings();
     settings.tx_level = 0.25;
     CHECK(desk.apply(settings, error) && desk.monitoring().on());
     CHECK(settingsAtStart(file.path(), error).tx_level == 0.25);
@@ -232,6 +237,7 @@ ULTRA_TEST(aStationInACallRefusesTheMonitor) {
     CHECK(on.runUntil(60.0, [&on] { return on.a.snapshot().call.phase != CallPhase::Idle; }));
     desk.toMonitor();
     CHECK(!desk.inMonitor() && desk.refusal().starts_with("end the call"));
+    CHECK(!desk.takeInputWanted());
     CHECK(on.a.snapshot().power == Power::On);
 }
 

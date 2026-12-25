@@ -67,7 +67,10 @@ void Desk::keepSettings() {
 void Desk::toMonitor() {
     if (!settings_file_.empty()) makeFolderOf(settings_file_);
     std::string error;
-    if (took(monitoring_.start(error), error)) in_monitor_ = true;
+    if (took(monitoring_.start(error), error))
+        in_monitor_ = true;
+    else
+        input_wanted_ = station_.settings().capture.empty();
 }
 
 void Desk::toStation() {
