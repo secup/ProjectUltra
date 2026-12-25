@@ -148,6 +148,27 @@ ULTRA_TEST(aWishIsOneUntilItsLastAnswer) {
     CHECK(net.radio().state().connected && says(net, "does not answer"));
 }
 
+// Over the wire: the connection lost at a read is made once, released and looked at, with callers
+// answered at once and nobody asking for anything.
+ULTRA_TEST(aConnectionMadeAgainIsReleasedOverTheWire) {
+    FakeRigctld rigctld;
+    const Opened net(rigctldAt(rigctld.port()), RadioUse::Soon);
+    CHECK(net && rigctld.openings == 1 && rigctld.key_commands == 1);
+    if (!net) return;
+    const auto rest_until = [&net](const auto& holds) {
+        return until([&] {
+            net.keying().rest();
+            return holds();
+        });
+    };
+    rigctld.silent = true;
+    CHECK(rest_until([&] { return !net.radio().state().connected; }));
+    rigctld.silent = false;
+    rigctld.stuck = true;
+    CHECK(rest_until([&] { return !net.radio().state().alarm.empty(); }));
+    CHECK(rigctld.openings == 2 && rigctld.key_commands == 2 && !rigctld.keyed);
+}
+
 // A reading nobody asked for fails while a wish waits: the wish is carried out all the same.
 ULTRA_TEST(aFailedReadingOfItsOwnDropsNoWish) {
     FakeRigctld rigctld;

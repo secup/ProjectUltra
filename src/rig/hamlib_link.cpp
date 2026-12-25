@@ -121,7 +121,7 @@ bool HamlibLink::configure(std::chrono::milliseconds answer) {
 }
 
 bool HamlibLink::open(std::chrono::milliseconds answer) {
-    close();
+    if (isOpen()) return true;
     answered_ = false;
     if (!reach()) return false;
     RIG* rig = rig_init(static_cast<rig_model_t>(config_.model));
@@ -171,13 +171,19 @@ std::string HamlibLink::saidOf(int code) const {
     }
 }
 
-// A refusal leaves the connection good, and so does a serial radio's silence: Hamlib empties the
-// port before each command. On a network connection an answer still on its way would be taken for
-// the next command's, and a release believed that never happened, so any other failure drops it.
+// A refusal leaves the connection good. On a network connection an answer still on its way would be
+// taken for the next command's, and a release believed that never happened, so any other failure
+// drops it. Hamlib empties a serial port before each command, and opening it again moves its lines:
+// silence and garbled answers leave it open, and only a port that fails itself is given up.
+bool losesConnection(RadioPort port, int code) {
+    if (code == RIG_OK || isRefusal(code)) return false;
+    return port != RadioPort::Serial || code == -RIG_EIO;
+}
+
 bool HamlibLink::settle(int code) {
     answered_ = code == RIG_OK || isRefusal(code);
     error_ = code == RIG_OK ? std::string() : saidOf(code);
-    if (!answered_ && !(model_.port == RadioPort::Serial && code == -RIG_ETIMEOUT)) close();
+    if (losesConnection(model_.port, code)) close();
     return code == RIG_OK;
 }
 

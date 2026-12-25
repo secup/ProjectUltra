@@ -139,7 +139,10 @@ void FakeRigctld::serve(std::intptr_t client) {
 
 std::string FakeRigctld::answerTo(const std::string& line) {
     if (line == "\\chk_vfo") return "0\n";
-    if (line == "\\dump_state") return kState;
+    if (line == "\\dump_state") {
+        ++openings;
+        return kState;
+    }
     if (line == "\\get_lock_mode" && knows_lock) return mode_locked ? "1\n" : "0\n";
     if (line.starts_with("q")) return {};
     if (line.starts_with("T")) {

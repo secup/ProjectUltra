@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "rig/hamlib_link.hpp"
 #include "rig/link_settings.hpp"
 #include "rig/radio_config.hpp"
 #include "rig/radio_models.hpp"
@@ -64,6 +65,17 @@ ULTRA_TEST(bothLinesOfTheCatPortAreHeldButTheOneThatKeys) {
             CHECK(taken(model, linkSettings({.baud = 9600, .keying = keying}, model, "no-port")));
     }
     CHECK(plain > 50 && shaking > 10);
+}
+
+// Opening a port again moves its lines, so only one that fails itself is given up.
+ULTRA_TEST(aSerialPortStaysOpenThroughSilenceAndGarbledAnswers) {
+    for (const int code :
+         {0, -RIG_ETIMEOUT, -RIG_EPROTO, -RIG_BUSERROR, -RIG_BUSBUSY, -RIG_EINTERNAL, -RIG_ERJCTED})
+        CHECK(!losesConnection(RadioPort::Serial, code));
+    CHECK(losesConnection(RadioPort::Serial, -RIG_EIO));
+    for (const int code : {-RIG_ETIMEOUT, -RIG_EPROTO, -RIG_EIO})
+        CHECK(losesConnection(RadioPort::Network, code));
+    CHECK(!losesConnection(RadioPort::Network, -RIG_ERJCTED));
 }
 
 ULTRA_TEST(aRadioWithoutASerialPortHasNoLines) {

@@ -40,10 +40,10 @@ A rigctld is Hamlib's network radio, `kRigctld`, at `host` and `tcp_port`: the s
 | `keying_audio` | `data`, `mic` | the data input where there is a choice |
 | `cat_lines` | `low`, `high` | `low` |
 
-Capitals, blanks and dashes in a radio's name do not count: `ft891` is the Yaesu FT-891. A name of
-several radios or of none is never guessed at: the error lists the radios of that name, or the five
-nearest. `rts` and `dtr` with a radio are lines of its CAT port. Without a radio, `vox`, `rts` and
-`dtr` are `audio::openPtt`'s, with no CAT at all.
+Capitals, blanks and dashes in a radio's name do not count: `ft891` is the Yaesu FT-891. A title or
+name of several radios or of none is never guessed at: the error lists the radios of that name, or
+the five nearest. `rts` and `dtr` with a radio are lines of its CAT port. Without a radio, `vox`,
+`rts` and `dtr` are `audio::openPtt`'s, with no CAT at all.
 
 ## How long a command takes
 
@@ -56,7 +56,9 @@ seconds and five repeats, so each connection sets them:
 
 After a timeout on a network connection the late answer would be taken for the next command's: a
 release believed that never happened. The connection is dropped, and the next command makes a new
-one. A serial radio keeps its port, which Hamlib empties before each command.
+one. A serial port, which Hamlib empties before each command, stays open through silence and garbled
+answers: opening it again would move its lines (`losesConnection`). Only an error of the port
+itself, as when its plug is pulled, gives it up.
 
 Hamlib's own connect has no time limit. `audio::TcpClient` connects first, within 300 ms, to the
 address looked up at the start, and Hamlib is only sent where that was accepted. A new connection
@@ -85,7 +87,8 @@ operator's wish.
 
 **Not bounded by this:** a new connection asks about six things in turn, 200 ms each at most. A
 rigctld that answers each in over 150 ms takes up to 1.3 s to connect again. That happens only
-after a failure, with the warning already standing, and the release follows. A serial radio's
+after a failure, with the warning already standing, and the release follows. For a serial port that
+is no longer there Hamlib tries for two seconds on macOS and Linux. A serial radio's
 backend may send several commands for one, each with its own timeout: `PttFault::CommandHangs` is
 the net under both.
 
@@ -104,6 +107,12 @@ port and setting the lines, and 100 ms more before it lowers one that is its PTT
 50 ms at least, the PTT line for 150 ms, at every connection. Holding the port first does not help:
 Windows lets nobody else open it then, and Linux raises the lines again at a second opening and at
 the change of speed. On closing, the lines stay as they were last set.
+
+**An open port is never opened again**: `HamlibLink::open` leaves it as it is, and a missed answer is
+only told. A connection that was lost has to be opened again, by itself or for a key command, and the
+pulse may have keyed the radio. So the next command is the release, whatever the station does by then,
+repeated every five seconds until it is taken. Then the radio is asked twice, 0.3 s apart, whether it
+transmits, even while the reads by themselves are paused. A radio keyed elsewhere is only asked.
 
 **The alarm** catches a stuck transmitter whatever its cause: at the opening and in turn with the
 other reads the radio is asked whether it transmits, always after it was released. Two readings in a
@@ -150,8 +159,11 @@ from the detector's verdict on it, 0.28 s and 0.13 s were left.
   second wish is taken before the first one's last answer.
 - **Placing a call** is a key-up out of idleness: a frontend waits for `readyToCall()` first,
   true once no wish is left and nothing is under way; only then is the radio held for the call.
-- **A lost connection** that keys the radio is tried again every five seconds while idle: without it
-  no caller is answered. Beside another keying path it waits for the pause to end too.
+- **`RadioState::connected`** says that the connection is open. An error beside it is a radio that
+  did not answer the last time; it goes with the next answer.
+- **A lost connection** that keys the radio is tried again at once and then every five seconds while
+  idle: without it no caller is answered. Beside another keying path it waits for the pause to end
+  too.
 
 ## Limits
 
