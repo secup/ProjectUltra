@@ -14,7 +14,7 @@ Hamlib is missing.
     thread. The connection closes with the line.
   - `radio`, for the frontend, from any thread: `state()` (connected, frequency, mode, the
     reading's age, an error in plain words, `alarm`, `warning`), `refresh()`,
-    `tune(frequency, mode)`, `readyToCall()`.
+    `tune(frequency, mode)`, `readyToCall()`, and `transmitsNow(within)` for the test of its keying.
 - **`rig/radio_config.hpp`:** the radio as its operator describes it. `RadioKeying`:
   - `Cat`: the radio's own PTT command, on the input `RadioAudio` names where the radio can choose;
   - `Rts`, `Dtr`: a line of the CAT port itself, which one program can open only once;
@@ -39,11 +39,13 @@ A rigctld is Hamlib's network radio, `kRigctld`, at `host` and `tcp_port`: the s
 | `keying_baud` | the serial port's speed | the radio's own |
 | `keying_audio` | `data`, `mic` | the data input where there is a choice |
 | `cat_lines` | `low`, `high` | `low` |
+| `cat_port` | with `rts` and `dtr`: the radio's CAT port, as `keying_port`, where it is another | `keying_port` |
 
 Capitals, blanks and dashes in a radio's name do not count: `ft891` is the Yaesu FT-891. A title or
 name of several radios or of none is never guessed at: the error lists the radios of that name, or
-the five nearest. `rts` and `dtr` with a radio are lines of its CAT port. Without a radio, `vox`,
-`rts` and `dtr` are `audio::openPtt`'s, with no CAT at all.
+the five nearest. `rts` and `dtr` with a radio are lines of its CAT port, unless `cat_port` names
+that one: the config is then `Elsewhere`, and the frontend opens `keying_port` as `beside`. Without
+a radio, `vox`, `rts` and `dtr` are `audio::openPtt`'s, with no CAT at all.
 
 ## How long a command takes
 
@@ -145,6 +147,26 @@ is the app's to ask for and to keep: here only what the radio did counts.
 2. connects a dummy load, or turns the power to its least;
 3. connects, and sees that the radio stays in receive;
 4. only then keys the test transmission.
+
+## The test of the keying
+
+A radio may take the key command and transmit nothing: its USB SEND menu is off, its mode is wrong,
+its transmitter is inhibited. `Radio::transmitsNow` asks it while it is keyed, which nothing else
+does. The caller's thread asks, since the line's follows the station's PTT and `PttSwitch::rest` is
+only for a released radio. One lock keeps the two apart, so a release waits for the answer, and
+`within` bounds that wait with the release itself:
+
+- the answer has what is left of `within` after a lost connection's 0.47 s, 0.4 s at most. A serial
+  port is never lost by silence and has it all;
+- with less than 0.1 s left, or a key command that took over half of it, the radio is not asked: an answer given up on a network
+  connection costs the connection.
+
+With a rigctld that hangs at this one question the radio is released 0.80 s after it was asked with
+0.9 s given, and 0.52 s with 0.6 s (`aHangingAnswerLeavesTheReleaseItsTime` holds both). A far end
+that hangs altogether takes no release either, and the line's fault says so.
+
+`tellsWhenKeyed` is false for a radio keyed by RTS or DTR of its own CAT port: for some drivers
+Hamlib answers with the line it raised, and that passes for no word of the radio's.
 
 ## When the radio is asked
 

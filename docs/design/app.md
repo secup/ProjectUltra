@@ -172,7 +172,8 @@ The radio is keyed by its VOX, a serial port's RTS or DTR (audio.md, PTT), or it
 (rig.md): one setting, from which the station's timing follows. `radio` names the radio CAT reaches,
 in the texts `rig::RadioSettings` takes. A radio keyed by CAT must be named; one keyed by VOX, RTS or
 DTR may be, and CAT then only reads and tunes it. `keying_port` is one port for both: RTS and DTR are
-then lines of the CAT port itself. Without Hamlib the build leaves `app` out.
+then lines of the CAT port itself. A keying interface on a port of its own is keyed there, and
+`cat_port` names the radio's. Without Hamlib the build leaves `app` out.
 
 `Radio` holds the card, the `PttLine` that follows its PTT, and the radio on CAT, for the window, the
 host interface and `station_live` alike, and lets the radio go before the card stops. `open` takes
@@ -191,8 +192,14 @@ shown with its error and its last frequency, and the station goes on: what canno
   said that it may (`RadioTest`). It is the station's own path, a `Radio` whose card plays nothing:
   0.4 s from the radio's answer, released no later than 0.9 s after the key-up was sent, or as soon as
   a slower command returns. `Power::Testing` stands meanwhile. The result says what happened, how long
-  the slower command took and what the radio reads after. A serial line answers nothing, so the
-  operator is told to look at the radio, and VOX has nothing to test.
+  the slower command took and what the radio reads after. VOX has nothing to test.
+- **While the test keys it, the radio is asked whether it transmits** (`rig::Radio::transmitsNow`),
+  again until it says so or the 0.4 s are over. An answer that takes longer is waited for within the
+  0.9 s, and one that hangs keeps no release from its time (rig.md, The test of the keying). A radio
+  that took the command and says that it did not transmit is `RadioTestVerdict::Unsure`, shown
+  amber, with the usual reasons: its USB SEND menu, its mode, transmit inhibit. Of a radio that
+  cannot be asked, and of a line of the CAT port, whose state might pass for the radio's, the
+  operator is told to watch the radio.
 
 Only the selected keying method sets the timing. A station on VOX keeps the command latency,
 switching time and tail in the file without checking their ranges or converting them to samples.

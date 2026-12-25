@@ -102,6 +102,8 @@ void eachSetting(Settings& s, const Visit& visit) {
     visit("radio", s.radio,
           "Radio that CAT reaches, by maker and model or Hamlib's number (2 is a running rigctld). "
           "Blank for none.");
+    visit("cat_port", s.cat_port,
+          "Port of the radio's CAT where rts or dtr of another port keys it. Blank is the same.");
     visit("keying_baud", s.keying_baud, "Speed of the radio's serial port. Blank is its own.");
     visit("keying_audio", s.keying_audio,
           "Input a radio keyed by cat sends, where it can choose: data or mic. Blank is data.");

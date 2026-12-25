@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 
@@ -39,6 +40,7 @@ struct RadioState {
 };
 
 struct OpenedRadio;
+class HamlibLink;
 class RadioDesk;
 
 class Radio {
@@ -67,11 +69,23 @@ class Radio {
     // done or refused, and then none starts for a second. A frontend asks again until it is true,
     // then calls.
     bool readyToCall();
+    // Asks the radio, keyed as it may be, whether it transmits. For the test of its keying alone: a
+    // release asked for meanwhile waits for the answer. With one that never comes the release can
+    // still be carried out `within` this time from now, and where that is not sure nothing is
+    // asked. None then, and unless tellsWhenKeyed().
+    std::optional<bool> transmitsNow(std::chrono::milliseconds within);
+    // Whether that answer is the radio's own. Not for one that cannot be asked, nor for one keyed
+    // by a line of its CAT port: Hamlib may answer with the line's state.
+    bool tellsWhenKeyed() const { return tells_keyed_; }
 
    private:
     friend class RadioSwitch;
-    explicit Radio(std::unique_ptr<RadioDesk> desk);
+    Radio(std::unique_ptr<RadioDesk> desk, std::unique_ptr<HamlibLink> link, bool tells_keyed);
     std::unique_ptr<RadioDesk> desk_;
+    const bool tells_keyed_;
+    std::mutex link_mutex_;                           // one command at a time
+    std::unique_ptr<HamlibLink> link_;                // none once the line has closed
+    std::chrono::steady_clock::duration key_took_{};  // the last key command
 };
 
 struct OpenedRadio {

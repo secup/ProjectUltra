@@ -27,6 +27,7 @@ std::optional<Options> optionsOf(const std::vector<std::string>& args, std::stri
                                               "keying-baud",
                                               "keying-audio",
                                               "cat-lines",
+                                              "cat-port",
                                               "command-latency-ms",
                                               "tx-delay-ms",
                                               "ptt-tail-ms",
@@ -113,6 +114,7 @@ bool keyingOf(const Options& options, app::OperatorSettings& settings, std::stri
     }
     textOf(options, "keying-port", settings.ptt.port);
     textOf(options, "radio", settings.radio);
+    textOf(options, "cat-port", settings.cat_port);
     textOf(options, "keying-baud", settings.keying_baud);
     textOf(options, "keying-audio", settings.keying_audio);
     textOf(options, "cat-lines", settings.cat_lines);

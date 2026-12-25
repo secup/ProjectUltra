@@ -25,6 +25,9 @@ inline constexpr std::chrono::milliseconds kAnswerAtFirst{1000};
 inline constexpr std::chrono::milliseconds kClosing{220};
 // The longest a network radio's host may take to accept a connection.
 inline constexpr std::chrono::milliseconds kReach{300};
+// What a new connection and the command after it take with a far end that answers at once: 170 ms,
+// and some more.
+inline constexpr std::chrono::milliseconds kReopening{250};
 
 // Whether a command that ended with Hamlib's `code` leaves the connection of no more use.
 bool losesConnection(RadioPort port, int code);
@@ -47,13 +50,16 @@ class HamlibLink {
     // connection of no more use closes it.
     bool key(bool keyed);
     // Whether the radio says it transmits, or the line that keys it is up; none where the driver
-    // cannot ask.
-    std::optional<bool> transmitting();
+    // cannot ask. It waits `answer` for the radio's.
+    std::optional<bool> transmitting(std::chrono::milliseconds answer = kAnswer);
     std::optional<std::int64_t> frequencyHz();
     std::optional<std::string> mode();
     bool setFrequency(std::int64_t hz);
     // True once the radio reads back in that mode.
     bool setMode(const std::string& name);
+
+    // How long after an answer that did not come the next command can have been carried out.
+    std::chrono::milliseconds recovery() const;
 
     // The last command's failure in plain words, and whether the radio did answer it: a command
     // refused, not lost.

@@ -42,18 +42,18 @@ bool Radio::connect(const Machine& machine, const StationPlan& plan,
                     std::function<rig::RadioUse()> use, std::string& error) {
     keys_ = plan.ptt.kind != audio::PttKind::Vox;
     std::unique_ptr<audio::PttSwitch> keying;
+    if (keys_ && (!plan.radio || plan.radio->keying == rig::RadioKeying::Elsewhere)) {
+        keying = machine.open_ptt(plan.ptt, error);
+        if (!keying) return false;
+    }
     if (plan.radio) {
         std::optional<rig::OpenedRadio> opened =
-            rig::Radio::open(*plan.radio, std::move(use), nullptr, error);
+            rig::Radio::open(*plan.radio, std::move(use), std::move(keying), error);
         if (!opened) return false;
         cat_ = std::move(opened->radio);
         keying = std::move(opened->keying);
-    } else if (keys_) {
-        keying = machine.open_ptt(plan.ptt, error);
-        if (!keying) return false;
-    } else {
-        return true;
     }
+    if (!keying) return true;
     Card& followed = *card_;
     line_ = std::make_unique<audio::PttLine>(
         std::move(keying),

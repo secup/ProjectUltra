@@ -44,6 +44,12 @@ ULTRA_TEST(aRefusalNamesTheFieldEvenWithoutAFile) {
     s.radio = "2";
     s.ptt.port = "shack:0";
     names("keying_port");
+    s.ptt = {.kind = audio::PttKind::SerialRts, .port = "/dev/lines"};
+    s.cat_port = "shack:0";
+    names("cat_port");
+    s.cat_port.clear();
+    s.ptt.port.clear();
+    names("keying_port");
     s.radio.clear();
     s.ptt = {};
     names("recording_folder");

@@ -1,5 +1,6 @@
 #include "app/radio_test.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -19,6 +20,8 @@ using Clock = std::chrono::steady_clock;
 
 constexpr auto kLook = std::chrono::milliseconds(5);
 constexpr auto kKeyed = std::chrono::milliseconds(400);
+// Between two askings of whether it transmits: its relays may not have followed yet.
+constexpr auto kAskAgain = std::chrono::milliseconds(50);
 // Twice what a radio may take to answer that it receives, and read its frequency and mode.
 constexpr auto kAnswers = std::chrono::seconds(4);
 
@@ -73,10 +76,39 @@ std::string whatItSays(const rig::RadioState& radio, bool tells_ptt) {
     return text + ".";
 }
 
-std::string howItWent(const StationPlan& plan, const Radio& radio) {
-    std::string text = "The radio was keyed and released.";
-    if (plan.ptt.kind != audio::PttKind::Cat)
-        text = "The line was raised and dropped. Only the radio shows whether it transmitted.";
+// Holds a radio just keyed for its moment, and asks it meanwhile whether it transmits; its answer
+// may take longer, and never past `until` with the release after it.
+template <typename Over>
+std::optional<bool> holdAndAsk(rig::Radio* cat, Clock::time_point until, Over over) {
+    const auto enough = std::min(until, Clock::now() + kKeyed);
+    std::optional<bool> says;
+    while (cat != nullptr && says != true) {
+        const std::optional<bool> told =
+            cat->transmitsNow(std::chrono::floor<std::chrono::milliseconds>(until - Clock::now()));
+        if (!told) break;
+        says = told;
+        if (waitUntil(std::min(enough, Clock::now() + kAskAgain), over) || Clock::now() >= enough)
+            break;
+    }
+    (void)waitUntil(enough, over);
+    return says;
+}
+
+std::string howItWent(const StationPlan& plan, const Radio& radio, std::optional<bool> says) {
+    const bool by_cat = plan.ptt.kind == audio::PttKind::Cat;
+    std::string text =
+        by_cat ? "The radio was keyed and released." : "The line was raised and dropped.";
+    if (says == true)
+        text += " The radio says it transmitted.";
+    else if (says == false)
+        text = std::string(by_cat ? "The radio took the command but"
+                                  : "The line was raised, but the radio") +
+               " says it did not transmit. The usual reasons: its USB SEND or PTT menu, its mode, "
+               "or transmit inhibit.";
+    else if (radio.tellsWhenKeyed())
+        text += " It did not say in time whether it transmitted: watch the radio.";
+    else
+        text += " Only the radio shows whether it transmitted: watch the radio.";
     if (const std::optional<double> slowest = radio.slowestCommandMs())
         text += " The slower command took " + numberText(*slowest, 0) + " ms.";
     return text;
@@ -98,29 +130,33 @@ RadioTestResult run(Machine machine, StationPlan plan, const std::atomic<bool>& 
     const auto until = Clock::now() + std::chrono::milliseconds(kLongestTest / kSamplesPerMs);
     const auto over = [&] { return cancelled || !radio->fault().empty(); };
     const bool keyed = waitUntil(until, [&] { return radio->keyed() || over(); }) && radio->keyed();
-    if (keyed) (void)waitUntil(std::min(until, Clock::now() + kKeyed), over);
+    const std::optional<bool> says =
+        keyed ? holdAndAsk(radio->tellsWhenKeyed() ? radio->cat() : nullptr, until, over)
+              : std::nullopt;
     edges = 2;
     (void)waitUntil(Clock::now() + kAnswers, [&] { return !radio->keyed() || over(); });
     const std::string fault = radio->fault();
     RadioTestResult result;
-    result.good = keyed && fault.empty();
-    if (result.good)
-        result.text = howItWent(plan, *radio);
-    else
+    if (keyed && fault.empty()) {
+        result.verdict = !radio->tellsWhenKeyed() || says == true ? RadioTestVerdict::Passed
+                                                                  : RadioTestVerdict::Unsure;
+        result.text = howItWent(plan, *radio, says);
+    } else {
         result.text =
             sentence(fault.empty() ? "the radio took too long to answer, and was released" : fault);
+    }
     if (rig::Radio* const cat = radio->cat(); cat != nullptr && plan.radio) {
         // Twice: one answer that it transmits may still be of the moment before.
         if (lookAt(*cat) && !cat->state().alarm.empty()) (void)lookAt(*cat);
-        const rig::RadioState says = cat->state();
+        const rig::RadioState now = cat->state();
         const rig::RadioModel* const model = rig::findRadioModel(plan.radio->model);
-        if (says.frequency_hz || !says.alarm.empty() || !says.error.empty())
-            result.text += " " + whatItSays(says, model != nullptr && model->tells_ptt);
-        result.alarm = says.alarm;
+        if (now.frequency_hz || !now.alarm.empty() || !now.error.empty())
+            result.text += " " + whatItSays(now, model != nullptr && model->tells_ptt);
+        result.alarm = now.alarm;
     }
     radio->stop();
     result.may_transmit = radio->mayTransmit() || !result.alarm.empty();
-    result.good = result.good && !result.may_transmit;
+    if (result.may_transmit) result.verdict = RadioTestVerdict::Failed;
     return result;
 }
 

@@ -135,7 +135,8 @@ bool choose(std::string_view setting, std::string_view text,
 }
 
 // "host:port", "host" at the radio's usual port, an IPv6 address in brackets before a port.
-bool readAddress(std::string_view text, RadioConfig& config, std::string& error) {
+bool readAddress(std::string_view setting, std::string_view text, RadioConfig& config,
+                 std::string& error) {
     if (text.empty()) return true;
     std::string_view host = text;
     std::string_view port;
@@ -151,7 +152,7 @@ bool readAddress(std::string_view text, RadioConfig& config, std::string& error)
     const bool named = !port.empty();
     const auto number = numberIn<std::uint16_t>(named ? port.substr(1) : port);
     if (host.empty() || (named && (port.front() != ':' || number.value_or(0) == 0))) {
-        error = "keying_port is host:port for this radio, not " + std::string(text);
+        error = std::string(setting) + " is host:port for this radio, not " + std::string(text);
         return false;
     }
     config.host = std::string(host);
@@ -203,9 +204,6 @@ std::optional<RadioConfig> radioConfigOf(const RadioSettings& settings, std::str
     const RadioModel* model = radioNamed(settings.radio, error);
     if (model == nullptr) return std::nullopt;
     RadioConfig config{.model = model->number, .tcp_port = model->tcp_port};
-    const std::string_view port = trimmed(settings.keying_port);
-    const bool network = model->port == RadioPort::Network;
-    if (!network) config.port = std::string(port);
     const bool understood =
         choose<RadioKeying>("keying", settings.keying,
                             {{"vox", RadioKeying::Elsewhere},
@@ -219,9 +217,17 @@ std::optional<RadioConfig> radioConfigOf(const RadioSettings& settings, std::str
         choose<CatLines>("cat_lines", settings.cat_lines,
                          {{"low", CatLines::Low}, {"high", CatLines::High}}, config.cat_lines,
                          error) &&
-        readBaud(trimmed(settings.keying_baud), config, error) &&
-        (!network || readAddress(port, config, error));
+        readBaud(trimmed(settings.keying_baud), config, error);
     if (!understood) return std::nullopt;
+    const std::string_view cat_port = trimmed(settings.cat_port);
+    const bool apart = !cat_port.empty() &&
+                       (config.keying == RadioKeying::Rts || config.keying == RadioKeying::Dtr);
+    if (apart) config.keying = RadioKeying::Elsewhere;
+    const std::string_view port = apart ? cat_port : trimmed(settings.keying_port);
+    if (model->port != RadioPort::Network)
+        config.port = std::string(port);
+    else if (!readAddress(apart ? "cat_port" : "keying_port", port, config, error))
+        return std::nullopt;
     return config;
 }
 

@@ -49,6 +49,18 @@ std::string whyNoTest(const OperatorSettings& draft, const StationSnapshot& now)
     return {};
 }
 
+ImVec4 colourOf(RadioTestVerdict verdict) {
+    switch (verdict) {
+        case RadioTestVerdict::Passed:
+            return colour::kGood;
+        case RadioTestVerdict::Unsure:
+            return colour::kWaiting;
+        case RadioTestVerdict::Failed:
+            break;
+    }
+    return colour::kBad;
+}
+
 }  // namespace
 
 void RadioPage::open(const OperatorSettings& settings) {
@@ -85,7 +97,8 @@ void RadioPage::ask(const OperatorSettings& draft, Desk& desk) {
         return;
     ImGui::PushTextWrapPos(0.0F);
     ImGui::TextUnformatted(
-        "The radio will transmit for a moment. Is a dummy load or an antenna connected?");
+        "The radio will transmit for a moment: watch it. Is a dummy load or an antenna "
+        "connected?");
     ImGui::PopTextWrapPos();
     if (ImGui::Button("Transmit", {em(7.0F), 0.0F})) {
         refusal_.clear();
@@ -109,7 +122,7 @@ void RadioPage::test(const OperatorSettings& draft, Desk& desk) {
         as = colour::kWaiting;
     } else if (tested_ && station.testResult()) {
         text = station.testResult()->text;
-        if (station.testResult()->good) as = colour::kGood;
+        as = colourOf(station.testResult()->verdict);
     }
     if (text.empty()) return;
     formLabel("");

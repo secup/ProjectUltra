@@ -134,6 +134,10 @@ void theFullPages(Pictures& pictures) {
     theSettingsOf(pictures, settings, SettingsPage::Radio, "64-settings-rts");
     settings.radio = "Icom IC-7300";
     theSettingsOf(pictures, settings, SettingsPage::Radio, "69-settings-rts-and-cat");
+    // The line on an interface of its own.
+    settings.cat_port = "/dev/cu.usbserial-20";
+    theSettingsOf(pictures, settings, SettingsPage::Radio, "73-settings-two-ports");
+    settings.cat_port.clear();
     settings.ptt.kind = audio::PttKind::Cat;
     settings.cat_lines = "high";
     theSettingsOf(pictures, settings, SettingsPage::Radio, "70-settings-cat");

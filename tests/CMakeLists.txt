@@ -100,6 +100,7 @@ set(ULTRA_TEST_WORKERS_engine 5)
 set(ULTRA_ISOLATED_TIMEOUT_engine 600)
 # rig's bounds on a command, on the wall clock.
 set(ULTRA_ISOLATED_TESTS_rig noCommandTakesASecond settingTheModeTakesUnderASecond
+    aHangingAnswerLeavesTheReleaseItsTime aRadioTooSlowToAnswerInTimeIsNotAsked
                              aReadIsNotCountedAsAKeyCommand
                              aReleaseIsRetriedUntilTheRigctldIsBack)
 # Three times the longest measured: the optimized gate's job alone on 8 workers took 1,129 s on the

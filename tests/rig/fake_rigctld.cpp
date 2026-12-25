@@ -125,7 +125,7 @@ void FakeRigctld::serve(std::intptr_t client) {
             line.push_back(one);
             continue;
         }
-        if (silent) {
+        if (silent || (hangs_keyed && keyed && line == "t")) {
             line.clear();
             continue;
         }
@@ -156,7 +156,7 @@ std::string FakeRigctld::answerTo(const std::string& line) {
         return key && dies_at_key ? std::string() : kDone;
     }
     reads += line == "f" || line == "m" || line == "t";
-    if (line == "t") return keyed || stuck ? "1\n" : "0\n";
+    if (line == "t") return (keyed && !muted) || stuck ? "1\n" : "0\n";
     if (line == "f") return std::to_string(hz.load()) + "\n";
     if (line == "m" && !tells_mode) return "RPRT -11\n";
     if (line == "m") return std::string(lsb ? "LSB" : "USB") + "\n2400\n";

@@ -1865,6 +1865,7 @@ station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--sec
              [--take-calls 0|1] [--peak 0.5] [--vox-attack-ms 30] [--vox-hang-ms 500]
              [--keying vox|rts|dtr|cat] [--radio NAME] [--keying-port PORT|HOST:PORT]
              [--keying-baud B] [--keying-audio data|mic] [--cat-lines low|high]
+             [--cat-port NAME]
              [--command-latency-ms M] [--tx-delay-ms 30] [--ptt-tail-ms 20]
              [--recording-folder FOLDER] [--keep-open 0|1]
              [--rx-recovery-ms 20] [--input-latency-ms M] [--output-latency-ms M]

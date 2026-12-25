@@ -139,6 +139,19 @@ void theRadioThatTransmits(Pictures& pictures) {
     desk.radioIsReleased();
 }
 
+// Presses the page's Test and its question's Transmit, and waits for what comes of it.
+RadioTestVerdict testedAs(Shown& window, const StationController& station) {
+    window.clickDown(33.5F, 5.0F, 1);
+    const ImGuiWindow* const question = windowNamed("Test the radio?");
+    CHECK(question != nullptr);
+    if (question == nullptr) return RadioTestVerdict::Failed;
+    window.click(
+        {question->Pos.x + heights(4.0F), question->Pos.y + question->Size.y - heights(1.8F)});
+    window.wait([](const StationSnapshot& now) { return now.power == Power::Off; });
+    CHECK(station.testResult().has_value());
+    return station.testResult() ? station.testResult()->verdict : RadioTestVerdict::Failed;
+}
+
 void theTest(Pictures& pictures) {
     CatStation on;
     Desk desk(on.station, {});
@@ -151,15 +164,11 @@ void theTest(Pictures& pictures) {
     CHECK(on.rigctld.key_commands == 0);
     window.press(ImGuiKey_Escape);
     CHECK(on.station.snapshot().power == Power::Off && on.rigctld.key_commands == 0);
-    window.clickDown(33.5F, 5.0F, 1);
-    const ImGuiWindow* const question = windowNamed("Test the radio?");
-    CHECK(question != nullptr);
-    if (question == nullptr) return;
-    window.click(
-        {question->Pos.x + heights(4.0F), question->Pos.y + question->Size.y - heights(1.8F)});
-    window.wait([](const StationSnapshot& now) { return now.power == Power::Off; });
-    CHECK(on.station.testResult() && on.station.testResult()->good);
+    CHECK(testedAs(window, on.station) == RadioTestVerdict::Passed);
     window.take("91-test-passed");
+    on.rigctld.muted = true;
+    CHECK(testedAs(window, on.station) == RadioTestVerdict::Unsure);
+    window.take("93-radio-did-not-transmit");
     // The list of radios, found by a part of the name; it is under what the test said.
     window.clickDown(20.0F, 10.5F, 1);
     window.type("ft 89");

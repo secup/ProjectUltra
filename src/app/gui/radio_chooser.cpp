@@ -75,7 +75,7 @@ std::string whyNot(const rig::RadioModel& model, audio::PttKind keyed_by) {
 void take(OperatorSettings& draft, const rig::RadioModel* from, const rig::RadioModel* to) {
     const rig::RadioPort before = from == nullptr ? rig::RadioPort::Serial : from->port;
     const rig::RadioPort now = to == nullptr ? rig::RadioPort::Serial : to->port;
-    if (before != now) draft.ptt.port.clear();
+    if (before != now) (keyedByLine(draft.ptt.kind) ? draft.cat_port : draft.ptt.port).clear();
     draft.keying_baud.clear();
     draft.keying_audio.clear();
     draft.cat_lines.clear();
@@ -142,24 +142,25 @@ void RadioChooser::models(OperatorSettings& draft, const rig::RadioModel* chosen
 void RadioChooser::draw(OperatorSettings& draft, const std::vector<std::string>& ports) {
     models(draft, radioOf(draft));
     const rig::RadioModel* const radio = radioOf(draft);
-    const bool by_line =
-        draft.ptt.kind == audio::PttKind::SerialRts || draft.ptt.kind == audio::PttKind::SerialDtr;
-    if (radio == nullptr) {
-        if (by_line) formChoice("Serial port", draft.ptt.port, ports, "None chosen");
-        return;
-    }
+    const bool by_line = keyedByLine(draft.ptt.kind);
+    if (by_line) formChoice("Serial port", draft.ptt.port, ports, "None chosen");
+    if (radio == nullptr) return;
+    std::string& port = by_line ? draft.cat_port : draft.ptt.port;
     switch (radio->port) {
         case rig::RadioPort::Serial:
-            formChoice("Serial port", draft.ptt.port, ports, "None chosen");
+            if (by_line)
+                formChoice("CAT port", port, ports, "The same port");
+            else
+                formChoice("Serial port", port, ports, "None chosen");
             choose("Its speed", draft.keying_baud, kSpeeds, "As the radio's own menu has it.");
             break;
         case rig::RadioPort::Network: {
             const std::string usual = "127.0.0.1:" + std::to_string(radio->tcp_port);
-            formText("Host and port", draft.ptt.port, usual.c_str());
+            formText("Host and port", port, usual.c_str());
             break;
         }
         case rig::RadioPort::Other:
-            formText("Port", draft.ptt.port, "Hamlib's name for its device");
+            formText("Port", port, "Hamlib's name for its device");
             break;
         case rig::RadioPort::None:
             break;

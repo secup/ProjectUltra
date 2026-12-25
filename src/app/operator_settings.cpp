@@ -124,7 +124,7 @@ audio::KeyingTiming keyingOf(const OperatorSettings& s, const audio::SoundCardCo
 
 // Where rig's reader refuses a radio's text it begins with the setting's name, but for the radio's.
 const char* refusedOf(const std::string& why) {
-    for (const char* name : {"keying_port", "keying_baud", "keying_audio", "cat_lines"})
+    for (const char* name : {"keying_port", "keying_baud", "keying_audio", "cat_lines", "cat_port"})
         if (why.starts_with(name)) return name;
     return "radio";
 }
@@ -133,14 +133,12 @@ const char* refusedOf(const std::string& why) {
 // radio, or reaches it, is not all there.
 bool readKeying(const OperatorSettings& s, std::optional<rig::RadioConfig>& radio,
                 const Refusal& fault) {
-    const bool by_line =
-        s.ptt.kind == audio::PttKind::SerialRts || s.ptt.kind == audio::PttKind::SerialDtr;
+    if (keyedByLine(s.ptt.kind) && s.ptt.port.empty())
+        return fault.reject({"keying_port"}, "no serial port is chosen for keying", "keying");
     if (s.radio.empty()) {
         if (s.ptt.kind == audio::PttKind::Cat)
             return fault.reject({"radio"}, "no radio is chosen, and CAT needs to know which it is",
                                 "keying");
-        if (by_line && s.ptt.port.empty())
-            return fault.reject({"keying_port"}, "no serial port is chosen for keying", "keying");
         return true;
     }
     std::string why;
@@ -149,7 +147,8 @@ bool readKeying(const OperatorSettings& s, std::optional<rig::RadioConfig>& radi
                                 .keying_port = s.ptt.port,
                                 .keying_baud = s.keying_baud,
                                 .keying_audio = s.keying_audio,
-                                .cat_lines = s.cat_lines},
+                                .cat_lines = s.cat_lines,
+                                .cat_port = s.cat_port},
                                why);
     if (!radio) return fault.reject({refusedOf(why)}, why);
     const rig::RadioModel* const model = rig::findRadioModel(radio->model);

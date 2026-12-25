@@ -205,7 +205,12 @@ bool HamlibLink::key(bool keyed) {
     return plain_ptt_;
 }
 
-std::optional<bool> HamlibLink::transmitting() {
+std::chrono::milliseconds HamlibLink::recovery() const {
+    return losesConnection(model_.port, -RIG_ETIMEOUT) ? kClosing + kReopening
+                                                       : std::chrono::milliseconds(0);
+}
+
+std::optional<bool> HamlibLink::transmitting(std::chrono::milliseconds answer) {
     if (isOpen() && !model_.tells_ptt && !ownsALine(config_.keying)) {
         // Hamlib would answer with what it last sent: that no radio transmits.
         answered_ = true;
@@ -213,7 +218,10 @@ std::optional<bool> HamlibLink::transmitting() {
         return std::nullopt;
     }
     ptt_t ptt = RIG_PTT_OFF;
-    if (!isOpen() || !settle(rig_get_ptt(rig_->rig, RIG_VFO_CURR, &ptt))) return std::nullopt;
+    if (!isOpen() || !setTimeout(rig_->rig, answer)) return std::nullopt;
+    const bool told = settle(rig_get_ptt(rig_->rig, RIG_VFO_CURR, &ptt));
+    if (isOpen()) (void)setTimeout(rig_->rig, kAnswer);
+    if (!told) return std::nullopt;
     return ptt != RIG_PTT_OFF;
 }
 

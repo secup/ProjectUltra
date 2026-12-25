@@ -1,10 +1,12 @@
 #include "rig/radio.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -28,6 +30,9 @@ using Kind = RadioStep::Kind;
 // there; past it the command goes in the next, and both keep to audio::kLongestCommand.
 constexpr std::chrono::milliseconds kConnectedInTime =
     std::chrono::milliseconds(audio::kLongestCommand / kSamplesPerMs) - kAnswer - kClosing;
+
+// A keyed radio is not asked whether it transmits with less time for its answer.
+constexpr std::chrono::milliseconds kWorthAsking{100};
 
 RadioAnswer carryOut(HamlibLink& link, const RadioStep& step) {
     RadioAnswer got;
@@ -72,49 +77,60 @@ std::string warningOf(const RadioConfig& config) {
            " uses RTS for its handshake, so RTS stays up: its menu must not key it by RTS.";
 }
 
+// Its reading, while it is keyed, is the radio's and not that of the line that keys it.
+bool answersForItself(const RadioConfig& config) {
+    const RadioModel* model = findRadioModel(config.model);
+    return model != nullptr && model->tells_ptt && config.keying != RadioKeying::Rts &&
+           config.keying != RadioKeying::Dtr;
+}
+
 }  // namespace
 
 class RadioSwitch : public audio::PttSwitch {
    public:
-    RadioSwitch(std::shared_ptr<Radio> radio, std::unique_ptr<HamlibLink> link,
-                std::unique_ptr<audio::PttSwitch> beside, bool keys)
-        : radio_(std::move(radio)),
-          link_(std::move(link)),
-          beside_(std::move(beside)),
-          keys_(keys) {}
-    ~RadioSwitch() override { radio_->desk_->closed(); }
+    RadioSwitch(std::shared_ptr<Radio> radio, std::unique_ptr<audio::PttSwitch> beside, bool keys)
+        : radio_(std::move(radio)), beside_(std::move(beside)), keys_(keys) {}
+    ~RadioSwitch() override {
+        const std::scoped_lock lock(radio_->link_mutex_);
+        radio_->link_.reset();
+        radio_->desk_->closed();
+    }
     RadioSwitch(const RadioSwitch&) = delete;
     RadioSwitch& operator=(const RadioSwitch&) = delete;
 
     bool set(bool keyed) override {
         if (!keys_) return !beside_ || beside_->set(keyed);
+        const std::scoped_lock lock(radio_->link_mutex_);
+        HamlibLink& link = *radio_->link_;
+        const auto asked = Clock::now();
+        const bool opened = !link.isOpen() && link.open(kAnswerConnecting);
         const auto sent = Clock::now();
-        const bool opened = !link_->isOpen() && link_->open(kAnswerConnecting);
-        const bool done =
-            link_->isOpen() && Clock::now() - sent < kConnectedInTime && link_->key(keyed);
+        const bool done = link.isOpen() && sent - asked < kConnectedInTime && link.key(keyed);
+        radio_->key_took_ = Clock::now() - sent;
         radio_->desk_->keyed({.keyed = keyed,
                               .done = done,
-                              .connected = link_->isOpen(),
+                              .connected = link.isOpen(),
                               .opened = opened,
-                              .error = done ? std::string() : link_->error()});
+                              .error = done ? std::string() : link.error()});
         return done;
     }
 
     void rest() override {
+        const std::scoped_lock lock(radio_->link_mutex_);
         if (const auto step = radio_->desk_->next(Clock::now())) {
-            const RadioAnswer got = carryOut(*link_, *step);
+            const RadioAnswer got = carryOut(*radio_->link_, *step);
             radio_->desk_->answer(*step, got, Clock::now());
         }
     }
 
    private:
     std::shared_ptr<Radio> radio_;
-    std::unique_ptr<HamlibLink> link_;
     std::unique_ptr<audio::PttSwitch> beside_;
     bool keys_;
 };
 
-Radio::Radio(std::unique_ptr<RadioDesk> desk) : desk_(std::move(desk)) {}
+Radio::Radio(std::unique_ptr<RadioDesk> desk, std::unique_ptr<HamlibLink> link, bool tells_keyed)
+    : desk_(std::move(desk)), tells_keyed_(tells_keyed), link_(std::move(link)) {}
 Radio::~Radio() = default;
 
 RadioState Radio::state() const {
@@ -139,6 +155,18 @@ bool Radio::readyToCall() {
     return desk_->holdForCall(Clock::now());
 }
 
+// Its answer takes about what the key command's did. Twice that, or it is not asked: on a network
+// connection an answer given up costs the connection.
+std::optional<bool> Radio::transmitsNow(std::chrono::milliseconds within) {
+    const auto asked = Clock::now();
+    const std::scoped_lock lock(link_mutex_);
+    if (!tells_keyed_ || !link_ || !link_->isOpen()) return std::nullopt;
+    const auto left = within - link_->recovery() - (Clock::now() - asked);
+    const auto answer = std::min(kAnswer, std::chrono::floor<std::chrono::milliseconds>(left));
+    if (answer < kWorthAsking || answer < 2 * key_took_) return std::nullopt;
+    return link_->transmitting(answer);
+}
+
 std::optional<OpenedRadio> Radio::open(const RadioConfig& config, std::function<RadioUse()> use,
                                        std::unique_ptr<audio::PttSwitch> beside,
                                        std::string& error) {
@@ -150,19 +178,20 @@ std::optional<OpenedRadio> Radio::open(const RadioConfig& config, std::function<
         return std::nullopt;
     }
     const std::shared_ptr<Radio> radio(
-        new Radio(std::make_unique<RadioDesk>(std::move(use), keys, warningOf(config))));
+        new Radio(std::make_unique<RadioDesk>(std::move(use), keys, warningOf(config)),
+                  std::move(link), answersForItself(config)));
     radio->desk_->keyed({.done = true, .connected = true});
     const auto read = [&](Kind kind) {
         const RadioStep step{.kind = kind};
-        if (link->isOpen()) radio->desk_->answer(step, carryOut(*link, step), Clock::now());
+        if (radio->link_->isOpen())
+            radio->desk_->answer(step, carryOut(*radio->link_, step), Clock::now());
     };
     read(Kind::ReadPtt);
     read(Kind::ReadFrequency);
     read(Kind::ReadMode);
     std::this_thread::sleep_for(kSettles);
     read(Kind::ReadPtt);
-    return OpenedRadio{
-        radio, std::make_unique<RadioSwitch>(radio, std::move(link), std::move(beside), keys)};
+    return OpenedRadio{radio, std::make_unique<RadioSwitch>(radio, std::move(beside), keys)};
 }
 
 }  // namespace ultra::rig

@@ -74,6 +74,7 @@ ULTRA_TEST(settingsComeBackFromTheirFileAsTheyWere) {
     settings.duty_limit_pct = 50.0;
     settings.ptt = {.kind = audio::PttKind::Cat, .port = "/dev/radio"};
     settings.radio = "Yaesu FT-891";
+    settings.cat_port = "/dev/cat";
     settings.keying_baud = "38400";
     settings.keying_audio = "data";
     settings.cat_lines = "high";

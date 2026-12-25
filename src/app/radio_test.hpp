@@ -5,6 +5,7 @@
 // whatever fails, and there is no station and no sound card.
 
 #include <atomic>
+#include <cstdint>
 #include <future>
 #include <optional>
 #include <string>
@@ -18,9 +19,15 @@ namespace ultra::app {
 // The longest the test asks for the radio to be keyed. The line cuts it there by itself.
 inline constexpr SampleTime kLongestTest = samplesFromMs(900);
 
+enum class RadioTestVerdict : std::uint8_t {
+    Failed,
+    Unsure,  // keyed and released, and the radio says that it did not transmit, or says nothing
+    Passed,  // keyed and released, and nothing speaks against its having transmitted
+};
+
 struct RadioTestResult {
-    std::string text;           // what happened and what the radio says of itself, in sentences
-    bool good = false;          // keyed and released
+    std::string text;  // what happened and what the radio says of itself, in sentences
+    RadioTestVerdict verdict = RadioTestVerdict::Failed;
     bool may_transmit = false;  // no release got through, or the radio says so
     std::string alarm{};        // in the radio's own words (rig::RadioState::alarm)
 };
@@ -34,7 +41,8 @@ class RadioTest {
     RadioTest(const RadioTest&) = delete;
     RadioTest& operator=(const RadioTest&) = delete;
 
-    // The radio is not keyed any more, or let go now.
+    // The radio is not keyed any more, or let go: now, or once it has answered whether it
+    // transmits.
     void cancel() { cancelled_ = true; }
     // What came of it, once; none while it runs.
     std::optional<RadioTestResult> result();

@@ -35,6 +35,7 @@ struct OperatorSettings {
     // The radio on CAT, as rig::RadioSettings takes each (rig.md, The settings). `radio`: empty
     // when CAT reaches none, which a radio keyed by CAT cannot do without; the others only say how.
     std::string radio;
+    std::string cat_port;  // where RTS or DTR of another port keys it; empty: the same port
     std::string keying_baud;
     std::string keying_audio;
     std::string cat_lines;
@@ -83,6 +84,9 @@ struct StationPlan {
 // A keying kind as the settings file and a command line name it: "vox", "rts", "dtr", "cat".
 const char* keyingName(audio::PttKind kind);
 std::optional<audio::PttKind> keyingNamed(const std::string& name);
+constexpr bool keyedByLine(audio::PttKind kind) {
+    return kind == audio::PttKind::SerialRts || kind == audio::PttKind::SerialDtr;
+}
 // What a command of this kind is taken to need until one is measured.
 double firstCommandMs(audio::PttKind kind);
 

@@ -43,6 +43,8 @@ class Radio {
     bool keyed() const { return line_ && keys_ && line_->keyed(); }
     // The radio on CAT; null where the settings name none.
     rig::Radio* cat() { return cat_.get(); }
+    // CAT can say, while the radio is keyed, whether it transmits.
+    bool tellsWhenKeyed() const { return cat_ && cat_->tellsWhenKeyed(); }
     // The longest its switch took to answer; none for VOX.
     std::optional<double> slowestCommandMs() const;
     std::string captureName() const { return card_->captureName(); }
