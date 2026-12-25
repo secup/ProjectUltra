@@ -122,7 +122,7 @@ ULTRA_TEST(answeringNoMoreLeavesTheCallAlone) {
     SimulatedStations on;
     std::string error;
     const EventFeed::Reader told = on.b.events();
-    CHECK(on.a.sendFile("W1AW", "file.bin", incompressible(6000), error));
+    CHECK(on.a.sendFile("W1AW", "file.bin", incompressible(20'000), error));
     CHECK(on.a.call("W1AW", error));
     CHECK(on.runUntil(100.0, [&on] {
         return on.a.snapshot().call.phase == CallPhase::Connected &&
