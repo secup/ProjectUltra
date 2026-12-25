@@ -231,8 +231,9 @@ One `Monitoring` beside its `StationController`, given the callsigns' file, from
 - `takeHeard(block)`: the audio for a waterfall and the level, as the controller gives it.
 
 The settings are the shared file's: `capture`, `monitor_save` (off unless set), `monitor_folder`,
-`monitor_mb_a_day`. `planMonitor` checks them, and `start` calls it. A station's callsign, output and
-keying are not asked for.
+`monitor_mb_a_day`. `planMonitor` checks them, and `start` calls it: it asks for no callsign, output
+or keying. `StationController::configure` does, so a listener without a callsign cannot change
+settings through it yet.
 
 ## Slices
 
