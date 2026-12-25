@@ -1907,7 +1907,7 @@ which no simulated card shows: real callback times, two starts, devices opened a
 
 ```
 cable_station --me N0AAA --capture "BlackHole 2ch" --playback "BlackHole 16ch"
-              [--snr-db DB] [--seed N]
+              [--snr-db DB|none] [--seed N]
 ```
 
 - **A cable or nothing.** Both names must be whole and a BlackHole cable's; anything else exits 2
@@ -1919,7 +1919,9 @@ cable_station --me N0AAA --capture "BlackHole 2ch" --playback "BlackHole 16ch"
 - **`clock`** gives the audio heard before the newest period, how far that is behind the
   computer's clock since the first one (below 0: ahead), the longest gap between two periods, the station's longest work in one, and the loudest sample.
 - **`--snr-db`** adds the simulator's white noise at the card's input, for a peer playing at this
-  station's level: the cable itself has none.
+  station's level: the cable itself has none. Without it the noise is 60 dB down, far
+  under any rung's need: a cable at rest is digital silence, which a station that listens first
+  takes for a missing input. `none` leaves it so.
 
 ## cable_calls
 

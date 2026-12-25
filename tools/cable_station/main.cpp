@@ -29,13 +29,18 @@ struct Plan {
     std::optional<InputNoise> noise;
 };
 
+// A cable at rest gives digital silence, by which a station that listens first cannot judge the
+// frequency: it takes it for a missing input. So there is always some noise, far under any rung's
+// need, unless none is asked for.
+constexpr const char* kFaintDb = "60";
+
 std::optional<Plan> planOf(std::span<const std::string> args, std::string& error) {
     const std::optional<sweep::Options> options =
         sweep::parseOptions(args, {"me", "capture", "playback", "snr-db", "seed"});
     if (!options || !options->contains("me") || !options->contains("capture") ||
         !options->contains("playback")) {
         error =
-            "usage: cable_station --me CALL --capture CABLE --playback CABLE [--snr-db DB] "
+            "usage: cable_station --me CALL --capture CABLE --playback CABLE [--snr-db DB|none] "
             "[--seed N]";
         return std::nullopt;
     }
@@ -49,10 +54,11 @@ std::optional<Plan> planOf(std::span<const std::string> args, std::string& error
         error = "--seed is no whole number";
         return std::nullopt;
     }
-    if (options->contains("snr-db")) {
-        const std::optional<double> snr_db = sweep::parseNumber(options->at("snr-db"));
+    const std::string snr = options->contains("snr-db") ? options->at("snr-db") : kFaintDb;
+    if (snr != "none") {
+        const std::optional<double> snr_db = sweep::parseNumber(snr);
         if (!snr_db) {
-            error = "--snr-db is no number";
+            error = "--snr-db is no number, nor none";
             return std::nullopt;
         }
         // The other station plays at this one's level, and the cable changes nothing.

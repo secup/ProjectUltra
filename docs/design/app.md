@@ -283,8 +283,12 @@ shown with its error and its last frequency, and the station goes on: what canno
 - **A radio on another frequency or mode is listened to anew** (`Radio::followDial`,
   `StationCore::frequencyChanged`), once the radio itself has confirmed it, by a command or by its
   own knob. The first look after a start is no change. No call is placed until the station knows.
-- **While a call waits for the frequency the radio is not asked**: a read may hold a key-up that
-  comes at any moment. A knob turned then is not seen before the call is over.
+- **While a call waits for the frequency the radio goes on being asked** (`Station::use`), as long as
+  its first key-down is further off than a caller's answer: nothing must be heard for seconds before
+  it. So an operator who turns the knob to a free frequency has the listening start anew there, and
+  the call goes out there. In its last 0.9 s, and before a call's later key-downs, which may come as
+  soon as the frequency is clear, nothing is asked: a read would hold the key-up. `callAnyway()`
+  waits for a read under way. A radio that turns out to transmit ends the call, `NotPlaced`.
 - **New settings leave the radio's connection open** where they name the same radio and port
   (`RadioConnection`): opening a port may pulse its lines, and so key the radio. Another radio is
   reached as at a start, and the first one is let go before that.

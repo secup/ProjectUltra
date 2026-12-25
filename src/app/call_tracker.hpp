@@ -51,7 +51,7 @@ class CallTracker {
     void dialled(std::uint32_t number, const wire::Callsign& to, std::vector<std::uint64_t> batch);
     // The operator ended every call, `how`: HungUp or Aborted. A dial the engine has not begun no
     // longer shows; its end is still to come, as any other's.
-    void hungUp(CallEnd how);
+    void hungUp(CallEnd how, const std::string& why = {});
     // The engine never got this dial: it ends here, `end` NotPlaced for `why`, or as the operator
     // ended it.
     void neverPlaced(std::uint32_t number, CallEnd end, const std::string& why);
@@ -86,6 +86,7 @@ class CallTracker {
         std::vector<std::uint64_t> announced;  // until its sender takes them
         bool begun = false;                    // the engine keyed its first request
         CallEnd left = CallEnd::None;          // how the operator ended it, if they did
+        std::string left_why{};                // or the station for them
     };
     // The call that is up, `dial` 0 when it came in.
     struct Up {

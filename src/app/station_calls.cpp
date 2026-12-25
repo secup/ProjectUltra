@@ -66,6 +66,8 @@ StationController::Placing StationController::place(const wire::Callsign& peer,
         return Placing::Waits;
     }
     outbox_.hand(*core());
+    anyway_waits_ = false;
+    station_->opens(true);
     if (outbox_.handed(callsignText(peer)) && core()->call(peer, number, settings_.keep_open))
         return Placing::Placed;
     why = kStationBusy;
@@ -163,13 +165,30 @@ bool StationController::callAnyway(std::string& error) {
         error = "no call is being placed";
     else if (waiting_)
         error = "the call waits for the radio, and not for the frequency";
-    else if (!core()->callAnyway())
-        error = kStationBusy;
     else {
+        // The radio may be read while the call waits: that ends first, or the call loses its start.
+        station_->opens(false);
+        anyway_waits_ = true;
+        callAnywayOnceReady();
         tracker_.notice("calling whatever is heard on the frequency");
         return true;
     }
     return false;
+}
+
+void StationController::callAnywayOnceReady() {
+    if (snapshot_.call.phase != CallPhase::Calling) anyway_waits_ = false;
+    if (anyway_waits_ && radioMayKey()) anyway_waits_ = !core()->callAnyway();
+}
+
+// A radio that turns out to transmit while a call waits for the frequency: it does not go out.
+void StationController::giveUpUnderAlarm() {
+    if (!snapshot_.may_transmit || (!anyway_waits_ && !station_->waitsToOpen())) return;
+    if (snapshot_.call.phase != CallPhase::Calling || !core()->hangUp()) return;
+    station_->opens(false);
+    anyway_waits_ = false;
+    refusal_ = snapshot_.call.peer + " was not called: " + kUnkeyFirst;
+    tracker_.hungUp(CallEnd::NotPlaced, kUnkeyFirst);
 }
 
 bool StationController::setAnswering(session::Answering answering, std::string& error) {

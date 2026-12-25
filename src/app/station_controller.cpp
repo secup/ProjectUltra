@@ -206,6 +206,8 @@ void StationController::update() {
         }
     }
     placeWaiting();
+    callAnywayOnceReady();
+    giveUpUnderAlarm();
     sendWaitingIdent();
     if (snapshot_.power == Power::On) outbox_.hand(station_->core);
     refresh();
@@ -277,6 +279,7 @@ RadioConnection StationController::turnOff() {
     station_.reset();
     begun_ = false;
     waiting_.reset();
+    anyway_waits_ = false;
     ident_waits_ = false;
     outbox_.stationGone();
     callers_.clear();
