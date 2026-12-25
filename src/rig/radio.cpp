@@ -31,6 +31,9 @@ using Kind = RadioStep::Kind;
 constexpr std::chrono::milliseconds kConnectedInTime =
     std::chrono::milliseconds(audio::kLongestCommand / kSamplesPerMs) - kAnswer - kClosing;
 
+// A keyed radio is not asked whether it transmits with less time for its answer.
+constexpr std::chrono::milliseconds kWorthAsking{100};
+
 RadioAnswer carryOut(HamlibLink& link, const RadioStep& step) {
     RadioAnswer got;
     const auto sent = Clock::now();
@@ -160,7 +163,7 @@ std::optional<bool> Radio::transmitsNow(std::chrono::milliseconds within) {
     if (!tells_keyed_ || !link_ || !link_->isOpen()) return std::nullopt;
     const auto left = within - link_->recovery() - (Clock::now() - asked);
     const auto answer = std::min(kAnswer, std::chrono::floor<std::chrono::milliseconds>(left));
-    if (answer <= std::chrono::milliseconds(0) || answer < 2 * key_took_) return std::nullopt;
+    if (answer < kWorthAsking || answer < 2 * key_took_) return std::nullopt;
     return link_->transmitting(answer);
 }
 

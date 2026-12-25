@@ -158,7 +158,7 @@ only for a released radio. One lock keeps the two apart, so a release waits for 
 
 - the answer has what is left of `within` after a lost connection's 0.47 s, 0.4 s at most. A serial
   port is never lost by silence and has it all;
-- a radio whose key command took over half of that is not asked: an answer given up on a network
+- with less than 0.1 s left, or a key command that took over half of it, the radio is not asked: an answer given up on a network
   connection costs the connection.
 
 With a rigctld that hangs at this one question the radio is released 0.80 s after it was asked with
