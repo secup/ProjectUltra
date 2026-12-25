@@ -8,6 +8,7 @@
 #include <map>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "app/files.hpp"
@@ -46,8 +47,8 @@ bool read(const std::string& text, std::optional<double>& value) {
     return value.has_value();
 }
 bool read(const std::string& text, bool& value) {
-    value = text == "yes";
-    return value || text == "no";
+    value = text == "yes" || text == "on";
+    return value || text == "no" || text == "off";
 }
 bool read(const std::string& text, session::Answering& value) {
     const auto found = std::ranges::find(kAnswering, text, &AnsweringName::name);
@@ -80,7 +81,7 @@ std::optional<std::string> written(const std::optional<double>& value) {
     return value ? std::optional(numberText(*value)) : std::nullopt;
 }
 std::optional<std::string> written(bool value) {
-    return value ? "yes" : "no";
+    return value ? "on" : "off";
 }
 std::optional<std::string> written(session::Answering value) {
     return std::ranges::find(kAnswering, value, &AnsweringName::answering)->name;
@@ -98,30 +99,42 @@ std::optional<std::string> written(Band value) {
 // Every setting by name, once: what load reads and save writes.
 template <typename Settings, typename Visit>
 void eachSetting(Settings& s, const Visit& visit) {
-    visit("callsign", s.callsign);
-    visit("capture", s.capture);
-    visit("playback", s.playback);
-    visit("keying", s.ptt.kind);
-    visit("keying_port", s.ptt.port);
-    visit("rigctld_host", s.ptt.host);
-    visit("rigctld_port", s.ptt.tcp_port);
-    visit("command_latency_ms", s.command_latency_ms);
-    visit("tx_delay_ms", s.tx_delay_ms);
-    visit("ptt_tail_ms", s.ptt_tail_ms);
-    visit("vox_attack_ms", s.vox_attack_ms);
-    visit("vox_hang_ms", s.vox_hang_ms);
-    visit("rx_recovery_ms", s.rx_recovery_ms);
-    visit("input_latency_ms", s.input_latency_ms);
-    visit("output_latency_ms", s.output_latency_ms);
-    visit("tx_level", s.tx_level);
-    visit("bandwidth_hz", s.band);
-    visit("answering", s.answering);
-    visit("keep_open", s.keep_open);
-    visit("recording", s.recording);
-    visit("recording_folder", s.recording_folder);
-    visit("duty_window_min", s.duty_window_min);
-    visit("duty_limit_pct", s.duty_limit_pct);
-    visit("duty_longest_s", s.duty_longest_s);
+    visit("callsign", s.callsign, "Your callsign, with an optional SSID from 1 to 15.");
+    visit("capture", s.capture,
+          "Sound input. Use a full name or list number. Blank selects the system default.");
+    visit("playback", s.playback,
+          "Sound output. Use name:2 for a device named 2. Blank selects the default.");
+    visit("keying", s.ptt.kind, "How the radio transmits. Choose vox, rts, dtr or rigctld.");
+    visit("keying_port", s.ptt.port, "Serial port for rts or dtr.");
+    visit("rigctld_host", s.ptt.host, "Computer running rigctld.");
+    visit("rigctld_port", s.ptt.tcp_port, "TCP port for rigctld, 1 to 65535.");
+    visit("command_latency_ms", s.command_latency_ms,
+          "Slowest keying command in ms. Omit for the switch's estimate.", "30");
+    visit("tx_delay_ms", s.tx_delay_ms, "Radio switching time in ms.");
+    visit("ptt_tail_ms", s.ptt_tail_ms, "Time to hold the switch after the audio in ms.");
+    visit("vox_attack_ms", s.vox_attack_ms, "Audio lost while VOX starts transmitting in ms.");
+    visit("vox_hang_ms", s.vox_hang_ms, "Time VOX stays keyed after the audio in ms.");
+    visit("rx_recovery_ms", s.rx_recovery_ms, "Time to hear again after release in ms.");
+    visit("input_latency_ms", s.input_latency_ms,
+          "Input latency in ms. Omit for the card's buffering.", "30");
+    visit("output_latency_ms", s.output_latency_ms,
+          "Output latency in ms. Omit for the card's buffering.", "30");
+    visit("tx_level", s.tx_level, "Peak drive as a fraction of full scale, 0.001 to 1.");
+    visit("bandwidth_hz", s.band, "Choose 500 or 2800 Hz.");
+    visit("answering", s.answering, "Choose off, ask or automatic.");
+    visit("keep_open", s.keep_open, "Set on to keep the window's calls open, off to hang up.");
+    visit("recording", s.recording, "Choose on or off. Recording requires a folder.");
+    visit("recording_folder", s.recording_folder, "Folder for recordings.");
+    visit("duty_window_min", s.duty_window_min, "Duty meter window in minutes.");
+    visit("duty_limit_pct", s.duty_limit_pct,
+          "Duty limit in percent. Omit for no percentage limit.", "50");
+    visit("duty_longest_s", s.duty_longest_s,
+          "Longest transmission in seconds. Omit for the duty window.", "60");
+    visit("tnc_bind", s.tnc_bind,
+          "IPv4 address. Anyone who can reach the TNC ports can key the radio.");
+    visit("tnc_command_port", s.tnc_command_port, "Command port, 1 to 65535.");
+    visit("tnc_data_port", s.tnc_data_port,
+          "Data port, 1 to 65535 and different from the command port.");
 }
 
 std::string trimmed(std::string_view text) {
@@ -136,79 +149,175 @@ struct Line {
     std::string value;
 };
 
-// The file's lines by name; `error` on one that is no `name = value` or names a setting again.
-std::map<std::string, Line> linesOf(std::istream& in, std::string& error) {
-    std::map<std::string, Line> lines;
-    std::string text;
-    for (std::size_t number = 1; std::getline(in, text) && error.empty(); ++number) {
-        if (trimmed(text).empty()) continue;
-        const std::size_t equals = text.find('=');
-        if (equals == std::string::npos) {
-            error = "line " + std::to_string(number) + " is not `name = value`";
-            break;
+using Lines = std::map<std::string, Line>;
+
+// Canonicalise the name before looking for a second occurrence, whichever spelling comes first.
+bool addLine(Lines& lines, const std::string& text, std::size_t number, std::string& error) {
+    const std::size_t equals = text.find('=');
+    std::string name = trimmed(std::string_view(text).substr(0, equals));
+    if (equals == std::string::npos || name.empty()) {
+        error = "expected name = value";
+        return false;
+    }
+    std::string value = trimmed(std::string_view(text).substr(equals + 1));
+    if (name == "take_calls") {
+        if (value != "yes" && value != "no") {
+            error = "take_calls needs yes or no. Use answering = off, ask or automatic";
+            return false;
         }
-        const std::string name = trimmed(std::string_view(text).substr(0, equals));
-        Line line{.number = number, .value = trimmed(std::string_view(text).substr(equals + 1))};
-        if (!lines.emplace(name, std::move(line)).second)
-            error = "line " + std::to_string(number) + " sets " + name + " again";
+        name = "answering";
+        value = value == "yes" ? "automatic" : "off";
+    }
+    if (lines.emplace(name, Line{number, std::move(value)}).second) return true;
+    error = "set " + name + " only once";
+    if (name == "answering") error += " (take_calls also sets answering)";
+    return false;
+}
+
+Lines linesOf(std::istream& in, std::string& error) {
+    Lines lines;
+    std::string text;
+    for (std::size_t number = 1; std::getline(in, text); ++number) {
+        if (text.ends_with('\r')) text.pop_back();
+        if (text.find_first_of("\r\0", 0, 2) != std::string::npos) {
+            error = "unexpected CR or NUL";
+        } else {
+            text = trimmed(text);
+            if (text.empty() || text.front() == '#' || addLine(lines, text, number, error))
+                continue;
+        }
+        error.insert(0, "line " + std::to_string(number) + ": ");
+        break;
     }
     return lines;
 }
 
-// Files from before a station could ask first: `take_calls = yes` answered by itself.
-void readOldNames(std::map<std::string, Line>& lines) {
-    const auto old = lines.find("take_calls");
-    if (old == lines.end() || lines.contains("answering")) return;
-    bool takes = false;
-    if (!read(old->second.value, takes)) return;
-    lines.emplace("answering",
-                  Line{.number = old->second.number, .value = takes ? "automatic" : "off"});
-    lines.erase(old);
+bool numbered(const std::string& name) {
+    return !name.empty() && name.find_first_not_of("0123456789") == std::string::npos;
+}
+
+constexpr std::string_view kLiteral = "name:";
+
+// A list position is only an input. Even a numbered choice must have a unique name to reopen.
+bool resolve(std::string& choice, const std::vector<std::string>* devices, std::string& error) {
+    if (choice.empty()) return true;
+    const bool by_number = numbered(choice);
+    if (choice.starts_with(kLiteral)) choice.erase(0, kLiteral.size());
+    if (choice.empty()) {
+        error = "choose a device name after name:";
+        return false;
+    }
+    if (devices == nullptr) return true;
+    if (by_number) {
+        std::size_t n = 0;
+        const auto result = std::from_chars(choice.data(), choice.data() + choice.size(), n);
+        choice = result.ec == std::errc{} && n > 0 && n <= devices->size() ? (*devices)[n - 1] : "";
+    }
+    if (!choice.empty()) {
+        const auto at = audio::pickCardDevice(*devices, choice, error);
+        if (at && (*devices)[*at] == choice) return true;
+    }
+    error = "choose a unique sound device from this list:";
+    for (std::size_t i = 0; i < devices->size(); ++i)
+        error += "\n  " + std::to_string(i + 1) + " " + (*devices)[i];
+    return false;
+}
+
+bool resolveCards(OperatorSettings& s, const SettingsSource& source,
+                  const audio::CardDevices* devices, std::string& error) {
+    std::optional<audio::CardDevices> listed;
+    if (!devices && (numbered(s.capture) || numbered(s.playback))) {
+        listed = audio::listCardDevices(error);
+        if (!listed) {
+            error.insert(0, source.at(numbered(s.capture) ? "capture" : "playback"));
+            return false;
+        }
+        devices = &*listed;
+    }
+    if (!resolve(s.capture, devices ? &devices->capture : nullptr, error))
+        error.insert(0, source.at("capture"));
+    else if (!resolve(s.playback, devices ? &devices->playback : nullptr, error))
+        error.insert(0, source.at("playback"));
+    else
+        return true;
+    return false;
+}
+
+bool writeSettings(const OperatorSettings& settings, const std::filesystem::path& file,
+                   Existing existing, std::string& error) {
+    error.clear();
+    const bool explain = existing == Existing::Refuse;
+    std::string text;
+    if (explain)
+        text =
+            "# Set callsign before starting. Switches accept on/off or yes/no.\n"
+            "# Lines beginning with # are comments. Commented settings are examples.\n";
+    eachSetting(settings, [&](std::string_view name, const auto& value, const char* help,
+                              const char* example = "") {
+        std::optional<std::string> out = written(value);
+        if (explain) text += std::string("\n# ") + help + "\n";
+        if (!out && !explain) return;
+        if (!out) {
+            text += "# ";
+            out = example;
+        }
+        if (out->find_first_of("\r\n\0", 0, 3) != std::string::npos)
+            error = std::string(name) + " cannot hold a line break or NUL";
+        else if (trimmed(*out) != *out)
+            error = std::string(name) + " cannot start or end with whitespace";
+        if ((name == "capture" || name == "playback") &&
+            (numbered(*out) || out->starts_with(kLiteral)))
+            out->insert(0, kLiteral);
+        text += std::string(name) + " = " + *out + "\n";
+    });
+    if (!error.empty()) return false;
+    const std::vector<std::uint8_t> bytes(text.begin(), text.end());
+    return saveWhole(file, bytes, existing, error) == Saved::Yes;
 }
 
 }  // namespace
 
-std::optional<OperatorSettings> loadSettings(const std::filesystem::path& file,
-                                             std::string& error) {
+std::optional<OperatorSettings> loadSettings(const std::filesystem::path& file, std::string& error,
+                                             SettingsSource* source,
+                                             const audio::CardDevices* devices) {
     error.clear();
-    std::ifstream in(file);
+    if (source) *source = {};
+    SettingsSource from{pathText(file), {}};
+    std::ifstream in(file, std::ios::binary);
     if (!in) {
-        error = "cannot read " + pathText(file);
+        error = "cannot read " + from.file;
         return std::nullopt;
     }
-    std::map<std::string, Line> lines = linesOf(in, error);
-    if (in.bad()) error = "cannot read " + pathText(file);
-    readOldNames(lines);
+    Lines lines = linesOf(in, error);
+    if (in.bad()) error = "cannot read settings";
+    if (!error.empty()) {
+        error.insert(0, from.file + ", ");
+        return std::nullopt;
+    }
     OperatorSettings settings;
-    eachSetting(settings, [&lines, &error](const char* name, auto& value) {
+    eachSetting(settings, [&](const char* name, auto& value, const char* help, const char* = "") {
         const auto line = lines.find(name);
         if (line == lines.end()) return;
+        from.lines.emplace(name, line->second.number);
         if (!read(line->second.value, value) && error.empty())
-            error = "line " + std::to_string(line->second.number) + ": " + name + " cannot be \"" +
-                    line->second.value + "\"";
+            error = from.at(name) + "invalid value. " + help;
         lines.erase(line);
     });
     if (error.empty() && !lines.empty())
-        error = "line " + std::to_string(lines.begin()->second.number) + ": no setting is named " +
-                lines.begin()->first;
-    if (!error.empty()) return std::nullopt;
+        error = from.file + ", line " + std::to_string(lines.begin()->second.number) +
+                ": unknown setting " + lines.begin()->first + ". Check its spelling";
+    if (!error.empty() || !resolveCards(settings, from, devices, error)) return std::nullopt;
+    if (source) *source = std::move(from);
     return settings;
+}
+
+bool createSettings(const std::filesystem::path& file, std::string& error) {
+    return writeSettings({}, file, Existing::Refuse, error);
 }
 
 bool saveSettings(const OperatorSettings& settings, const std::filesystem::path& file,
                   std::string& error) {
-    error.clear();
-    std::string text;
-    eachSetting(settings, [&text, &error](const char* name, const auto& value) {
-        const std::optional<std::string> as_text = written(value);
-        if (!as_text) return;
-        if (as_text->find_first_of("\r\n") != std::string::npos)
-            error = std::string(name) + " cannot hold a line break";
-        text += std::string(name) + " = " + *as_text + "\n";
-    });
-    if (!error.empty()) return false;
-    const std::vector<std::uint8_t> bytes(text.begin(), text.end());
-    return saveWhole(file, bytes, Existing::Replace, error) == Saved::Yes;
+    return writeSettings(settings, file, Existing::Replace, error);
 }
 
 }  // namespace ultra::app

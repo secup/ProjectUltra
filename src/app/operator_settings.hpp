@@ -3,6 +3,9 @@
 // What an operator sets, in an operator's units, and the station it makes: every frontend reads
 // the same settings and refuses the same ones (docs/design/app.md).
 
+#include <cstddef>
+#include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 
@@ -12,6 +15,14 @@
 #include "engine/station_core.hpp"
 
 namespace ultra::app {
+
+// Kept beside the settings. An override removes its entry so a later refusal names only the
+// values still coming from the file.
+struct SettingsSource {
+    std::string file;
+    std::map<std::string, std::size_t> lines;
+    std::string at(const std::string& name) const;
+};
 
 struct OperatorSettings {
     std::string callsign;
@@ -38,6 +49,10 @@ struct OperatorSettings {
     Band band = Band::Wide;
     // What a station that calls gets: only when the operator says so is it answered.
     session::Answering answering = session::Answering::Off;
+    // Host interface defaults: the two local command and data ports.
+    std::string tnc_bind = "127.0.0.1";
+    std::uint16_t tnc_command_port = 8300;
+    std::uint16_t tnc_data_port = 8301;
     // A call this station places stays up once its items are received, and the turn passes between
     // the stations until one of them hangs up (link.md, Turn hand-over).
     bool keep_open = false;
@@ -69,6 +84,7 @@ double firstCommandMs(audio::PttKind kind);
 
 // The station and card of `settings`, checked before any device opens; none, and `error` in plain
 // words, when a value is out of range or no station may run on them.
-std::optional<StationPlan> planStation(const OperatorSettings& settings, std::string& error);
+std::optional<StationPlan> planStation(const OperatorSettings& settings, std::string& error,
+                                       const SettingsSource& source = {});
 
 }  // namespace ultra::app

@@ -11,9 +11,15 @@ one library, so a change here reaches all of them. It holds no modem logic and n
   names, VOX times, transmit level, band, how calls are answered, the duty rating).
   `planStation` turns them into the engine's settings and the card's, or refuses them in plain
   words. It is the only such check: `station_live` runs it too.
-- **`app/settings_file.hpp`:** the settings on disk, one `name = value` a line. A file with an
-  unknown name or an unreadable value is refused whole; a value out of range loads, and
-  `planStation` refuses it.
+- **`app/settings_file.hpp`** reads one `name = value` per line. Blank lines and lines starting
+  with `#` after whitespace are ignored. A value can contain `#` and `=`. An unknown or repeated
+  name or an unreadable value fails the file. `SettingsSource` keeps the original line for each
+  setting so `planStation` can point to a value out of range. Overrides drop their source entry.
+  `createSettings` writes commented defaults from the same list of fields as `saveSettings`
+  and refuses even an empty existing file. An ordinary save still replaces the file.
+  A device number counts from one in its direction's list. Only the full unique name is saved.
+  `name:2` names a card called 2. The TNC defaults to 127.0.0.1 and distinct command and data
+  ports 8300 and 8301. Anyone able to reach the interface can key the radio.
 - **`app/station_controller.hpp`:** `StationController` owns the settings, the sound card and the
   `StationCore`. Commands: `configure`, `start`, `stop`, `stopAtOnce`, `sendText`, `sendFile`,
   `call`, `hangUp`, `setAnswering`, `acceptCall`, `refuseCall`. `update()` takes what the station
