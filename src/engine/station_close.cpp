@@ -62,6 +62,7 @@ void StationCore::Impl::enterClosing() {
 // keys nothing until every key-down handed to it is reported (submitJobs).
 void StationCore::Impl::abortCall(std::uint32_t cut) {
     aborted_cut = cut;
+    ident_wished_until.reset();
     abandonDial(step_from, TransferEnd::HungUp);
     if (closing) endClosing();
     (void)leaveCall();

@@ -217,13 +217,14 @@ class StationCore {
     bool hangUp();
     // The operator's stop: off the air by the card's next period, in the middle of whatever is
     // being sent. The call ends without a word to the peer, which finds it lost by its own timer.
-    // The station goes on listening, and answers calls as before (takeCalls). A callsign it still
-    // owes the air is not keyed by itself: StationStatus::ident_owed.
+    // The station goes on listening and keys nothing by itself: it answers no call until takeCalls
+    // (StationStatus::answering), and a callsign it still owes the air waits for sendOwedIdent
+    // (StationStatus::ident_owed).
     bool abort();
     // Keys that Ident once the air it may still owe a peer is over and no frame is being heard,
     // never into a call; after a minute without its chance it stays owed.
     bool sendOwedIdent();
-    // What an incoming call gets (StationSettings::answering, until changed).
+    // What an incoming call gets (StationSettings::answering, until changed or abort()).
     bool takeCalls(session::Answering answering);
     // The operator's word on an IncomingCall, by its caller, seq and band: accepted, the station's
     // next Connect is answered, and Connected or IncomingGone follows; refused, it stays unanswered

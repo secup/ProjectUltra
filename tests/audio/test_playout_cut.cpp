@@ -61,6 +61,37 @@ ULTRA_TEST(aCutReleasesPttInThePeriodThatReadsIt) {
     CHECK(cut.first.hears_again == cut.first.released + timing.rx_recovery);
 }
 
+// The card has the whole key-down, and the radio is still sending the end of it, or its silent
+// tail.
+ULTRA_TEST(aCutReleasesPttInAKeyDownsTail) {
+    KeyingTiming timing = kCat;
+    timing.output_latency = 1920;
+    timing.command_spread = 100;
+    timing.ptt_tail = 2400;
+    constexpr SampleTime kLast = 10 * kPeriod;  // the card position after its last sample
+    const SampleTime whole = kLast + timing.output_latency;
+    for (SampleTime at = kLast; at <= whole + 2 * static_cast<SampleTime>(kPeriod);
+         at += static_cast<SampleTime>(kPeriod)) {
+        Playout playout(timing, 2);
+        CHECK(playout.submit(ones(0, static_cast<std::size_t>(kLast))));
+        const Run run = play(playout, 100, [&](SampleTime now) {
+            if (now == at) (void)playout.cut();
+        });
+        CHECK(run.ptt.at(static_cast<std::size_t>(at) - 1));
+        CHECK(std::none_of(run.ptt.begin() + at, run.ptt.end(), [](bool up) { return up; }));
+        KeyDownReport report{};
+        CHECK(playout.takeReport(report) && !report.skipped && !report.first_missing);
+        CHECK(report.released == at + timing.command_latency);
+        CHECK(report.frame_end == std::min(whole, at + timing.command_latency - 100));
+        CHECK((report.frame_end == report.planned_end) ==
+              (at + timing.command_latency - 100 >= whole));
+        CHECK(report.on_air_end == std::min(whole, at + timing.command_latency));
+        CHECK(playout.onAir().end == report.on_air_end);
+        CHECK(!playout.takeReport(report) && !playout.busy());
+        CHECK(!playout.readyToKey(at) && playout.readyToKey(at + 1));
+    }
+}
+
 ULTRA_TEST(aCutVoxRadioReleasesAfterItsHang) {
     KeyingTiming timing{};
     timing.method = KeyingMethod::Vox;

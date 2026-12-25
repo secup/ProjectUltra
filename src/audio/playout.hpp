@@ -105,7 +105,8 @@ struct KeyDownReport {
     // The audio the radio radiates, [on_air_start, on_air_end): from the lead-in past a VOX's
     // attack (a render wait's tone included; a PTT lead whole) to the last sample played. On SSB
     // the PA dissipates only while there is audio, so this is the key-down's load (the duty
-    // meter's span). on_air_end is frame_end unless the audio ended inside the lead-in.
+    // meter's span). on_air_end is frame_end unless the audio ended inside the lead-in, or a cut
+    // released PTT: the PA may work until the command's latest arrival.
     SampleTime on_air_start;
     SampleTime on_air_end;
     SampleTime frame_start;  // the frames' first sample on the air
@@ -114,7 +115,7 @@ struct KeyDownReport {
     // than its producer planned (a key-down handed over late): Playout keys it at once and the
     // difference is the late key.
     SampleTime scheduled_start;
-    SampleTime frame_end;  // one past the last sample played
+    SampleTime frame_end;  // one past the last sample played, or that a cut surely let out
     // Where the frames were announced to end: frame_start plus the key-down's capacity less its
     // lead-in. frame_end on a whole key-down; later when it was closed early or a fault ended it.
     // The peer answers there, so the ACK window opens there.
@@ -216,10 +217,8 @@ class Playout {
     SampleTime radiatedStart(SampleTime lead_air);
     void startNext(SampleTime now, SampleTime end);
     void playInto(SampleTime now, std::span<float> played);
-    // The key-down's last sample played was before `next_card`; the last one on the air, before
-    // `air_end`.
-    void endAudio(SampleTime next_card, SampleTime air_end);
-    void endAudio(SampleTime next_card) { endAudio(next_card, next_card + timing_.output_latency); }
+    // The key-down's last sample played was before `next_card`.
+    void endAudio(SampleTime next_card);
     void stopNow(SampleTime now);  // cut(): the key-down under way
     bool cutting() const {
         return cuts_.load(std::memory_order_acquire) != resumed_.load(std::memory_order_acquire);

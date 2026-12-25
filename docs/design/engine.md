@@ -1071,9 +1071,10 @@ A chunk's size sets how often progress moves against what compression loses; to 
 sample corpus.
 
 **Abort.** `abort()` is the operator's stop: the transmitter is released in the card period that
-reads it, whatever it was sending cut off, and nothing keys until every key-down handed over is
-reported (`Playout::cut`, `resume`). The call ends, its unsent data dropped; what is queued for the
-peer and not yet taken stays, as at a hang-up. The station stays up and listens. The peer is told
+reads it, whatever it was sending cut off, the end still in the card included, and nothing keys until every key-down handed over is
+reported (`Playout::cut`, `resume`). The call ends, its unsent data dropped, and an Ident asked for before it is no longer wished; what is queued for the
+peer and not yet taken stays, as at a hang-up. The station stays up and
+listens, and answers no call until `takeCalls()`. The peer is told
 nothing and no closing Ident is keyed: session.md, An aborted call.
 
 **The latest start.** A key-down carries `start_by` (audio.md): a grantee's burst whose answer would

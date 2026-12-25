@@ -118,7 +118,7 @@ struct StationCore::Impl {
     void hangUpCall(bool operator_command);
     bool leaveCall();
     void abortCall(std::uint32_t cut);
-    void keyWishedIdent();
+    void keyWishedIdent(SampleTime take_until);
     session::CallClose lostCallClose();
     void releaseTeardown(const KeyedJob& job, const audio::KeyDownReport& report);
     void takeReports(SampleTime from);

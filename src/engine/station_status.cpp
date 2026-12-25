@@ -54,6 +54,7 @@ void StationCore::Impl::publishStatus() {
     StationStatus next{};
     next.call = calls->state();
     next.receiving = receiving;
+    next.answering = calls->answering();
     next.ident_owed = !closing && calls->owesIdent();
     if (next.call != session::CallState::Idle) {
         next.peer = calls->peer();

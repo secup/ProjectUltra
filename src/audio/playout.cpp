@@ -155,7 +155,8 @@ void Playout::playInto(SampleTime now, std::span<float> played) {
     }
 }
 
-void Playout::endAudio(SampleTime next_card, SampleTime air_end) {
+void Playout::endAudio(SampleTime next_card) {
+    const SampleTime air_end = next_card + timing_.output_latency;
     const auto lead_in = static_cast<SampleTime>(current_.lead_in);
     report_.frame_start = audio_start_ + lead_in + timing_.output_latency;
     report_.scheduled_start = audioStart(timing_, current_.not_before, current_.lead_in,
@@ -175,10 +176,18 @@ void Playout::endAudio(SampleTime next_card, SampleTime air_end) {
     audio_ended_ = true;
 }
 
-// What the card still holds plays into a radio that PTT has released; a VOX radio sends it.
+// What the card still holds plays into a radio that PTT has released, be it the end of a key-down
+// already handed over whole; a VOX radio sends it.
 void Playout::stopNow(SampleTime now) {
-    const SampleTime card_end = now + timing_.output_latency;
-    endAudio(now, ptt() ? std::min(card_end, now + timing_.command_latency) : card_end);
+    if (!audio_ended_) endAudio(now);
+    if (!ptt()) return;
+    // The release may reach the radio at the soonest, so no frame past it counts as sent; the PA
+    // may work until the latest.
+    report_.frame_end =
+        std::max(report_.frame_start, std::min(report_.frame_end, now + soonest(timing_)));
+    report_.on_air_end =
+        std::max(report_.on_air_start, std::min(report_.on_air_end, now + timing_.command_latency));
+    publishOnAir(report_.on_air_start, report_.on_air_end);
     ptt_until_ = now;
 }
 
@@ -265,7 +274,7 @@ bool Playout::line(SampleTime now, std::span<float> played) {
     const auto end = now + static_cast<SampleTime>(played.size());
     startNext(now, end);
     if (!keyed_) return false;
-    if (cutting() && !audio_ended_)
+    if (cutting())
         stopNow(now);
     else
         playInto(now, played);

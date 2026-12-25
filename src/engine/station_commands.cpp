@@ -1,5 +1,6 @@
 // The frontend's commands, queued for the control thread (StationCore's interface).
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <utility>
@@ -19,12 +20,14 @@ bool StationCore::Impl::command(Command given) {
 // A wish older than this no longer answers the command: the Ident stays owed.
 constexpr SampleTime kIdentWish = samplesFromMs(60'000);
 
-// The owed Ident a frontend asked for, once no frame is being heard.
-void StationCore::Impl::keyWishedIdent() {
+// The owed Ident a frontend asked for, once it can key at once and no frame is being heard: until
+// then it stays a wish, which runs out and which a stop takes back.
+void StationCore::Impl::keyWishedIdent(SampleTime take_until) {
     if (!ident_wished_until) return;
     if (step_from > *ident_wished_until || !calls->owesIdent()) {
         ident_wished_until.reset();
-    } else if (!receiving && !closing) {
+    } else if (!receiving && !closing && mayKey(take_until) &&
+               keysNow(std::max(calls->airFreeAt(), turn_held_until), take_until)) {
         ident_wished_until.reset();
         calls->sendOwedIdent();
     }

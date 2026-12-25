@@ -103,6 +103,7 @@ void CallControl::abort() {
     if (left != jobs_.end()) closing_ident_ = identBehind(*left, true);
     jobs_.clear();
     aborted_ = true;
+    takeCalls(Answering::Off);
     if (!in_call) return;
     // The peer may still answer what it heard: a redial waits until it hears again.
     holdJobsUntil(std::max(peer_free_at_, turns_.fence().value_or(0)));

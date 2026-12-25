@@ -624,11 +624,13 @@ call addresses and the sequence. The public frame does not authenticate its send
   fault that persists would loop), and the station owes it at its next end.
 - **An aborted call** keys nothing more, its Ident included. The operator stops
   the transmitter because something is wrong, or the frequency is in use, and a station that keys
-  again by itself a moment later has not stopped. It still owes the Ident: the status says so, the
+  again by itself a moment later has not stopped. So it takes no calls either, the stopped caller's
+  next one included, until the frontend says so again (`takeCalls`); the status tells which
+  answering is in force. It still owes the Ident: the status says so, the
   operator can send it (`sendOwedIdent()`) or name the station by voice or key, and the station's
   next Connect, ConnectAck or Ident clears it as always. Asked for, it is a key-down of its own,
-  once the peer hears again and no frame is being heard, never into a call; after a minute without
-  its chance, or cut short, it stays owed.
+  once the peer hears again and no frame is being heard, both judged as it keys, never into a
+  call; after a minute without its chance, stopped again, or cut short, it stays owed.
   - **The peer** is told nothing. It frees itself at link lost, 180 s after the last it heard, on
     every band and rung: at most one key-down more (20.5 s) where a burst of its own is on the air
     then. Whatever it still sends meanwhile gets no answer.

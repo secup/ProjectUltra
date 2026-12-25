@@ -124,6 +124,7 @@ ULTRA_TEST(theOwedIdentWaitsForAFrameBeingHeard) {
     const std::size_t controls = a.controls_sent.size();
     while (!a.core.status().receiving && air.at < samplesFromMs(300'000))
         step(a, b, air, air.level);
+    CHECK(a.core.status().receiving);
     CHECK(a.core.sendOwedIdent());
     bool over_frame = false;
     while (a.sent == sent && air.at < samplesFromMs(600'000)) {
@@ -135,6 +136,53 @@ ULTRA_TEST(theOwedIdentWaitsForAFrameBeingHeard) {
     CHECK(!over_frame);
     CHECK(a.controls_sent.size() == controls + 1);
     CHECK(a.controls_sent.back().control == session::ControlJob::Ident);
+}
+
+ULTRA_TEST(aStoppedStationAnswersNoCall) {
+    // The stopped caller tries again, and is answered once the operator takes calls anew.
+    Station a(settingsFor("VE2ABC", 7));
+    Station b(settingsFor("W1AW", 8));
+    Air air{0, 11, 22};
+    CHECK(a.core.call(callsignOf("W1AW")));
+    CHECK(runUntil(a, b, air, 60.0, [&] { return b.saw(StationEventKind::Connected); }) > 0.0);
+    CHECK(b.core.status().answering == session::Answering::Automatic);
+    CHECK(b.core.abort() && a.core.abort());
+    (void)runUntil(a, b, air, 30.0, [] { return false; });
+    CHECK(b.core.status().answering == session::Answering::Off);
+    const int sent = b.sent;
+    CHECK(a.core.call(callsignOf("W1AW")));
+    CHECK(runUntil(a, b, air, 300.0, [&] { return a.saw(StationEventKind::CallFailed); }) > 0.0);
+    CHECK(b.sent == sent && b.count(StationEventKind::Connected) == 1);
+    CHECK(b.core.takeCalls(session::Answering::Automatic));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    CHECK(runUntil(a, b, air, 60.0, [&] { return b.count(StationEventKind::Connected) == 2; }) >
+          0.0);
+    CHECK(b.core.status().answering == session::Answering::Automatic);
+}
+
+ULTRA_TEST(aStopTakesBackTheIdentAskedForBeforeIt) {
+    // Both words read in one step, then the second while a frame holds the first.
+    for (const bool in_one_step : {true, false}) {
+        Station a(settingsFor("VE2ABC", 7));
+        Station b(settingsFor("W1AW", 8));
+        Air air{0, 11, 22};
+        CHECK(b.core.sendFile(fileOf(400, 3)));
+        CHECK(b.core.call(callsignOf("VE2ABC")));
+        untilKeying(b, a, b, air, 2);
+        CHECK(a.core.abort());
+        const int sent = a.sent;
+        while ((!a.core.status().receiving || !a.core.status().ident_owed) &&
+               air.at < samplesFromMs(300'000))
+            step(a, b, air, air.level);
+        CHECK(a.core.sendOwedIdent());
+        if (!in_one_step) step(a, b, air, air.level);
+        abortAndListen(a, a, b, air, kPeerWait);
+        CHECK(a.sent == sent && a.core.status().ident_owed);
+        const std::size_t controls = a.controls_sent.size();
+        CHECK(a.core.sendOwedIdent());
+        (void)runUntil(a, b, air, 30.0, [] { return false; });
+        CHECK(a.controls_sent.size() == controls + 1 && !a.core.status().ident_owed);
+    }
 }
 
 ULTRA_TEST(aCallMadeRightAfterAnAbortGoesThrough) {

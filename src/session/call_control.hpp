@@ -41,6 +41,7 @@ class CallControl {
 
     // A change ends every incoming call still waiting for the operator.
     void takeCalls(Answering answering);
+    Answering answering() const { return answering_; }
     // The operator's word on the IncomingCall of this caller, seq and band, if it waits.
     void acceptCall(const wire::Callsign& caller, std::uint16_t seq, Band band);
     void refuseCall(const wire::Callsign& caller, std::uint16_t seq, Band band);
@@ -53,7 +54,8 @@ class CallControl {
     // Ends the call: if connected, a Disconnect once the peer hears again, this station's Ident
     // behind it; else an Ident if owed (session.md, Identification). Work not yet taken is dropped.
     void hangUp(CallClose close = {});
-    // Ends the call and keys nothing for it, now or later: an Ident it owes stays owed.
+    // Ends the call and keys nothing by itself again: an Ident it owes stays owed, and no call is
+    // taken until takeCalls().
     void abort();
     // An Ident is owed and nothing will key it: sendOwedIdent() queues it.
     bool owesIdent() const {
@@ -87,6 +89,7 @@ class CallControl {
     SampleTime namingOver() const { return naming_.over(); }
     // Air still owed to a previous turn, even across a redial to another station.
     void holdJobsUntil(SampleTime free_at) { air_free_at_ = std::max(air_free_at_, free_at); }
+    SampleTime airFreeAt() const { return std::max(air_free_at_, return_ident_.until); }
     // A held Disconnect never keys, but dropping it may release an Ident or a redial.
     bool closingWork() const;
 
@@ -239,7 +242,6 @@ class CallControl {
     // over, and nothing committed goes first or, on the air, may still extend one. An answer that
     // `names_me` takes a closing Ident's place (queue).
     bool airFreeBy(SampleTime due, bool names_me) const;
-    SampleTime airFreeAt() const { return std::max(air_free_at_, return_ident_.until); }
     void endReturnIdentWait(const wire::Callsign& caller, SampleTime due);
     void waitForCrossedAnswer(const Heard& heard);
     void answerAgain(const Heard& heard);
