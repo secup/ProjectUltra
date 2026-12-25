@@ -101,7 +101,7 @@ StationCore::Impl::Impl(const StationSettings& s)
 bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b) {
     if (a.kind != b.kind || a.peer != b.peer || a.short_code != b.short_code ||
         a.signature_calls != b.signature_calls || a.answer_from != b.answer_from ||
-        a.keys != b.keys || a.first_burst != b.first_burst ||
+        a.ident_from != b.ident_from || a.keys != b.keys || a.first_burst != b.first_burst ||
         a.short_chirp.has_value() != b.short_chirp.has_value())
         return false;
     return a.kind != session::Acceptance::FromPeer || a.call_seq == b.call_seq;
@@ -237,6 +237,7 @@ void StationCore::Impl::followAcceptance(SampleTime from) {
                                        .short_code = calls->acceptanceCode(),
                                        .signature_calls = calls->takesSignatureCalls(),
                                        .answer_from = answerFrom(*calls),
+                                       .ident_from = calls->air().identFrom(),
                                        .keys = calls->keys(),
                                        .short_chirp = shortChirpPrior(from),
                                        .first_burst = calls->offeredBurst()};
@@ -268,6 +269,7 @@ bool StationCore::Impl::mayKey(SampleTime take_until) const {
 void StationCore::Impl::submitJobs(SampleTime take_until) {
     if (keyed.empty()) playout.resume(aborted_cut);
     keyWishedIdent(take_until);
+    closeEarly(take_until);
     // A job Playout could not key this period stays in session, where a hang-up still revokes it.
     while (mayKey(take_until)) {
         const std::optional<SampleTime> due = calls->nextJobAt();

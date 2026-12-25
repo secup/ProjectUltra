@@ -108,16 +108,19 @@ ULTRA_TEST(aLaterTurnCarriesSeveralItems) {
     CHECK(p.b.taken.size() == 1 && p.a.failed_why.empty() && p.b.failed_why.empty());
 }
 
-// B said Empty and hangs up: it keys nothing into A's turn, not even for a redial, and answers A's
-// next Grant with its Disconnect.
-ULTRA_TEST(aHangUpBehindAnEmptyWaitsForTheNextGrant) {
+// B said Empty and hangs up just ahead of A's poll: it keys nothing into A's turn, not even for a
+// redial, and answers A's next Grant with its Disconnect. Between two polls: test_closing_waits.
+ULTRA_TEST(aHangUpAheadOfAPollWaitsForTheGrant) {
     Pair p;
     CHECK(p.a.core.call(p.of_b, 15, true));
-    const auto words = [](const Station& s) {
-        return std::ranges::count(s.controls_sent, session::ControlJob::TurnOver,
-                                  &StationEvent::control);
-    };
-    CHECK(p.until(60.0, [&] { return words(p.b) == 1; }));
+    const auto words = [](const Station& s) { return controls(s, session::ControlJob::TurnOver); };
+    CHECK(p.until(60.0, [&] { return words(p.b) == 2; }));
+    CHECK(p.until(60.0, [&] { return p.b.core.settled(); }));
+    // The poll behind it comes as long after it as the call is old.
+    const SampleTime said = p.b.controls_sent.back().at;
+    const SampleTime poll = said + (said - p.b.times.front());
+    while (p.air.at < poll - samplesFromMs(5'000))
+        step(p.a, p.b, p.air, p.air.level);
     const int sent = p.b.sent;
     const auto granted = words(p.a);
     CHECK(p.b.core.hangUp() && p.b.core.call(callsignOf("K1ABC"), 16));
@@ -125,10 +128,7 @@ ULTRA_TEST(aHangUpBehindAnEmptyWaitsForTheNextGrant) {
     CHECK(p.b.sent == sent);
     CHECK(p.until(30.0, [&] { return p.a.saw(Kind::Disconnected); }));
     // Its key-down's report comes after the Ident behind it.
-    CHECK(p.until(10.0, [&] {
-        return std::ranges::count(p.b.controls_sent, session::ControlJob::Disconnect,
-                                  &StationEvent::control) == 1;
-    }));
+    CHECK(p.until(10.0, [&] { return controls(p.b, session::ControlJob::Disconnect) == 1; }));
     CHECK(words(p.a) == granted + 1 && simultaneous(p.a, p.b) == 0);
 }
 

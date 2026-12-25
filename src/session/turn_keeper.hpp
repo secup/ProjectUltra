@@ -11,6 +11,7 @@
 #include "link/turn_timing.hpp"
 #include "session/call_types.hpp"
 #include "wire/control_frame.hpp"
+#include "wire/reply_timing.hpp"
 
 namespace ultra::session {
 
@@ -85,6 +86,8 @@ class TurnKeeper {
     SampleTime grantsOver(SampleTime frame) const {
         return reply_by_ + kMaxAttempts * (frame + attempt_span_);
     }
+    // When that peer grants the turn again, had it heard no reply to the latest attempt.
+    SampleTime nextAttempt() const { return reply_by_ + attempt_span_ - wire::kMaxAnswerLateness; }
     // The end of the air a grant holds, while mayStart waits for it: known once it is reported.
     std::optional<SampleTime> fence() const {
         return state_ == TurnState::Granting && reported_ ? std::optional(fence_) : std::nullopt;

@@ -1234,7 +1234,7 @@ first burst at, its deaf-after, and which of two things it says:
 | Granted k | its first burst and one retry inside the span, or one Empty | a usable ACK of k, to Sending k; Empty keyed, to Waiting k; the span over, to Silent k |
 | Silent k | nothing | a Grant of k at a higher attempt, to Granted; link loss, which ends the call unkeyed |
 | Holding k (the peer said Empty) | DATA of k + 1, a Grant of k + 1, its Ident, the Disconnect | data queued, to Sending k + 1; the poll due, to Granting k + 1; idle too long: the Disconnect |
-| Waiting k | the Ident an Ident heard asks for | DATA of k + 1, to Receiving; a Grant of k + 1, or of k at a higher attempt, to Granted; link loss |
+| Waiting k | the Ident an Ident heard asks for; a hang-up's Disconnect between two polls | DATA of k + 1, to Receiving; a Grant of k + 1, or of k at a higher attempt, to Granted; link loss |
 
 A Disconnect heard ends the call from every state.
 
@@ -1252,9 +1252,11 @@ A Disconnect heard ends the call from every state.
 - **The granter waits all of it**, plus both paths, the clocks' worst ratio, the end's error, the
   peer's deaf-after and the guard, and has every pending decision drained, before it grants again.
   It listens first; safety does not rest on that.
-- **The last attempt is fenced like every other.** Nothing ends a grant early: not a hang-up, an
-  idle or a link-lost timer, nor a redial. The wish to close is kept, and the Disconnect goes when
-  the same bound has passed, or as a receiver's if an answer went out first.
+- **The last attempt is fenced like every other.** Only the peer's word ends a grant early: not a
+  hang-up, an idle or a link-lost timer, nor a redial. A granter that hangs up listens on. An Empty
+  of that attempt gives the turn back, and the Disconnect goes. A burst makes it a receiver, which
+  answers with Close. The peer's Disconnect ends the grant too. With none of them the Disconnect
+  goes when the same bound has passed.
 - **A burst read ends the grants of its turn**, or an answer due to one it could not read: the
   granter is the receiver from then on, whatever becomes of that answer and even if it claims no
   byte.
@@ -1314,9 +1316,27 @@ outlast the ten minutes, since a turn of short messages has no second burst to g
 asks for the peer's as in a transfer: who asks follows the turn, not who called.
 
 **Hanging up.** The holder keys its Disconnect. A receiver ends the transfer as it does today. A
-station Granted answers with the Disconnect. One Waiting or Silent keys nothing until its next
-Grant, or link loss; nor does one that has sent in its grant, except that its last burst's usable
-ACK makes it the holder. A redial waits behind that Disconnect.
+station Granted answers with the Disconnect. One Silent keys nothing until its next Grant, or link
+loss; nor does one that has sent in its grant, except that its last burst's usable ACK makes it the
+holder. A redial waits behind that Disconnect.
+
+One Waiting need not wait for a poll up to a minute away. Between two polls the holder listens, and
+both ends know when the next is due: as long after the Empty as the call had been idle, within the
+same limits. So the Disconnect goes early (`closeEarly`), the one frame a station keys without the
+turn, when all of this holds:
+
+- Whatever the holder may send at once behind the Empty would have shown its chirp by now.
+- The holder has read the Disconnect before its poll is due. Else the station waits for that Grant.
+- Nor does it meet the grant's next attempt, which a holder that missed the Empty makes at the end
+  of the span.
+- Nothing is heard, by the sensor where the station listens first.
+
+Items its operator queues in that very moment can still make the holder key into it. Nothing
+acknowledged is lost by that: its burst's retry gets a Close. The holder's Ident behind the
+Disconnect confirms it. Without that Ident a second Disconnect stays held, as the answer to a Grant,
+until the next poll's time is past. Measured on a clean channel, from the hang-up to the end at the
+other station: 62.5 s at worst before, 4.5 s now (54 s and 6.6 s at 500 Hz), and up to 14 s (22 s)
+where a poll is close.
 
 **Not carried.** A callee cannot ask for a turn on a call its caller did not keep open: it calls
 back.

@@ -34,9 +34,12 @@ class ControlCheck {
    public:
     ControlCheck(Acceptance kind, wire::StationHash me, wire::StationHash peer,
                  std::optional<wire::ControlCode> short_code, CallKeys keys);
+    // Beside whatever else passes, the closing Ident of `peer`, whose call has ended.
+    void awaitIdent(wire::StationHash peer) { ident_from_ = peer; }
     bool operator()(std::span<const std::uint8_t> info, const fec::CodeSpec& code) const;
 
    private:
+    bool awaitedIdent(std::span<const std::uint8_t> info, const fec::CodeSpec& code) const;
     bool shortFirstContact(std::span<const std::uint8_t> info, const fec::CodeSpec& code) const;
 
     Acceptance kind_;
@@ -46,6 +49,7 @@ class ControlCheck {
     std::uint32_t key_;          // the call's frames from the peer
     std::uint32_t request_key_;  // a call request from the peer, sealed to this station
     std::optional<wire::ControlCode> short_code_;
+    wire::StationHash ident_from_ = wire::kNoStation;
 };
 
 // The short call's signatures this station awaits (session.md, A short call): a call to it while

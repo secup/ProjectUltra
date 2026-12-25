@@ -51,6 +51,7 @@ struct AcceptanceRequest {
     // the callee whose answer is awaited (kNoStation: none).
     bool signature_calls = false;
     wire::StationHash answer_from = wire::kNoStation;
+    wire::StationHash ident_from = wire::kNoStation;  // an ended call's peer, still to name itself
     session::CallKeys keys{};  // the station's and its call's (session::CallControl::keys)
     // That frame's chirp named Short (session::CallControl::acceptanceChirp): read at this prior,
     // the CFO of the peer frame it was named from (StationCore::Impl::shortChirpPrior).

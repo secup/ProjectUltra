@@ -33,6 +33,7 @@ ControlCheck::ControlCheck(Acceptance kind, wire::StationHash me, wire::StationH
       short_code_(short_code) {}
 
 bool ControlCheck::operator()(std::span<const std::uint8_t> info, const fec::CodeSpec& code) const {
+    if (awaitedIdent(info, code)) return true;
     if (kind_ == Acceptance::None) return false;
     if (kind_ == Acceptance::FirstContact) {
         // A callee waiting for frame 3 takes the full Connect too: the caller's fallback.
@@ -54,6 +55,17 @@ bool ControlCheck::operator()(std::span<const std::uint8_t> info, const fec::Cod
     if (key != (request ? request_key_ : ident ? wire::publicKey() : key_)) return false;
     const auto expected = expectedCode(frame->body, short_code_);
     return expected && code == *expected;
+}
+
+bool ControlCheck::awaitedIdent(std::span<const std::uint8_t> info,
+                                const fec::CodeSpec& code) const {
+    if (ident_from_ == wire::kNoStation || info.size() <= wire::kCrcBytes ||
+        wire::keyOfBlock(info) != wire::publicKey())
+        return false;
+    const std::optional<wire::ControlFrame> frame = wire::openControl(info);
+    return frame && std::holds_alternative<wire::Ident>(frame->body) &&
+           frame->from == ident_from_ && frame->to == me_ &&
+           code == expectedCode(frame->body, std::nullopt);
 }
 
 // The caller is unknown until frame 3: the block names its sender, and its CRC must pass under

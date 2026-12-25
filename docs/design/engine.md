@@ -1115,7 +1115,8 @@ reads it, whatever it was sending cut off, the end still in the card included, a
 reported (`Playout::cut`, `resume`). The call ends, its unsent data dropped, and an Ident asked for before it is no longer wished; what is queued for the
 peer and not yet taken stays, as at a hang-up. The station stays up and
 listens, and answers no call until `takeCalls()`. The peer is told
-nothing and no closing Ident is keyed: session.md, An aborted call.
+nothing and no closing Ident is keyed: session.md, An aborted call. A new call may have to wait for
+who can still answer the stopped one: `StationStatus::call_waits` says why and until when.
 
 **The latest start.** A key-down carries `start_by` (audio.md): a grantee's burst whose answer would
 pass the span, a reply past its place, an ACK past the answer envelope. Playout checks it as it

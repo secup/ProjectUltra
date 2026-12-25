@@ -35,6 +35,17 @@ struct FrequencyStatus {
     std::optional<SampleTime> waiting_since;  // a call or an Ident waits for it to be clear
 };
 
+// A call that cannot key yet, however clear the frequency: the station keeps off air that others
+// were left (docs/design/session.md).
+struct CallWait {
+    enum class Why : std::uint8_t {
+        PeerMayAnswer,  // the last call's peer may still answer it, or name itself
+        CallClosing,    // the last call's end still waits for the peer's turn to be over
+    } why = Why::PeerMayAnswer;
+    std::optional<SampleTime> until{};  // on the station's clock; unknown while the call closes
+    friend bool operator==(const CallWait&, const CallWait&) = default;
+};
+
 struct StationStatus {
     session::CallState call = session::CallState::Idle;
     // A frame's chirp was heard and the frame is not decided yet, in a call or out of one.
@@ -42,6 +53,7 @@ struct StationStatus {
     // What an incoming call gets now: the settings' until takeCalls(), Off after abort().
     session::Answering answering = session::Answering::Off;
     std::optional<FrequencyStatus> frequency;  // of a station that listens first
+    std::optional<CallWait> call_waits;        // of the call being placed, nothing of it sent
     // This station keyed without its callsign, and nothing will name it by itself: after abort(),
     // or a closing Ident that missed its place. sendOwedIdent(), or the operator by voice.
     bool ident_owed = false;

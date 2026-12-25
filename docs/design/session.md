@@ -648,8 +648,17 @@ an Ident with a full Connect, changing peers and starting another signature all 
   Sending one reserves the possible return Ident through its latest start, one long frame and
   the longest recovery and guard. A missed ACK may have left the peer owing an Ident. Even
   when playout cuts the key-down, the peer may use its planned end, so the retry waits too. That
-  peer's own Connect ends the wait: it carries the callsign in the Ident's place. It is known by
-  its callsign, since another station can share its address.
+  peer's own Connect ends the wait: it carries the callsign in the Ident's place. So does the
+  Ident itself once heard, which an idle station therefore accepts from that peer while it waits
+  (`ControlCheck`'s `ident_from`). Either is known by its callsign, since another station can share
+  the address. A short call's signature ends no wait: it names no caller. One heard behind the Ident
+  finds the air free and is answered, so a station can be called back at once; if the Ident was
+  missed, the signature is refused as before.
+- A Connect or a signature cut before its chirp was over leaves no reply to wait for: no station can
+  have read it (`mayHaveBeenRead`). Any later cut counts as read, since a callee knows most bits of a
+  signature to it.
+- A grant whose call this station left holds the air to the end of its span, or until the peer gives
+  the turn back or leaves too (link.md, Turn hand-over).
 - Leaving an exchange with a reply pending reserves through `missedAnswerOver` of the reply's
   deadline. An outstanding report supplies that deadline even after hang-up. A whole callsign
   clears the debt, while an unreported signature can still require an Ident.
@@ -668,6 +677,10 @@ An idle station takes a call only if these reservations end by its answer's firs
 answer signature (a ConnectAck replaces it), or a key-down not yet reported. Else the answer could
 pass the caller's reply window. The call opens nothing
 then, and a retry heard once the air is free is answered.
+
+A call placed while these reservations stand waits for them, up to 42 s behind a stopped short call
+(52 s at 500 Hz): the callee may have answered it and will name itself. `StationStatus::call_waits`
+has the reason and the time it is over.
 
 This bound assumes a station meeting the reply envelope. Before setup, a candidate at the
 deadline can need at most one long frame to read. The short-call detector's `maxReportLag`

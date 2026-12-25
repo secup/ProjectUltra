@@ -10,6 +10,9 @@
 #include "engine/data_geometry.hpp"
 #include "engine/station_impl.hpp"
 #include "link/turn_timing.hpp"
+#include "session/turn_keeper.hpp"
+#include "sync/chirp.hpp"
+#include "wire/reply_timing.hpp"
 
 namespace ultra::engine {
 
@@ -54,7 +57,53 @@ void StationCore::Impl::enterClosing() {
         closing_until = last_evidence + kLinkLostSamples;
         if (outcome_due) reportFailure(step_from, TransferEnd::HungUp);
     }
+    // Heard again since its Empty, the peer has named itself ahead of a Grant.
+    closing_between_polls = closing_turns.state() == session::TurnState::Waiting &&
+                            (!keyed.empty() || calls->lastPeerStart() < empty_end);
     calls->hangUp({.ending = session::CallClose::Ending::Receiving});
+    // A granter's keys once the span is over, or as soon as the peer gives the turn back.
+    if (closing_turns.state() != session::TurnState::Granting) calls->retimeDisconnect(kHeldJob);
+}
+
+// Between two polls the turn's holder listens, so the Disconnect of a station that said Empty need
+// not wait for the next Grant: it goes once nothing the peer sends behind that Empty can still
+// begin, if the peer reads it before it polls. The peer's Ident in answer confirms it. The held one
+// stays for a Grant that shows it was missed, until that Grant's time is past.
+void StationCore::Impl::closeEarly(SampleTime take_until) {
+    if (!closing || !closing_between_polls || !mayKey(take_until)) return;
+    const SampleTime poll = empty_end + pollAfter(empty_end - content_at);
+    const SampleTime frame =
+        session::CallControl::longFrameSamples(data_band) + wire::kMaxAnswerLateness;
+    if (take_until + frame > poll) {
+        closing_between_polls = false;
+        return;
+    }
+    // Had the peer missed the Empty, its next attempt is due apart from any poll.
+    const SampleTime again = closing_turns.nextAttempt();
+    const bool meets = take_until + frame > again && step_from < again + frame;
+    const SampleTime chirp =
+        2 * sync::sweepSpacingSamples(sync::chirpOf(data_band, sync::ChirpLength::Full));
+    const SampleTime quiet = link::replyWindow(empty_end, closing_timing.my_deaf_after).latest +
+                             chirp + kAnalyticDelayBound;
+    if (meets || step_from < quiet ||
+        !keysNow(std::max(calls->airFreeAt(), turn_held_until), take_until) || !nobodyHeard())
+        return;
+    calls->sendDisconnectEarly(step_from);
+    closed_early = step_from;
+    closing_until = std::min(closing_until, poll + pollAfter(0) + frame);
+    closing_between_polls = false;
+}
+
+// A burst of the turn was read, or an answer to one is due: the peer has the turn. A closing
+// granter is then a receiver like any: it answers with Close, its Disconnect held.
+void StationCore::Impl::turnHeard() {
+    session::TurnKeeper& turns = whoseTurn();
+    const bool gave = turns.state() == session::TurnState::Granting;
+    turns.burstHeard();
+    if (!closing) return;
+    closing_between_polls = false;
+    if (!gave) return;
+    calls->air().grantOver();
     calls->retimeDisconnect(kHeldJob);
 }
 
@@ -74,6 +123,8 @@ void StationCore::Impl::abortCall(std::uint32_t cut) {
 void StationCore::Impl::endClosing() {
     closing = false;
     closing_ask.reset();
+    closing_between_polls = false;
+    closed_early.reset();
     if (data_tx) traceRetirement();
     data_tx.reset();
     data_rx.reset();
@@ -86,15 +137,21 @@ void StationCore::Impl::endClosing() {
 
 // The peer gives the closing call's station the turn, by the rules of any Grant: the held
 // Disconnect is its answer, in an answer's place. One that misses it is never keyed, and the peer's
-// grants run out.
-bool StationCore::Impl::closingGranted(const wire::ControlFrame& frame, SampleTime end) {
+// grants run out. Or it gives back the turn this station had granted: the Disconnect goes.
+bool StationCore::Impl::closingTurnWord(const wire::ControlFrame& frame, SampleTime end) {
     const auto* word = std::get_if<wire::TurnOver>(&frame.body);
-    if (!word || word->word != wire::TurnWord::Grant || lacks(data_band, word->rung)) return false;
+    if (!word || lacks(data_band, word->rung)) return false;
     const SampleTime deaf_after = samplesFromMs(word->deaf_after_ms);
     const link::GrantTiming timing =
         grantTiming(data_band, word->rung, deaf_after, closing_timing.my_deaf_after);
     if (!closing_turns.heard(*word, end, timing)) return false;
-    calls->answerWithDisconnect(link::replyNotBefore(end, deaf_after), closing_turns);
+    const SampleTime free_at = link::replyNotBefore(end, deaf_after);
+    if (word->word == wire::TurnWord::Grant) {
+        calls->answerWithDisconnect(free_at, closing_turns);
+    } else {
+        calls->air().grantOver();
+        calls->holdJobsUntil(free_at);
+    }
     endClosing();
     return true;
 }
@@ -126,7 +183,14 @@ bool StationCore::Impl::closingHeard(const session::Heard& heard) {
             samplesFromMs(std::get<wire::ShortConnect>(frame.body).deaf_after_ms);
         repeatAck(heard.start, link::replyNotBefore(heard_until, deaf_after));
     }
-    if (frame.seq == closing_seq && closingGranted(frame, heard_until)) return true;
+    if (frame.seq == closing_seq && closingTurnWord(frame, heard_until)) return true;
+    // It names itself behind the Disconnect it heard: session's, which waits for that Ident.
+    if (closed_early && heard.start > *closed_early &&
+        std::holds_alternative<wire::Ident>(frame.body)) {
+        calls->dropDisconnect(true);
+        endClosing();
+        return false;
+    }
     if (!std::holds_alternative<wire::Disconnect>(frame.body) || frame.seq != closing_seq)
         return true;
     // The peer's Ident follows its Disconnect on the same key-down.
@@ -144,6 +208,10 @@ bool StationCore::Impl::closingHeard(const session::Heard& heard) {
 // queued call key instead).
 bool StationCore::Impl::closingHolds(SampleTime decided_through) {
     if (!closing) return false;
+    if (closing_turns.state() == session::TurnState::Granting && !calls->disconnectQueued()) {
+        endClosing();  // the span passed without a word
+        return true;
+    }
     if (decided_through > closing_until && acks_due.empty() && keyed.empty()) {
         // A sender's Ident has its place, as after any lost call (lostCallClose).
         calls->dropDisconnect(

@@ -16,6 +16,7 @@
 #include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "session/air_holds.hpp"
 #include "session/call_naming.hpp"
 #include "session/call_records.hpp"
 #include "session/call_settings.hpp"
@@ -77,6 +78,9 @@ class CallControl {
     // or the peer gave the call up): its Ident goes alone if this station still owes one. A call
     // begun and cancelled since does not change whom it names, or its band.
     void dropDisconnect(bool peer_ended, SampleTime start_by = kNoLatest);
+    // The held Disconnect goes now, and once more in answer to a Grant that shows it was missed.
+    void sendDisconnectEarly(SampleTime not_before);
+    bool disconnectQueued() const;
     // A key-down of the engine's (DATA, an ACK) reached the air: it carried no callsign.
     void keyedWithoutCallsign(SampleTime frame_end) { naming_.keyed(false, frame_end); }
     // The DATA's sender in a long call (CallNaming): whether its Ident goes before the burst due at
@@ -92,9 +96,10 @@ class CallControl {
     SampleTime closingIdentBy(Band band, SampleTime heard, SampleTime waited) const;
     SampleTime closingIdentRoom(SampleTime waited) const;
     SampleTime namingOver() const { return naming_.over(); }
-    // Air still owed to a previous turn, even across a redial to another station.
-    void holdJobsUntil(SampleTime free_at) { air_free_at_ = std::max(air_free_at_, free_at); }
-    SampleTime airFreeAt() const { return std::max(air_free_at_, return_ident_.until); }
+    AirHolds& air() { return holds_; }  // what a previous turn is owed, even across a redial
+    void holdJobsUntil(SampleTime free_at) { holds_.hold(free_at); }
+    SampleTime airFreeAt() const { return holds_.freeAt(); }
+    bool callUnsent() const;  // Calling: its first frame is still queued
     // A held Disconnect never keys, but dropping it may release an Ident or a redial.
     bool closingWork() const;
 
@@ -238,12 +243,10 @@ class CallControl {
     void expireWaiting(SampleTime through);
     NextConnect nextConnect(Band b, SampleTime heard_end, SampleTime deaf, SampleTime held) const;
     bool canAnswerCrossed(const Heard& heard) const;
-    bool callUnsent() const;  // Calling: its first frame is still queued
     // Whether an answer may start at `due`, its first legal moment: every reservation of the air is
     // over, and nothing committed goes first or, on the air, may still extend one. An answer that
     // `names_me` takes a closing Ident's place (queue).
     bool airFreeBy(SampleTime due, bool names_me) const;
-    void endReturnIdentWait(const wire::Callsign& caller, SampleTime due);
     void waitForCrossedAnswer(const Heard& heard);
     void answerAgain(const Heard& heard);
     void queueAck();
@@ -309,8 +312,7 @@ class CallControl {
     SampleTime calleeIdentOver(Band band, SampleTime answer_end, SampleTime deaf_after,
                                std::optional<RungCode> cap) const;
     void leaveReplyTurn();
-    // The latest start of the peer's reply to a frame this station sent (link::replyWindow), at
-    // the later of its own deafness and the one it announced, and this call's slack.
+    // The latest start of the peer's reply to a frame this station sent (link::replyWindow).
     SampleTime replyLatest(const Sent& sent, SampleTime announced) const;
     void shortTimeOut(SampleTime deadline, SampleTime decided_through);
     std::uint8_t deafClass() const;
@@ -320,8 +322,7 @@ class CallControl {
     static constexpr std::uint64_t kBackoffSlots = 2;
     SampleTime exchangeSamples(Band band, SampleTime deaf_after) const;
     void withholdCrossedAnswer(SampleTime heard_end, SampleTime envelope);
-    // When the peer, heard ending at `heard_end`, hears again (link::replyNotBefore at its
-    // deaf-after).
+    // When the peer, heard ending at `heard_end`, hears again (link::replyNotBefore).
     SampleTime peerFreeAfter(SampleTime heard_end) const;
     // When an answer this station may have missed, started by `deadline`, has surely ended and its
     // sender hears again: a long frame, then the wire's longest deaf-after (the sender's: unheard).
@@ -360,9 +361,8 @@ class CallControl {
         -std::numeric_limits<double>::infinity();  // and its chirp's channel SNR
     SampleTime peer_free_at_ = 0;   // the peer hears again (its last frame + deaf-after)
     std::uint16_t asked_turn_ = 0;  // the last turn it named itself behind, ahead of its Grant
-    SampleTime air_free_at_ = 0;    // independent of the current peer, exchange and queue
-    ReturnIdent return_ident_;
-    bool peer_in_call_ = false;  // this station ended its last call: the peer may still be in it
+    AirHolds holds_;                // independent of the current peer, exchange and queue
+    bool peer_in_call_ = false;     // this station ended its last call: the peer may still be in it
     SampleTime callee_ident_until_ = 0;      // only if abandoning a short attempt
     SampleTime peer_deaf_after_ = 0;         // as the peer's latest frame announced it
     bool setup_published_ = false;           // this exchange's DataSetup

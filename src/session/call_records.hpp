@@ -44,6 +44,9 @@ struct TakenJob {
     std::optional<link::GrantTiming> grant{};  // a Grant's: the air it promises
 };
 
+// Whether a station can have read a call's frame that was cut short (call_timing.cpp).
+bool mayHaveBeenRead(const TakenJob& taken, const Sent& sent);
+
 // Incoming calls (call_incoming.cpp): a station whose Connects wait for the operator.
 struct WaitingCall {
     IncomingCall call;
@@ -60,12 +63,6 @@ struct WaitingCall {
 struct NextConnect {
     SampleTime first;
     SampleTime last;
-};
-
-// The Ident a station may still send after a Disconnect or a closing Ident, and by when it is over.
-struct ReturnIdent {
-    std::optional<wire::Callsign> from;  // unknown: no Connect ends the wait
-    SampleTime until = 0;
 };
 
 // Where a short call stands (none: the full exchange, or no call).
