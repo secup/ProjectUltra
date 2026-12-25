@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 #include "check.hpp"
 #include "wire/station.hpp"
@@ -76,6 +77,16 @@ ULTRA_TEST(theKeyDependsOnTheDirection) {
     const StationHash b = hashOf("W1AW");
     CHECK(pairKey(a, b) == 0x2DEDF5DBU);
     CHECK(pairKey(b, a) == 0xBA8D9B42U);
+}
+
+ULTRA_TEST(theCalleesKeyIsFoundFromAPairKey) {
+    const StationHash a = hashOf("VE2ABC");
+    const StationHash b = hashOf("W1AW");
+    constexpr std::uint32_t kKey = 0xFFFFFFF0U;  // near the end of the range
+    const std::uint32_t pair = callPairKey(a, b, kKey);
+    constexpr std::uint64_t kAll = std::uint64_t{1} << 32;
+    CHECK(calleeKeysOf(a, b, pair, kAll - 4096, 4096) == std::vector{kKey});
+    CHECK(calleeKeysOf(b, a, pair, kAll - 4096, 4096).empty());
 }
 
 ULTRA_TEST(thePublicKeyIsTheReservedPairs) {

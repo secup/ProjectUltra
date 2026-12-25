@@ -157,9 +157,27 @@ std::uint32_t callsignKey(const Callsign& callsign) {
     return static_cast<std::uint32_t>(splitmix64Next(state));
 }
 
-std::uint32_t callPairKey(StationHash from, StationHash to, std::uint32_t callee_key) {
-    std::uint64_t state = (std::uint64_t{pairKey(from, to)} << 32) | std::uint64_t{callee_key};
+namespace {
+
+std::uint32_t bindToCallee(std::uint32_t pair_key, std::uint32_t callee_key) {
+    std::uint64_t state = (std::uint64_t{pair_key} << 32) | std::uint64_t{callee_key};
     return static_cast<std::uint32_t>(splitmix64Next(state));
+}
+
+}  // namespace
+
+std::uint32_t callPairKey(StationHash from, StationHash to, std::uint32_t callee_key) {
+    return bindToCallee(pairKey(from, to), callee_key);
+}
+
+std::vector<std::uint32_t> calleeKeysOf(StationHash from, StationHash to, std::uint32_t pair_key,
+                                        std::uint64_t first, std::uint64_t count) {
+    const std::uint32_t pair = pairKey(from, to);
+    std::vector<std::uint32_t> found;
+    for (std::uint64_t key = first; key < first + count; ++key)
+        if (bindToCallee(pair, static_cast<std::uint32_t>(key)) == pair_key)
+            found.push_back(static_cast<std::uint32_t>(key));
+    return found;
 }
 
 std::uint32_t publicKey() {

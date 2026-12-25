@@ -11,6 +11,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace ultra::wire {
 
@@ -74,6 +75,12 @@ std::uint32_t callsignKey(const Callsign& callsign);
 // callsign, and the callee is that station. A twin of the callee, which the hashes alone let
 // through, fails every check of the call as noise does.
 std::uint32_t callPairKey(StationHash from, StationHash to, std::uint32_t callee_key);
+
+// The callee keys among the `count` from `first` on that give `pair_key` in callPairKey. The mix
+// does not invert, so a listener that read one direction's key finds the callee's, and with it the
+// other direction's, by trying all 2^32: about one false one comes with the right one.
+std::vector<std::uint32_t> calleeKeysOf(StationHash from, StationHash to, std::uint32_t pair_key,
+                                        std::uint64_t first, std::uint64_t count);
 
 // A call's key for one kind of block: the pair key mixed with the call's seq (its Connect's, which
 // the ConnectAck echoes) under a 16-bit domain tag. Two calls between the same stations share a
