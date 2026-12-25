@@ -4,6 +4,7 @@
 // at a command. It speaks what Hamlib's network model asks of one.
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -31,6 +32,7 @@ class FakeRigctld {
     std::atomic<bool> tells_mode{true};      // or cannot read it
     std::atomic<int> delay_ms{0};            // before every answer
     std::atomic<bool> stuck{false};          // it transmits, whatever it is told
+    std::atomic<int> lingers_ms{0};          // it transmits so long after its release
     std::atomic<bool> sticks_at_key{false};  // so from its next key-up on
     std::atomic<bool> keyed{false};          // the radio, as last told
     std::atomic<bool> muted{false};          // it takes the key command, and transmits nothing
@@ -50,6 +52,7 @@ class FakeRigctld {
     std::string answerTo(const std::string& line);
     std::unique_ptr<Net> net_;
     std::uint16_t port_ = 0;
+    std::chrono::steady_clock::time_point released_{};  // the last time; the thread's own
     std::atomic<bool> stop_{false};
     std::thread thread_;
 };

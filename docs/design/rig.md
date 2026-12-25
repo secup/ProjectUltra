@@ -136,6 +136,8 @@ row, since a VOX radio may still hang, set `RadioState::alarm`, which a frontend
 else. For a radio it cannot ask Hamlib answers with what it last sent itself: `RadioModel::tells_ptt`
 is false there, no reading is given, and only a release that was taken counts.
 
+Two readings count as two when they are 0.3 s apart: nearer, both may see one relay that falls late.
+
 **`RadioState::receives`** is the other certainty: the radio said twice in a row that it receives,
 since it was last connected, keyed or released. One reading, or the lack of an alarm, is no word of
 it.

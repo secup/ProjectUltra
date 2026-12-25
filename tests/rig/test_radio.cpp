@@ -322,7 +322,9 @@ ULTRA_TEST(aRadioThatTransmitsThoughReleasedRaisesTheAlarm) {
     CHECK(net.radio().state().alarm.empty());
     rigctld.stuck = true;
     read();
-    CHECK(net.radio().state().alarm.empty());  // once may be a VOX radio's hang
+    read();  // two answers a moment apart are one: a VOX radio's hang, or a relay that falls late
+    CHECK(net.radio().state().alarm.empty() && !net.radio().state().receives);
+    std::this_thread::sleep_for(kSettles);
     read();
     CHECK(net.radio().state().alarm == kStuckOnAir);
 }
@@ -335,6 +337,7 @@ ULTRA_TEST(aRadioReceivesOnceItSaysSoTwiceAfterItsRelease) {
         CHECK(net && net.radio().state().receives);
         if (!net) return;
         const auto look = [&net] {
+            std::this_thread::sleep_for(kSettles);
             CHECK(net.radio().refresh());
             finishWish(net);
             return net.radio().state().receives;
