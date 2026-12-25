@@ -176,7 +176,23 @@ then lines of the CAT port itself. Without Hamlib the build leaves `app` out.
 
 `Radio` holds the card, the `PttLine` that follows its PTT, and the radio on CAT, for the window, the
 host interface and `station_live` alike, and lets the radio go before the card stops. `open` takes
-the card; `connect` reaches the radio, which on CAT may take seconds.
+the card; `connect` reaches the radio, which on CAT may take seconds. The controller then does it on
+a thread of its own: `start()` returns at once, `Power::Connecting` stands until `update()` finds the
+station On, or Off again with the reason in `takeRefusal()`. Stopped meanwhile, it never runs.
+
+A radio on CAT is in the snapshot as `rig::RadioState` has it, for every frontend. A silent one is
+shown with its error and its last frequency, and the station goes on: what cannot be keyed ends it.
+
+- **A call waits for the radio's last command** (`rig::Radio::readyToCall`), some tenths of a second
+  as a rule. It is Calling meanwhile, with `waits_for_radio`, and can be hung up. After three seconds,
+  or when another station's call comes first, it is given up and `takeRefusal()` says why.
+- **`tuneRadio`** sets the frequency, the mode or both, with the station on and no call up.
+- **`testRadio`** keys the radio for a moment with no sound, the station off, once the operator has
+  said that it may (`RadioTest`). It is the station's own path, a `Radio` whose card plays nothing:
+  0.4 s from the radio's answer, released no later than 0.9 s after the key-up was sent, or as soon as
+  a slower command returns. `Power::Testing` stands meanwhile. The result says what happened, how long
+  the slower command took and what the radio reads after. A serial line answers nothing, so the
+  operator is told to look at the radio, and VOX has nothing to test.
 
 Only the selected keying method sets the timing. A station on VOX keeps the command latency,
 switching time and tail in the file without checking their ranges or converting them to samples.
@@ -190,6 +206,10 @@ that come into use. Every value must still parse when the file is read.
   nothing else ends it, neither other settings nor closing the window again, which stays open and
   says why. No station starts before that, on this radio or another. A start that fails says the
   same of a switch that did not answer.
+- **A radio that says it transmits though it was released** (`rig::RadioState::alarm`) raises the same
+  warning, with `says_it_transmits` and in the radio's own words. Its switch answers, so the station
+  stays on, but places no call; the warning ends when the radio says that it receives. Once the
+  station is off, only the operator's word ends it, as above.
 - **Any other fault** of the switch turns the station off, as a card's does, with the reason: the
   radio was released.
 - **How long a command takes** is assumed until measured: `slowest_command_ms` is the longest so far,
@@ -238,6 +258,13 @@ without SDL2 only the window is not built.
   asks it about the whole draft, and marks every page that holds one of the settings it names. The
   sound's latencies and the radio's times share one limit, so past it both pages are marked.
   Save then turns to such a page, if none is shown. No page scrolls at the least window size.
+- **The radio's page** (`RadioPage`, `RadioChooser`) shows only the rows that the chosen radio has. Its
+  radio is one of Hamlib's list, found by typing any part of its name; one this program cannot use, or
+  that no command keys, says why. Another radio takes nothing over from the one before but a port of
+  the same kind.
+- **The radio's dial** is in the header (`DialPanel`), and only with a radio on CAT that has said where
+  it is: grey once its reading is old, the mode amber where it is not an upper-sideband one. A click
+  sets the frequency, as a number in MHz, kHz or Hz (`app/frequency.hpp`), and the mode.
 - **The log's entries** are marked by click, Shift and Ctrl or Cmd, and deleted by button or key. One
   queued entry, or what was sent and is done, goes unasked; several queued, or anything received, is
   asked about once.

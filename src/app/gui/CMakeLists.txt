@@ -15,9 +15,11 @@ if(NOT TARGET ultra_imgui)
   return()
 endif()
 
-add_library(ultra_window STATIC alerts_panel.cpp callers_panel.cpp checks.cpp choices.cpp constellation_panel.cpp form.cpp
-                                 heard_panel.cpp keying_fields.cpp log_panel.cpp settings_panel.cpp
-                                 style.cpp texture.cpp transfer_panel.cpp view.cpp waterfall_panel.cpp window.cpp)
+add_library(ultra_window STATIC alerts_panel.cpp callers_panel.cpp checks.cpp choices.cpp
+                                 constellation_panel.cpp form.cpp heard_panel.cpp dial_panel.cpp
+                                 radio_chooser.cpp radio_page.cpp log_panel.cpp settings_panel.cpp
+                                 style.cpp texture.cpp transfer_panel.cpp view.cpp
+                                 waterfall_panel.cpp window.cpp)
 target_link_libraries(ultra_window PUBLIC ultra_desk ultra_imgui)
 ultra_apply_standards(ultra_window)
 

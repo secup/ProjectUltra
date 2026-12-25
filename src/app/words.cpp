@@ -55,6 +55,10 @@ bool continues(char byte) {
 Headline headlineOf(const StationSnapshot& snapshot, session::Answering answering) {
     const CallStatus& call = snapshot.call;
     if (snapshot.power == Power::Off) return {StationState::Off, "Off", {}};
+    if (snapshot.power == Power::Connecting)
+        return {StationState::Connecting, "Connecting to the radio", "This can take some seconds"};
+    if (snapshot.power == Power::Testing)
+        return {StationState::Testing, "Testing the radio", "It transmits for a moment"};
     std::string with;
     if (call.phase == CallPhase::Calling) with = onLine("Calling ", call.peer);
     if (call.phase == CallPhase::Connected) with = onLine("In contact with ", call.peer);
@@ -64,7 +68,9 @@ Headline headlineOf(const StationSnapshot& snapshot, session::Answering answerin
                 stopping ? "The station stops after its last transmission" : with};
     if (stopping)
         return {StationState::Stopping, "Stopping", "Ending the call and its last transmission"};
-    if (call.phase == CallPhase::Calling) return {StationState::Calling, with, {}};
+    if (call.phase == CallPhase::Calling)
+        return {StationState::Calling, with,
+                snapshot.waits_for_radio ? "Waiting for the radio to finish its last command" : ""};
     if (call.phase == CallPhase::Connected) return {StationState::InContact, with, {}};
     return {StationState::Listening, "Listening", whenCalled(answering)};
 }
@@ -98,7 +104,7 @@ std::string keyingText(audio::PttKind kind) {
         case audio::PttKind::SerialDtr:
             return "Serial port, DTR";
         case audio::PttKind::Cat:
-            return "CAT (the radio's own command)";
+            return "CAT (its own command)";
     }
     return "?";
 }

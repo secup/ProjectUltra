@@ -25,6 +25,9 @@ Desk::Desk(StationController& station, std::filesystem::path settings_file)
 
 void Desk::update() {
     station_.update();
+    if (const std::string late = station_.takeRefusal(); !late.empty()) refuse(late);
+    const std::optional<rig::RadioState>& radio = station_.snapshot().radio;
+    if (!radio || radio->error.empty()) dismissed_.clear();
     spectrum_.listenOn(station_.settings().band);
     spectrum_.sendAt(station_.settings().tx_level);
     HeardBlock block;
@@ -71,6 +74,25 @@ void Desk::call() {
 void Desk::hangUp() {
     std::string error;
     took(station_.hangUp(error), error);
+}
+
+void Desk::tune(std::int64_t frequency_hz, const std::string& mode) {
+    std::string error;
+    took(station_.tuneRadio(frequency_hz, mode, error), error);
+}
+
+bool Desk::testRadio(const OperatorSettings& settings, std::string& error) {
+    return station_.testRadio(settings, error);
+}
+
+std::string Desk::radioTrouble() const {
+    const std::optional<rig::RadioState>& radio = station_.snapshot().radio;
+    const bool told = !radio || station_.snapshot().power == Power::Off;
+    return told || radio->error == dismissed_ ? std::string{} : radio->error;
+}
+
+void Desk::dismissTrouble() {
+    dismissed_ = radioTrouble();
 }
 
 void Desk::setAnswering(session::Answering answering) {

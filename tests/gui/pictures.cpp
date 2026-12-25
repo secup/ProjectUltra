@@ -362,6 +362,7 @@ int run(const Canvas& canvas, const std::filesystem::path& folder) {
     Pictures pictures(*window, folder);
     theLog(pictures);
     theOperatorsPart(pictures);
+    theRadio(pictures);
     SimulatedStations on;
     theCaller(on, pictures);
     theReceiver(Band::Wide, pictures, "10-receiving");

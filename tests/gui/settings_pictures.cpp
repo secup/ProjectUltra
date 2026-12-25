@@ -131,9 +131,18 @@ void theFullPages(Pictures& pictures) {
     theSettingsOf(pictures, settings, SettingsPage::Limits, "63-settings-limits");
     settings.ptt = {.kind = audio::PttKind::SerialRts, .port = "/dev/cu.usbserial-10"};
     theSettingsOf(pictures, settings, SettingsPage::Radio, "64-settings-rts");
+    settings.radio = "Icom IC-7300";
+    theSettingsOf(pictures, settings, SettingsPage::Radio, "69-settings-rts-and-cat");
     settings.ptt.kind = audio::PttKind::Cat;
+    settings.cat_lines = "high";
+    theSettingsOf(pictures, settings, SettingsPage::Radio, "70-settings-cat");
     settings.command_latency_ms = 5000.0;
     theSettingsOf(pictures, settings, SettingsPage::Radio, "65-settings-radio-wrong");
+    settings.command_latency_ms.reset();
+    settings.radio = "2";
+    settings.ptt.port = "shack:4532";
+    settings.cat_lines.clear();
+    theSettingsOf(pictures, settings, SettingsPage::Radio, "71-settings-network-radio");
 }
 
 // What a new operator sees: only what they must set.

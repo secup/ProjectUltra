@@ -299,9 +299,9 @@ an operator places has a number, which its events carry, and every item it took 
 a hang-up's included (engine.md, A call's number; Windows).
 PTT by a serial port's RTS or DTR line is written ([audio.md](docs/design/audio.md#ptt); Windows);
 a command that hangs is told while it does. CAT through Hamlib, a running rigctld included, with the
-radio's frequency and mode and its settings as text, is written below the window
-([rig.md](docs/design/rig.md); Mac): next, its settings page, the frequency in the header and a test
-button. Then a try against a real serial interface, on a dummy load and by the steps in rig.md,
+radio's frequency and mode, is written up to the window: the radio's page with its test, and its dial
+in the header ([rig.md](docs/design/rig.md), [app.md](docs/design/app.md#keying); Mac). Next, a try
+against a real serial interface, on a dummy load and by the steps in rig.md,
 Before the first connection. A recording of all a station hears and plays, off by default, is written
 ([audio.md](docs/design/audio.md#recording); Windows).
 

@@ -27,6 +27,8 @@ ImVec4 backOf(StationState state) {
             return {0.74F, 0.13F, 0.11F, 1.0F};
         case StationState::InContact:
             return {0.12F, 0.38F, 0.22F, 1.0F};
+        case StationState::Connecting:
+        case StationState::Testing:
         case StationState::Calling:
         case StationState::Stopping:
             return {0.45F, 0.32F, 0.08F, 1.0F};
@@ -137,6 +139,9 @@ void View::warnings() {
               "Closing once the station's last transmission is out. Close the window again to "
               "stop at once.",
               colour::kRefusalBack, false);
+    if (const std::string trouble = desk_.radioTrouble();
+        !trouble.empty() && strip("radio", sentence(trouble), colour::kRefusalBack, true))
+        desk_.dismissTrouble();
     if (!desk_.refusal().empty() &&
         strip("refusal", sentence(desk_.refusal()), colour::kRefusalBack, true))
         desk_.dismiss();
@@ -150,11 +155,17 @@ void View::header() {
     if (beginPanel("state", 2.0F * (ImGui::GetFrameHeight() + style.WindowPadding.y) +
                                 style.ItemSpacing.y)) {
         const float controls_at = rightEdge() - em(25.0F);
+        const bool dial = DialPanel::shown(desk_);
+        const float dial_at = controls_at - (dial ? em(kDialWidth) : 0.0F);
         ImGui::BeginGroup();
-        const float room = controls_at - ImGui::GetCursorPosX() - em(1.0F);
+        const float room = dial_at - ImGui::GetCursorPosX() - em(1.0F);
         fitted(headline.text, 1.9F, room);
         fitted(headline.detail, 1.0F, room);
         ImGui::EndGroup();
+        if (dial) {
+            ImGui::SameLine(dial_at);
+            dial_.draw(desk_);
+        }
         ImGui::SameLine(controls_at);
         controls();
     }
@@ -214,11 +225,11 @@ void View::controls() {
     ImGui::SameLine(em(17.0F));
     if (ImGui::Button("Settings", {em(8.0F), 0.0F})) openSettings();
     ImGui::EndDisabled();
-    ImGui::BeginDisabled(power == Power::Stopping);
+    ImGui::BeginDisabled(power == Power::Stopping || power == Power::Testing);
     session::Answering answering = desk_.station().answering();
     if (chooseAnswering(answering, em(16.0F))) desk_.setAnswering(answering);
     ImGui::SameLine(em(17.0F));
-    if (power == Power::Off) {
+    if (power == Power::Off || power == Power::Testing) {
         if (ImGui::Button("Turn on", {em(8.0F), 0.0F})) desk_.turnOn();
     } else if (ImGui::Button("Turn off", {em(8.0F), 0.0F})) {
         desk_.turnOff();

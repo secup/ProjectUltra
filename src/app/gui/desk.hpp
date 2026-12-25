@@ -40,6 +40,10 @@ class Desk {
     void stopAtOnce();
     void call();
     void hangUp();
+    // The radio on CAT; `mode` by Hamlib's name, empty to leave it.
+    void tune(std::int64_t frequency_hz, const std::string& mode);
+    // Once the operator has said that the radio may transmit. False, and `error`, when none began.
+    bool testRadio(const OperatorSettings& settings, std::string& error);
     void setAnswering(session::Answering answering);
     void accept(const std::string& caller);
     void refuseCaller(const std::string& caller);
@@ -68,6 +72,9 @@ class Desk {
     const std::string& refusal() const { return refusal_; }
     void refuse(const std::string& why) { refusal_ = why; }
     void dismiss() { refusal_.clear(); }
+    // What is wrong with the radio on CAT, until it is dismissed or something else is.
+    std::string radioTrouble() const;
+    void dismissTrouble();
 
     // The operator closed the window: the station stops first, and closing again stops it at once.
     void close();
@@ -91,6 +98,7 @@ class Desk {
     Spectrum spectrum_;
     InputLevel level_;
     std::string refusal_;
+    std::string dismissed_;  // the radio's trouble that the operator has read
     bool closing_ = false;
 };
 

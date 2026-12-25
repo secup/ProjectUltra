@@ -6,7 +6,6 @@
 
 #include "app/gui/choices.hpp"
 #include "app/gui/form.hpp"
-#include "app/gui/keying_fields.hpp"
 #include "app/gui/style.hpp"
 #include "app/words.hpp"
 
@@ -41,7 +40,7 @@ void SettingsPanel::open(const OperatorSettings& settings, SettingsPage page) {
     opening_ = true;
     turn_to_ = page;
     sound_times_ = settings.input_latency_ms || settings.output_latency_ms;
-    radio_times_ = !usualKeyingTimes(settings);
+    radio_.open(settings);
 }
 
 void SettingsPanel::listDevices() {
@@ -96,20 +95,20 @@ void SettingsPanel::limits() {
     }
 }
 
-void SettingsPanel::fields(const StationSnapshot& now) {
+void SettingsPanel::fields(Desk& desk) {
     switch (page_) {
         case SettingsPage::Station:
             return station();
         case SettingsPage::Sound:
             return sound();
         case SettingsPage::Radio:
-            return drawKeyingFields(draft_, devices_.ports, now.slowest_command_ms, radio_times_);
+            return radio_.draw(draft_, devices_.ports, desk);
         case SettingsPage::Limits:
             return limits();
     }
 }
 
-void SettingsPanel::pages(const PageFaults& faults, const StationSnapshot& now) {
+void SettingsPanel::pages(const PageFaults& faults, Desk& desk) {
     const std::optional<SettingsPage> turn_to = std::exchange(turn_to_, std::nullopt);
     if (turn_to) page_ = *turn_to;
     if (ImGui::BeginTabBar("pages")) {
@@ -119,7 +118,7 @@ void SettingsPanel::pages(const PageFaults& faults, const StationSnapshot& now) 
         ImGui::EndTabBar();
     }
     if (ImGui::BeginChild("page", {0.0F, em(kPageHeight)})) {
-        fields(now);
+        fields(desk);
         if (const std::string& fault = faults.at(indexOf(page_)); !fault.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, colour::kBad);
             ImGui::TextWrapped("%s", sentence(fault).c_str());
@@ -130,7 +129,10 @@ void SettingsPanel::pages(const PageFaults& faults, const StationSnapshot& now) 
 }
 
 void SettingsPanel::buttons(const PageFaults& faults, Desk& desk) {
-    if (ImGui::Button("Save", {em(7.0F), 0.0F})) {
+    ImGui::BeginDisabled(desk.station().snapshot().power != Power::Off);  // a test runs on them
+    const bool save = ImGui::Button("Save", {em(7.0F), 0.0F});
+    ImGui::EndDisabled();
+    if (save) {
         const auto wrong = std::ranges::find_if_not(faults, &std::string::empty);
         if (!faults.at(indexOf(page_)).empty())
             turn_to_ = page_;  // said there already
@@ -140,7 +142,7 @@ void SettingsPanel::buttons(const PageFaults& faults, Desk& desk) {
             ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();
-    if (ImGui::Button("Cancel", {em(7.0F), 0.0F}) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+    if (ImGui::Button("Cancel", {em(7.0F), 0.0F}) || ImGui::Shortcut(ImGuiKey_Escape))
         ImGui::CloseCurrentPopup();
     if (page_ != SettingsPage::Sound && page_ != SettingsPage::Radio) return;
     ImGui::SameLine();
@@ -155,7 +157,7 @@ void SettingsPanel::draw(Desk& desk) {
     ImGui::SetNextWindowSizeConstraints({0.0F, 0.0F}, {view->Size.x, view->Size.y * 0.95F});
     if (!ImGui::BeginPopupModal(kTitle, nullptr, ImGuiWindowFlags_NoMove)) return;
     const PageFaults faults = faultsIn(draft_);
-    pages(faults, desk.station().snapshot());
+    pages(faults, desk);
     if (!error_.empty()) strip("refused", sentence(error_), colour::kFaultBack, false);
     buttons(faults, desk);
     ImGui::EndPopup();

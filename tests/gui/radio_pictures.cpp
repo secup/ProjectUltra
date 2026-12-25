@@ -1,0 +1,173 @@
+// The radio on CAT: its dial in the header, what it says of itself, and its page of the settings
+// with the test of it. The radio is a rigctld of the test's own.
+
+#include <imgui_internal.h>
+#include <string>
+
+#include "app/cat_station.hpp"
+#include "app/gui/style.hpp"
+#include "pictures.hpp"
+
+namespace ultra::app::gui {
+
+namespace {
+
+bool popupIsOpen() {
+    return ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+}
+
+const ImGuiWindow* windowNamed(const std::string& part) {
+    for (const ImGuiWindow* const window : ImGui::GetCurrentContext()->Windows)
+        if (window->Active && std::string(window->Name).find(part) != std::string::npos)
+            return window;
+    return nullptr;
+}
+
+class Shown {
+   public:
+    Shown(Pictures& pictures, Desk& desk) : pictures_(pictures), desk_(desk) {}
+    View& view() { return view_; }
+
+    // Until `done` of what the station shows; the radio keeps real time.
+    template <typename Done>
+    void wait(Done done) {
+        CHECK(within(20.0, [&] {
+            desk_.update();
+            return done(desk_.station().snapshot());
+        }));
+    }
+    void click(const ImVec2& at) {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddMousePosEvent(at.x, at.y);
+        pictures_.settle(view_);
+        for (const bool down : {true, false}) {
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+            pictures_.settle(view_);
+        }
+    }
+    // Clicks down the settings' page at `x` text heights, from `y` on, until a list or question
+    // opens over the `open` there are.
+    void clickDown(float x, float y, int open) {
+        const ImGuiWindow* const settings = ImGui::FindWindowByName("Settings");
+        CHECK(settings != nullptr);
+        if (settings == nullptr) return;
+        const ImVec2 at = settings->Pos;
+        const ImGuiContext& all = *ImGui::GetCurrentContext();
+        for (; y < 20.0F && all.OpenPopupStack.Size <= open; y += 0.5F)
+            click({at.x + em(x), at.y + em(y)});
+        CHECK(all.OpenPopupStack.Size > open);
+    }
+    void press(ImGuiKey key) {
+        for (const bool down : {true, false}) {
+            ImGui::GetIO().AddKeyEvent(key, down);
+            pictures_.settle(view_);
+        }
+    }
+    void type(const char* text) {
+        ImGui::GetIO().AddInputCharactersUTF8(text);
+        pictures_.settle(view_);
+    }
+    void take(const std::string& name) { pictures_.take(view_, name); }
+
+   private:
+    Pictures& pictures_;
+    Desk& desk_;
+    View view_{desk_, twoCards};
+};
+
+bool isOn(const StationSnapshot& now) {
+    return now.power == Power::On;
+}
+
+void theDial(Pictures& pictures) {
+    CatStation on;
+    on.rigctld.hz = 7'102'000;
+    on.rigctld.delay_ms = 50;
+    Desk desk(on.station, {});
+    Shown window(pictures, desk);
+    desk.turnOn();
+    window.take("80-connecting");
+    window.wait(isOn);
+    window.take("81-dial");
+    on.rigctld.delay_ms = 0;
+    // The dial takes a click: a frequency is typed over the one there.
+    const ImGuiWindow* const header = windowNamed("/state_");
+    CHECK(header != nullptr);
+    if (header == nullptr) return;
+    window.click({header->Pos.x + header->Size.x - em(33.0F), header->Pos.y + em(1.8F)});
+    CHECK(popupIsOpen());
+    window.type("14.105");
+    window.take("82-tuning");
+    window.press(ImGuiKey_Enter);
+    CHECK(!popupIsOpen());
+    window.wait([](const StationSnapshot& now) { return now.radio->frequency_hz == 14'105'000; });
+    CHECK(on.rigctld.hz == 14'105'000);
+    on.rigctld.lsb = true;
+    window.wait([](const StationSnapshot& now) { return now.radio->mode == "LSB"; });
+    window.take("83-wrong-sideband");
+    on.rigctld.lsb = false;
+    on.rigctld.delay_ms = 150;
+    desk.tune(7'102'000, "");
+    desk.form.to = "W1AW";
+    desk.call();
+    CHECK(on.station.snapshot().waits_for_radio);
+    window.take("84-call-waits-for-radio");
+    desk.hangUp();
+    on.rigctld.delay_ms = 0;
+    on.rigctld.silent = true;
+    window.wait(
+        [](const StationSnapshot& now) { return !now.radio->live && !now.radio->error.empty(); });
+    window.take("85-radio-silent");
+}
+
+void theRadioThatTransmits(Pictures& pictures) {
+    CatStation on;
+    on.rigctld.stuck = true;
+    Desk desk(on.station, {});
+    Shown window(pictures, desk);
+    desk.turnOn();
+    window.wait([](const StationSnapshot& now) { return now.says_it_transmits; });
+    window.take("86-radio-says-it-transmits");
+    desk.stopAtOnce();
+    window.take("87-and-the-station-is-off");
+    desk.radioIsReleased();
+}
+
+void theTest(Pictures& pictures) {
+    CatStation on;
+    Desk desk(on.station, {});
+    Shown window(pictures, desk);
+    window.view().openSettings(SettingsPage::Radio);
+    pictures.settle(window.view());
+    // The button beside what keys the radio.
+    window.clickDown(33.5F, 5.0F, 1);
+    window.take("90-test-asks");
+    CHECK(on.rigctld.key_commands == 0);
+    window.press(ImGuiKey_Escape);
+    CHECK(on.station.snapshot().power == Power::Off && on.rigctld.key_commands == 0);
+    window.clickDown(33.5F, 5.0F, 1);
+    const ImGuiWindow* const question = windowNamed("Test the radio?");
+    CHECK(question != nullptr);
+    if (question == nullptr) return;
+    window.click({question->Pos.x + em(4.0F), question->Pos.y + question->Size.y - em(1.8F)});
+    window.wait([](const StationSnapshot& now) { return now.power == Power::Off; });
+    CHECK(on.station.testResult() && on.station.testResult()->good);
+    window.take("91-test-passed");
+    // The list of radios, found by a part of the name; it is under what the test said.
+    window.clickDown(20.0F, 10.5F, 1);
+    window.type("ft 89");
+    window.take("92-radio-found");
+    for (int k = 0; k < 3 && popupIsOpen(); ++k)
+        window.press(ImGuiKey_Escape);
+    CHECK(!popupIsOpen());
+}
+
+}  // namespace
+
+void theRadio(Pictures& pictures) {
+    theDial(pictures);
+    theRadioThatTransmits(pictures);
+    theTest(pictures);
+}
+
+}  // namespace ultra::app::gui

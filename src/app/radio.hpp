@@ -39,6 +39,8 @@ class Radio {
     std::string fault();
     // No command gets through, and the radio may be keyed: only its operator can release it.
     bool mayTransmit();
+    // As far as its switch answered; never for VOX.
+    bool keyed() const { return line_ && keys_ && line_->keyed(); }
     // The radio on CAT; null where the settings name none.
     rig::Radio* cat() { return cat_.get(); }
     // The longest its switch took to answer; none for VOX.

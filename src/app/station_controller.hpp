@@ -3,11 +3,15 @@
 // One operator's station: its settings, its sound card and its StationCore, run from one frontend
 // thread (docs/design/app.md). A window, a host's TCP commands and a command line all drive this.
 
+#include <chrono>
 #include <cstdint>
+#include <functional>
+#include <future>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "app/call_tracker.hpp"
@@ -17,16 +21,22 @@
 #include "app/operator_settings.hpp"
 #include "app/outbox.hpp"
 #include "app/radio.hpp"
+#include "app/radio_test.hpp"
 #include "app/received_constellation.hpp"
 #include "engine/send_time.hpp"
 #include "engine/station_core.hpp"
 
 namespace ultra::app {
 
+inline constexpr const char* kUnkeyFirst =
+    "the radio may still be transmitting: unkey it by hand, then confirm it";
+
 enum class Power : std::uint8_t {
     Off,
+    Connecting,  // to the radio on CAT, which can take seconds: On or Off by itself
     On,
     Stopping,  // hanging up: Off once its last frame has left the card
+    Testing,   // the radio, with no station: Off by itself
 };
 
 // The station as of the last update or command.
@@ -41,6 +51,10 @@ struct StationSnapshot {
     // all else. It stands past the station's end: then only the operator's word ends it
     // (radioIsReleased), and no station starts before that.
     bool may_transmit = false;
+    bool says_it_transmits = false;  // and it was released: the radio itself reports so
+    // What the radio on CAT says, as it last did; none without one, or before it was reached.
+    std::optional<rig::RadioState> radio;
+    bool waits_for_radio = false;              // a call, until the radio has finished what it does
     std::optional<double> slowest_command_ms;  // of the keying, once one was timed
     bool recording = false;  // everything heard and played goes to the operator's folder
     double recording_lost_s =
@@ -69,6 +83,8 @@ class StationController {
     bool configure(const OperatorSettings& settings, std::string& error);
     const OperatorSettings& settings() const { return settings_; }
 
+    // A radio on CAT is reached first: Power::Connecting until update() has it On, or Off again
+    // with the reason in takeRefusal().
     bool start(std::string& error);
     // Answers no more, hangs up and lets the last frame out; update() turns it off. Behind a call
     // that must still close that can take minutes: stopAtOnce cuts it.
@@ -96,7 +112,8 @@ class StationController {
     // How long the call that takes what waits for `to` should last. The other station is taken to
     // hear again after its own signal as soon as this one does.
     Forecast forecast(const std::string& to);
-    // Calls `to`, with what waits for it (Outbox::nextBatch).
+    // Calls `to`, with what waits for it (Outbox::nextBatch). A radio on CAT may first have to
+    // finish a command: some tenths of a second, three seconds at most, then takeRefusal().
     bool call(const std::string& to, std::string& error);
     bool hangUp(std::string& error);
     // What a station that calls gets, from now on.
@@ -108,6 +125,19 @@ class StationController {
     const std::vector<Caller>& callers() const { return callers_.waiting(); }
     bool acceptCall(const std::string& caller, std::string& error);
     bool refuseCall(const std::string& caller, std::string& error);
+
+    // Sets the radio's frequency, its mode by Hamlib's name, or both, while no call is up. What it
+    // then stands at, or why it did not take them, is in the snapshot's `radio`.
+    bool tuneRadio(std::optional<std::int64_t> frequency_hz, const std::string& mode,
+                   std::string& error);
+    // Keys the radio of `settings` for a moment without sound, while the station is off. The
+    // operator has said that it may transmit. Power::Testing until testResult() has what came of
+    // it.
+    bool testRadio(const OperatorSettings& settings, std::string& error);
+    const std::optional<RadioTestResult>& testResult() const { return test_result_; }
+
+    // Why something accepted earlier did not come about after all, once; empty: nothing.
+    std::string takeRefusal() { return std::exchange(refusal_, {}); }
 
     // Takes what the station did since the last look. Often, and at least twenty times a second to
     // see a lost card soon; the station itself never waits for it.
@@ -125,7 +155,18 @@ class StationController {
    private:
     class Station;
 
-    engine::StationCore* core();  // null while the station is off
+    engine::StationCore* core();  // null while no station runs
+    bool begin(std::string& error);
+    bool place(const wire::Callsign& peer, std::string& error);
+    // Those on the radio, in station_radio.cpp. radioReached: once, empty or why not; none while
+    // it goes on, and nothing else may touch radio_ before.
+    bool reachRadio(const StationPlan& plan, std::function<rig::RadioUse()> use,
+                    std::string& error);
+    std::optional<std::string> radioReached();
+    void readRadio();
+    bool callWhenReady(const wire::Callsign& peer, std::string& error);
+    void placeWaiting();
+    void lookAtTest();
     void collect();
     void turnOff();
     bool lookAtRadio();
@@ -145,10 +186,21 @@ class StationController {
     std::uint32_t next_dial_ = 1;  // a number is never used again
     StationSnapshot snapshot_;
     ReceivedConstellation constellation_;
+    bool begun_ = false;    // the station runs: its radio was reached
     bool hung_up_ = false;  // Stopping: the core has the commands to end
-    HeardQueue heard_;      // the station's card fills it
+    std::string refusal_;
+    // A call that waits for the radio.
+    struct Waiting {
+        wire::Callsign peer;
+        std::chrono::steady_clock::time_point until;
+    };
+    std::optional<Waiting> waiting_;
+    std::optional<RadioTestResult> test_result_;
+    HeardQueue heard_;  // the station's card fills it
     std::unique_ptr<Station> station_;
-    std::unique_ptr<Radio> radio_;  // after the station it calls: destroyed first
+    std::unique_ptr<Radio> radio_;       // after the station it calls: destroyed first
+    std::future<std::string> reaching_;  // after the radio it works on
+    std::unique_ptr<RadioTest> test_;
 };
 
 }  // namespace ultra::app

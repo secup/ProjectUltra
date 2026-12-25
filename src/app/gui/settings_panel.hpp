@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "app/gui/desk.hpp"
+#include "app/gui/radio_page.hpp"
 #include "app/gui/settings_faults.hpp"
 #include "audio/sound_card.hpp"
 
@@ -31,8 +32,8 @@ class SettingsPanel {
     void draw(Desk& desk);
 
    private:
-    void pages(const PageFaults& faults, const StationSnapshot& now);
-    void fields(const StationSnapshot& now);
+    void pages(const PageFaults& faults, Desk& desk);
+    void fields(Desk& desk);
     void station();
     void sound();
     void limits();
@@ -46,9 +47,8 @@ class SettingsPanel {
     bool opening_ = false;
     SettingsPage page_ = SettingsPage::Station;
     std::optional<SettingsPage> turn_to_;  // the page the next frame shows, asked for by us
-    // Whether each page's times show: from the start only where one is not the usual.
-    bool sound_times_ = false;
-    bool radio_times_ = false;
+    bool sound_times_ = false;  // whether its times show: from the start only where one is set
+    RadioPage radio_;
 };
 
 }  // namespace ultra::app::gui
