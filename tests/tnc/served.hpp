@@ -27,12 +27,15 @@ struct Client {
     bool over = false;
 
     explicit Client(std::uint16_t port) : socket(::socket(AF_INET, SOCK_STREAM, 0)) {
-        sockaddr_in to{};
-        to.sin_family = AF_INET;
-        to.sin_port = htons(port);
-        CHECK(inet_pton(AF_INET, "127.0.0.1", &to.sin_addr) == 1);
+        const sockaddr_in to = at(port);
         CHECK(::connect(socket.handle(), reinterpret_cast<const sockaddr*>(&to), sizeof(to)) == 0);
         CHECK(os::unblock(socket.handle()) && os::quiet(socket.handle()));
+    }
+    static bool reaches(std::uint16_t port) {
+        [[maybe_unused]] const os::Network network;
+        const os::Socket trial(::socket(AF_INET, SOCK_STREAM, 0));
+        const sockaddr_in to = at(port);
+        return ::connect(trial.handle(), reinterpret_cast<const sockaddr*>(&to), sizeof(to)) == 0;
     }
     std::size_t write(std::span<const std::uint8_t> bytes) {
         return os::sendSome(socket.handle(), bytes).value_or(0);
@@ -46,6 +49,15 @@ struct Client {
             if (!count || *count == 0) return;
             got.append(block.begin(), block.begin() + static_cast<std::ptrdiff_t>(*count));
         }
+    }
+
+   private:
+    static sockaddr_in at(std::uint16_t port) {
+        sockaddr_in to{};
+        to.sin_family = AF_INET;
+        to.sin_port = htons(port);
+        CHECK(inet_pton(AF_INET, "127.0.0.1", &to.sin_addr) == 1);
+        return to;
     }
 };
 

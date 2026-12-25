@@ -6,7 +6,7 @@ if(NOT TARGET ultra_app)
 endif()
 
 add_library(ultra_host STATIC changes.cpp command.cpp kept_files.cpp line_reader.cpp
-                              monitor_lines.cpp outgoing.cpp
+                              monitor_lines.cpp outgoing.cpp program.cpp
                               server.cpp session.cpp session_commands.cpp telemetry.cpp)
 target_link_libraries(ultra_host PUBLIC ultra_app)
 if(WIN32)
@@ -14,7 +14,7 @@ if(WIN32)
 endif()
 ultra_apply_standards(ultra_host)
 
-add_executable(ultra_tnc main.cpp stop_signals.cpp)
+add_executable(ultra_tnc main.cpp)
 target_link_libraries(ultra_tnc PRIVATE ultra_host)
 ultra_apply_standards(ultra_tnc)
 ultra_operator_program(ultra_tnc)

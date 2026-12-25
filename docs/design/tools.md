@@ -1888,16 +1888,18 @@ station_live --me VE2ABC --capture NAME --playback NAME [--call W1AW] [--seconds
 - **A deaf receiver ends the run.** A lost card period or a dropped sample is terminal (the
   receiver never hears again): the tool says so the moment its poll sees it, then ends as below
   and exits 1.
-- **The end.** It stops answering (`StationCore::takeCalls(false)`), hangs up, and waits up to
-  two minutes for the station to settle (`StationCore::settled()`): every command carried out, nothing
-  left to send that can still go on the air (a call that was up has had its Disconnect; an
-  answerer's hang-up holds one that never keys, link.md, Close), and the card past the radio's
-  last release plus the output latency, so the last frame has left the card before it stops. It
-  reports whether it ended cleanly and what the card or the receiver lost (bad periods, dropped
-  samples), and exits 0 only when nothing was.
+- **The end** comes after `--seconds` or at the first signal (app.md, The TNC, The end). It stops
+  answering (`StationCore::takeCalls(false)`), hangs up, and waits up to two minutes for the station
+  to settle (`StationCore::settled()`): every command carried out, nothing left to send that can
+  still go on the air (a call that was up has had its Disconnect; an answerer's hang-up holds one
+  that never keys, link.md, Close), and the card past the radio's last release plus the output
+  latency, so the last frame has left the card before it stops. It reports whether it ended cleanly
+  and what the card or the receiver lost (bad periods, dropped samples), and exits 0 only when
+  nothing was. A second signal cuts what is on the air, releases the radio, and exits 1.
 - **Limits** are checked in samples as the station will use them: a VOX hang and recovery that
   sum to 2550 ms can round to one sample over.
-- **In CI** (no sound card): `--self-test`, the command line's checks.
+- **In CI** (no sound card): `--self-test`, the command line's checks, and `test_station_live`, a
+  signal during a transmission with a card and a transmit switch of the test's own.
 
 ## cable_station
 

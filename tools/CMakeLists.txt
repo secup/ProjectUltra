@@ -437,7 +437,8 @@ add_test(NAME lts_null_report
 
 # station_live: one station on a real sound card. CI has no card: it checks the command line.
 if(TARGET ultra_app)
-  add_executable(station_live station_live/main.cpp station_live/plan.cpp station_live/self_test.cpp)
+  add_executable(station_live station_live/main.cpp station_live/live.cpp station_live/plan.cpp
+                              station_live/self_test.cpp)
   target_include_directories(station_live PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(station_live PRIVATE sweep_common ultra_app ultra_audio ultra_engine
                         ultra_rig)
@@ -449,6 +450,17 @@ if(TARGET ultra_app)
   set_tests_properties(station_live_radios PROPERTIES PASS_REGULAR_EXPRESSION "1036  Yaesu FT-891")
   add_test(NAME station_live_version COMMAND station_live --version)
   set_tests_properties(station_live_version PROPERTIES PASS_REGULAR_EXPRESSION "station_live [0-9a-z]")
+  # A signal under way, with a card and a transmit switch of the test's own.
+  add_executable(test_station_live ../tests/test_main.cpp ../tests/tools/test_station_live.cpp
+                                   station_live/live.cpp)
+  target_include_directories(test_station_live PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ../tests
+                                                       ../tests/app)
+  target_link_libraries(test_station_live PRIVATE sweep_common ultra_app ultra_audio ultra_engine
+                        ultra_rig ultra_sim)
+  ultra_apply_standards(test_station_live)
+  ultra_ship_hamlib(test_station_live)
+  add_test(NAME station_live_stop COMMAND test_station_live)
+  set_tests_properties(station_live_stop PROPERTIES TIMEOUT 300)
 endif()
 
 # cable_station: one station on a virtual sound cable, for cable_calls.py. CI has no cable.

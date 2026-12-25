@@ -1,42 +1,20 @@
 // The radio's transmit switch under a station: a switch of the test's own, never a real port.
 
 #include <algorithm>
-#include <atomic>
 #include <memory>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "app/gui/desk.hpp"
 #include "app/station_controller.hpp"
 #include "app/words.hpp"
 #include "check.hpp"
+#include "rig_switch.hpp"
 #include "simulated_stations.hpp"
 
 namespace ultra::app {
 
 namespace {
-
-// What the test sees of its radio, from another thread than the line's.
-struct Rig {
-    std::atomic<bool> keyed{false};
-    std::atomic<int> key_ups{0};
-    std::atomic<bool> answers{true};
-};
-
-class RigSwitch final : public audio::PttSwitch {
-   public:
-    explicit RigSwitch(std::shared_ptr<Rig> rig) : rig_(std::move(rig)) {}
-    bool set(bool keyed) override {
-        if (!rig_->answers) return false;
-        if (keyed && !rig_->keyed) ++rig_->key_ups;
-        rig_->keyed = keyed;
-        return true;
-    }
-
-   private:
-    std::shared_ptr<Rig> rig_;
-};
 
 struct KeyedStation {
     std::shared_ptr<Rig> rig = std::make_shared<Rig>();

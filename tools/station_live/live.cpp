@@ -1,0 +1,241 @@
+#include "station_live/live.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "app/radio.hpp"
+#include "app/stop_signals.hpp"
+#include "audio/sound_card.hpp"
+#include "base/sample_time.hpp"
+#include "engine/station_core.hpp"
+#include "rig/radio_use.hpp"
+#include "sweep_common/end_name.hpp"
+
+namespace ultra::live {
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+const char* kindName(engine::StationEventKind kind) {
+    switch (kind) {
+        case engine::StationEventKind::Calling:
+            return "Calling";
+        case engine::StationEventKind::Connected:
+            return "Connected";
+        case engine::StationEventKind::CallFailed:
+            return "CallFailed";
+        case engine::StationEventKind::Disconnected:
+            return "Disconnected";
+        case engine::StationEventKind::Yielded:
+            return "Yielded";
+        case engine::StationEventKind::IncomingCall:
+            return "IncomingCall";
+        case engine::StationEventKind::IncomingGone:
+            return "IncomingGone";
+        case engine::StationEventKind::FrameHeard:
+            return "FrameHeard";
+        case engine::StationEventKind::FrameSent:
+            return "FrameSent";
+        case engine::StationEventKind::ItemsTaken:
+            return "ItemsTaken";
+        case engine::StationEventKind::ItemsDropped:
+            return "ItemsDropped";
+        case engine::StationEventKind::FileSent:
+            return "FileSent";
+        case engine::StationEventKind::FileReceived:
+            return "FileReceived";
+        case engine::StationEventKind::TransferFailed:
+            return "TransferFailed";
+        case engine::StationEventKind::AckHeard:
+            return "AckHeard";
+        case engine::StationEventKind::ControlSent:
+            return "ControlSent";
+        case engine::StationEventKind::PeerIdentified:
+            return "PeerIdentified";
+        case engine::StationEventKind::DecodeWork:
+            return "DecodeWork";
+        case engine::StationEventKind::RenderLate:
+            return "RenderLate";
+        case engine::StationEventKind::DutyExceeded:
+            return "DutyExceeded";
+        case engine::StationEventKind::DutyCleared:
+            return "DutyCleared";
+        case engine::StationEventKind::KeyDownTooLong:
+            return "KeyDownTooLong";
+        case engine::StationEventKind::IdentSettled:
+            return "IdentSettled";
+    }
+    return "?";
+}
+
+// The events so far, printed; what they say of the call.
+struct Watch {
+    bool connected = false;
+    long duty_shown = -1;  // the duty meter's last printed reading, in whole percent
+
+    void poll(engine::StationCore& core) {
+        std::vector<engine::StationEvent> events(64);
+        while (const std::size_t n = core.poll(events))
+            for (const engine::StationEvent& event : std::span(events).first(n))
+                take(event);
+        meter(core);
+    }
+
+    // The duty meter, always shown: a line each time its whole-percent reading moves.
+    void meter(const engine::StationCore& core) {
+        const long duty = std::lround(core.duty() * 100.0);
+        if (duty == duty_shown) return;
+        duty_shown = duty;
+        std::cout << static_cast<double>(core.now()) / 48000.0 << " s  duty " << duty << " %\n"
+                  << std::flush;
+    }
+
+    void take(const engine::StationEvent& event) {
+        using Kind = engine::StationEventKind;
+        std::cout << secondsFromSamples(event.at) << " s  " << kindName(event.kind);
+        if (event.kind == Kind::FrameHeard) {
+            const bool decoded = event.frame_kind == rx::RxEventKind::FrameDecoded;
+            std::cout << (decoded ? " decoded" : " failed") << ", SNR "
+                      << event.evidence.channel_snr_db << " dB, CFO " << event.evidence.cfo_hz
+                      << " Hz";
+        }
+        if (event.call_failure == session::CallFailure::FrequencyBusy)
+            std::cout << ": the frequency stayed in use";
+        if (event.call_failure == session::CallFailure::NoAudio)
+            std::cout << ": no audio comes in, so the frequency cannot be judged";
+        if (event.kind == Kind::TransferFailed)
+            std::cout << " (" << sweep::endName(event.transfer_end) << ")";
+        if (event.kind == Kind::DecodeWork)
+            std::cout << ": " << event.work.reads << " reads, " << event.work.rereads << " rereads";
+        if (event.kind == Kind::DutyExceeded || event.kind == Kind::DutyCleared)
+            std::cout << ": duty " << std::lround(event.duty * 100.0) << " % over the window";
+        if (event.kind == Kind::IdentSettled)
+            std::cout << (event.ident_owed ? ": the callsign is still owed" : ": none is owed");
+        if (event.kind == Kind::KeyDownTooLong)
+            std::cout << ": " << static_cast<double>(event.key_down) / 48000.0 << " s on the air";
+        std::cout << "\n" << std::flush;
+        connected =
+            event.kind == Kind::Connected || (connected && event.kind != Kind::Disconnected);
+    }
+};
+
+// The card's callback is the station's.
+class Station : public audio::CardCallback {
+   public:
+    explicit Station(const engine::StationSettings& settings) : core(settings) {}
+    bool period(std::span<const float> heard, std::span<float> played) override {
+        return core.period(heard, played);
+    }
+    engine::StationCore core;
+};
+
+constexpr auto kPoll = std::chrono::milliseconds(50);
+
+// Empty while the station can hear; else why it cannot: the radio's fault, or a dropped sample
+// (which leaves the card running). Terminal: the receiver never hears again.
+std::string deafness(app::Radio& radio, const engine::StationCore& core) {
+    std::string why = radio.fault();
+    if (why.empty() && core.droppedSamples() != 0)
+        why = "dropped samples " + std::to_string(core.droppedSamples());
+    return why;
+}
+
+// Runs for `seconds`, or until a signal, or until the station goes deaf, said the moment it does.
+// True if it did not.
+bool runFor(app::Radio& radio, engine::StationCore& core, Watch& watch, double seconds) {
+    const auto until = Clock::now() + std::chrono::duration<double>(seconds);
+    while (Clock::now() < until && app::stopAsked() == app::Stop::No) {
+        std::this_thread::sleep_for(kPoll);
+        watch.poll(core);
+        (void)radio.followDial(core);  // not taken: at the next look
+        const std::string why = deafness(radio, core);
+        if (why.empty()) continue;
+        std::cerr << "station_live: the receiver stopped (" << why
+                  << "): no call can be heard; ending\n";
+        return false;
+    }
+    return true;
+}
+
+// Stops answering and hangs up; a call that was up gets its Disconnect on the air. True when the
+// station settled - the hang-up carried out, its Disconnect played out, the radio released -
+// within two minutes; false at once when the card stops running the station's periods, or at a
+// second signal.
+bool drain(engine::StationCore& core, Watch& watch, app::Radio& radio) {
+    (void)core.takeCalls(session::Answering::Off);
+    (void)core.hangUp();
+    const auto until = Clock::now() + std::chrono::seconds(120);
+    while (Clock::now() < until) {
+        std::this_thread::sleep_for(kPoll);
+        watch.poll(core);
+        if (!radio.fault().empty()) return false;
+        if (core.settled()) return true;
+        if (app::stopAsked() == app::Stop::AtOnce) return false;
+    }
+    return false;
+}
+
+}  // namespace
+
+int live(const Plan& plan, const app::Machine& machine) {
+    app::watchStopSignals();
+    app::StationPlan opened = plan.station;
+    opened.station.seed = machine.seed();
+    Station station(opened.station);
+    std::string error;
+    const auto use = [&station] { return rig::radioUse(station.core); };
+    const std::unique_ptr<app::Radio> radio =
+        app::Radio::open(machine, opened.card, station, error);
+    if (!radio || !radio->connect(machine, opened, use, {}, error)) {
+        std::cerr << "station_live: " << error << "\n";
+        return 1;
+    }
+    std::cout << "capture: " << radio->captureName() << "\nplayback: " << radio->playbackName()
+              << "\nlatency in/out (estimates): "
+              << static_cast<double>(opened.station.keying.input_latency) / 48.0 << " / "
+              << static_cast<double>(opened.station.keying.output_latency) / 48.0
+              << " ms\nanswering calls: "
+              << (opened.station.answering == session::Answering::Automatic ? "yes" : "no") << "\n";
+    station.core.start();
+    if (!radio->start(error)) {
+        std::cerr << "station_live: " << error << "\n";
+        return 1;
+    }
+    if (!plan.station.station.listen_first) std::cout << "Listening before a call is off.\n";
+    if (plan.call && app::stopAsked() == app::Stop::No)
+        (void)station.core.call(*plan.call, 1, plan.keep_open);
+    Watch watch;
+    const bool ran = runFor(*radio, station.core, watch, plan.seconds);
+    if (app::stopAsked() != app::Stop::No)
+        std::cout << "stopping, Ctrl+C again to end at once\n" << std::flush;
+    // A dropped sample leaves the card running: the drain still sends our Disconnect. A card that
+    // stopped running the station's periods can put nothing more on the air.
+    const bool quiet = radio->fault().empty() && drain(station.core, watch, *radio);
+    radio->stop();
+    station.core.stop();
+    const std::string why = deafness(*radio, station.core);  // up to the stop
+    if (radio->mayTransmit())
+        std::cerr << "station_live: UNKEY THE RADIO BY HAND: it does not answer the command that "
+                     "releases it\n";
+    if (const std::optional<double> slowest = radio->slowestCommandMs())
+        std::cout << "slowest keying command: " << *slowest << " ms\n";
+    if (station.core.recordingFailed() || station.core.recordingLost() != 0)
+        std::cout << "the recording is not whole: " << station.core.recordingLost()
+                  << " samples missing"
+                  << (station.core.recordingFailed() ? ", and it stopped early" : "") << "\n";
+    std::cout << (quiet ? "ended cleanly" : "ended with a transmission cut off or unconfirmed")
+              << "; " << (why.empty() ? "the receiver heard throughout" : why) << "\n";
+    app::stopDone();
+    return ran && quiet && why.empty() && !radio->mayTransmit() ? 0 : 1;
+}
+
+}  // namespace ultra::live

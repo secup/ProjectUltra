@@ -109,6 +109,15 @@ class Program(unittest.TestCase):
         self.assertEqual(tnc.returncode, 1)
         self.assertIn(b"wrong.settings, line 4: received_folder: ", said)
 
+    def test_a_station_that_does_not_start_ends_it_with_the_reason(self):
+        file = Path(self.folder) / "station.settings"
+        file.write_text(f"callsign = N0CALL\ncapture = none\nplayback = none\n"
+                        f"host_port = {free_port()}\n", encoding="utf-8")
+        done = subprocess.run([PROGRAM, "--settings", file], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, check=False, timeout=LONG)
+        self.assertEqual(done.returncode, 1)
+        self.assertRegex(done.stdout, rb"\nultra_tnc: .*none")
+
     @unittest.skipIf(os.name == "nt", "another end of a pipe")
     def test_the_station_program_outlives_its_reader(self):
         reading, writing = os.pipe()

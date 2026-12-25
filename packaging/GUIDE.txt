@@ -307,7 +307,9 @@ transmitted. Do not use the computer's own loudspeakers or microphone.
       names exactly as the list has them:
         station_live --me N1CALL --take-calls 1 --seconds 3600
           --capture "INPUT NAME" --playback "OUTPUT NAME"
-      See: "answering calls: yes". It runs for an hour; Ctrl+C ends it at once.
+      See: "answering calls: yes". It runs for an hour. Ctrl+C ends
+      it in good order, which can take a minute; press it again to go off the
+      air at once.
    7. In the window: write a short message, press Send, enter N1CALL and press
       Call.
       See: TRANSMITTING, then "Connected to N1CALL" after some 10 to 20

@@ -198,7 +198,7 @@ add_test(NAME packaging
 if(TARGET ultra_host)
   add_executable(test_host test_main.cpp tnc/test_changes.cpp tnc/test_commands.cpp
                            tnc/test_connections.cpp tnc/test_lines.cpp tnc/test_monitor.cpp
-                           tnc/test_received.cpp tnc/test_replies.cpp tnc/test_server.cpp
+                           tnc/test_program.cpp tnc/test_received.cpp tnc/test_replies.cpp tnc/test_server.cpp
                            tnc/test_session_calls.cpp tnc/test_session_endings.cpp)
   add_executable(tnc_pair tnc/pair_program.cpp)
   foreach(program IN ITEMS test_host tnc_pair)

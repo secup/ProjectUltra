@@ -465,9 +465,10 @@ makes of it.
 - **What a program prints** (`app/program_output.hpp`, for the window and `station_live` too) goes out
   by a thread of its own: a terminal that is stopped or a log nobody reads costs the oldest lines, and
   a reader that is gone is no signal that ends the program. The end waits a second for it at most.
-- **The end:** Ctrl+C hangs up and lets the last frame out, a second one stops at once. SIGTERM,
-  SIGHUP and a closed Windows console stop at once: the system may not wait. The program ends by
-  itself, with the reason and a failure code, when its station does; a radio that does not answer
+- **The end** (`app/stop_signals.hpp`, for `station_live` too)**:** the first signal hangs up and lets
+  the last frame out, a second one stops at once; both leave the radio released. Ctrl+C, SIGTERM and
+  SIGHUP are alike. Windows ends a program some 5 s after its console is closed, so that counts as
+  the first signal and, 2.5 s later, as the second. The program ends by itself, with the reason and a failure code, when its station does; a radio that does not answer
   its release keeps it running and trying, and saying so.
 
 **The stream.** The host's bytes go as contents with no name (link.md, metadata type 2) through the
