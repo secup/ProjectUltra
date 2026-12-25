@@ -23,71 +23,27 @@
 #include "engine/recording.hpp"
 #include "scratch.hpp"
 #include "simulated_stations.hpp"
+#include "three_stations.hpp"
 
 namespace ultra::app {
 
 namespace {
 
-// Counts what a computer gives its card: a listener gives nothing.
-class Meter final : public sim::CardClient {
-   public:
-    explicit Meter(SimulatedComputer& computer) : computer_(computer) {}
-    bool period(std::span<const float> heard, std::span<float> played) override {
-        const bool keyed = computer_.period(heard, played);
-        sounds += keyed || std::ranges::any_of(played, [](float s) { return s != 0.0F; }) ? 1 : 0;
-        return keyed;
-    }
-    std::size_t sounds = 0;
-
-   private:
-    SimulatedComputer& computer_;
-};
-
-// VE2ABC and W1AW, and K1ABC who hears both.
-struct Three {
-    std::array<SimulatedComputer, 3> computers{SimulatedComputer{1}, SimulatedComputer{1001},
-                                               SimulatedComputer{2001}};
-    StationController a{operatorOf("VE2ABC"), computers[0].machine()};
-    StationController b{operatorOf("W1AW"), computers[1].machine()};
-    StationController c{operatorOf("K1ABC"), computers[2].machine()};
+// K1ABC's station is on, and its monitor looks on.
+struct Three : ThreeStations {
     Monitoring monitoring{c, computers[2].machine(), scratchFolder() / "monitored" / "heard.txt"};
-    Meter meter{computers[2]};
-    sim::Air air = makeAir();
 
     Three() {
         std::string error;
-        CHECK(a.start(error) && b.start(error) && c.start(error));
+        CHECK(c.start(error));
     }
 
     template <typename Done>
     bool runUntil(double seconds, Done done) {
-        const SampleTime until = air.now() + samplesFromSeconds(seconds);
-        while (air.now() < until) {
-            air.run(samplesFromMs(50));
-            a.update();
-            b.update();
-            c.update();
+        return ThreeStations::runUntil(seconds, [&] {
             monitoring.update();
-            if (done()) return true;
-        }
-        return false;
-    }
-
-   private:
-    sim::Air makeAir() {
-        sim::StationConfig radio{};
-        radio.keying = {.mode = sim::KeyingMode::Vox, .vox_attack_s = 0.03, .vox_hang_s = 0.5};
-        radio.transmitter.pep_amplitude = operatorOf("VE2ABC").tx_level;
-        radio.receiver.noise_sigma = 0.01;
-        std::array radios{radio, radio, radio};
-        radios[1].dial_error_hz = 7.3;
-        radios[2].dial_error_hz = -11.0;
-        std::vector<sim::PairConfig> pairs;
-        for (std::size_t from = 0; from < 3; ++from)
-            for (std::size_t to = 0; to < 3; ++to)
-                if (from != to) pairs.push_back({.from = from, .to = to, .snr_db = 20.0});
-        const std::array<sim::CardClient*, 3> clients{&computers[0], &computers[1], &meter};
-        return {radios, pairs, clients, 11};
+            return done();
+        });
     }
 };
 
@@ -129,7 +85,9 @@ ULTRA_TEST(aListeningStationReadsTheOthersCallAndComesBack) {
     CHECK(air.a.sendFile("W1AW", "notes.bin", incompressible(300), error));
     CHECK(air.a.call("W1AW", error));
     const HeardList& heard = air.monitoring.heard();
+    bool points = false;
     CHECK(air.runUntil(120.0, [&] {
+        points = points || air.monitoring.constellation().latest() != nullptr;
         return !heard.calls().empty() && heard.calls().back().record.end.has_value();
     }));
     CHECK(shows(heard, "message: good evening") && shows(heard, "file notes.bin"));
@@ -144,8 +102,20 @@ ULTRA_TEST(aListeningStationReadsTheOthersCallAndComesBack) {
         return line.saved.find("notes.bin") != std::string::npos;
     }));
     CHECK(!shows(heard, " s, not readable"));
+    CHECK(points);
+    CHECK(std::isfinite(heard.stations().front().best_snr_db));
+    CHECK(std::ranges::any_of(heard.stations(), [](const auto& s) { return s.rung.has_value(); }));
+    CHECK(!heard.remembered(heard.stations().front().hash));
     CHECK(air.monitoring.air().channel.use != rx::ChannelUse::Unknown);
 
+    // Settings it does not use leave it be; another folder is taken at once, and listens on.
+    CHECK(air.monitoring.takeSettings(error) && heard.calls().size() == 1);
+    saving.monitor_mb_a_day = 5.0;
+    CHECK(air.c.configure(saving, error) && air.monitoring.takeSettings(error));
+    CHECK(air.monitoring.on() && air.c.snapshot().power == Power::Off);
+    saving.monitor_folder.clear();
+    CHECK(air.c.configure(saving, error) && !air.monitoring.takeSettings(error));
+    CHECK(air.monitoring.on() && error.find("no folder") != std::string::npos);
     CHECK(air.monitoring.stop(error) && !air.monitoring.on());
     CHECK(air.meter.sounds == sounds);
     CHECK(!NamesFile(folder.path / "heard.txt").names().empty());
@@ -175,6 +145,39 @@ ULTRA_TEST(aCardThatFailsEndsTheListeningAndTheStationStaysOff) {
     CHECK(station.snapshot().power == Power::Off);
     computer.fault.clear();
     CHECK(station.start(error));  // the operator's to turn on again
+}
+
+// Its operator listens on another card, which does not open: neither listens nor transmits.
+ULTRA_TEST(anotherInputThatDoesNotOpenEndsTheListening) {
+    SimulatedComputer computer{1};
+    StationController station{operatorOf("K1ABC"), computer.machine()};
+    Monitoring monitoring{station, computer.machine(), {}};
+    std::string error;
+    CHECK(station.start(error) && monitoring.start(error));
+    OperatorSettings settings = station.settings();
+    settings.capture = "missing";
+    CHECK(station.configure(settings, error) && !monitoring.takeSettings(error));
+    CHECK(!monitoring.on() && monitoring.fault() == "no sound card is named missing");
+    CHECK(station.snapshot().power == Power::Off);
+}
+
+ULTRA_TEST(aListenerNeedsNoCallsign) {
+    SimulatedComputer computer{1};
+    StationController station{OperatorSettings{}, computer.machine()};
+    Monitoring monitoring{station, computer.machine(), {}};
+    std::string error;
+    OperatorSettings settings = station.settings();
+    settings.input_latency_ms = 20.0;
+    settings.monitor_mb_a_day = 10.0;
+    CHECK(station.configure(settings, error) && station.settings() == settings);
+    CHECK(monitoring.start(error) && monitoring.on() && monitoring.stop(error));
+    settings.callsign = "no such call";
+    CHECK(!station.configure(settings, error));
+    CHECK(!station.start(error) && error == "no callsign is set");
+    CHECK(station.snapshot().power == Power::Off);
+    // A station that is on keeps the one it has.
+    CHECK(station.configure(operatorOf("K1ABC"), error) && station.start(error));
+    CHECK(!station.configure(OperatorSettings{}, error) && error == "no callsign is set");
 }
 
 ULTRA_TEST(aStationThatWasOffStaysOffAfterTheListening) {

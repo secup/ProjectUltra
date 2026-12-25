@@ -30,6 +30,9 @@ std::optional<std::vector<std::uint8_t>> readToSend(const std::filesystem::path&
 // refuses, never empty.
 std::string safeFileName(const std::string& name);
 
+// Whether a system may run a file of this name, or what is in it, when somebody opens it.
+bool namesProgram(const std::string& name);
+
 // The `number`th file of one name, side by side: "photo.jpg", "photo (2).jpg".
 std::filesystem::path numberedPath(const std::filesystem::path& file, std::size_t number);
 // Names a file anew beside itself, with the first number that is free. Its new path; else `error`.

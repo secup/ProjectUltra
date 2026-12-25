@@ -21,6 +21,7 @@
 #include "monitor/heard.hpp"
 #include "monitor/key_ring.hpp"
 #include "monitor/key_search.hpp"
+#include "monitor/newest_points.hpp"
 
 namespace ultra::monitor {
 
@@ -44,6 +45,7 @@ class Monitor {
     std::span<const Names::Name> names() const { return keys_.names().all(); }
 
     OnAir air() const { return air_.air(); }
+    NewestPoints& points() { return points_; }
     // The calls, in the order they were first heard.
     const std::deque<Call>& calls() const { return book_.calls(); }
 
@@ -85,9 +87,9 @@ class Monitor {
     void takeUnread(Side& side, const rx::RxEvent& event, std::vector<Heard>& heard);
     void takeAck(Side& side, const rx::AckEvent& event, std::vector<Heard>& heard);
     void endBurst(Side& side, const rx::RxEvent& last);
-    // A DATA block sealed under `key`, heard as `base` says.
-    void deliver(PathKey key, std::span<const std::uint8_t> info, bool late, Heard base,
-                 std::vector<Heard>& heard);
+    // A DATA block sealed under `key`, heard as `base` says; read late where `rung` is none.
+    void deliver(PathKey key, std::span<const std::uint8_t> info, std::optional<RungCode> rung,
+                 Heard base, std::vector<Heard>& heard);
     // The blocks set aside that a key now held opens.
     void openLate(Side& side, std::vector<Heard>& heard);
     void end(Call& call, CallEnd how, Heard base, std::vector<Heard>& heard);
@@ -108,6 +110,7 @@ class Monitor {
     SampleTime now_ = 0;
     std::vector<rx::RxEvent> frames_;
     std::vector<rx::AckEvent> acks_;
+    NewestPoints points_;
 };
 
 }  // namespace ultra::monitor

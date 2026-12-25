@@ -18,17 +18,34 @@ OperatorSettings settingsAtStart(const std::filesystem::path& file, std::string&
     return loadSettings(file, error).value_or(OperatorSettings{});
 }
 
+namespace {
+
+std::filesystem::path besideSettings(const std::filesystem::path& settings_file) {
+    return settings_file.empty() ? settings_file : settings_file.parent_path() / "heard.callsigns";
+}
+
+// A failure shows where the file is written.
+void makeFolderOf(const std::filesystem::path& file) {
+    std::error_code refused;
+    std::filesystem::create_directories(file.parent_path(), refused);
+}
+
+}  // namespace
+
 Desk::Desk(StationController& station, std::filesystem::path settings_file)
     : station_(station),
       settings_file_(std::move(settings_file)),
+      monitoring_(station, station.machine(), besideSettings(settings_file_)),
       spectrum_(station.settings().band) {}
 
 void Desk::update() {
     station_.update();
-    spectrum_.listenOn(station_.settings().band);
+    monitoring_.update();
+    // The monitor hears calls on either band: the wide one holds both.
+    spectrum_.listenOn(in_monitor_ ? Band::Wide : station_.settings().band);
     spectrum_.sendAt(station_.settings().tx_level);
     HeardBlock block;
-    while (station_.takeHeard(block)) {
+    while (in_monitor_ ? monitoring_.takeHeard(block) : station_.takeHeard(block)) {
         spectrum_.take(block);
         level_.take(block);
     }
@@ -41,11 +58,22 @@ bool Desk::took(bool accepted, const std::string& error) {
 
 void Desk::keepSettings() {
     if (settings_file_.empty()) return;
-    std::error_code refused;
-    std::filesystem::create_directories(settings_file_.parent_path(), refused);
+    makeFolderOf(settings_file_);
     std::string error;
     if (!saveSettings(station_.settings(), settings_file_, error))
         refusal_ = "the settings are in use but were not saved: " + error;
+}
+
+void Desk::toMonitor() {
+    if (!settings_file_.empty()) makeFolderOf(settings_file_);
+    std::string error;
+    if (took(monitoring_.start(error), error)) in_monitor_ = true;
+}
+
+void Desk::toStation() {
+    std::string error;
+    in_monitor_ = false;
+    took(monitoring_.stop(error), error);
 }
 
 void Desk::turnOn() {
@@ -109,6 +137,8 @@ bool Desk::apply(const OperatorSettings& settings, std::string& error) {
     if (!station_.configure(settings, error)) return false;
     dismiss();
     keepSettings();
+    std::string stopped;
+    if (!monitoring_.takeSettings(stopped)) refuse(stopped);
     return true;
 }
 
@@ -198,6 +228,7 @@ bool Desk::closed() const {
 }
 
 void Desk::close() {
+    monitoring_.finish();
     if (std::exchange(closing_, true))
         station_.stopAtOnce();
     else

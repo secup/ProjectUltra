@@ -190,4 +190,49 @@ ULTRA_TEST(closingLetsTheStationEndItsCallAndClosingAgainCutsIt) {
     CHECK(hurried.closed());
 }
 
+// A window opened for the first time, by one who only listens: nothing but the switch is needed.
+ULTRA_TEST(theMonitorTakesTheStationsPlaceAndGivesItBack) {
+    const ScratchFile file("first_start.settings");
+    SimulatedComputer computer(1);
+    StationController station(OperatorSettings{}, computer.machine());
+    Desk desk(station, file.path());
+    desk.toMonitor();
+    CHECK(desk.inMonitor() && desk.hears() && desk.refusal().empty());
+    const std::vector<float> audio = noiseOf(1.0, 0.01);
+    std::vector<float> played(480);
+    for (std::size_t at = 0; at + played.size() <= audio.size(); at += played.size()) {
+        computer.period(std::span(audio).subspan(at, played.size()), played);
+        desk.update();
+    }
+    CHECK(desk.spectrum().count() != 0 && desk.level().peakDb().has_value());
+    std::string error;
+    OperatorSettings settings = station.settings();
+    settings.tx_level = 0.25;
+    CHECK(desk.apply(settings, error) && desk.monitoring().on());
+    CHECK(settingsAtStart(file.path(), error).tx_level == 0.25);
+
+    computer.fault = "the sound card is gone";
+    desk.update();
+    CHECK(desk.inMonitor() && !desk.hears() && desk.monitoring().fault() == computer.fault);
+    computer.fault.clear();
+    desk.toMonitor();  // listens again
+    CHECK(desk.hears() && desk.monitoring().fault().empty());
+    desk.toStation();
+    CHECK(!desk.inMonitor() && !desk.hears() && desk.refusal().empty());
+    desk.toMonitor();
+    desk.close();
+    CHECK(desk.closed() && !desk.monitoring().on());
+}
+
+ULTRA_TEST(aStationInACallRefusesTheMonitor) {
+    SimulatedStations on;
+    Desk desk(on.a, {});
+    desk.form.to = "W1AW";
+    desk.call();
+    CHECK(on.runUntil(60.0, [&on] { return on.a.snapshot().call.phase != CallPhase::Idle; }));
+    desk.toMonitor();
+    CHECK(!desk.inMonitor() && desk.refusal().starts_with("end the call"));
+    CHECK(on.a.snapshot().power == Power::On);
+}
+
 }  // namespace ultra::app::gui

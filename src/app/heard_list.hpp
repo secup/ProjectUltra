@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -37,7 +39,8 @@ class HeardList {
         std::uint64_t id;  // never reused; the list's order
         std::chrono::system_clock::time_point at;
         monitor::Heard heard;
-        std::string saved;  // an item's: where it was saved, or why not; empty: nobody asked
+        std::string saved{};   // an item's: where it was saved, or why not; empty: nobody asked
+        bool on_disk = false;  // it was
     };
     struct Call {
         std::chrono::system_clock::time_point first;
@@ -51,6 +54,8 @@ class HeardList {
         Band band;
         double snr_db;  // NaN where not measured yet, as cfo_hz
         double cfo_hz;
+        double best_snr_db;
+        std::optional<RungCode> rung;  // its last burst's
     };
 
     void add(monitor::Heard heard, const AirClock& clock);
@@ -59,6 +64,10 @@ class HeardList {
     // The listening ended: what is still open was not heard to its end, and the next listening's
     // calls count on from these.
     void close();
+    // No name comes any more for the items still without one: takeItems() has them.
+    void settle();
+    // Takes all away but the names. A call under way comes back with what is heard of it next.
+    void clear();
 
     // The lines whose item is read and named, or never will be: each once.
     std::vector<std::uint64_t> takeItems();
@@ -69,9 +78,13 @@ class HeardList {
     const std::deque<Call>& calls() const { return calls_; }            // in the order first heard
     const std::vector<Station>& stations() const { return stations_; }  // the latest heard last
     std::span<const wire::Callsign> names() const { return names_; }
+    // Whether the station's name is only remembered from another day: nothing heard since has said
+    // it, and another station's hash may be the same.
+    bool remembered(wire::StationHash station) const { return !said_.contains(station.value); }
 
    private:
     void noteStation(const Line& line);
+    void noteName(const std::optional<wire::Callsign>& callsign);
     bool describe(const monitor::Heard& late);
     void settle(monitor::CallNumber ended);
     void drop();
@@ -80,6 +93,7 @@ class HeardList {
     std::deque<Call> calls_;
     std::vector<Station> stations_;
     std::vector<wire::Callsign> names_;
+    std::set<std::uint32_t> said_;        // the hashes of those a checksum proved by their callsign
     std::vector<std::uint64_t> unnamed_;  // lines whose item waits for its name
     std::vector<std::uint64_t> ready_;
     std::size_t item_bytes_ = 0;

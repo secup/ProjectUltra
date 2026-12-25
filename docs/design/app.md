@@ -13,7 +13,8 @@ one library, so a change here reaches all of them. It holds no modem logic and n
   words. The window and `station_live` use the same check. The optional `fields` output names
   the settings behind the first refusal, including every active term in a joint timing limit.
   These names match the settings file even when the operator entered a value in the window.
-  On success the list is empty.
+  On success the list is empty. `checkSettings` is the same but for a callsign not entered yet, and is
+  what `configure` asks while the station is off: one who only listens has none.
   A station made here listens before it calls (engine.md, Listening first) unless `listen_first` is
   off, and every frontend says so for as long as it is off.
 - **`app/settings_file.hpp`** reads one `name = value` per line. Blank lines and lines starting
@@ -329,12 +330,15 @@ without SDL2 only the window is not built.
 - **`Window`** is SDL2's: it draws at rest every 40 ms and never waits for the display's refresh. A
   hidden window is not drawn, and `update()` still runs. While the station is on, the computer is
   kept from sleeping.
-- **The settings** are on four pages (`SettingsPanel`): Station, Sound, Radio, and Limits and
-  recording. A page shows what an operator must set; the times few ever do are under its Timing bar,
+- **The monitor** takes the station's place at a switch in the header, and a window without a callsign
+  offers it ([monitor.md](monitor.md#the-window)). `Desk` holds the `Monitoring`; the callsigns it
+  remembers are in `heard.callsigns`, beside the settings.
+- **The settings** are on five pages (`SettingsPanel`): Station, Sound, Radio, Limits and recording,
+  and Monitor. A page shows what an operator must set; the times few ever do are under its Timing bar,
   each beside its usual value, and show from the start only where one is not that. A page with a
   value no station may run on has its tab marked and says why, as `planStation` puts it: `faultsIn`
-  asks it for each page alone, the others at their defaults, and what fails only together is the
-  radio's. Save goes to the first such page. No page scrolls at the least window size.
+  asks `checkSettings` for each page alone, the others at their defaults, and what fails only together
+  is the radio's. Save goes to the first such page. No page scrolls at the least window size.
 - **The log's entries** are marked by click, Shift and Ctrl or Cmd, and deleted by button or key. One
   queued entry, or what was sent and is done, goes unasked; several queued, or anything received, is
   asked about once.

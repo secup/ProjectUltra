@@ -45,7 +45,11 @@ void ReceivedConstellation::heard(const engine::StationEvent& event) {
     if (event.kind != engine::StationEventKind::FrameHeard ||
         event.frame_kind != rx::RxEventKind::FrameDecoded || !phy::robustModemRow(event.modulation))
         return;
-    const SampleTime end = event.evidence.end;
+    robustFrame(event.evidence.end);
+}
+
+void ReceivedConstellation::robustFrame(SampleTime end) {
+    if (end <= robust_end_) return;
     if (!members_.empty() && latest()->end < end) clear();
     robust_end_ = end;
 }

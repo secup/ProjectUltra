@@ -85,8 +85,11 @@ void Listener::read(std::span<const float> audio, bool received) {
         monitor_.pushLost(audio, heard_);
     if (!heard_.empty()) tell();
     {
+        const bool points = monitor_.points().take(points_);
         const std::scoped_lock lock(mutex_);
         told_.air = monitor_.air();
+        told_.robust_end = monitor_.points().robustEnd();
+        if (points) told_.points = points_;
     }
     read_.fetch_add(static_cast<SampleTime>(audio.size()), std::memory_order_release);
 }
@@ -109,9 +112,9 @@ void Listener::tell() {
 
 Listener::Told Listener::look() {
     const std::scoped_lock lock(mutex_);
-    const monitor::OnAir air = told_.air;
     Told told = std::exchange(told_, {});
-    told_.air = air;
+    told_.air = told.air;
+    told_.robust_end = told.robust_end;
     return told;
 }
 

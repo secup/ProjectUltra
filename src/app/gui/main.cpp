@@ -50,7 +50,7 @@ int run() {
     while (!desk.closed()) {
         if (window->listen(view)) desk.close();
         desk.update();
-        window->keepAwake(station.snapshot().power != Power::Off);
+        window->keepAwake(desk.hears());
         window->draw(view);
     }
     return 0;

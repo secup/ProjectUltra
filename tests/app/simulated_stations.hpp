@@ -49,7 +49,14 @@ class SimulatedComputer final : public sim::CardClient {
                     }
                     return std::make_unique<Connector>(*this, callback);
                 },
-                .seed = [this] { return seed_++; }};
+                .seed = [this] { return seed_++; },
+                .utc = [this] { return utc(); }};
+    }
+
+    // Simulated: an evening that begins with the card's first period.
+    std::chrono::system_clock::time_point utc() const {
+        using namespace std::chrono;
+        return sys_days{days{20000}} + hours{20} + milliseconds{10 * periods_.load()};
     }
 
     std::string fault;    // what the card says is wrong with it

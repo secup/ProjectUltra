@@ -127,6 +127,8 @@ struct SoundCardConfig {
     std::uint32_t periods = 3;  // the card's buffering, each way
     // No playback device is opened: a station that only listens.
     bool capture_only = false;
+
+    friend bool operator==(const SoundCardConfig&, const SoundCardConfig&) = default;
 };
 
 class SoundCard {

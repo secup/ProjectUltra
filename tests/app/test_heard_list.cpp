@@ -2,12 +2,16 @@
 
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "app/heard_items.hpp"
 #include "app/heard_list.hpp"
+#include "app/heard_log.hpp"
+#include "app/monitor_words.hpp"
 #include "check.hpp"
 
 namespace ultra::app {
@@ -103,6 +107,87 @@ ULTRA_TEST(theListIsBounded) {
     list.add(heardAt(1.0, itemOf(0, 2, 1)), kClock);
     CHECK(list.lines().size() == 1);
     CHECK(list.find(0) == nullptr && list.find(list.lines().front().id) != nullptr);
+}
+
+ULTRA_TEST(aStationKeepsItsBestSnrAndItsLastSpeed) {
+    HeardList list;
+    const RungCode fast = kOfdmRungCodes.back();
+    list.add(heardAt(90.0, monitor::BurstHeard{.rung = fast, .members = 4}), kClock);
+    monitor::Heard weaker = heardAt(91.0, monitor::Unread{});
+    weaker.snr_db = 4.0;
+    list.add(weaker, kClock);
+    weaker.snr_db = std::numeric_limits<double>::quiet_NaN();
+    list.add(weaker, kClock);
+    const HeardList::Station& station = list.stations().front();
+    CHECK(station.best_snr_db == 10.0 && station.snr_db == 4.0 && station.rung == fast);
+}
+
+// A name off the disk is only a guess until the station itself has given it.
+ULTRA_TEST(aRememberedNameIsMarkedUntilItIsHeard) {
+    const wire::Callsign name = wire::makeCallsign("W1AW").value_or(wire::Callsign{});
+    const wire::StationHash station = wire::hashCallsign(name);
+    HeardList list;
+    list.setNames({name});
+    CHECK(list.remembered(station) && markedText(list, station) == "W1AW (remembered)");
+    CHECK(markedText(list, kSender) == "#123456" && markedText(list, wire::kEveryStation) == "all");
+    monitor::Heard ident =
+        heardAt(90.0, monitor::ControlHeard{{.seq = 0,
+                                             .from = station,
+                                             .to = wire::kEveryStation,
+
+                                             .body = wire::Ident{.station = name, .peer = {}}}});
+    ident.proven = false;
+    list.add(ident, kClock);
+    CHECK(list.remembered(station));
+    ident.proven = true;
+    list.add(ident, kClock);
+    CHECK(!list.remembered(station) && markedText(list, station) == "W1AW");
+}
+
+ULTRA_TEST(aClearedListKeepsItsNames) {
+    HeardList list;
+    list.setNames({wire::makeCallsign("W1AW").value_or(wire::Callsign{})});
+    list.add(heardAt(90.0, itemOf(0, 50)), kClock);
+    list.settle();
+    CHECK(list.takeItems() == std::vector<std::uint64_t>{0});
+    list.clear();
+    CHECK(list.lines().empty() && list.calls().empty() && list.stations().empty());
+    CHECK(list.names().size() == 1);
+    list.add(heardAt(91.0, itemOf(0, 60)), kClock);
+    CHECK(list.lines().front().id == 1);
+}
+
+ULTRA_TEST(whatWasHeardInPartIsListedWithWhatIsWhole) {
+    HeardList list;
+    monitor::ItemRead photo = itemOf(0, 50, 1200);
+    photo.described = true;
+    photo.item.metadata = {.type = link::ContentType::File, .name = "photo.jpg"};
+    list.add(heardAt(70.0, photo), kClock);
+    monitor::CallRecord call{.number = 1,
+                             .band = Band::Wide,
+                             .caller = kSender,
+                             .callee = wire::StationHash{0x654321},
+                             .first = samplesFromSeconds(60.0),
+                             .last = samplesFromSeconds(95.0)};
+    call.streams = {{.from = kSender, .turn = 0, .held = 50, .total = 50, .items = 1},
+                    {.from = wire::StationHash{0x654321}, .turn = 1, .held = 4400, .total = 6000},
+                    {.from = kSender, .turn = 2, .held = 300}};
+    list.add(call, kClock);
+    const std::vector<HeardItem> items = heardItems(list);
+    CHECK(items.size() == 3);
+    if (items.size() != 3) return;
+    CHECK(itemName(items[0], 100) == "photo.jpg" && itemState(items[0]) == "Checked");
+    CHECK(items[1].from == wire::StationHash{0x654321} && items[1].to == kSender);
+    CHECK(itemSize(items[1]) == "6.0 kB" && itemState(items[1]) == "73 % heard so far");
+    CHECK(itemSize(items[2]) == "300 bytes" && itemName(items[2], 100) == "Under way");
+    CHECK(itemState(items[2]) == "Its size was not heard so far");
+    CHECK(items[1].id != items[2].id && items[1].id == heardItems(list)[1].id);
+    list.close();
+    CHECK(itemState(heardItems(list)[1]) == "73 % heard, not checked");
+    const std::string log = heardLog(list);
+    CHECK(log.find(" 23:59:30  #123456 to #654321: file photo.jpg, 1.2 kB, SNR 10.0 dB, "
+                   "+3.0 Hz off\n") != std::string::npos);
+    CHECK(log.find("0 frames read, 0 missed, nothing more heard\n") != std::string::npos);
 }
 
 }  // namespace ultra::app

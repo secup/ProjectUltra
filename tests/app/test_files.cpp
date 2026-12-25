@@ -129,4 +129,12 @@ ULTRA_TEST(theSettingsLiveUnderTheOperatorsOwnFolder) {
     CHECK(settings.filename() == "ProjectUltra");
 }
 
+ULTRA_TEST(aNameThatASystemWouldRunIsKnown) {
+    for (const char* name : {"setup.exe", "photo.jpg.EXE", "run.Bat", "a/b/tool.sh", "x.exe. ",
+                             "list.xlsm", "Radio.app"})
+        CHECK(namesProgram(name));
+    for (const char* name : {"photo.jpg", "exe", "notes.txt", "", "schedule.exe.txt", "log"})
+        CHECK(!namesProgram(name));
+}
+
 }  // namespace ultra::app

@@ -36,6 +36,7 @@ ULTRA_TEST(aStationIsNamedOnlyOnceItsCallsignIsKnown) {
     CHECK(heardText(heard, std::array{a, b}) == "VE2ABC to W1AW: transmission not readable");
     const std::string hashed = heardText(heard, std::array{b});
     CHECK(hashed.starts_with("#") && hashed.find(" to W1AW: ") == 7);
+    CHECK(stationText(wire::StationHash{0x3FA91C}, {}) == "#3FA91C");
 }
 
 // Received text cannot move a terminal's cursor or fill its screen.

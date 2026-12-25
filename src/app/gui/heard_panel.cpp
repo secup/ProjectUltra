@@ -76,8 +76,8 @@ void HeardPanel::title(const Desk& desk) {
     heading("Audio");
     ImGui::SameLine(em(10.0F));
     ImGui::AlignTextToFramePadding();
-    if (desk.station().snapshot().power == Power::Off)
-        quietText("The station is off.");
+    if (!desk.hears())
+        quietText(desk.inMonitor() ? "Nothing is heard." : "The station is off.");
     else if (desk.spectrum().newest() == Sound::Sent)
         drawSentLevel(desk.level());
     else if (desk.spectrum().newest() == Sound::NotHeard)
@@ -87,7 +87,7 @@ void HeardPanel::title(const Desk& desk) {
     ImGui::SameLine();
     const float level_ends = ImGui::GetCursorPosX();
     const float button = right - em(4.0F);
-    if (shown_) caption(desk.station().constellation(), level_ends, button);
+    if (shown_) caption(desk.constellation(), level_ends, button);
     ImGui::SameLine(button);
     if (ImGui::Button(shown_ ? "Hide" : "Show", {em(4.0F), 0.0F})) shown_ = !shown_;
 }
@@ -104,8 +104,8 @@ void HeardPanel::draw(const Desk& desk, SDL_Renderer* renderer) {
     waterfall_.draw(desk, room, renderer);
     if (!both) return;
     ImGui::SameLine();
-    constellation_.draw(desk.station().constellation(), desk.spectrum().newest() == Sound::Received,
-                        side, renderer);
+    constellation_.draw(desk.constellation(), desk.spectrum().newest() == Sound::Received, side,
+                        renderer);
 }
 
 }  // namespace ultra::app::gui

@@ -92,6 +92,7 @@ class StationController {
     // it did; one that cannot is left off, with `error`.
     bool configure(const OperatorSettings& settings, std::string& error);
     const OperatorSettings& settings() const { return settings_; }
+    const Machine& machine() const { return machine_; }
 
     bool start(std::string& error);
     // Answers no more, hangs up and lets the last frame out; update() turns it off. Behind a call

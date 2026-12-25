@@ -15,6 +15,7 @@
 #include "app/heard_list.hpp"
 #include "app/listener.hpp"
 #include "app/names_file.hpp"
+#include "app/received_constellation.hpp"
 #include "app/received_files.hpp"
 #include "app/station_controller.hpp"
 
@@ -31,17 +32,25 @@ class Monitoring {
 
     // The station stands aside, and the card only listens. False, and `error`, when the station
     // cannot now (StationController::standAside), the settings do not allow it (planMonitor) or the
-    // card does not open: the station is then as it was. Settings changed while it listens hold
-    // from the next start.
+    // card does not open: the station is then as it was.
     bool start(std::string& error);
     // The station again, as it was before.
     bool stop(std::string& error);
+    // Settings were changed: listens on by them, at once where nothing it uses is another. A card
+    // that then does not open ends the listening, as one that fails does (fault()).
+    bool takeSettings(std::string& error);
+    // Listens no more, and the station stays off.
+    void finish();
     bool on() const { return listener_ != nullptr; }
 
     // Takes what was heard since the last look, as often as StationController::update().
     void update();
 
     const HeardList& heard() const { return list_; }
+    // Empties that list, once the files that waited for a name are saved.
+    void clearHeard();
+    // The OFDM constellation of whoever is on the air, as StationController::constellation().
+    const ReceivedConstellation& constellation() const { return constellation_; }
     // What is on the air now (airText).
     const monitor::OnAir& air() const { return air_; }
     // The device opened, by name.
@@ -56,7 +65,7 @@ class Monitoring {
     bool takeHeard(HeardBlock& block) { return shown_.tryPop(block); }
 
    private:
-    bool listen(const audio::SoundCardConfig& config, std::string& error);
+    bool listen(const MonitorPlan& plan, std::string& error);
     void close();
     void take();
     void saveItems(std::chrono::system_clock::time_point now);
@@ -69,7 +78,9 @@ class Monitoring {
     HeardQueue shown_;
     std::optional<NamesFile> names_;
     std::optional<ReceivedFiles> files_;
+    MonitorPlan plan_;  // what it listens by
     monitor::OnAir air_;
+    ReceivedConstellation constellation_;
     std::string capture_;
     std::string fault_;
     std::string files_problem_;

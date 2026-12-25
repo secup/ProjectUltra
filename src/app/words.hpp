@@ -52,6 +52,8 @@ std::string keyingText(audio::PttKind kind);
 std::string callerText(const Caller& caller);
 // "OFDM 16QAM, rate 2/3".
 std::string rungText(RungCode rung);
+// "16QAM 2/3".
+std::string shortRungText(RungCode rung);
 // An OFDM member as it was received: "16QAM, error -18 dB, decoded". The error is its symbols'
 // power off their ideal points against those points' own; left out where it was not measured.
 std::string memberText(const engine::MemberPoints& member);
@@ -61,6 +63,9 @@ std::string soundText(const StationSnapshot& snapshot);
 std::string sizeText(std::size_t bytes);
 // "14:05", UTC.
 std::string timeText(std::chrono::system_clock::time_point at);
+// "14:05:07", and the same behind its date, the year first.
+std::string clockText(std::chrono::system_clock::time_point at);
+std::string dateText(std::chrono::system_clock::time_point at);
 // `value` with `decimals` digits after the point, and its sign when `signed_value`.
 std::string numberText(double value, int decimals, bool signed_value = false);
 

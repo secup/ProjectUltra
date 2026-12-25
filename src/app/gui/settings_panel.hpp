@@ -36,6 +36,7 @@ class SettingsPanel {
     void station();
     void sound();
     void limits();
+    void monitor();
     void buttons(const PageFaults& faults, Desk& desk);
     void listDevices();
 

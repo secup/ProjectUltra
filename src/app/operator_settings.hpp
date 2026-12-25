@@ -85,6 +85,8 @@ struct MonitorPlan {
     audio::SoundCardConfig card;  // capture alone
     std::optional<std::filesystem::path> save_to;
     std::uint64_t bytes_a_day = 0;
+
+    friend bool operator==(const MonitorPlan&, const MonitorPlan&) = default;
 };
 
 // A keying kind as the settings file and a command line name it: "vox", "rts", "dtr", "rigctld".
@@ -99,6 +101,11 @@ double firstCommandMs(audio::PttKind kind);
 std::optional<StationPlan> planStation(const OperatorSettings& settings, std::string& error,
                                        const SettingsSource& source = {},
                                        std::vector<std::string>* fields = nullptr);
+
+// Whether `settings` may be kept: planStation's checks, but for a callsign not entered yet. One who
+// only listens has none, and every setting is still theirs to change.
+bool checkSettings(const OperatorSettings& settings, std::string& error,
+                   const SettingsSource& source = {}, std::vector<std::string>* fields = nullptr);
 
 // The same for the monitor, which these settings may allow where they allow no station.
 std::optional<MonitorPlan> planMonitor(const OperatorSettings& settings, std::string& error,

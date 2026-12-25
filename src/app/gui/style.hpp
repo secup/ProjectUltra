@@ -30,6 +30,9 @@ float em(float heights);
 float rightEdge();
 
 void quietText(const std::string& text);  // wrapped
+void wrappedText(const std::string& text);
+// A padded panel; no height: as high as what is in it. ImGui::EndChild() ends it either way.
+bool beginPanel(const char* id, float height, float width = 0.0F);
 // A panel's title.
 void heading(const char* text);
 // A strip across the window, or `width` of it, with a message on it, and a button, unless that is

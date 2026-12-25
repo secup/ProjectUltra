@@ -219,6 +219,13 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
     return plan;
 }
 
+bool checkSettings(const OperatorSettings& settings, std::string& error,
+                   const SettingsSource& source, std::vector<std::string>* fields) {
+    OperatorSettings checked = settings;
+    if (checked.callsign.empty()) checked.callsign = "N0CALL";  // no other check depends on it
+    return planStation(checked, error, source, fields).has_value();
+}
+
 std::optional<MonitorPlan> planMonitor(const OperatorSettings& settings, std::string& error,
                                        const SettingsSource& source,
                                        std::vector<std::string>* fields) {

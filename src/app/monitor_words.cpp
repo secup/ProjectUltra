@@ -62,6 +62,8 @@ std::string unreadText(SampleTime samples, const std::optional<rx::HeardSignal>&
     return signal ? text + ": " + signalText(*signal) : text;
 }
 
+}  // namespace
+
 std::string whatText(const monitor::Heard& heard) {
     struct Words {
         bool proven;
@@ -74,7 +76,7 @@ std::string whatText(const monitor::Heard& heard) {
         }
         std::string operator()(const monitor::DataHeard& w) const {
             return "frame " + std::to_string(w.header.seq) + ", " + std::to_string(w.bytes) +
-                   " bytes" + (w.late ? ", read later" : "");
+                   " bytes" + (!w.rung ? ", read later" : "");
         }
         std::string operator()(const monitor::Unread& w) const {
             return w.rung ? "frame not readable" : "transmission not readable";
@@ -98,15 +100,28 @@ std::string whatText(const monitor::Heard& heard) {
     return std::visit(Words{heard.proven}, heard.what);
 }
 
-}  // namespace
+std::string howEnded(const monitor::CallRecord& call) {
+    return call.end ? endText(*call.end) : "not over";
+}
+
+std::string howText(const monitor::CallRecord& call) {
+    return std::to_string(call.frames_read) + " frames read, " +
+           std::to_string(call.frames_missed) + " missed, " + howEnded(call);
+}
 
 std::string stationText(wire::StationHash station, std::span<const wire::Callsign> names) {
     if (station == wire::kEveryStation) return "all";
     const auto name = std::ranges::find(names, station, wire::hashCallsign);
     if (name != names.end()) return callsignText(*name);
     std::array<char, 8> hash{};
-    std::snprintf(hash.data(), hash.size(), "#%06x", static_cast<unsigned>(station.value));
+    std::snprintf(hash.data(), hash.size(), "#%06X", static_cast<unsigned>(station.value));
     return hash.data();
+}
+
+std::string markedText(const HeardList& heard, wire::StationHash station) {
+    const std::string text = stationText(station, heard.names());
+    const bool named = station != wire::kEveryStation && !text.starts_with('#');
+    return named && heard.remembered(station) ? text + " (remembered)" : text;
 }
 
 std::string heardText(const monitor::Heard& heard, std::span<const wire::Callsign> names) {
@@ -122,11 +137,8 @@ std::string airText(const monitor::OnAir& air) {
 }
 
 std::string callText(const monitor::CallRecord& call, std::span<const wire::Callsign> names) {
-    const std::string text = stationText(call.caller, names) + " to " +
-                             stationText(call.callee, names) + ": " +
-                             std::to_string(call.frames_read) + " frames read, " +
-                             std::to_string(call.frames_missed) + " missed, ";
-    return text + (call.end ? endText(*call.end) : std::string("not over"));
+    return stationText(call.caller, names) + " to " + stationText(call.callee, names) + ": " +
+           howText(call);
 }
 
 std::string streamText(const monitor::StreamRecord& stream, std::span<const wire::Callsign> names) {

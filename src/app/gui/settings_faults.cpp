@@ -9,7 +9,6 @@ namespace {
 // Settings a station runs on but for what `page` shows, which is as in `s`.
 OperatorSettings onlyFrom(SettingsPage page, const OperatorSettings& s) {
     OperatorSettings only;
-    only.callsign = "N0CALL";
     switch (page) {
         case SettingsPage::Station:
             only.callsign = s.callsign;
@@ -40,14 +39,19 @@ OperatorSettings onlyFrom(SettingsPage page, const OperatorSettings& s) {
             only.recording = s.recording;
             only.recording_folder = s.recording_folder;
             break;
+        case SettingsPage::Monitor:
+            only.monitor_save = s.monitor_save;
+            only.monitor_folder = s.monitor_folder;
+            only.monitor_mb_a_day = s.monitor_mb_a_day;
+            break;
     }
     return only;
 }
 
-// Empty: a station runs on them.
+// Empty: a station runs on them, and the monitor.
 std::string faultOf(const OperatorSettings& settings) {
     std::string error;
-    return planStation(settings, error) ? std::string{} : error;
+    return checkSettings(settings, error) && planMonitor(settings, error) ? std::string{} : error;
 }
 
 }  // namespace

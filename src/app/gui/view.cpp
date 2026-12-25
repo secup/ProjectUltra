@@ -12,6 +12,8 @@
 #include "app/gui/alerts_panel.hpp"
 #include "app/gui/callers_panel.hpp"
 #include "app/gui/choices.hpp"
+#include "app/gui/first_start.hpp"
+#include "app/gui/monitor_header.hpp"
 #include "app/gui/style.hpp"
 #include "app/gui/transfer_panel.hpp"
 #include "app/tuning.hpp"
@@ -61,12 +63,6 @@ void tuning(const Tuning& off) {
         kRetuneFromHz, sync::kMaxChirpCfoHz);
 }
 
-bool beginPanel(const char* id, float height, float width = 0.0F) {
-    return ImGui::BeginChild(id, {width, height},
-                             ImGuiChildFlags_AlwaysUseWindowPadding |
-                                 (height == 0.0F ? ImGuiChildFlags_AutoResizeY : 0));
-}
-
 // The log with a message open and four entries over it.
 float logRoom() {
     return em(16.5F);
@@ -78,6 +74,8 @@ constexpr float kReadingsWidth = 25.5F;  // the longest, the slowest speed's, on
 constexpr float kLogLeast = 7.5F;
 // What the pictures leave under them however far they are dragged down.
 constexpr float kUnderPictures = 18.0F;
+
+constexpr ImVec4 kMonitorBack{0.08F, 0.33F, 0.36F, 1.0F};
 
 // Text on one line, as large as `most` times the usual size and no wider than `room`.
 void fitted(const std::string& text, float most, float room) {
@@ -100,9 +98,7 @@ void fitted(const std::string& text, float most, float room) {
 
 }  // namespace
 
-View::View(Desk& desk, DeviceLister devices) : desk_(desk), settings_(std::move(devices)) {
-    if (desk_.station().settings().callsign.empty()) openSettings();
-}
+View::View(Desk& desk, DeviceLister devices) : desk_(desk), settings_(std::move(devices)) {}
 
 void View::draw(SDL_Renderer* renderer) {
     const ImGuiViewport* const view = ImGui::GetMainViewport();
@@ -117,28 +113,43 @@ void View::draw(SDL_Renderer* renderer) {
         header();
         drawCallers(desk_);
         heardAudio(renderer);
-        const float left = std::min(em(21.0F), ImGui::GetContentRegionAvail().x * 0.45F);
-        ImGui::BeginChild("left", {left, 0.0F}, 0, ImGuiWindowFlags_NoBackground);
-        call();
-        compose();
-        ImGui::EndChild();
-        ImGui::SameLine();
-        ImGui::BeginChild("right", {0.0F, 0.0F}, 0, ImGuiWindowFlags_NoBackground);
-        const float room = ImGui::GetContentRegionAvail().y;
-        const float below =
-            std::min(room - em(kLogLeast) - ImGui::GetStyle().ItemSpacing.y, em(kReadings));
-        if (beginPanel("log", room - below - ImGui::GetStyle().ItemSpacing.y)) log_.draw(desk_);
-        ImGui::EndChild();
-        signal();
-        ImGui::SameLine();
-        happened();
-        ImGui::EndChild();
+        if (desk_.inMonitor())
+            monitor_.draw(desk_);
+        else if (desk_.station().settings().callsign.empty())
+            firstStart();
+        else
+            body();
         settings_.draw(desk_);
     }
     ImGui::End();
 }
 
+void View::firstStart() {
+    if (const std::optional<SettingsPage> page = drawFirstStart(desk_)) openSettings(*page);
+}
+
+// The station's part, under the pictures.
+void View::body() {
+    const float left = std::min(em(21.0F), ImGui::GetContentRegionAvail().x * 0.45F);
+    ImGui::BeginChild("left", {left, 0.0F}, 0, ImGuiWindowFlags_NoBackground);
+    call();
+    compose();
+    ImGui::EndChild();
+    ImGui::SameLine();
+    ImGui::BeginChild("right", {0.0F, 0.0F}, 0, ImGuiWindowFlags_NoBackground);
+    const float room = ImGui::GetContentRegionAvail().y;
+    const float below =
+        std::min(room - em(kLogLeast) - ImGui::GetStyle().ItemSpacing.y, em(kReadings));
+    if (beginPanel("log", room - below - ImGui::GetStyle().ItemSpacing.y)) log_.draw(desk_);
+    ImGui::EndChild();
+    signal();
+    ImGui::SameLine();
+    happened();
+    ImGui::EndChild();
+}
+
 void View::warnings() {
+    if (desk_.inMonitor()) drawMonitorWarnings(desk_.monitoring());
     const std::string& fault = desk_.station().snapshot().fault;
     if (!fault.empty())
         strip("fault", sentence("the station stopped: " + fault), colour::kFaultBack, false);
@@ -154,19 +165,25 @@ void View::warnings() {
 
 void View::header() {
     const Headline headline = headlineOf(desk_.station().snapshot(), desk_.station().answering());
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, backOf(headline.state));
+    const bool monitors = desk_.inMonitor();
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, monitors ? kMonitorBack : backOf(headline.state));
     // As high in every state: what is under it must not move.
     const ImGuiStyle& style = ImGui::GetStyle();
     if (beginPanel("state", 2.0F * (ImGui::GetFrameHeight() + style.WindowPadding.y) +
                                 style.ItemSpacing.y)) {
         const float controls_at = rightEdge() - em(25.0F);
+        drawModeSwitch(desk_);
+        ImGui::SameLine(0.0F, em(1.0F));
         ImGui::BeginGroup();
         const float room = controls_at - ImGui::GetCursorPosX() - em(1.0F);
-        fitted(headline.text, 1.9F, room);
-        fitted(headline.detail, 1.0F, room);
+        fitted(monitors ? monitorHeadline(desk_.monitoring()) : headline.text, 1.9F, room);
+        fitted(monitors ? monitorDetail(desk_.monitoring()) : headline.detail, 1.0F, room);
         ImGui::EndGroup();
         ImGui::SameLine(controls_at);
-        controls();
+        if (!monitors)
+            controls();
+        else if (drawMonitorControls(desk_))
+            openSettings(SettingsPage::Monitor);
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();

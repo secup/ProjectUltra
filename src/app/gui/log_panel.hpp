@@ -5,7 +5,6 @@
 
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <imgui.h>
 #include <optional>
 #include <set>
@@ -16,6 +15,8 @@
 #include "app/contact_log.hpp"
 #include "app/files.hpp"
 #include "app/gui/desk.hpp"
+#include "app/gui/question.hpp"
+#include "app/gui/save_field.hpp"
 
 namespace ultra::app::gui {
 
@@ -34,31 +35,20 @@ class LogPanel {
     void offerFolder(std::filesystem::path folder) { save_folder_ = std::move(folder); }
 
    private:
-    struct Question {
-        std::string text;
-        std::function<void()> act;
-    };
-
     void title(Desk& desk);
     void actions(Desk& desk);
-    // Does `act` once `question` is answered with yes; at once when it is empty.
-    void confirm(const std::string& question, std::function<void()> act);
-    void ask();
     void table(Desk& desk, float height);
     void select(const ContactLog& log, const ImGuiMultiSelectIO& change);
     void row(const LogEntry& entry);
     void whole(const LogEntry& entry);
-    void saving(const LogEntry& entry);
 
     std::set<std::uint64_t> chosen_;
-    std::optional<Question> question_;          // not yet answered
+    Question question_;
     std::optional<std::uint64_t> newest_;       // at the last look: the table follows a newer one
     std::optional<std::uint64_t> shown_whole_;  // what the fields below are of
     std::string shown_text_;                    // the message, for the field that shows it
     std::filesystem::path save_folder_ = homeFolder();
-    std::string save_to_;      // the path a received file goes to
-    std::string save_result_;  // what came of the last save
-    bool offer_replace_ = false;
+    SaveField save_;  // a received file's
 };
 
 }  // namespace ultra::app::gui

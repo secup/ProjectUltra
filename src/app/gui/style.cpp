@@ -58,10 +58,20 @@ float rightEdge() {
 
 void quietText(const std::string& text) {
     ImGui::PushStyleColor(ImGuiCol_Text, colour::kQuiet);
+    wrappedText(text);
+    ImGui::PopStyleColor();
+}
+
+void wrappedText(const std::string& text) {
     ImGui::PushTextWrapPos(0.0F);
     ImGui::TextUnformatted(text.c_str());
     ImGui::PopTextWrapPos();
-    ImGui::PopStyleColor();
+}
+
+bool beginPanel(const char* id, float height, float width) {
+    return ImGui::BeginChild(id, {width, height},
+                             ImGuiChildFlags_AlwaysUseWindowPadding |
+                                 (height == 0.0F ? ImGuiChildFlags_AutoResizeY : 0));
 }
 
 void heading(const char* text) {

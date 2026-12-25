@@ -143,6 +143,26 @@ std::string safeFileName(const std::string& name) {
     return isDeviceName(safe) ? "_" + safe : safe;
 }
 
+bool namesProgram(const std::string& name) {
+    // What Windows, macOS and Linux desktops start, install or run a script or macro from.
+    constexpr std::array<std::string_view, 53> kEndings{
+        "action", "apk",  "app",     "appimage", "bat", "chm",  "cmd",  "com",          "command",
+        "cpl",    "deb",  "desktop", "dll",      "dmg", "docm", "dotm", "exe",          "gadget",
+        "hta",    "inf",  "iso",     "jar",      "js",  "jse",  "lnk",  "mobileconfig", "msc",
+        "msi",    "msix", "msp",     "pif",      "pkg", "ppam", "pptm", "ps1",          "psm1",
+        "py",     "pyw",  "reg",     "rpm",      "run", "scpt", "scr",  "sh",           "terminal",
+        "url",    "vbe",  "vbs",     "workflow", "wsf", "wsh",  "xlam", "xlsm"};
+    static_assert(std::ranges::is_sorted(kEndings));
+    const std::string safe = safeFileName(name);  // as it would be saved
+    const std::size_t dot = safe.find_last_of('.');
+    if (dot == std::string::npos) return false;
+    std::string ending = safe.substr(dot + 1);
+    std::ranges::transform(ending, ending.begin(), [](char c) {
+        return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    });
+    return std::ranges::binary_search(kEndings, std::string_view(ending));
+}
+
 std::filesystem::path numberedPath(const std::filesystem::path& file, std::size_t number) {
     if (number == 1) return file;
     std::filesystem::path name = file.stem();

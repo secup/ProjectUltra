@@ -31,12 +31,6 @@ ImVec4 colourOf(Progress progress) {
     return colour::kWaiting;
 }
 
-void wrapped(const std::string& text) {
-    ImGui::PushTextWrapPos(0.0F);
-    ImGui::TextUnformatted(text.c_str());
-    ImGui::PopTextWrapPos();
-}
-
 // What an entry says, on one line of the cell.
 std::string oneLine(const LogEntry& entry) {
     const float room = ImGui::GetContentRegionAvail().x;
@@ -80,14 +74,14 @@ void LogPanel::draw(Desk& desk) {
     }
     float below = 0.0F;
     if (!chosen_.empty()) below = ImGui::GetFrameHeightWithSpacing();
-    if (chosen_.size() == 1) below += roomBelow(log.entry(*chosen_.begin()), !save_result_.empty());
+    if (chosen_.size() == 1) below += roomBelow(log.entry(*chosen_.begin()), save_.says());
     table(desk, ImGui::GetContentRegionAvail().y - below);
     if (!chosen_.empty()) actions(desk);
     if (chosen_.size() == 1) {
         // This frame's click or key may have removed it.
         if (const LogEntry* const entry = log.find(*chosen_.begin())) whole(*entry);
     }
-    ask();
+    question_.draw();
 }
 
 // The panel's name, and what can be done with the whole log.
@@ -104,7 +98,7 @@ void LogPanel::title(Desk& desk) {
     if (!queued.empty()) {
         ImGui::SameLine(remove_at);
         if (ImGui::Button("Delete all queued", {width, 0.0F}))
-            confirm(desk.questionBefore(queued), [&desk] { desk.removeQueued(); });
+            question_.ask(desk.questionBefore(queued), [&desk] { desk.removeQueued(); });
     }
     if (!finished.empty()) {
         ImGui::SameLine(clear_at);
@@ -128,36 +122,7 @@ void LogPanel::actions(Desk& desk) {
 }
 
 void LogPanel::remove(Desk& desk, const std::vector<std::uint64_t>& ids) {
-    confirm(desk.questionBefore(ids), [&desk, going = ids] { desk.remove(going); });
-}
-
-void LogPanel::confirm(const std::string& question, std::function<void()> act) {
-    if (question.empty())
-        act();
-    else
-        question_ = Question{question, std::move(act)};
-}
-
-void LogPanel::ask() {
-    if (!question_) return;
-    constexpr const char* kTitle = "Delete?";
-    if (!ImGui::IsPopupOpen(kTitle)) ImGui::OpenPopup(kTitle);
-    const ImGuiViewport* const view = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(view->GetCenter(), ImGuiCond_Always, {0.5F, 0.5F});
-    ImGui::SetNextWindowSize({em(24.0F), 0.0F});
-    if (!ImGui::BeginPopupModal(kTitle, nullptr,
-                                ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings))
-        return;
-    wrapped(question_->text);
-    const bool yes = ImGui::Button("Delete", {em(7.0F), 0.0F});
-    ImGui::SameLine();
-    const bool no = ImGui::Button("Keep", {em(7.0F), 0.0F}) || ImGui::IsKeyPressed(ImGuiKey_Escape);
-    if (yes) question_->act();
-    if (yes || no) {
-        question_.reset();
-        ImGui::CloseCurrentPopup();
-    }
-    ImGui::EndPopup();
+    question_.ask(desk.questionBefore(ids), [&desk, going = ids] { desk.remove(going); });
 }
 
 void LogPanel::table(Desk& desk, float height) {
@@ -220,7 +185,7 @@ void LogPanel::row(const LogEntry& entry) {
     ImGui::TableNextColumn();
     quietText(entry.direction == Direction::Sent ? "to" : "from");
     ImGui::SameLine();
-    wrapped(entry.peer);
+    wrappedText(entry.peer);
     ImGui::TableNextColumn();
     if (entry.content.type != link::ContentType::Message) {
         quietText("File");
@@ -231,7 +196,7 @@ void LogPanel::row(const LogEntry& entry) {
     ImGui::TextUnformatted(sizeText(entry.bytes.size()).c_str());
     ImGui::TableNextColumn();
     ImGui::PushStyleColor(ImGuiCol_Text, colourOf(entry.progress));
-    wrapped(progressText(entry));
+    wrappedText(progressText(entry));
     ImGui::PopStyleColor();
     ImGui::PopID();
 }
@@ -240,45 +205,19 @@ void LogPanel::whole(const LogEntry& entry) {
     if (shown_whole_ != entry.id) {
         shown_whole_ = entry.id;
         shown_text_.clear();
-        save_to_.clear();
-        save_result_.clear();
-        offer_replace_ = false;
+        save_.offer(save_folder_ / pathOf(safeFileName(entry.content.name)));
     }
     if (entry.content.type != link::ContentType::Message) {
-        if (entry.direction == Direction::Received)
-            saving(entry);
-        else
-            wrapped(summaryText(entry, 1000) + ", " + sizeText(entry.bytes.size()));
+        if (entry.direction == Direction::Received) {
+            if (const std::optional<Existing> how = save_.draw()) save_.save(entry.bytes, *how);
+        } else {
+            wrappedText(summaryText(entry, 1000) + ", " + sizeText(entry.bytes.size()));
+        }
         return;
     }
     if (shown_text_.empty()) shown_text_.assign(entry.bytes.begin(), entry.bytes.end());
     ImGui::InputTextMultiline("##message", &shown_text_, ImGui::GetContentRegionAvail(),
                               ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_WordWrap);
-}
-
-void LogPanel::saving(const LogEntry& entry) {
-    if (save_to_.empty())
-        save_to_ = pathText(save_folder_ / pathOf(safeFileName(entry.content.name)));
-    const float button = em(4.0F);
-    ImGui::AlignTextToFramePadding();
-    quietText("Save it as");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(-button - ImGui::GetStyle().ItemSpacing.x);
-    if (ImGui::InputText("##save", &save_to_)) offer_replace_ = false;
-    const auto save = [this, &entry](Existing existing) {
-        std::string error;
-        const Saved saved = saveWhole(pathOf(save_to_), entry.bytes, existing, error);
-        offer_replace_ = saved == Saved::Exists;
-        save_result_ = saved == Saved::Yes ? "Saved." : sentence(error);
-    };
-    ImGui::SameLine();
-    if (ImGui::Button("Save", {button, 0.0F})) save(Existing::Refuse);
-    if (offer_replace_) {
-        if (ImGui::Button("Replace the file there")) save(Existing::Replace);
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-    }
-    if (!save_result_.empty()) quietText(save_result_);
 }
 
 }  // namespace ultra::app::gui

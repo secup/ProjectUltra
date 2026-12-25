@@ -70,9 +70,9 @@ StationController::StationController(OperatorSettings settings, Machine machine)
 StationController::~StationController() = default;
 
 bool StationController::configure(const OperatorSettings& settings, std::string& error) {
-    if (!planStation(settings, error) ||
-        (station_ && !isIdle("changing the station's settings", error)))
-        return false;
+    const bool holds =
+        station_ ? planStation(settings, error).has_value() : checkSettings(settings, error);
+    if (!holds || (station_ && !isIdle("changing the station's settings", error))) return false;
     const bool on = station_ != nullptr;
     // An operator who stopped the station stays unanswering, unless these settings say otherwise.
     session::Answering answers = aside_ ? aside_->answering : answering();

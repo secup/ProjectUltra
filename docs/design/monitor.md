@@ -232,8 +232,42 @@ One `Monitoring` beside its `StationController`, given the callsigns' file, from
 
 The settings are the shared file's: `capture`, `monitor_save` (off unless set), `monitor_folder`,
 `monitor_mb_a_day`. `planMonitor` checks them, and `start` calls it: it asks for no callsign, output
-or keying. `StationController::configure` does, so a listener without a callsign cannot change
-settings through it yet.
+or keying. `StationController::configure` takes any settings without a callsign too, as long as the
+station is off (`checkSettings`); turning it on asks for one. `takeSettings()` after a change listens
+on by it, at once where nothing the monitor uses is another.
+
+More for a frontend that shows the band:
+
+- `constellation()`: whoever's OFDM is received, as the controller gives its own.
+- `heardItems(heard())`: the messages and files in one list, with what was heard of a turn that is not
+  whole (`itemState`: "Checked", "73 % heard, not checked").
+- `markedText`: a name that is only remembered is marked, until its station has given its callsign or
+  a checksum has proved it (`HeardList::remembered`). A hash is 24 bits: another station can share it.
+- `heardLog(heard())`: everything as one text. `clearHeard()` empties the list, not the names.
+- `shownText` writes out what could deceive in a text others sent: control characters, those that turn
+  the writing's direction, bytes that are no UTF-8. It shows 64 kB at most. `namesProgram`: a system
+  may run a file of this name.
+
+## The window
+
+"Station" and "Monitor" stand over each other at the left of the header. The switch is refused in a
+call, with the reason, and the station comes back as it was, answering as it did.
+
+- **At first sight:** "Monitoring: never transmits" with what is on the frequency now; the waterfall
+  and the constellation, where they were; the stations heard, the latest first, with their last time,
+  best SNR and last speed; the messages and files, each with whether it is checked.
+- **On demand**, a tab away: the calls, with their length, the frames read and missed, how they ended
+  and, chosen, what was heard of each turn; and everything, a line a transmission, with its SNR and tuning.
+- **What is chosen** shows under the table. A message is there in full, a file can be saved, and
+  viewed where it is text. A file that a system may run is marked in red. Nothing is ever opened.
+- **The newest line** stays in sight until the operator scrolls away; a button leads back to it.
+- **Save list** writes `heardLog`; **Clear** asks first where something was read that is on no disk.
+- **When the card fails** the window stays in the monitor with the reason and what was heard, and
+  offers to listen again. The station stays off.
+- **Saving files by itself** is on a settings page of its own, off, with its folder and the megabytes
+  a day beside it. The header says which it is.
+- **Without a callsign** the window's lower half offers both ways: a station of one's own, or to
+  listen now. Every setting can be changed and is kept.
 
 ## Slices
 
@@ -242,4 +276,4 @@ settings through it yet.
    per direction, for at most the 3 items in 60 of the table above; the Pi 5's cost.
 3. The recording reader and the command line on it.
 4. `app`. Built: thread, heard list, files, wording, the switch from station to monitor, a card
-   opened for capture alone, the sensor, the settings. Left: the window.
+   opened for capture alone, the sensor, the settings, the window.

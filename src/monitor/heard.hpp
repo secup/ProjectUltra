@@ -34,7 +34,8 @@ struct DataHeard {
     wire::DataHeader header;
     std::uint16_t turn;  // of its call; 0 is the caller's first
     std::size_t bytes;
-    bool late;  // read before its key was known, opened by it now
+    // None for one received before its key was known, and opened by it now.
+    std::optional<RungCode> rung;
 };
 // A frame or member that was not read; `rung` where it was a burst's DATA.
 struct Unread {

@@ -11,6 +11,7 @@
 
 #include "app/files.hpp"
 #include "app/input_level.hpp"
+#include "app/monitoring.hpp"
 #include "app/spectrum.hpp"
 #include "app/station_controller.hpp"
 
@@ -22,7 +23,8 @@ OperatorSettings settingsAtStart(const std::filesystem::path& file, std::string&
 
 class Desk {
    public:
-    // `settings_file`: where every accepted change is kept; empty, nowhere.
+    // `settings_file`: where every accepted change is kept, and beside it the callsigns the monitor
+    // remembers; empty, nowhere.
     Desk(StationController& station, std::filesystem::path settings_file);
 
     // What the operator is typing.
@@ -34,6 +36,14 @@ class Desk {
     Form form;
 
     const StationController& station() const { return station_; }
+
+    // The monitor in the station's place (Monitoring), and back. Refused, the window stays where it
+    // is. A listening that stopped by itself leaves it in the monitor: toMonitor() listens again.
+    void toMonitor();
+    void toStation();
+    bool inMonitor() const { return in_monitor_; }
+    const Monitoring& monitoring() const { return monitoring_; }
+    void clearHeard() { monitoring_.clearHeard(); }
 
     void turnOn();
     void turnOff();  // after its last transmission
@@ -81,6 +91,11 @@ class Desk {
 
     // The station, and what it heard since.
     void update();
+    // Whether a sound card is open: the station's, or the monitor's.
+    bool hears() const { return monitoring_.on() || station_.snapshot().power != Power::Off; }
+    const ReceivedConstellation& constellation() const {
+        return in_monitor_ ? monitoring_.constellation() : station_.constellation();
+    }
     const Spectrum& spectrum() const { return spectrum_; }
     const InputLevel& level() const { return level_; }
 
@@ -90,6 +105,8 @@ class Desk {
 
     StationController& station_;
     std::filesystem::path settings_file_;
+    Monitoring monitoring_;
+    bool in_monitor_ = false;
     Spectrum spectrum_;
     InputLevel level_;
     std::string refusal_;

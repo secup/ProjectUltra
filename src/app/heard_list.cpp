@@ -25,19 +25,26 @@ void HeardList::add(monitor::Heard heard, const AirClock& clock) {
     if (heard.call != monitor::kNoCall) heard.call += before_;
     if (describe(heard)) return;
     const bool ends = std::holds_alternative<monitor::CallEnded>(heard.what);
-    lines_.push_back(
-        {.id = next_id_++, .at = clock.of(heard.at), .heard = std::move(heard), .saved = {}});
+    lines_.push_back({.id = next_id_++, .at = clock.of(heard.at), .heard = std::move(heard)});
     const Line& line = lines_.back();
     if (const auto* read = std::get_if<monitor::ItemRead>(&line.heard.what)) {
         item_bytes_ += read->item.bytes.size();
         (read->described ? ready_ : unnamed_).push_back(line.id);
     }
     noteStation(line);
+    const auto* control = std::get_if<monitor::ControlHeard>(&line.heard.what);
+    if (control != nullptr && line.heard.proven)
+        if (const auto* ident = std::get_if<wire::Ident>(&control->frame.body); ident != nullptr) {
+            noteName(ident->station);
+            noteName(ident->peer);
+        }
     if (ends) settle(line.heard.call);
     drop();
 }
 
 void HeardList::add(const monitor::CallRecord& record, const AirClock& clock) {
+    noteName(record.caller_sign);
+    noteName(record.callee_sign);
     const monitor::CallNumber number = record.number + before_;
     auto known = std::ranges::find(calls_, number, [](const Call& c) { return c.record.number; });
     if (known == calls_.end()) {
@@ -55,8 +62,25 @@ void HeardList::close() {
         if (!call.record.end) call.record.end = monitor::CallEnd::Lost;
         before_ = std::max(before_, call.record.number);
     }
+    settle();
+}
+
+void HeardList::settle() {
     ready_.insert(ready_.end(), unnamed_.begin(), unnamed_.end());
     unnamed_.clear();
+}
+
+void HeardList::clear() {
+    lines_.clear();
+    calls_.clear();
+    stations_.clear();
+    unnamed_.clear();
+    ready_.clear();
+    item_bytes_ = 0;
+}
+
+void HeardList::noteName(const std::optional<wire::Callsign>& callsign) {
+    if (callsign) said_.insert(wire::hashCallsign(*callsign).value);
 }
 
 std::vector<std::uint64_t> HeardList::takeItems() {
@@ -75,11 +99,18 @@ void HeardList::noteStation(const Line& line) {
                     .last = line.at,
                     .band = heard.band,
                     .snr_db = heard.snr_db,
-                    .cfo_hz = heard.cfo_hz};
+                    .cfo_hz = heard.cfo_hz,
+                    .best_snr_db = heard.snr_db,
+                    .rung = {}};
+    if (const auto* burst = std::get_if<monitor::BurstHeard>(&heard.what))
+        station.rung = burst->rung;
+    if (const auto* data = std::get_if<monitor::DataHeard>(&heard.what)) station.rung = data->rung;
     const auto known = std::ranges::find(stations_, heard.from, &Station::hash);
     if (known != stations_.end()) {
         if (!std::isfinite(station.snr_db)) station.snr_db = known->snr_db;
         if (!std::isfinite(station.cfo_hz)) station.cfo_hz = known->cfo_hz;
+        station.best_snr_db = std::fmax(known->best_snr_db, station.best_snr_db);
+        if (!station.rung) station.rung = known->rung;
         stations_.erase(known);
     }
     stations_.push_back(station);

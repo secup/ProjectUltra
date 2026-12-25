@@ -62,6 +62,10 @@ const char* kindText(rx::ChannelSignal kind) {
     return "a signal over the noise";
 }
 
+std::string rateText(const CodeRate& rate) {
+    return std::to_string(rate.numerator) + "/" + std::to_string(rate.denominator);
+}
+
 // A byte inside a UTF-8 character, not its first.
 bool continues(char byte) {
     return (static_cast<unsigned char>(byte) & 0xC0U) == 0x80U;
@@ -165,8 +169,13 @@ std::string rungText(RungCode code) {
     const Rung* rung = rungOfCode(code);
     if (rung == nullptr) return "none";
     return (isOfdm(*rung) ? "OFDM " : "Robust ") + std::string(modulationText(rung->modulation)) +
-           ", rate " + std::to_string(rung->rate.numerator) + "/" +
-           std::to_string(rung->rate.denominator);
+           ", rate " + rateText(rung->rate);
+}
+
+std::string shortRungText(RungCode code) {
+    const Rung* rung = rungOfCode(code);
+    if (rung == nullptr) return "none";
+    return modulationText(rung->modulation) + (" " + rateText(rung->rate));
 }
 
 std::string memberText(const engine::MemberPoints& member) {
@@ -187,14 +196,27 @@ std::string sizeText(std::size_t bytes) {
 }
 
 std::string timeText(std::chrono::system_clock::time_point at) {
+    return clockText(at).substr(0, 5);
+}
+
+std::string clockText(std::chrono::system_clock::time_point at) {
     using namespace std::chrono;
-    const auto day = floor<days>(at);
-    const hh_mm_ss time{floor<minutes>(at - day)};
+    const hh_mm_ss time{floor<seconds>(at - floor<days>(at))};
     std::array<char, 16> text{};
-    static_cast<void>(std::snprintf(text.data(), text.size(), "%02d:%02d",
-                                    static_cast<int>(time.hours().count()),
-                                    static_cast<int>(time.minutes().count())));
+    static_cast<void>(std::snprintf(
+        text.data(), text.size(), "%02d:%02d:%02d", static_cast<int>(time.hours().count()),
+        static_cast<int>(time.minutes().count()), static_cast<int>(time.seconds().count())));
     return text.data();
+}
+
+std::string dateText(std::chrono::system_clock::time_point at) {
+    using namespace std::chrono;
+    const year_month_day date{floor<days>(at)};
+    std::array<char, 24> text{};
+    static_cast<void>(
+        std::snprintf(text.data(), text.size(), "%04d-%02u-%02u ", static_cast<int>(date.year()),
+                      static_cast<unsigned>(date.month()), static_cast<unsigned>(date.day())));
+    return text.data() + clockText(at);
 }
 
 std::string numberText(double value, int decimals, bool signed_value) {

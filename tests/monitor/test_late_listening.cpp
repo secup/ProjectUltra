@@ -50,7 +50,7 @@ std::vector<SampleTime> burstTimes(const Listened& listened) {
 bool anyLate(const Listened& listened) {
     return std::ranges::any_of(listened.heard, [](const Heard& heard) {
         const auto* data = std::get_if<DataHeard>(&heard.what);
-        return data != nullptr && data->late;
+        return data != nullptr && !data->rung;
     });
 }
 

@@ -15,8 +15,8 @@ namespace ultra::app::gui {
 namespace {
 
 constexpr const char* kTitle = "Settings";
-constexpr std::array<const char*, kSettingsPages.size()> kPageNames{"Station", "Sound", "Radio",
-                                                                    "Limits and recording"};
+constexpr std::array<const char*, kSettingsPages.size()> kPageNames{
+    "Station", "Sound", "Radio", "Limits and recording", "Monitor"};
 // Every page's, so that the window keeps its size from one to the next.
 constexpr float kPageHeight = 25.0F;
 
@@ -55,8 +55,9 @@ void SettingsPanel::station() {
     if (beginForm("station")) {
         formLabel("Your callsign");
         ImGui::SetNextItemWidth(em(12.0F));
-        ImGui::InputText("##callsign", &draft_.callsign,
-                         ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_CharsNoBlank);
+        ImGui::InputTextWithHint(
+            "##callsign", "None: only listens", &draft_.callsign,
+            ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_CharsNoBlank);
         formLabel("When a station calls");
         chooseAnswering(draft_.answering, em(16.0F));
         formSwitch("Keep a call open", draft_.keep_open, "Both send in turn until one hangs up");
@@ -97,6 +98,20 @@ void SettingsPanel::limits() {
     }
 }
 
+void SettingsPanel::monitor() {
+    if (beginForm("monitor")) {
+        formSwitch("Save files heard", draft_.monitor_save, "What others send each other");
+        if (draft_.monitor_save) {
+            formText("Their folder", draft_.monitor_folder, "A folder's path");
+            formNumber("At most a day", draft_.monitor_mb_a_day, "%.0f MB");
+        }
+        endForm();
+    }
+    quietText(
+        "Files are saved as they are heard, with nobody watching, and never opened. Messages stay "
+        "in the monitor's list, where any file can also be saved by hand.");
+}
+
 void SettingsPanel::fields(const StationSnapshot& now) {
     switch (page_) {
         case SettingsPage::Station:
@@ -107,6 +122,8 @@ void SettingsPanel::fields(const StationSnapshot& now) {
             return drawKeyingFields(draft_, devices_.ports, now.slowest_command_ms, radio_times_);
         case SettingsPage::Limits:
             return limits();
+        case SettingsPage::Monitor:
+            return monitor();
     }
 }
 

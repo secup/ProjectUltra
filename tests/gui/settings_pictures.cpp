@@ -83,7 +83,7 @@ void theFaultsPages() {
     for (const std::string& fault : faultsIn(good))
         CHECK(fault.empty());
     OperatorSettings wrong = good;
-    wrong.callsign.clear();
+    wrong.callsign = "NO CALL";
     only(wrong, SettingsPage::Station);
     wrong = good;
     wrong.input_latency_ms = 2000.0;
@@ -94,6 +94,12 @@ void theFaultsPages() {
     wrong = good;
     wrong.recording = true;  // and no folder
     only(wrong, SettingsPage::Limits);
+    wrong = good;
+    wrong.monitor_save = true;  // and no folder
+    only(wrong, SettingsPage::Monitor);
+    // One who only listens has no callsign, and that is no fault.
+    for (const std::string& fault : faultsIn({}))
+        CHECK(fault.empty());
 }
 
 // The longest each page gets.
@@ -108,6 +114,9 @@ void theFullPages(Pictures& pictures) {
     theSettingsOf(pictures, settings, SettingsPage::Sound, "61-settings-sound");
     theSettingsOf(pictures, settings, SettingsPage::Radio, "62-settings-vox");
     theSettingsOf(pictures, settings, SettingsPage::Limits, "63-settings-limits");
+    settings.monitor_save = true;
+    settings.monitor_folder = "/data/heard";
+    theSettingsOf(pictures, settings, SettingsPage::Monitor, "69-settings-monitor");
     settings.ptt = {.kind = audio::PttKind::SerialRts, .port = "/dev/cu.usbserial-10"};
     theSettingsOf(pictures, settings, SettingsPage::Radio, "64-settings-rts");
     settings.ptt.kind = audio::PttKind::Rigctld;

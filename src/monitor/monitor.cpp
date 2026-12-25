@@ -65,6 +65,7 @@ void Monitor::step(std::span<const float> audio, bool received, std::vector<Hear
         for (const rx::AckEvent& ack : acks_)
             takeAck(side, ack, heard);
         takeFrames(side, frames_, heard);
+        points_.note(frames_);
     }
     if (now_ % rx::RobustReceiver::kStepSamples == 0) endStep(heard);
 }
@@ -237,7 +238,7 @@ void Monitor::takeData(Side& side, const rx::RxEvent& event, std::vector<Heard>&
     burst.from = key->from();
     burst.to = key->to();
     burst.turn = key->turn;
-    deliver(*key, event.info, false, heardAt(event), heard);
+    deliver(*key, event.info, burst.rung, heardAt(event), heard);
     burst.call = book_.of(*key, side.ear->band(), event.evidence.start).record.number;
 }
 
@@ -256,8 +257,8 @@ void Monitor::takeUnread(Side& side, const rx::RxEvent& event, std::vector<Heard
     heard.push_back(std::move(said));
 }
 
-void Monitor::deliver(PathKey key, std::span<const std::uint8_t> info, bool late, Heard base,
-                      std::vector<Heard>& heard) {
+void Monitor::deliver(PathKey key, std::span<const std::uint8_t> info, std::optional<RungCode> rung,
+                      Heard base, std::vector<Heard>& heard) {
     std::vector<std::uint8_t> content(wire::contentBytes(info.size()));
     wire::openInfoBlock(info, content);
     const std::optional<wire::DataFrame> frame = wire::parseData(content);
@@ -267,7 +268,7 @@ void Monitor::deliver(PathKey key, std::span<const std::uint8_t> info, bool late
     CallRecord& record = call.record;
     noteEvidence(record, base.at);
     ++record.frames_read;
-    if (late && record.frames_missed > 0) --record.frames_missed;
+    if (!rung && record.frames_missed > 0) --record.frames_missed;
     base.call = record.number;
     base.from = key.from();
     base.to = key.to();
@@ -276,7 +277,7 @@ void Monitor::deliver(PathKey key, std::span<const std::uint8_t> info, bool late
     if (record.caller_sign) keys_.names().add(*record.caller_sign);
     nameCallee(record, key);
     base.what = DataHeard{
-        .header = frame->header, .turn = key.turn, .bytes = frame->payload.size(), .late = late};
+        .header = frame->header, .turn = key.turn, .bytes = frame->payload.size(), .rung = rung};
     heard.push_back(base);
     for (const link::FoundItem& found : placed.items) {
         base.what = ItemRead{.item = found.item, .turn = key.turn, .described = found.described};
@@ -294,7 +295,7 @@ void Monitor::openLate(Side& side, std::vector<Heard>& heard) {
         [this](std::uint32_t key) { return keys_.ofEarlierData(key).has_value(); });
     for (const UnopenedBlocks::Block& block : opened)
         if (const std::optional<PathKey> key = keys_.ofEarlierData(block.key))
-            deliver(*key, block.info, true, toldAt(block.at, side.ear->band()), heard);
+            deliver(*key, block.info, std::nullopt, toldAt(block.at, side.ear->band()), heard);
 }
 
 // Once a burst's last member had its event, its receiver answers. Nothing is asked where the

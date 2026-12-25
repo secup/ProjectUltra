@@ -25,6 +25,8 @@ class ReceivedConstellation {
     // What the station did, and its clock. A robust frame carries no constellation: one decoded
     // ends what an earlier OFDM member left.
     void heard(const engine::StationEvent& event);
+    // The same for a robust frame decoded, by its end.
+    void robustFrame(SampleTime end);
     void add(const engine::MemberPoints& points, SampleTime now);
     void advance(SampleTime now);
     void clear();

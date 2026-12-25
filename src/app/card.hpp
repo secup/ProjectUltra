@@ -3,6 +3,7 @@
 // The sound card as a station's owner sees it: it runs, or it says why it no longer does. A real
 // one, or in a test the simulator's.
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -49,6 +50,8 @@ struct Machine {
         open_ptt{};
     // A station's session seed: another one at every start (engine::StationSettings::seed).
     std::function<std::uint64_t()> seed;
+    // The time of day a monitor gives what it heard.
+    std::function<std::chrono::system_clock::time_point()> utc = std::chrono::system_clock::now;
 };
 
 // This computer: its sound cards, the station's own threads, a seed off its clock.
