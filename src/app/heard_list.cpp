@@ -25,8 +25,8 @@ void HeardList::add(monitor::Heard heard, const AirClock& clock) {
     if (heard.call != monitor::kNoCall) heard.call += before_;
     if (describe(heard)) return;
     const bool ends = std::holds_alternative<monitor::CallEnded>(heard.what);
-    lines_.push_back({.id = next_id_++, .at = clock.of(heard.at), .heard = std::move(heard)});
-    const Line& line = lines_.back();
+    const Line& line =
+        place({.id = next_id_++, .at = clock.of(heard.at), .heard = std::move(heard)});
     if (const auto* read = std::get_if<monitor::ItemRead>(&line.heard.what)) {
         item_bytes_ += read->item.bytes.size();
         (read->described ? ready_ : unnamed_).push_back(line.id);
@@ -57,7 +57,17 @@ void HeardList::add(const monitor::CallRecord& record, const AirClock& clock) {
     if (calls_.size() > kMaxCalls) calls_.pop_front();
 }
 
+// The stream's samples order it: UTC is read anew at each look, some milliseconds off.
+HeardList::Line& HeardList::place(Line line) {
+    auto at = lines_.end();
+    while (at != lines_.begin() && std::prev(at)->id >= first_id_ &&
+           std::prev(at)->heard.at > line.heard.at)
+        --at;
+    return *lines_.insert(at, std::move(line));
+}
+
 void HeardList::close() {
+    first_id_ = next_id_;
     for (Call& call : calls_) {
         if (!call.record.end) call.record.end = monitor::CallEnd::Lost;
         before_ = std::max(before_, call.record.number);
@@ -88,8 +98,8 @@ std::vector<std::uint64_t> HeardList::takeItems() {
 }
 
 HeardList::Line* HeardList::find(std::uint64_t id) {
-    const auto line = std::ranges::lower_bound(lines_, id, {}, &Line::id);
-    return line != lines_.end() && line->id == id ? &*line : nullptr;
+    const auto line = std::ranges::find(lines_, id, &Line::id);
+    return line != lines_.end() ? &*line : nullptr;
 }
 
 void HeardList::noteStation(const Line& line) {

@@ -78,6 +78,25 @@ ULTRA_TEST(whatIsHeardHasItsTimeAndItsStation) {
     CHECK(list.stations().size() == 1);  // nothing vouches for that one
 }
 
+// A frame is told when it is decided, seconds after others that began later.
+ULTRA_TEST(theLinesStandByTheirTimeOnTheAir) {
+    HeardList list;
+    const auto order = [&list] {
+        std::vector<std::uint64_t> ids;
+        for (const HeardList::Line& line : list.lines())
+            ids.push_back(line.id);
+        return ids;
+    };
+    for (const double at : {50.0, 80.0, 80.0, 60.0})
+        list.add(heardAt(at, monitor::Unread{}), kClock);
+    CHECK((order() == std::vector<std::uint64_t>{0, 3, 1, 2}));
+    CHECK(list.find(3) != nullptr && list.find(3)->heard.at == samplesFromSeconds(60.0));
+    list.close();  // the next listening's samples count from its own start
+    for (const double at : {20.0, 10.0})
+        list.add(heardAt(at, monitor::Unread{}), kClock);
+    CHECK((order() == std::vector<std::uint64_t>{0, 3, 1, 2, 5, 4}));
+}
+
 ULTRA_TEST(anotherListeningsCallsAreOthers) {
     HeardList list;
     const auto record = [](SampleTime at) {

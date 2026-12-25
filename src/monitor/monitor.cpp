@@ -16,9 +16,6 @@ namespace ultra::monitor {
 
 namespace {
 
-// Stations whose CFO is kept: both ends of the calls KeyRing can hold.
-constexpr std::size_t kMaxSenders = KeyRing::kMaxKeys;
-
 Heard heardAt(const rx::RxEvent& event) {
     return {.at = event.evidence.start,
             .band = event.evidence.band,
@@ -83,6 +80,7 @@ void Monitor::endStep(std::vector<Heard>& heard) {
     SampleTime decided = now_;
     for (const Side& side : sides_)
         decided = std::min(decided, side.ear->decidedThrough());
+    explained_.forget(decided);
     tellUnread(air_.step(now_, decided, reading), heard);
     if (callees_.busy()) tryCallees(heard);
     // A frame begun in time may still be read: only what the receiver has decided is silence.
@@ -184,8 +182,9 @@ void Monitor::takeHead(Side& side, const rx::RxEvent& event, std::vector<Heard>&
                   .members = event.descriptor->frames,
                   .call = said.call,
                   .opens_call = opens_call};
+    explain(side, event);
     side.ear->noteSender(frame->from, said.at);
-    noteCfo(frame->from, said.cfo_hz);
+    cfos_.note(frame->from, said.cfo_hz);
     said.what = BurstHeard{.rung = event.descriptor->rung, .members = event.descriptor->frames};
     heard.push_back(std::move(said));
 }
@@ -193,6 +192,7 @@ void Monitor::takeHead(Side& side, const rx::RxEvent& event, std::vector<Heard>&
 void Monitor::takeControl(Side& side, const rx::RxEvent& event, std::vector<Heard>& heard) {
     const std::optional<wire::ControlFrame> frame = wire::openControl(event.info);
     if (!frame) return;
+    explained_.add({.start = event.evidence.start, .end = event.evidence.end});
     const std::uint32_t key = wire::keyOfBlock(event.info);
     if (keys_.learn(*frame, key)) openLate(side, heard);
     const std::optional<PathKey> held = keys_.ofControl(*frame, key);
@@ -201,7 +201,7 @@ void Monitor::takeControl(Side& side, const rx::RxEvent& event, std::vector<Hear
     said.from = frame->from;
     said.to = frame->to;
     said.proven = (held && held->proven) || key == wire::publicKey();
-    noteCfo(frame->from, said.cfo_hz);
+    cfos_.note(frame->from, said.cfo_hz);
     Call* call = nullptr;
     if (held && held->proven)
         call = &book_.of(*held, said.band, said.at);
@@ -226,7 +226,7 @@ void Monitor::takeData(Side& side, const rx::RxEvent& event, std::vector<Heard>&
     const std::optional<PathKey> key = keys_.ofData(wire::keyOfBlock(event.info));
     if (!key) return;
     side.ear->noteSender(key->from(), event.evidence.start);
-    noteCfo(key->from(), event.evidence.cfo_hz);
+    cfos_.note(key->from(), event.evidence.cfo_hz);
     Burst& burst = side.burst;
     if (burst.start != event.evidence.start) {  // a robust burst has no head; its window counts it
         const std::optional<RungCode> rung = rx::rungOfShape(event.modulation, event.code);
@@ -234,6 +234,7 @@ void Monitor::takeData(Side& side, const rx::RxEvent& event, std::vector<Heard>&
         burst = {.start = event.evidence.start,
                  .rung = rung,
                  .members = engine::dataWindow(side.ear->band(), *rung)};
+        explain(side, event);
     }
     burst.from = key->from();
     burst.to = key->to();
@@ -253,6 +254,8 @@ void Monitor::takeUnread(Side& side, const rx::RxEvent& event, std::vector<Heard
             ++call->record.frames_missed;
             noteEvidence(call->record, event.evidence.end);
         }
+    } else if (explained_.covers(chirpOf(event.evidence))) {
+        return;
     }
     heard.push_back(std::move(said));
 }
@@ -267,7 +270,6 @@ void Monitor::deliver(PathKey key, std::span<const std::uint8_t> info, std::opti
     Call& call = book_.of(key, base.band, base.at);
     CallRecord& record = call.record;
     noteEvidence(record, base.at);
-    ++record.frames_read;
     if (!rung && record.frames_missed > 0) --record.frames_missed;
     base.call = record.number;
     base.from = key.from();
@@ -276,8 +278,12 @@ void Monitor::deliver(PathKey key, std::span<const std::uint8_t> info, std::opti
     const Placed placed = place(call, key, *frame);
     if (record.caller_sign) keys_.names().add(*record.caller_sign);
     nameCallee(record, key);
-    base.what = DataHeard{
-        .header = frame->header, .turn = key.turn, .bytes = frame->payload.size(), .rung = rung};
+    if (!placed.again) ++record.frames_read;
+    base.what = DataHeard{.header = frame->header,
+                          .turn = key.turn,
+                          .bytes = frame->payload.size(),
+                          .rung = rung,
+                          .again = placed.again};
     heard.push_back(base);
     for (const link::FoundItem& found : placed.items) {
         base.what = ItemRead{.item = found.item, .turn = key.turn, .described = found.described};
@@ -298,32 +304,44 @@ void Monitor::openLate(Side& side, std::vector<Heard>& heard) {
             deliver(*key, block.info, std::nullopt, toldAt(block.at, side.ear->band()), heard);
 }
 
+HeardBurst Monitor::heardBurst(const Side& side, const rx::RxEvent& event) const {
+    const Band band = side.ear->band();
+    const Burst& burst = side.burst;
+    const RungCode rung = burst.rung.value_or(kNoRung);
+    HeardBurst heard{
+        .rung = rung,
+        .members = burst.members,
+        .end = engine::anchorStart(event.evidence, band) +
+               engine::heardChirpToEnd(band, rung, burst.members, event.evidence.clock_ratio,
+                                       event.evidence.chirp_length),
+        .opens_call = burst.opens_call};
+    for (const PathKey& key : keys_.ofPath(burst.from, burst.to))
+        if (key.opening && burst.turn.value_or(key.turn) == 0) {
+            heard.payload = key.opening->payload_bytes;
+            heard.deaf_after = key.opening->deaf_after;
+        }
+    return heard;
+}
+
+void Monitor::explain(const Side& side, const rx::RxEvent& first) {
+    const HeardBurst burst = heardBurst(side, first);
+    explained_.add({.start = first.evidence.start, .end = burst.end});
+    explained_.expectAnswer(side.ear->answerSlot(burst));
+}
+
 // Once a burst's last member had its event, its receiver answers. Nothing is asked where the
 // answerer's key or CFO is not known.
 void Monitor::endBurst(Side& side, const rx::RxEvent& last) {
-    const Burst burst = std::exchange(side.burst, {});
-    if (!burst.rung) return;
+    const Burst& burst = side.burst;
     std::vector<std::uint32_t> keys;
     for (PathKey key : keys_.ofPath(burst.to, burst.from)) {
         key.turn = burst.turn.value_or(key.turn);
         keys.push_back(key.ackKey());
     }
-    const std::optional<double> cfo_hz = cfoOf(burst.to);
-    if (keys.empty() || !cfo_hz) return;
-    const Band band = side.ear->band();
-    HeardBurst asked{
-        .rung = *burst.rung,
-        .members = burst.members,
-        .end = engine::anchorStart(last.evidence, band) +
-               engine::heardChirpToEnd(band, *burst.rung, burst.members, last.evidence.clock_ratio,
-                                       last.evidence.chirp_length),
-        .opens_call = burst.opens_call};
-    for (const PathKey& key : keys_.ofPath(burst.from, burst.to))
-        if (key.opening && burst.turn.value_or(key.turn) == 0) {
-            asked.payload = key.opening->payload_bytes;
-            asked.deaf_after = key.opening->deaf_after;
-        }
-    side.ear->expectAck(asked, std::move(keys), *cfo_hz);
+    const std::optional<double> cfo_hz = cfos_.of(burst.to);
+    if (burst.rung && cfo_hz && !keys.empty())
+        side.ear->expectAck(heardBurst(side, last), std::move(keys), *cfo_hz);
+    side.burst = {};
 }
 
 void Monitor::takeAck(Side& side, const rx::AckEvent& event, std::vector<Heard>& heard) {
@@ -332,11 +350,12 @@ void Monitor::takeAck(Side& side, const rx::AckEvent& event, std::vector<Heard>&
         wire::openAck(std::span(event.info).first<wire::kAckBlockBytes>());
     const std::optional<PathKey> key = keys_.ofAck(event.info);
     if (!word || !key) return;
+    explained_.addAnswer({.start = event.start, .end = event.end});
     Heard said = toldAt(event.start, side.ear->band());
     said.from = key->from();
     said.to = key->to();
     said.proven = key->proven;
-    said.cfo_hz = cfoOf(key->from()).value_or(said.cfo_hz);
+    said.cfo_hz = cfos_.of(key->from()).value_or(said.cfo_hz);
     said.what = AckHeard{*word};
     Call* call = book_.between(said.from, said.to);
     if (call != nullptr) {
@@ -359,12 +378,6 @@ void Monitor::end(Call& call, CallEnd how, Heard base, std::vector<Heard>& heard
     heard.push_back(std::move(base));
 }
 
-// A call given up for lost and heard again goes on.
-void Monitor::noteEvidence(CallRecord& record, SampleTime at) {
-    record.last = std::max(record.last, at);
-    if (record.end == CallEnd::Lost) record.end.reset();
-}
-
 void Monitor::noteNames(CallRecord& record, const wire::ControlFrame& frame,
                         const std::optional<PathKey>& held) {
     if (held) nameCallee(record, *held);
@@ -380,17 +393,6 @@ void Monitor::nameCallee(CallRecord& record, const PathKey& key) const {
     if (!key.callee_key) return;
     for (const Names::Name& name : keys_.names().of(record.callee))
         if (name.key == *key.callee_key) record.callee_sign = name.callsign;
-}
-
-void Monitor::noteCfo(wire::StationHash station, double cfo_hz) {
-    std::erase_if(cfos_, [station](const SenderCfo& s) { return s.station == station; });
-    if (cfos_.size() == kMaxSenders) cfos_.erase(cfos_.begin());
-    cfos_.push_back({.station = station, .cfo_hz = cfo_hz});
-}
-
-std::optional<double> Monitor::cfoOf(wire::StationHash station) const {
-    const auto found = std::ranges::find(cfos_, station, &SenderCfo::station);
-    return found != cfos_.end() ? std::optional(found->cfo_hz) : std::nullopt;
 }
 
 }  // namespace ultra::monitor

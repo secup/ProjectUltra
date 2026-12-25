@@ -10,7 +10,9 @@
 #include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "link/turn_timing.hpp"
 #include "monitor/block_judge.hpp"
+#include "monitor/explained.hpp"
 #include "monitor/key_ring.hpp"
 #include "rx/ack_receiver.hpp"
 #include "rx/robust_receiver.hpp"
@@ -47,10 +49,21 @@ class Ear {
     // DATA from `sender` in a burst whose chirp starts at `start`: another sender's sound card is
     // another, so the clock model starts again with it.
     void noteSender(wire::StationHash sender, SampleTime start);
+    // Where the answer to `burst` lies: from the first moment it may start to the last it may end.
+    AirSpan answerSlot(const HeardBurst& burst) const;
     // Listens for the answer to `burst`, sealed under one of `keys`, at the answerer's CFO.
     void expectAck(const HeardBurst& burst, std::vector<std::uint32_t> keys, double cfo_hz);
 
    private:
+    // The windows the burst's own sender searches (engine::DataSender), except that an unknown
+    // deaf-after leaves every one a station may announce. `late`: where a receiver that lost a
+    // short tail's head answers.
+    struct AnswerWindows {
+        link::ReplyWindow first;
+        std::optional<link::ReplyWindow> late;
+    };
+    AnswerWindows answerWindows(const HeardBurst& burst) const;
+
     Band band_;
     BlockJudge judge_;
     rx::RobustReceiver receiver_;

@@ -75,8 +75,8 @@ std::string whatText(const monitor::Heard& heard) {
             return "burst of " + std::to_string(w.members) + ", " + rungText(w.rung);
         }
         std::string operator()(const monitor::DataHeard& w) const {
-            return "frame " + std::to_string(w.header.seq) + ", " + std::to_string(w.bytes) +
-                   " bytes" + (!w.rung ? ", read later" : "");
+            return "frame " + std::to_string(w.header.seq) + (w.again ? " again" : "") + ", " +
+                   std::to_string(w.bytes) + " bytes" + (!w.rung ? ", read later" : "");
         }
         std::string operator()(const monitor::Unread& w) const {
             return w.rung ? "frame not readable" : "transmission not readable";

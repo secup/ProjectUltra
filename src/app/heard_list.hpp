@@ -36,7 +36,7 @@ class HeardList {
     static constexpr std::size_t kMaxStations = 1000;
 
     struct Line {
-        std::uint64_t id;  // never reused; the list's order
+        std::uint64_t id;  // never reused, counting in the order told
         std::chrono::system_clock::time_point at;
         monitor::Heard heard;
         std::string saved{};   // an item's: where it was saved, or why not; empty: nobody asked
@@ -74,6 +74,8 @@ class HeardList {
     // None once it is gone.
     Line* find(std::uint64_t id);
 
+    // By their time on the air, for a frame is decided on seconds later than one that began after
+    // it, and one read late may be minutes old. One listening follows the other.
     const std::deque<Line>& lines() const { return lines_; }
     const std::deque<Call>& calls() const { return calls_; }            // in the order first heard
     const std::vector<Station>& stations() const { return stations_; }  // the latest heard last
@@ -88,6 +90,7 @@ class HeardList {
     bool describe(const monitor::Heard& late);
     void settle(monitor::CallNumber ended);
     void drop();
+    Line& place(Line line);
 
     std::deque<Line> lines_;
     std::deque<Call> calls_;
@@ -98,6 +101,7 @@ class HeardList {
     std::vector<std::uint64_t> ready_;
     std::size_t item_bytes_ = 0;
     std::uint64_t next_id_ = 0;
+    std::uint64_t first_id_ = 0;                     // this listening's
     monitor::CallNumber before_ = monitor::kNoCall;  // the last call of the listening before
 };
 
