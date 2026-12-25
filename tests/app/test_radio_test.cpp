@@ -9,6 +9,7 @@
 
 #include "cat_station.hpp"
 #include "check.hpp"
+#include "rig/dummy_radio.hpp"
 
 namespace ultra::app {
 
@@ -176,7 +177,7 @@ ULTRA_TEST(hamlibsDummyRadioPassesTheTest) {
     SimulatedComputer computer(1);
     OperatorSettings settings = operatorOf("VE2ABC");
     settings.ptt.kind = audio::PttKind::Cat;
-    settings.radio = std::to_string(rig::kDummyRadio);
+    settings.radio = std::to_string(rig::dummyRadio());
     StationController station(settings, computer.machine());
     std::string error;
     CHECK(station.testRadio(settings, error));

@@ -2,8 +2,10 @@
 // (docs/design/tools.md). The window's own controller drives it. It opens a virtual cable or
 // nothing: no speaker, no microphone and no radio.
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <exception>
 #include <iostream>
 #include <mutex>
 #include <optional>
@@ -77,6 +79,14 @@ std::optional<Plan> planOf(std::span<const std::string> args, std::string& error
 // stdin's lines, read by a thread of their own until "quit" or the end.
 class Commands {
    public:
+    Commands() = default;
+    // Waits for the line the reader is at, or stdin's end: nothing else ends a read.
+    ~Commands() {
+        stopping_ = true;
+        reader_.join();
+    }
+    Commands(const Commands&) = delete;
+    Commands& operator=(const Commands&) = delete;
     std::optional<std::string> next() {
         const std::scoped_lock lock(mutex_);
         if (lines_.empty()) return std::nullopt;
@@ -92,12 +102,14 @@ class Commands {
             if (!std::getline(std::cin, line)) line = "quit";
             const std::scoped_lock lock(mutex_);
             lines_.push(line);
-        } while (line != "quit");
+        } while (line != "quit" && !stopping_);
     }
 
     std::mutex mutex_;
     std::queue<std::string> lines_;
-    std::jthread reader_{[this] { read(); }};  // last: it uses the others
+    // std::thread and a flag, not jthread: Apple's libc++ has no jthread.
+    std::atomic<bool> stopping_{false};
+    std::thread reader_{[this] { read(); }};  // last: it uses the others
 };
 
 std::optional<std::vector<std::uint8_t>> bytesOf(const std::string& hex) {
@@ -164,11 +176,10 @@ bool obey(app::StationController& station, const std::string& line, std::string&
     return false;
 }
 
-void run(const Plan& plan) {
+void run(const Plan& plan, Commands& commands) {
     CardTiming timing;
     app::StationController station(plan.settings, probedMachine(timing, plan.noise));
     Teller teller(station, timing);
-    Commands commands;
     while (true) {
         station.update();
         teller.look();
@@ -188,6 +199,18 @@ void run(const Plan& plan) {
 
 }  // namespace
 
+// What went wrong is told before the reader is waited for.
+bool ranWell(const Plan& plan) {
+    Commands commands;
+    try {
+        run(plan, commands);
+        return true;
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "cable_station: %s\n", error.what());
+        return false;
+    }
+}
+
 }  // namespace ultra::cable
 
 int main(int argc, char** argv) {
@@ -199,8 +222,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "cable_station: %s\n", error.c_str());
             return 2;
         }
-        ultra::cable::run(*plan);
-        return 0;
+        return ultra::cable::ranWell(*plan) ? 0 : 1;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "cable_station: %s\n", error.what());
         return 1;

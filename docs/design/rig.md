@@ -240,6 +240,13 @@ Hamlib is LGPL and linked as a shared library. Windows takes the project's own 4
 `thirdparty/hamlib-windows`; `ultra_ship_hamlib(program)` puts its four DLLs and its licence beside
 a program. macOS and Linux link the system's.
 
+The oldest Hamlib supported is 4.5.5, Ubuntu 24.04's: module `rig` builds with its headers and passes
+its tests on it. Read in its source and compared with 4.7.1's list of radios:
+
+- It cannot say that another program has the serial port: the operator reads "no connection to" it. It
+  tries a port that does not open for 2 s, also one that is no longer there.
+- It knows 263 radios and 4.7.1 311, and cannot key the Icom IC-703 by CAT.
+
 ## Tests
 
 Hamlib's dummy radio, and a fake rigctld that answers, is slow, is silent, refuses, dies while

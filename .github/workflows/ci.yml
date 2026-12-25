@@ -115,7 +115,7 @@ jobs:
       - name: Standards
         run: python3 tools/check_standards.py && python3 tools/check_standards.py --self-test
       - name: Format
-        run: git ls-files '*.cpp' '*.hpp' | xargs clang-format --dry-run --Werror
+        run: git ls-files '*.cpp' '*.hpp' ':!thirdparty' | xargs clang-format --dry-run --Werror
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
       - name: Tidy

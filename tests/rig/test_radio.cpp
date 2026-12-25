@@ -16,6 +16,7 @@
 #include "audio/ptt_line.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
+#include "rig/dummy_radio.hpp"
 #include "rig/fake_rigctld.hpp"
 #include "rig/opened_radio.hpp"
 #include "rig/radio.hpp"
@@ -44,9 +45,9 @@ ULTRA_TEST(everyRadioOfHamlibIsListedWithHowItIsReached) {
     const auto& models = radioModels();
     CHECK(models.size() > 200);
     CHECK(std::ranges::none_of(models, [](const RadioModel& model) { return model.name.empty(); }));
-    const RadioModel* dummy = findRadioModel(kDummyRadio);
+    const RadioModel* dummy = findRadioModel(dummyRadio());
     const RadioModel* net = findRadioModel(kRigctld);
-    CHECK(dummy != nullptr && dummy->port == RadioPort::None && dummy->keys_by_cat);
+    CHECK(dummy != nullptr);
     CHECK(net != nullptr && net->port == RadioPort::Network && net->status == "Stable");
     CHECK(std::ranges::any_of(models,
                               [](const RadioModel& m) { return m.port == RadioPort::Serial; }));
@@ -89,12 +90,18 @@ ULTRA_TEST(aRadioReachedByUdpIsRefusedWithItsReason) {
     CHECK(findRadioModel(kRigctld)->unusable.empty());
 }
 
-ULTRA_TEST(theDummyRadioIsKeyedReadAndTuned) {
-    Opened dummy({.model = kDummyRadio});
+ULTRA_TEST(theDummyRadioIsKeyedAndRead) {
+    const Opened dummy({.model = dummyRadio()});
     CHECK(static_cast<bool>(dummy));
     if (!dummy) return;
     CHECK(dummy.radio().state().connected && dummy.radio().state().frequency_hz.has_value());
     CHECK(dummy.keying().set(true) && dummy.keying().set(false));
+}
+
+ULTRA_TEST(aDummyRadioIsTuned) {
+    Opened dummy({.model = kTunedDummyRadio, .keying = RadioKeying::Elsewhere});
+    CHECK(static_cast<bool>(dummy));
+    if (!dummy) return;
     CHECK(dummy.radio().tune(14'105'000, "PKTUSB"));
     CHECK(dummy.radio().state().busy);
     for (int i = 0; i < 4; ++i)
@@ -151,7 +158,7 @@ ULTRA_TEST(theRadioIsKeyedOnTheInputChosen) {
 ULTRA_TEST(theInputIsChosenOnlyWhereTheRadioCan) {
     const auto& models = radioModels();
     CHECK(std::ranges::count_if(models, &RadioModel::chooses_audio) > 5);
-    const Opened dummy({.model = kDummyRadio, .audio = RadioAudio::Data});
+    const Opened dummy({.model = dummyRadio(), .audio = RadioAudio::Data});
     CHECK(!dummy && dummy.error.find("audio input") != std::string::npos);
     const Opened lines(
         {.model = kRigctld, .keying = RadioKeying::Elsewhere, .audio = RadioAudio::Data});

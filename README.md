@@ -15,8 +15,9 @@ ctest --test-dir build --output-on-failure
 ```
 
 The programs an operator runs need Hamlib (radio control) and SDL2 (the window): `brew install
-hamlib sdl2` on macOS, `libhamlib-dev libsdl2-dev` on Debian and Ubuntu; Windows takes Hamlib from
-`thirdparty`. Without Hamlib modules `rig` and `app` are left out, without SDL2 the window alone.
+hamlib sdl2` on macOS, `libhamlib-dev libsdl2-dev` on Debian and Ubuntu; Hamlib 4.5.5 is the
+oldest that will do. Windows takes Hamlib from `thirdparty`. Without Hamlib modules `rig` and
+`app` are left out, without SDL2 the window alone.
 
 CI (`.github/workflows/ci.yml`) builds and tests on Linux, macOS and Windows, runs ASan/UBSan and
 TSan builds, and lints: `tools/check_standards.py`, clang-format and clang-tidy over `src`, `tests`
