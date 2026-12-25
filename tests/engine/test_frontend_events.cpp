@@ -21,6 +21,7 @@ StationEvent result(Kind kind, std::uint32_t end = 0) {
     event.peer = wire::StationHash{17};
     event.seq = 12;
     event.item_end = end;
+    event.turn = 3;
     if (kind == Kind::TransferFailed) event.transfer_end = TransferEnd::PeerClosed;
     if (kind == Kind::Connected) {
         event.data_rung = RungCode{5};
@@ -55,7 +56,7 @@ ULTRA_TEST(aFullEventQueueRetainsEveryReceiptBeforeTheCallEnds) {
     CHECK(got[0].kind == Kind::Connected && got[0].short_call && got[0].dial == 7 &&
           got[0].data_rung == RungCode{5});
     CHECK(got[0].short_code == wire::ControlCode::Bits224);
-    CHECK(got[1].kind == Kind::FileSent && got[1].item_end == 18);
+    CHECK(got[1].kind == Kind::FileSent && got[1].item_end == 18 && got[1].turn == 3);
     events.flush();
     CHECK(events.poll(got) == 2);
     CHECK(got[0].kind == Kind::FileSent && got[0].item_end == 29);

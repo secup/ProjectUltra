@@ -278,7 +278,8 @@ contact is written: both stations name themselves at least every ten minutes, wi
 (session.md, Inside a long contact; Windows). Turn
 hand-over, so both stations send within one call the caller keeps open, is written
 ([link.md](docs/design/link.md#turn-hand-over-m7-both-stations-send-within-one-call),
-[engine.md](docs/design/engine.md#a-call-kept-open); Windows). Left of it: the option in the GUI,
+[engine.md](docs/design/engine.md#a-call-kept-open); Windows), and a turn carries every item
+queued for it. Left of it: the option in the GUI,
 CLI and TNC, the poll's intervals measured, and runs on fading channels. Resume: an interrupted transfer continues in a
 later call from the pieces the receiver holds (Windows). The give-up time scales with the payload's
 expected time (Windows). From session.md, Open: a hang-up

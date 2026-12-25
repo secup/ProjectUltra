@@ -221,6 +221,29 @@ ULTRA_TEST(anExactPromiseBoundsEveryByteAndZeroAcceptsOnlyOneRecord) {
     CHECK(together.finishBurst().empty() && together.status() == Status::Corrupt);
 }
 
+// A later turn's stream: items follow one another, each burst's released with it, and what comes
+// after a complete item opens it again.
+ULTRA_TEST(anOpenStreamTakesItemsOneAfterAnother) {
+    const auto first = link_fixture::encodedFile(Bytes{'a'}).bytes;
+    const auto last = link_fixture::encodedFile(Bytes{'b'}).bytes;
+    const auto middle = static_cast<std::uint32_t>(first.size());
+    FileAssembler sink = FileAssembler::openEnded();
+    CHECK(sink.status() == Status::Receiving && !sink.streamBytes());
+    sink.add(0, first);
+    CHECK(sink.finishBurst().size() == 1 && sink.status() == Status::Complete);
+    sink.observeEnd(middle + last.size());
+    CHECK(sink.status() == Status::Receiving);
+    sink.add(middle, std::span(last).first(4));
+    CHECK(sink.finishBurst().empty() && sink.status() == Status::Receiving);
+    sink.add(middle, last);
+    const auto items = sink.finishBurst();
+    CHECK(items.size() == 1 && sink.status() == Status::Complete);
+    if (items.size() == 1) checkItem(items[0], {}, {'b'}, middle + last.size());
+    // The next record's header fails its check: the stream is lost.
+    sink.add(static_cast<std::uint32_t>(middle + last.size()), Bytes(kFileHeaderBytes, 0xFF));
+    CHECK(sink.finishBurst().empty() && sink.status() == Status::Corrupt);
+}
+
 // A staged third item keeps the batch open even if the gap ends at the second
 // item's boundary. A duplicate within the released prefix leaves it complete.
 ULTRA_TEST(anObservedSuffixStaysOpenAcrossEarlierItemBoundaries) {

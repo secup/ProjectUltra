@@ -82,6 +82,21 @@ ULTRA_TEST(bothStationsSendInOneCall) {
     CHECK(simultaneous(p.a, p.b) == 0);
 }
 
+// A later turn announces no size and still carries all that waits: two items, each delivered and
+// receipted under the one turn.
+ULTRA_TEST(aLaterTurnCarriesEveryItemQueuedForIt) {
+    Pair p;
+    const auto y = fileOf(120, 4);
+    const auto z = fileOf(90, 5);
+    CHECK(p.b.core.queueItem(p.of_a, {}, y) && p.b.core.queueItem(p.of_a, {}, z));
+    CHECK(p.a.core.call(p.of_b, 24, true));
+    CHECK(p.until(120.0,
+                  [&] { return receipts(p.b, Kind::FileSent) == 2 || !p.b.failed_why.empty(); }));
+    CHECK(p.b.failed_why.empty() && p.a.failed_why.empty());
+    CHECK(p.b.taken.size() == 1 && receipts(p.a, Kind::FileReceived) == 2);
+    CHECK(takeOne(p.a) == y && takeOne(p.a) == z);
+}
+
 // Called with nothing to send: the first Grant goes at once, and items B queues later go at a poll.
 ULTRA_TEST(anIdleCallCarriesWhatTheCalledStationQueues) {
     Pair p;
