@@ -46,7 +46,8 @@ class HamlibLink {
     // Each false or none when the command failed: error() says why. A failure that leaves the
     // connection of no more use closes it.
     bool key(bool keyed);
-    // Whether the radio says it transmits; a driver that cannot ask says no.
+    // Whether the radio says it transmits, or the line that keys it is up; none where the driver
+    // cannot ask.
     std::optional<bool> transmitting();
     std::optional<std::int64_t> frequencyHz();
     std::optional<std::string> mode();

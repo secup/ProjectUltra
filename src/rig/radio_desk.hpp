@@ -49,6 +49,15 @@ struct RadioAnswer {
 // over by then.
 inline constexpr std::chrono::milliseconds kSettles{300};
 
+// How a key command ended.
+struct KeyOutcome {
+    bool keyed = false;  // what it asked for
+    bool done = false;
+    bool connected = false;
+    bool opened = false;  // it had to open the connection
+    std::string error{};
+};
+
 class RadioDesk {
    public:
     using Clock = std::chrono::steady_clock;
@@ -61,9 +70,8 @@ class RadioDesk {
     // PttLine's thread: the command to send now, if any; answer() must follow it.
     std::optional<RadioStep> next(Clock::time_point now);
     void answer(const RadioStep& step, const RadioAnswer& got, Clock::time_point now);
-    // The same thread: a key command's outcome, `opened` when it had to open the connection for
-    // it, and the line's end.
-    void keyed(bool connected, bool opened, const std::string& error);
+    // The same thread: a key command's outcome, and the line's end.
+    void keyed(const KeyOutcome& got);
     void closed();
 
     // Any thread.
@@ -73,6 +81,9 @@ class RadioDesk {
 
    private:
     void openedAgain(bool released);
+    void noteTransmitting(bool on_air);
+    void releaseConfirmed();
+    void releaseFailed(const std::string& error);
     std::optional<RadioStep> choose(RadioUse allowed, Clock::time_point now);
     void drop();
     bool busy() const;  // a wish is not done: no other is taken, so every step out is its own
@@ -83,13 +94,17 @@ class RadioDesk {
     std::deque<RadioStep> wanted_;  // the operator's, in order
     bool under_way_ = false;        // a step is out
     bool operators_ = false;        // and it is the operator's
-    std::string link_fault_;        // until the radio does as it is told again
-    std::string wish_fault_;        // the operator's last wish: said until the next one
-    std::size_t read_next_ = 0;     // the reads by themselves take turns
-    bool release_owed_ = false;     // a connection opened again: the opening may have keyed it
-    int looks_owed_ = 0;            // and whether it transmits is asked, pause or not
-    bool looking_ = false;          // the step out is one of these
-    int on_air_ = 0;                // readings in a row of a released radio that transmits
+    // Each fault ends by a success of its own kind.
+    std::string link_fault_;     // the radio does not answer: until it does
+    std::string release_fault_;  // a release was not taken: until one is, or it is seen to receive
+    std::string wish_fault_;     // the operator's last wish: said until the next one
+    std::string key_fault_;      // the last key-up: until one works
+    std::size_t read_next_ = 0;  // the reads by themselves take turns
+    bool release_owed_ = false;  // a connection opened again: the opening may have keyed it
+    int looks_owed_ = 0;         // and whether it transmits is asked, pause or not
+    bool looking_ = false;       // the step out is one of these
+    int on_air_ = 0;             // readings in a row of a released radio that transmits
+    int receives_ = 0;           // and of one that does not, since its last opening or release
     RadioState known_;
     std::optional<Clock::time_point> read_at_;  // the frequency's last reading
     Clock::time_point asked_at_{};              // when the step under way went out

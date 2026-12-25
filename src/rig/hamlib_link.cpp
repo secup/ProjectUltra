@@ -206,6 +206,12 @@ bool HamlibLink::key(bool keyed) {
 }
 
 std::optional<bool> HamlibLink::transmitting() {
+    if (isOpen() && !model_.tells_ptt && !ownsALine(config_.keying)) {
+        // Hamlib would answer with what it last sent: that no radio transmits.
+        answered_ = true;
+        error_ = "this radio cannot be asked whether it transmits";
+        return std::nullopt;
+    }
     ptt_t ptt = RIG_PTT_OFF;
     if (!isOpen() || !settle(rig_get_ptt(rig_->rig, RIG_VFO_CURR, &ptt))) return std::nullopt;
     return ptt != RIG_PTT_OFF;
