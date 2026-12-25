@@ -235,8 +235,9 @@ without SDL2 only the window is not built.
   recording. A page shows what an operator must set; the times few ever do are under its Timing bar,
   each beside its usual value, and show from the start only where one is not that. A page with a
   value no station may run on has its tab marked and says why, as `planStation` puts it: `faultsIn`
-  asks it for each page alone, the others at their defaults, and what fails only together is the
-  radio's. Save goes to the first such page. No page scrolls at the least window size.
+  asks it about the whole draft, and marks every page that holds one of the settings it names. The
+  sound's latencies and the radio's times share one limit, so past it both pages are marked.
+  Save then turns to such a page, if none is shown. No page scrolls at the least window size.
 - **The log's entries** are marked by click, Shift and Ctrl or Cmd, and deleted by button or key. One
   queued entry, or what was sent and is done, goes unasked; several queued, or anything received, is
   asked about once.

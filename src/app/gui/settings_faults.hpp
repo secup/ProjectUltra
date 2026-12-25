@@ -18,8 +18,8 @@ constexpr std::size_t indexOf(SettingsPage page) {
     return static_cast<std::size_t>(page);
 }
 
-// By page, why no station may run on what it says; empty: nothing is wrong there. What is wrong
-// only between two pages is the radio's: its times are what the sound's latencies add to.
+// By page, the first thing that keeps a station from running on `settings`, on every page that has
+// a part in it: the sound's latencies and the radio's times share one limit. Empty: nothing there.
 using PageFaults = std::array<std::string, kSettingsPages.size()>;
 PageFaults faultsIn(const OperatorSettings& settings);
 

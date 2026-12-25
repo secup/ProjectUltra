@@ -132,7 +132,9 @@ void SettingsPanel::pages(const PageFaults& faults, const StationSnapshot& now) 
 void SettingsPanel::buttons(const PageFaults& faults, Desk& desk) {
     if (ImGui::Button("Save", {em(7.0F), 0.0F})) {
         const auto wrong = std::ranges::find_if_not(faults, &std::string::empty);
-        if (wrong != faults.end())
+        if (!faults.at(indexOf(page_)).empty())
+            turn_to_ = page_;  // said there already
+        else if (wrong != faults.end())
             turn_to_ = kSettingsPages.at(static_cast<std::size_t>(wrong - faults.begin()));
         else if (desk.apply(draft_, error_))
             ImGui::CloseCurrentPopup();

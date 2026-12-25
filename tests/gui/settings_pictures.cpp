@@ -96,6 +96,27 @@ void theFaultsPages() {
     only(wrong, SettingsPage::Limits);
 }
 
+// A slow radio beside a card that is faster than assumed: what a station runs on can be saved, and
+// what only the two together make too slow is said on both pages.
+void theSharedTimes() {
+    OperatorSettings settings = operatorOf("VE2ABC");
+    settings.ptt = {.kind = audio::PttKind::SerialRts, .port = "/dev/cu.usbserial-10"};
+    settings.input_latency_ms = settings.output_latency_ms = 10.0;
+    settings.command_latency_ms = 1000.0;
+    std::string error;
+    // The slowest radio the fast card leaves room for.
+    while (planStation(settings, error))
+        settings.tx_delay_ms += 5.0;
+    settings.tx_delay_ms -= 5.0;
+    for (const std::string& fault : faultsIn(settings))
+        CHECK(fault.empty());
+    settings.input_latency_ms = settings.output_latency_ms = 60.0;
+    CHECK(!planStation(settings, error));
+    for (const SettingsPage page : kSettingsPages)
+        CHECK(faultsIn(settings).at(indexOf(page)).empty() ==
+              (page != SettingsPage::Sound && page != SettingsPage::Radio));
+}
+
 // The longest each page gets.
 void theFullPages(Pictures& pictures) {
     OperatorSettings settings = operatorOf("VE2ABC");
@@ -126,6 +147,7 @@ void theFirstPages(Pictures& pictures) {
 
 void theSettings(Pictures& pictures) {
     theFaultsPages();
+    theSharedTimes();
     theSaving(pictures);
     theFullPages(pictures);
     theFirstPages(pictures);
