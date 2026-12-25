@@ -86,9 +86,11 @@ takes 100 ms an answer needs 0.96 s, and a slower one more than a second. It hap
 operator's wish.
 
 **Not bounded by this:** a new connection asks about six things in turn, 200 ms each at most. A
-rigctld that answers each in over 150 ms takes up to 1.3 s to connect again. That happens only
-after a failure, with the warning already standing, and the release follows. For a serial port that
-is no longer there Hamlib tries for two seconds on macOS and Linux. A serial radio's
+rigctld that answers each in over 150 ms takes up to 1.3 s to connect again. That happens only after
+a failure, with the warning already standing, and the release follows. A serial port that is no
+longer there costs 0.5 s on macOS and Linux, where Hamlib tries it once more, and nothing on
+Windows. One that is there and cannot be opened, as when another program holds it, costs up to 2 s
+on macOS and Linux; on Windows only one that fails between its two openings does. A serial radio's
 backend may send several commands for one, each with its own timeout: `PttFault::CommandHangs` is
 the net under both.
 
@@ -114,15 +116,17 @@ and FT-991 among them. The port moves it by itself on every system, and Hamlib r
 Linux Hamlib sleeps 50 ms between opening the port and setting the lines, and 100 ms more after
 setting one, before it lowers its PTT: a line is up for 50 ms at least, the PTT line for up to
 150 ms. Holding the port first does not help on Linux, which raises the lines again at the second
-opening. On Windows a pulse, if the driver makes one, lies between the opening and the first
-`SetCommState`: short, and no setting reaches it. On closing, macOS and Linux are told to leave the
-lines as they are (`HUPCL` off).
+opening. On Windows every connection is two openings: Hamlib opens the port and closes it to see
+whether it is free, then opens it to use it. Whatever the driver does to the lines at an opening
+happens twice, the second time until the first `SetCommState`: short, and no setting reaches it. On
+closing, macOS and Linux are told to leave the lines as they are (`HUPCL` off).
 
-**An open port is never opened again**: `HamlibLink::open` leaves it as it is, and a missed answer is
-only told. A connection that was lost has to be opened again, by itself or for a key command, and the
-pulse may have keyed the radio. So the next command is the release, whatever the station does by then,
-repeated every five seconds until it is taken. Then the radio is asked twice, 0.3 s apart, whether it
-transmits, even while the reads by themselves are paused. A radio keyed elsewhere is only asked.
+**An open port is never opened again**: `HamlibLink::open` leaves it as it is, and a missed answer
+is only told. A connection that was lost has to be opened again, by itself or for a key command, and
+the pulse may have keyed the radio. So the next command is the release, whatever the station does by
+then, repeated every five seconds until it is taken. Then the radio is asked twice, 0.3 s apart,
+whether it transmits, even while the reads by themselves are paused. A radio keyed elsewhere is only
+asked.
 
 **The alarm** catches a stuck transmitter whatever its cause: at the opening and in turn with the
 other reads the radio is asked whether it transmits, always after it was released. Two readings in a
