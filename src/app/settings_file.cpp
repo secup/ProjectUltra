@@ -102,10 +102,10 @@ template <typename Settings, typename Visit>
 void eachSetting(Settings& s, const Visit& visit) {
     visit("callsign", s.callsign, "Your callsign, with an optional SSID from 1 to 15.");
     visit("capture", s.capture,
-          "Sound input the radio is connected to: a full name or list number. No station runs "
+          "Audio input the radio is connected to: a full name or list number. No station runs "
           "without.");
     visit("playback", s.playback,
-          "Sound output to the radio, likewise. Use name:2 for a device named 2.");
+          "Audio output to the radio, likewise. Use name:2 for a device named 2.");
     visit("input_channel", s.input_channel,
           "Input channel the radio is on: 1 is left, 2 is right. 0 hears all of them.");
     visit("keying", s.ptt.kind, "How the radio transmits. Choose vox, rts, dtr or cat.");

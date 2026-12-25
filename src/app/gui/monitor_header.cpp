@@ -55,7 +55,7 @@ bool drawMonitorControls(Desk& desk) {
         ImGui::SetItemTooltip("%s", text.c_str());
         ImGui::SameLine(em(17.0F));
     };
-    cut(monitoring.on() ? "Hears: " + monitoring.capture() : "The sound input is closed");
+    cut(monitoring.on() ? "Hears: " + monitoring.capture() : "The audio input is closed");
     const bool wants_settings = ImGui::Button("Settings", {em(8.0F), 0.0F});
     cut(settings.monitor_save
             ? "Saves files, " + numberText(settings.monitor_mb_a_day, 0) + " MB a day"

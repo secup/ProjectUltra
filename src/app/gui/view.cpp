@@ -86,7 +86,7 @@ View::View(Desk& desk, DeviceLister devices) : desk_(desk), settings_(std::move(
     // Without a callsign the window itself offers what to do first.
     const OperatorSettings& settings = desk_.station().settings();
     if (!settings.callsign.empty() && (settings.capture.empty() || settings.playback.empty()))
-        openSettings(SettingsPage::Sound);
+        openSettings(SettingsPage::Audio);
 }
 
 void View::draw(SDL_Renderer* renderer) {
@@ -108,7 +108,7 @@ void View::draw(SDL_Renderer* renderer) {
             firstStart();
         else
             body();
-        if (desk_.takeSoundWanted()) openSettings(SettingsPage::Sound);
+        if (desk_.takeSoundWanted()) openSettings(SettingsPage::Audio);
         settings_.draw(desk_);
     }
     ImGui::End();

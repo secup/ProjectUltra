@@ -294,7 +294,7 @@ call, with the reason, and the station comes back as it was, answering as it did
   a day beside it. The header says which it is.
 - **Without a callsign** the window's lower half offers both ways: a station of one's own, or to
   listen now. Every setting can be changed and is kept.
-- **With no input chosen** listening is refused, and the settings open on their Sound page.
+- **With no input chosen** listening is refused, and the settings open on their Audio page.
 
 ## Slices
 

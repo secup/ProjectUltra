@@ -193,7 +193,7 @@ ULTRA_TEST(aListenerNeedsNoCallsign) {
     settings.input_latency_ms = 20.0;
     settings.monitor_mb_a_day = 10.0;
     CHECK(station.configure(settings, error) && station.settings() == settings);
-    CHECK(!monitoring.start(error) && error == "no sound card input is chosen");
+    CHECK(!monitoring.start(error) && error == "no audio input is chosen");
     settings.capture = "simulated";
     CHECK(station.configure(settings, error) && monitoring.start(error) && monitoring.on());
     CHECK(monitoring.stop(error));

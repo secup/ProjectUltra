@@ -11,8 +11,8 @@
 
 namespace ultra::app::gui {
 
-enum class SettingsPage : std::uint8_t { Station, Sound, Radio, Limits, Monitor };
-inline constexpr std::array kSettingsPages{SettingsPage::Station, SettingsPage::Sound,
+enum class SettingsPage : std::uint8_t { Station, Audio, Radio, Limits, Monitor };
+inline constexpr std::array kSettingsPages{SettingsPage::Station, SettingsPage::Audio,
                                            SettingsPage::Radio, SettingsPage::Limits,
                                            SettingsPage::Monitor};
 constexpr std::size_t indexOf(SettingsPage page) {

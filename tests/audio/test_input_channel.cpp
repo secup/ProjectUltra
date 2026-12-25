@@ -52,9 +52,9 @@ ULTRA_TEST(aChannelTheInputLacksIsRefusedWithHowManyItHas) {
     std::string error;
     CHECK(hasInputChannel(1, 1, error) && hasInputChannel(2, 2, error) && error.empty());
     CHECK(!hasInputChannel(3, 2, error));
-    CHECK(error == "the sound input has 2 channels, and channel 3 was chosen");
+    CHECK(error == "the audio input has 2 channels, and channel 3 was chosen");
     CHECK(!hasInputChannel(2, 1, error));
-    CHECK(error == "the sound input has 1 channel, and channel 2 was chosen");
+    CHECK(error == "the audio input has 1 channel, and channel 2 was chosen");
     CHECK(!hasInputChannel(1, 0, error));
     CHECK(error.find("does not tell") != std::string::npos);
 }

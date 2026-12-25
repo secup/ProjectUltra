@@ -31,7 +31,7 @@ PARTS.txt says which system this package needs.
 
 2. FIRST SETTINGS
 
-Press Settings. It has four pages. Save keeps them all.
+Press Settings. It has five pages. Save keeps them all.
 
 Station
   Your callsign            as the other station will see it.
@@ -41,13 +41,15 @@ Station
   Bandwidth                2.8 kHz, or 500 Hz for a narrow signal. Both stations
                            must use the same.
 
-Sound
-  Sound from the radio     the radio's USB sound device or your interface.
-  Hear                     Both channels, Left or Right: where the radio's
+Audio
+  Input                    what the radio hears comes in here: its USB sound
+                           device or your interface.
+  Input channel            All together, Left or Right: where the radio's
                            sound is. If only one side carries it, choose that
-                           one: with Both the sound is half as strong, and the
+                           one: all together it is half as strong, and the
                            empty side adds its noise.
-  Sound to the radio       the same device. Never the computer's loudspeakers.
+  Output                   what the radio transmits goes out here: the same
+                           device. Never the computer's loudspeakers.
   Transmit level           leave it for now. See part 4.
   Timing                   leave Input latency and Output latency unset. The
                            program then assumes usual values, and a contact has
@@ -62,6 +64,11 @@ Limits and recording
                            program warns past it and does not stop.
   Record                   keeps all that is heard and played, in the folder
                            you name. Turn it on for every test.
+
+Monitor
+  Save files heard         for listening to others' contacts: keeps the files
+                           they send, in the folder you name. Off is right for
+                           now. The monitor never transmits.
 
 On the radio: SSB data mode on the upper sideband (USB-D, DATA-U or alike), on
 40 and 80 m too. Speech processor off, noise reduction off, noise blanker off,
@@ -272,7 +279,8 @@ transmitted. Do not use the computer's own loudspeakers or microphone.
    2. In Windows' sound settings: the USB card is not the default device, its
       output is at about half, and its input's "enhancements" are off.
    3. Settings, Station: your callsign, Listen first on.
-      Settings, Sound: the USB card for both. Leave the latencies unset.
+      Settings, Audio: the USB card as Input and Output. Leave the
+      latencies unset.
       Settings, Radio: Its VOX, and no radio on CAT.
       Settings, Limits and recording: Record on, and a folder. Save.
    4. Press Turn on.
@@ -297,7 +305,7 @@ transmitted. Do not use the computer's own loudspeakers or microphone.
       message counts as one).
    8. While the station sends, look at Audio. While it listens to the other one
       it must not say "Too loud". If it does, turn the card's output down.
-   9. Try Hear on Left, then on Right, with a call each.
+   9. Set Input channel to Left, then to Right, with a call each.
       See: at least one of them works. Keep the better one. A card with a single
       channel refuses Right, and says so.
   10. Send a file of about 20 kB.

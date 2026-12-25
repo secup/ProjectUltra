@@ -44,7 +44,7 @@ std::string heardText(const rx::ChannelReading& reading);
 // over the noise, for 8 s"; empty when it holds nothing back.
 std::string waitingText(const StationSnapshot& snapshot);
 
-// Which channels of the sound input are heard (OperatorSettings::input_channel): "Left (channel
+// Which channels of the audio input are heard (OperatorSettings::input_channel): "Left (channel
 // 1)".
 std::string inputChannelText(int channel);
 // The operator's choice: "Answer calls".

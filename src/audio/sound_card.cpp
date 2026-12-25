@@ -230,7 +230,7 @@ bool openDevice(const SoundCardConfig& config, ma_device_config device, SoundCar
     impl.device_open = true;
     if (!impl.channel || impl.device->capture.internalChannels == device.capture.channels)
         return true;
-    error = "the sound input opened with another number of channels than it said it has";
+    error = "the audio input opened with another number of channels than it said it has";
     return false;
 }
 

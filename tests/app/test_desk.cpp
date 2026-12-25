@@ -197,7 +197,7 @@ ULTRA_TEST(theMonitorTakesTheStationsPlaceAndGivesItBack) {
     StationController station(OperatorSettings{}, computer.machine());
     Desk desk(station, file.path());
     desk.toMonitor();
-    CHECK(!desk.inMonitor() && desk.refusal() == "no sound card input is chosen");
+    CHECK(!desk.inMonitor() && desk.refusal() == "no audio input is chosen");
     CHECK(desk.takeSoundWanted() && !desk.takeSoundWanted());
     std::string error;
     OperatorSettings settings = station.settings();
@@ -242,7 +242,7 @@ ULTRA_TEST(aStationWithoutSoundDevicesIsLedToThem) {
     std::string error;
     CHECK(desk.apply(settings, error));
     desk.turnOn();
-    CHECK(desk.refusal() == "no sound card output is chosen" && desk.takeSoundWanted());
+    CHECK(desk.refusal() == "no audio output is chosen" && desk.takeSoundWanted());
 }
 
 ULTRA_TEST(aStationInACallRefusesTheMonitor) {

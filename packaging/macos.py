@@ -100,7 +100,7 @@ def describe(contents, version):
             "LSApplicationCategoryType": "public.app-category.utilities",
             "NSHighResolutionCapable": True,
             "NSMicrophoneUsageDescription":
-                "ProjectUltra listens to your radio through the sound input you choose.",
+                "ProjectUltra listens to your radio through the audio input you choose.",
         }, file)
 
 

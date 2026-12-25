@@ -72,11 +72,11 @@ ULTRA_TEST(noStationRunsOnASoundDeviceNobodyChose) {
     std::vector<std::string> fields;
     CHECK(!planStation(*settings, error, source, &fields));
     CHECK(fields == std::vector<std::string>{"capture"});
-    CHECK(error.ends_with("line 2: capture: no sound card input is chosen"));
+    CHECK(error.ends_with("line 2: capture: no audio input is chosen"));
     settings->capture = "Rig";
     CHECK(!planStation(*settings, error, source, &fields));
     CHECK(fields == std::vector<std::string>{"playback"});
-    CHECK(error.ends_with("line 3: playback: no sound card output is chosen"));
+    CHECK(error.ends_with("line 3: playback: no audio output is chosen"));
     settings->playback = "Rig";
     CHECK(planStation(*settings, error));
 }

@@ -156,8 +156,8 @@ const char* refusedOf(const std::string& why) {
 
 // The system's default would send the modem's signal to the loudspeakers: a device is chosen.
 bool cardsChosen(const OperatorSettings& s, const Refusal& fault) {
-    if (s.capture.empty()) return fault.reject({"capture"}, "no sound card input is chosen");
-    if (s.playback.empty()) return fault.reject({"playback"}, "no sound card output is chosen");
+    if (s.capture.empty()) return fault.reject({"capture"}, "no audio input is chosen");
+    if (s.playback.empty()) return fault.reject({"playback"}, "no audio output is chosen");
     return true;
 }
 
@@ -294,7 +294,7 @@ std::optional<MonitorPlan> planMonitor(const OperatorSettings& settings, std::st
     if (fields) fields->clear();
     const Refusal fault{source, error, fields};
     if (settings.capture.empty()) {
-        fault.reject({"capture"}, "no sound card input is chosen");
+        fault.reject({"capture"}, "no audio input is chosen");
         return std::nullopt;
     }
     if (!within(inputChannelOf(settings), fault)) return std::nullopt;

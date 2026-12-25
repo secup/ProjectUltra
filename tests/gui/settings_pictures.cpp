@@ -90,10 +90,10 @@ void theFaultsPages() {
     only(wrong, SettingsPage::Station);
     wrong = good;
     wrong.tx_level = 2.0;
-    only(wrong, SettingsPage::Sound);
+    only(wrong, SettingsPage::Audio);
     wrong = good;
     wrong.input_latency_ms = 2000.0;
-    only(wrong, SettingsPage::Sound);
+    only(wrong, SettingsPage::Audio);
     wrong = good;
     wrong.ptt.kind = audio::PttKind::SerialDtr;  // and no port
     only(wrong, SettingsPage::Radio);
@@ -126,7 +126,7 @@ void theSharedTimes() {
     CHECK(!planStation(settings, error));
     for (const SettingsPage page : kSettingsPages)
         CHECK(faultsIn(settings).at(indexOf(page)).empty() ==
-              (page != SettingsPage::Sound && page != SettingsPage::Radio));
+              (page != SettingsPage::Audio && page != SettingsPage::Radio));
 }
 
 // The longest each page gets.
@@ -138,7 +138,7 @@ void theFullPages(Pictures& pictures) {
     settings.duty_limit_pct = 50.0;
     settings.duty_longest_s = 120.0;
     theSettingsOf(pictures, settings, SettingsPage::Station, "60-settings-station");
-    theSettingsOf(pictures, settings, SettingsPage::Sound, "61-settings-sound");
+    theSettingsOf(pictures, settings, SettingsPage::Audio, "61-settings-audio");
     theSettingsOf(pictures, settings, SettingsPage::Radio, "62-settings-vox");
     theSettingsOf(pictures, settings, SettingsPage::Limits, "63-settings-limits");
     settings.monitor_save = true;
@@ -175,7 +175,7 @@ void theFullPages(Pictures& pictures) {
 void theMissingChannel(Pictures& pictures) {
     OperatorSettings settings = operatorOf("VE2ABC");
     settings.input_channel = 2;
-    theSettingsOf(pictures, settings, SettingsPage::Sound, "98-settings-right-channel");
+    theSettingsOf(pictures, settings, SettingsPage::Audio, "98-settings-right-channel");
     SimulatedComputer computer(1);
     CHECK(!audio::hasInputChannel(2, 1, computer.refusal));
     CHECK(computer.refusal.find("channel 2") != std::string::npos);
@@ -199,7 +199,7 @@ void theMissingChannel(Pictures& pictures) {
 // What a new operator sees: only what they must set.
 void theFirstPages(Pictures& pictures) {
     theSettingsOf(pictures, {}, SettingsPage::Station, "66-settings-first");
-    theSettingsOf(pictures, {}, SettingsPage::Sound, "67-settings-first-sound");
+    theSettingsOf(pictures, {}, SettingsPage::Audio, "67-settings-first-audio");
     theSettingsOf(pictures, {}, SettingsPage::Radio, "68-settings-first-radio");
 }
 

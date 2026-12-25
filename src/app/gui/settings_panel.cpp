@@ -19,7 +19,7 @@ namespace {
 
 constexpr const char* kTitle = "Settings";
 constexpr std::array<const char*, kSettingsPages.size()> kPageNames{
-    "Station", "Sound", "Radio", "Limits and recording", "Monitor"};
+    "Station", "Audio", "Radio", "Limits and recording", "Monitor"};
 // Every page's, so that the window keeps its size from one to the next.
 constexpr float kPageHeight = 25.0F;
 
@@ -71,12 +71,12 @@ void SettingsPanel::station() {
     }
 }
 
-void SettingsPanel::sound() {
-    if (beginForm("sound")) {
-        formChoice("Sound from the radio", draft_.capture, devices_.cards.capture, "Choose ...");
-        formLabel("Hear");
+void SettingsPanel::audio() {
+    if (beginForm("audio")) {
+        formChoice("Input", draft_.capture, devices_.cards.capture, "Choose ...");
+        formLabel("Input channel");
         chooseInputChannel(draft_.input_channel, em(14.0F));
-        formChoice("Sound to the radio", draft_.playback, devices_.cards.playback, "Choose ...");
+        formChoice("Output", draft_.playback, devices_.cards.playback, "Choose ...");
         double level_pct = draft_.tx_level * 100.0;
         formNumber("Transmit level", level_pct, "%.1f %%");
         draft_.tx_level = level_pct / 100.0;
@@ -125,8 +125,8 @@ void SettingsPanel::fields(Desk& desk) {
     switch (page_) {
         case SettingsPage::Station:
             return station();
-        case SettingsPage::Sound:
-            return sound();
+        case SettingsPage::Audio:
+            return audio();
         case SettingsPage::Radio:
             return radio_.draw(draft_, devices_.ports, desk);
         case SettingsPage::Limits:
@@ -172,7 +172,7 @@ void SettingsPanel::buttons(const PageFaults& faults, Desk& desk) {
     ImGui::SameLine();
     if (ImGui::Button("Cancel", {em(7.0F), 0.0F}) || ImGui::Shortcut(ImGuiKey_Escape))
         ImGui::CloseCurrentPopup();
-    if (page_ != SettingsPage::Sound && page_ != SettingsPage::Radio) return;
+    if (page_ != SettingsPage::Audio && page_ != SettingsPage::Radio) return;
     ImGui::SameLine();
     if (ImGui::Button("List devices again")) listDevices();
 }

@@ -17,7 +17,7 @@ SettingsPage pageOf(std::string_view setting) {
         return std::ranges::find(names, setting) != names.end();
     };
     if (on(kStation)) return SettingsPage::Station;
-    if (on(kSound)) return SettingsPage::Sound;
+    if (on(kSound)) return SettingsPage::Audio;
     if (setting.starts_with("duty_") || setting.starts_with("recording"))
         return SettingsPage::Limits;
     if (setting.starts_with("monitor_")) return SettingsPage::Monitor;
