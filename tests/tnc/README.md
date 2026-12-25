@@ -14,6 +14,8 @@ python -I -B tests/tnc/loopback.py 18300 --cancel
 python -I -B tests/tnc/loopback.py 18300 --peer 18310 --bandwidth 2300
 python -I -B tests/tnc/loopback.py 18300 --peer 18310 --bandwidth 500 --ask
 python -I -B tests/tnc/loopback.py 18300 --peer 18310 --bandwidth 2750
+python -I -B tests/tnc/loopback.py 18300 --peer 18310 --listen-after-abort
+python -I -B tests/tnc/loopback.py 18300 --peer 18310 --listen-after-abort --bandwidth 500 --ask
 ```
 
 Use one idle station for the first two tests, with no answering peer. For the other tests use two stations on the same simulated channel. Each test starts with a fresh command owner. The driver expects a response to VERSION before opening the data port because accepting a command socket clears the old data socket. Its timeouts bound the test process. Modem timing stays on the audio clock.
@@ -23,6 +25,10 @@ The idle check splits and joins commands, checks the 4096-byte boundary and requ
 To test an abort with a nonempty queue, configure the simulated peer to answer the call but withhold data acknowledgements. Run `python -I -B tests/tnc/loopback.py 18300 --peer 18310 --abort-queued`. After the first byte is counted, the caller must acknowledge ABORT, report zero and emit one DISCONNECTED. Reset both fixtures afterwards. The peer need not observe a normal disconnect.
 
 After the final VERSION the driver checks control replies it has already buffered and both ports for immediately available bytes. It allows telemetry, finishes a partial control line within the host deadline and rejects an extra terminal event or any trailing data. It cannot rule out an event arriving later. A simulator must also exercise redial with delayed events from the first call.
+
+The last two examples keep both hosts connected to their stations. BRAVO sets LISTEN once and aborts the first incoming call. ALPHA waits for link loss, which can take several minutes, then calls BRAVO again. ON must answer automatically both times. ASK must offer the second call and wait for a second ACCEPT. Neither host repeats MYCALL, bandwidth or LISTEN. The second call ends with a normal disconnect.
+
+A host ABORT ends one session. The TNC restores the standing listen policy after the abort and any separate identification attempt has finished or been deferred. An operator stop at the station leaves answering off. The transcript checks the next call. It cannot establish timing of the Ident or prove that a station stopped by its operator stays silent.
 
 ## Command decisions
 
@@ -43,7 +49,7 @@ The right column is the target contract. A command that needs an unavailable ope
 | `REJECT` | `OK` | Refuse only that offer. Reject stale decisions. |
 | `CONNECT <src> <dst>` | `OK` on dial request | Select a valid local source and dial with the shared keep-open setting enabled. Report the actual outcome separately. |
 | `DISCONNECT` | `OK`, then `DISCONNECTED` | Cancel setup or close the call normally. One terminal event. |
-| `ABORT` | `OK`, optional `BUFFER 0`, `DISCONNECTED` | Immediate local abort and unkey. A cleared queue on abort conveys no delivery receipt. |
+| `ABORT` | `OK`, `BUFFER 0` if previously positive, `DISCONNECTED` | Immediately abort locally and unkey. A cleared queue conveys no delivery receipt. Restore the host's standing listen policy. |
 | `BUFFER` | `BUFFER <n>` | Count original host bytes staged or awaiting peer acceptance, independent of compression. Report zero promptly on drain. |
 | `SN` | `SN <dB>` to one decimal | Use the controller's measured value |
 | `BITRATE` | `BITRATE (0) <n> BPS` | Use the controller's rate |

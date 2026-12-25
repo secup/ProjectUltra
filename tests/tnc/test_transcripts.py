@@ -1,7 +1,9 @@
 """Offline tests of the host driver against expectations read from the original TNC."""
 
 import unittest
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stderr
+from io import StringIO
+from itertools import product
 from unittest.mock import call, patch
 
 import loopback
@@ -134,6 +136,61 @@ class Transcripts(unittest.TestCase):
                       b"BUFFER 0\rDISCONNECTED\r", response + b"DISCONNECTED\r"):
             with self.subTest(reply=reply), self.assertRaisesRegex(AssertionError, "Expected"):
                 run(reply)
+
+    def test_listen_survives_a_host_abort(self):
+        for width, ask in product((500, 2300, 2750), (False, True)):
+            connected = f"CONNECTED ALPHA BRAVO {width}\r".encode("ascii")
+            answered = b"PENDING\r" + connected
+            offer = b"INCOMING ALPHA\rOK\r" if ask else b""
+            ending = b"DISCONNECTED\rBUFFER 0\r" + VERSION
+            # The peer detects loss later. The listener can key an owed Ident
+            # separately, without sending another command from this host.
+            lost = b"IAMALIVE\rDISCONNECTED\r" + VERSION
+            aborted = b"OK\rDISCONNECTED\r" + (b"PTT ON\rPTT OFF\r" if ask else b"") + VERSION
+            calls = b"OK\rOK\rOK\r" + connected + lost + b"OK\r" + connected + b"OK\r" + ending
+            listens = b"OK\rOK\rOK\r" + offer + answered + aborted
+            bw = f"BW{width}\r".encode("ascii")
+            listen = b"LISTEN ASK\r" if ask else b"LISTEN ON\r"
+            accept = b"ACCEPT\r" if ask else b""
+            for split in (1, 4096):
+                with self.subTest(width=width, ask=ask, split=split):
+                    caller = scripted(calls, split=split)
+                    callee = scripted(listens + offer + answered + ending, split=split)
+                    loopback.listen_after_abort(caller, callee, width, ask)
+                    self.assertEqual(callee.control.out, (
+                        b"MYCALL BRAVO\r" + bw + listen + accept + b"ABORT\rVERSION\r"
+                        + accept + b"BUFFER\rVERSION\r"
+                    ))
+                    self.assertEqual(caller.control.out, (
+                        b"MYCALL ALPHA\r" + bw + b"CONNECT ALPHA BRAVO\rVERSION\r"
+                        b"CONNECT ALPHA BRAVO\rDISCONNECT\rBUFFER\rVERSION\r"
+                    ))
+                    self.assertFalse(caller.data.out or callee.data.out)
+            # The other policy's valid second transcript must fail here.
+            changed = b"" if ask else b"INCOMING ALPHA\rOK\r"
+            for wrong in (changed + answered, b"DISCONNECTED\r", b"WRONG\r"):
+                with self.subTest(width=width, ask=ask, wrong=wrong), self.assertRaisesRegex(
+                        AssertionError, "Expected"):
+                    callee = scripted(listens + wrong + ending)
+                    loopback.listen_after_abort(scripted(calls), callee, width, ask)
+
+    def test_listen_scenario_uses_a_pair_only(self):
+        args = ["loopback", "18300", "--listen-after-abort"]
+        caller, callee = scripted(b""), scripted(b"")
+        ports = [nullcontext(caller), nullcontext(callee)]
+        pair = ["--peer", "18310"]
+        with patch("loopback.station", side_effect=ports) as opened, \
+                patch("loopback.listen_after_abort") as run:
+            for other in ([], ["--cancel"], pair + ["--abort-queued"]):
+                with patch("sys.argv", args + other), redirect_stderr(StringIO()), \
+                        self.assertRaises(SystemExit) as error:
+                    loopback.main()
+                self.assertEqual(error.exception.code, 2)
+            opened.assert_not_called()
+            with patch("sys.argv", args + pair + ["--bandwidth", "500", "--ask"]):
+                loopback.main()
+            self.assertEqual(opened.call_args_list, [call(18300), call(18310)])
+            run.assert_called_once_with(caller, callee, 500, True)
 
     def test_wrong_offer_or_call_identity(self):
         start = b"OK\rOK\rOK\r"

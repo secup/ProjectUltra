@@ -178,12 +178,16 @@ def connect(caller, callee, bandwidth, ask):
         host.command(b"MYCALL " + name)
         host.command(b"BW" + width)
     callee.command(b"LISTEN ASK" if ask else b"LISTEN ON")
+    dial(caller, callee, bandwidth, ask)
+
+
+def dial(caller, callee, bandwidth, ask):
     caller.command(b"CONNECT ALPHA BRAVO")
     if ask:
         callee.expect(b"INCOMING ALPHA", AIR_SECONDS)
         callee.command(b"ACCEPT")
     callee.expect(b"PENDING", AIR_SECONDS)
-    connected = b"CONNECTED ALPHA BRAVO " + width
+    connected = f"CONNECTED ALPHA BRAVO {bandwidth}".encode("ascii")
     callee.expect(connected, AIR_SECONDS)
     caller.expect(connected, AIR_SECONDS)
 
@@ -230,6 +234,24 @@ def exchange(caller, callee, bandwidth, ask):
     transfer(callee, caller, BODY)
     transfer(caller, callee, b"\r\n\xff")
     transfer(callee, caller, b"OK\r")
+    disconnect(caller, callee)
+
+
+def listen_after_abort(caller, callee, bandwidth, ask):
+    connect(caller, callee, bandwidth, ask)
+    callee.command(b"ABORT")
+    callee.expect(b"DISCONNECTED")
+    # ABORT is local. The caller can take a link-loss timeout to become idle.
+    caller.expect(b"DISCONNECTED", AIR_SECONDS)
+    # Both hosts must still own their ports. Fence off replies from the old
+    # call before redialling, without reconfiguring either host or listening again.
+    for host in (caller, callee):
+        host.command(b"VERSION", VERSION)
+    dial(caller, callee, bandwidth, ask)
+    disconnect(caller, callee)
+
+
+def disconnect(caller, callee):
     caller.command(b"DISCONNECT")
     caller.expect(b"DISCONNECTED", AIR_SECONDS)
     callee.expect(b"DISCONNECTED", AIR_SECONDS)
@@ -247,11 +269,14 @@ def main():
     mode.add_argument("--cancel", action="store_true", help="cancel two unanswered calls")
     parser.add_argument("--bandwidth", type=int, choices=(500, 2300, 2750), default=2300)
     parser.add_argument("--ask", action="store_true", help="exercise manual answering")
-    parser.add_argument("--abort-queued", action="store_true",
-                        help="abort a call with a simulated peer withholding data ACKs")
+    scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument("--abort-queued", action="store_true",
+                          help="abort a call with a simulated peer withholding data ACKs")
+    scenario.add_argument("--listen-after-abort", action="store_true",
+                          help="abort at the listener, then call it again without another LISTEN")
     args = parser.parse_args()
-    if args.peer is None and (args.ask or args.abort_queued):
-        parser.error("--ask and --abort-queued require --peer")
+    if args.peer is None and (args.ask or args.abort_queued or args.listen_after_abort):
+        parser.error("--ask, --abort-queued and --listen-after-abort require --peer")
     if any(not 1 <= p < 65535 for p in (args.port, args.peer) if p is not None):
         parser.error("each command port must leave room for the adjacent data port")
     if args.peer is not None and abs(args.port - args.peer) < 2:
@@ -265,6 +290,8 @@ def main():
             with station(args.peer) as callee:
                 if args.abort_queued:
                     abort_queued(caller, callee, args.bandwidth, args.ask)
+                elif args.listen_after_abort:
+                    listen_after_abort(caller, callee, args.bandwidth, args.ask)
                 else:
                     exchange(caller, callee, args.bandwidth, args.ask)
 
