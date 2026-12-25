@@ -26,6 +26,7 @@ class FakeRigctld {
     std::atomic<bool> refuses_key{false};  // answers the key-up with an error
     std::atomic<bool> mode_locked{false};  // says so, as rigctld does
     std::atomic<bool> knows_lock{true};    // or has no such command
+    std::atomic<bool> tells_mode{true};    // or cannot read it
     std::atomic<int> delay_ms{0};          // before every answer
     std::atomic<bool> stuck{false};        // it transmits, whatever it is told
     std::atomic<bool> keyed{false};        // the radio, as last told

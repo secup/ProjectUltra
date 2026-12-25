@@ -31,6 +31,12 @@ std::string textOf(rig_model_t model, rig_caps_cptr_e which) {
     return text == nullptr ? std::string() : std::string(text);
 }
 
+// Reaching a radio in bounded time takes a connection that is accepted or refused.
+std::string whyUnusable(rig_model_t model) {
+    if (rig_get_caps_int(model, RIG_CAPS_PORT_TYPE) != RIG_PORT_UDP_NETWORK) return {};
+    return "it is reached by UDP, which does not tell whether anything listens";
+}
+
 bool keysByCat(rig_model_t model) {
     const auto type = rig_get_caps_int(model, RIG_CAPS_PTT_TYPE);
     return type == RIG_PTT_RIG || type == RIG_PTT_RIG_MICDATA;
@@ -43,6 +49,7 @@ int takeModel(const rig_model_t model, rig_ptr_t into) {
          .name = textOf(model, RIG_CAPS_MODEL_NAME_CPTR),
          .status = textOf(model, RIG_CAPS_STATUS_CPTR),
          .port = portOf(model),
+         .unusable = whyUnusable(model),
          .keys_by_cat = keysByCat(model)});
     return 1;  // go on to the next
 }

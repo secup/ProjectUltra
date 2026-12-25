@@ -52,13 +52,14 @@ class Radio {
     // Any thread, all of these.
     RadioState state() const;
     // Asks for the frequency and mode now, connecting again first if need be. False, and nothing
-    // asked, unless the station is idle and no earlier wish is still to be done; what the station
-    // takes the radio back from before it ran is dropped and told in the state's error.
+    // asked, unless the station is idle and no earlier wish is still to be done; what a
+    // call keeps from being done is dropped, and named in the state's error until the next wish.
     bool refresh();
     // The same for setting them: a frequency, a mode by Hamlib's name, or both. Read back after.
     bool tune(std::optional<std::int64_t> frequency_hz, const std::string& mode);
-    // Before StationCore::call: true once no command is under way, and none starts for a second. A
-    // frontend asks again until it is true, then calls.
+    // Before StationCore::call: true once no command is under way and the operator's last wish is
+    // done or refused, and then none starts for a second. A frontend asks again until it is true,
+    // then calls.
     bool readyToCall();
 
    private:

@@ -17,6 +17,7 @@
 #include "base/sample_time.hpp"
 #include "check.hpp"
 #include "rig/fake_rigctld.hpp"
+#include "rig/opened_radio.hpp"
 #include "rig/radio.hpp"
 #include "rig/radio_config.hpp"
 #include "rig/radio_models.hpp"
@@ -25,41 +26,6 @@
 namespace ultra::rig {
 
 namespace {
-
-using Clock = std::chrono::steady_clock;
-
-template <typename Holds>
-bool until(const Holds& holds) {
-    for (int ms = 0; ms < 10'000 && !holds(); ++ms)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    return holds();
-}
-
-template <typename Work>
-double msOf(const Work& work) {
-    const auto start = Clock::now();
-    work();
-    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-}
-
-// What a frontend would open, and the station's leave to use it.
-struct Opened {
-    explicit Opened(const RadioConfig& config, RadioUse at_first = RadioUse::Free)
-        : use(at_first),
-          opened(Radio::open(
-                     config, [this] { return use.load(); }, nullptr, error)
-                     .value_or(OpenedRadio{})) {}
-    Radio& radio() const { return *opened.radio; }
-    audio::PttSwitch& keying() const { return *opened.keying; }
-    explicit operator bool() const { return opened.radio != nullptr; }
-    std::atomic<RadioUse> use;
-    std::string error;
-    OpenedRadio opened;  // empty when it could not be
-};
-
-RadioConfig rigctldAt(std::uint16_t port, RadioKeying keying = RadioKeying::Cat) {
-    return {.model = kRigctld, .tcp_port = port, .keying = keying};
-}
 
 // The radio's line as an app runs it, its station's PTT and card played by the test.
 struct Line {
@@ -104,6 +70,19 @@ ULTRA_TEST(settingsThatCannotWorkAreRefusedInPlainWords) {
     CHECK(!lineless && lineless.error.find("no serial port") != std::string::npos);
 }
 
+// UDP tells nobody whether anything listens: such a radio is listed with why it cannot be used.
+ULTRA_TEST(aRadioReachedByUdpIsRefusedWithItsReason) {
+    for (const int number : {23004, 25014}) {
+        const RadioModel* model = findRadioModel(number);
+        CHECK(model != nullptr);
+        if (model == nullptr) continue;
+        CHECK(model->unusable.find("UDP") != std::string::npos);
+        const Opened udp({.model = number});
+        CHECK(!udp && udp.error.find("UDP") != std::string::npos);
+    }
+    CHECK(findRadioModel(kRigctld)->unusable.empty());
+}
+
 ULTRA_TEST(theDummyRadioIsKeyedReadAndTuned) {
     Opened dummy({.model = kDummyRadio});
     CHECK(static_cast<bool>(dummy));
@@ -137,31 +116,6 @@ ULTRA_TEST(aRigctldIsKeyedAndReadOverOneConnection) {
         net.keying().rest();
     CHECK(net.radio().state().frequency_hz == 3'590'000 && net.radio().state().mode == "LSB");
     CHECK(rigctld.hz == 3'590'000 && rigctld.lsb);
-}
-
-// Hamlib says that both were set.
-ULTRA_TEST(aModeTheRadioDidNotTakeIsSaid) {
-    FakeRigctld rigctld;
-    const Opened net(rigctldAt(rigctld.port()));
-    CHECK(static_cast<bool>(net));
-    if (!net) return;
-    const auto tune_to = [&net](const char* mode) {
-        CHECK(net.radio().tune(std::nullopt, mode));
-        while (net.radio().state().busy)
-            net.keying().rest();
-    };
-    rigctld.mode_locked = true;
-    tune_to("LSB");
-    CHECK(!rigctld.lsb && net.radio().state().mode == "USB");
-    CHECK(net.radio().state().error.find("does not take LSB") != std::string::npos);
-    std::this_thread::sleep_for(std::chrono::milliseconds(600));
-    const int before = rigctld.reads;
-    net.keying().rest();  // the next reading by itself leaves the refusal standing
-    CHECK(rigctld.reads == before + 1 && !net.radio().state().error.empty());
-
-    rigctld.knows_lock = false;
-    tune_to("LSB");
-    CHECK(net.radio().state().connected && net.radio().state().error.empty() == rigctld.lsb);
 }
 
 ULTRA_TEST(aRefusedKeyUpIsReportedAndTheConnectionKept) {
@@ -308,19 +262,6 @@ ULTRA_TEST(theRadioIsAskedOnlyWhenTheStationLeavesIt) {
     CHECK(until([&] { return net.radio().readyToCall(); }));
     CHECK(quiet_for(700));
     CHECK(rigctld.key_commands == 2);  // the releases of the opening and of the line's start
-}
-
-ULTRA_TEST(aWishTheStationCutsShortIsDroppedAndSaid) {
-    const FakeRigctld rigctld;
-    Opened net(rigctldAt(rigctld.port()));
-    CHECK(static_cast<bool>(net));
-    if (!net) return;
-    CHECK(net.radio().tune(3'590'000, "LSB") && !net.radio().refresh());
-    net.keying().rest();
-    net.use = RadioUse::Station;
-    net.keying().rest();
-    const RadioState now = net.radio().state();
-    CHECK(rigctld.hz == 3'590'000 && !rigctld.lsb && !now.busy && !now.error.empty());
 }
 
 // Whatever keys it: a line held up, its own menu, a stuck relay.

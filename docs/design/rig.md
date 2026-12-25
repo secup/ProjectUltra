@@ -120,8 +120,11 @@ measured.
 
 - **What the operator asks for** (`refresh`, `tune`) runs whenever the station is idle, one command
   at a time. A caller answered in that moment may miss the start of the answer. A wish the station
-  cuts short is dropped, and the state says so. A refusal stands until the next wish.
-- **Placing a call** is a key-up out of idleness: a frontend waits for `readyToCall()` first.
+  cuts short is dropped, and the state names what was not set: a tune cut in two leaves the new
+  frequency on the old mode. That, a refusal and a mode not confirmed stand until the next wish. No
+  second wish is taken before the first one's last answer.
+- **Placing a call** is a key-up out of idleness: a frontend waits for `readyToCall()` first,
+  true once no wish is left and nothing is under way; only then is the radio held for the call.
 - **At the opening** both are read once, before the station runs, so a station that answers at once
   shows where the radio was, and `age_s` says when.
 - **A lost connection** that keys the radio is tried again every five seconds while idle. Beside

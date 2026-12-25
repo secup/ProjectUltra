@@ -66,6 +66,7 @@ struct Radio::Desk {
    private:
     std::optional<RadioStep> choose(RadioUse allowed, Clock::time_point now);
     void drop();
+    bool busy() const;  // a wish is not done: no other is taken, so every step out is its own
 
     std::function<RadioUse()> use_;
     bool keys_radio_;
@@ -73,7 +74,8 @@ struct Radio::Desk {
     std::deque<RadioStep> wanted_;  // the operator's, in order
     bool under_way_ = false;        // a step is out
     bool operators_ = false;        // and it is the operator's
-    bool refused_ = false;          // the operator's last wish: said until the next one
+    std::string link_fault_;        // until the radio does as it is told again
+    std::string wish_fault_;        // the operator's last wish: said until the next one
     std::size_t read_next_ = 0;     // the reads by themselves take turns
     int on_air_ = 0;                // readings in a row of a released radio that transmits
     RadioState known_;

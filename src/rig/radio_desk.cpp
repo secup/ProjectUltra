@@ -66,10 +66,21 @@ std::optional<RadioStep> Radio::Desk::choose(RadioUse allowed, Clock::time_point
     return RadioStep{.kind = kind};
 }
 
+// A tune cut in two leaves the radio on the one half: the state names the other.
 void Radio::Desk::drop() {
     if (wanted_.empty()) return;
+    std::string missing;
+    for (const RadioStep& step : wanted_) {
+        if (step.kind == Kind::SetFrequency)
+            missing += " the frequency " + std::to_string(step.frequency_hz) + " Hz was not set";
+        if (step.kind == Kind::SetMode)
+            missing += (missing.empty() ? "" : ",") + (" the mode " + step.mode + " was not set");
+    }
     wanted_.clear();
-    known_.error = "the station needed the radio first: ask again";
+    if (!missing.empty())
+        wish_fault_ = "a call took the radio first:" + missing;
+    else if (wish_fault_.empty())
+        wish_fault_ = "a call took the radio first: ask again";
 }
 
 void Radio::Desk::answer(const RadioStep& step, const RadioAnswer& got, Clock::time_point now) {
@@ -85,26 +96,26 @@ void Radio::Desk::answer(const RadioStep& step, const RadioAnswer& got, Clock::t
         on_air_ = *got.transmitting ? on_air_ + 1 : 0;
         known_.alarm = on_air_ >= kSureOnAir ? kStuckOnAir : "";
     }
-    const bool set = step.kind == Kind::SetFrequency || step.kind == Kind::SetMode;
     if (got.done) {
-        // A read that follows a refused setting must not hide the refusal.
-        if (set || !(operators_ || refused_)) known_.error.clear();
+        link_fault_.clear();
         return;
     }
-    // A radio that has no such reading is not at fault, and nobody asked for it.
-    if (!got.answered || set) {
-        known_.error = got.error;
-        refused_ = operators_;
-        wanted_.clear();
-        // What the radio now stands at is worth a look all the same.
-        if (got.answered) wanted_ = {{.kind = Kind::ReadFrequency}, {.kind = Kind::ReadMode}};
-    }
+    if (!got.answered) link_fault_ = got.error;
+    const bool set = step.kind == Kind::SetFrequency || step.kind == Kind::SetMode;
+    // The wish this was a step of ends here, or cannot begin. One that only waited goes on, and a
+    // radio that has no such reading is not at fault.
+    const bool ends = operators_ ? set || !got.answered : step.kind == Kind::Connect;
+    if (!ends || (!operators_ && wanted_.empty())) return;
+    wish_fault_ = got.answered ? got.error : "not carried out: " + got.error;
+    wanted_.clear();
+    // What the radio now stands at is worth a look all the same.
+    if (got.answered) wanted_ = {{.kind = Kind::ReadFrequency}, {.kind = Kind::ReadMode}};
 }
 
 void Radio::Desk::keyed(bool connected, const std::string& error) {
     const std::scoped_lock lock(mutex_);
     known_.connected = connected;
-    if (!error.empty()) known_.error = error;
+    link_fault_ = error;
 }
 
 void Radio::Desk::closed() {
@@ -115,9 +126,8 @@ void Radio::Desk::closed() {
 
 bool Radio::Desk::ask(std::deque<RadioStep> steps) {
     const std::scoped_lock lock(mutex_);
-    if (!wanted_.empty() || use_() == RadioUse::Station) return false;
-    known_.error.clear();
-    refused_ = false;
+    if (busy() || use_() == RadioUse::Station) return false;
+    wish_fault_.clear();
     wanted_ = std::move(steps);
     look_at_ = {};
     return true;
@@ -125,14 +135,20 @@ bool Radio::Desk::ask(std::deque<RadioStep> steps) {
 
 bool Radio::Desk::holdForCall(Clock::time_point now) {
     const std::scoped_lock lock(mutex_);
+    if (under_way_ || !wanted_.empty()) return false;
     held_until_ = now + kHold;
-    return !under_way_;
+    return true;
+}
+
+bool Radio::Desk::busy() const {
+    return !wanted_.empty() || (under_way_ && operators_);
 }
 
 RadioState Radio::Desk::state(Clock::time_point now) const {
     const std::scoped_lock lock(mutex_);
     RadioState seen = known_;
-    seen.busy = !wanted_.empty() || (under_way_ && operators_);
+    seen.busy = busy();
+    seen.error = link_fault_.empty() ? wish_fault_ : link_fault_;
     if (read_at_) seen.age_s = std::chrono::duration<double>(now - *read_at_).count();
     return seen;
 }

@@ -52,6 +52,7 @@ bool ownsALine(RadioKeying keying) {
 std::string faultOf(const RadioConfig& config, const RadioModel* model) {
     if (model == nullptr) return "this version of Hamlib does not know the chosen radio";
     const std::string name = model->maker + " " + model->name;
+    if (!model->unusable.empty()) return "the " + name + ": " + model->unusable;
     if (config.keying == RadioKeying::Cat && !model->keys_by_cat)
         return "Hamlib cannot key the " + name + " by CAT: choose RTS, DTR or VOX";
     if (ownsALine(config.keying) && model->port != RadioPort::Serial)
@@ -220,9 +221,10 @@ bool HamlibLink::setMode(const std::string& name) {
     if (!this->mode() && !answered_) return false;
     if (!settle(rig_set_mode(rig_->rig, RIG_VFO_CURR, mode, RIG_PASSBAND_NOCHANGE))) return false;
     const std::optional<std::string> now = this->mode();
-    if (!now) return answered_;  // a radio that tells no mode
-    if (rig_parse_mode(now->c_str()) == mode) return true;
-    error_ = "the radio stays in " + *now + " and does not take " + name;
+    if (now && rig_parse_mode(now->c_str()) == mode) return true;
+    if (!now && !answered_) return false;
+    error_ = !now ? "the radio does not tell its mode: " + name + " was sent and not confirmed"
+                  : "the radio stays in " + *now + " and does not take " + name;
     return false;
 }
 
