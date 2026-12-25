@@ -661,7 +661,36 @@ deadline can need at most one long frame to read. The short-call detector's `max
 fits within that read. The remaining decision and output costs fit the answer envelope and
 the maximum deaf-after already allowed after that frame exceeds the envelope. A stalled
 receiver can advance its decision cursor arbitrarily late. These timing rules cannot bound
-such a stall or detect an unrelated transmission. Carrier sense remains to be implemented.
+such a stall or detect an unrelated transmission; the channel sensor does the latter (next).
+
+**Listening before transmitting.** `rx::ChannelSense` (rx.md, Is the frequency in use) says whether
+the frequency is in use. It is written; the engine does not ask it yet. What it should do:
+
+- **Ask it** before a call's first Connect or signature, before each one sent again, and before a
+  lone Ident. **Never** before an answer, an ACK, a DATA burst or a turn inside a call: the reply's
+  window is short, and the peer's own signal is what the sensor would hear.
+  Not keying over a peer's frame still on the air inside a call (Retries, above) is a separate
+  question, for the receiver, which knows its peer's frames.
+- **A first transmission** needs `Clear` for 3 s: the longest it read Clear inside a voice was 2.6 s.
+  A station that has been running for 3 s has already listened, so on a free frequency the operator
+  waits for nothing.
+- **One sent again** needs `Clear` alone, whatever its age. After our own key-down the sensor is
+  Unknown for 1.39 s of hearing, on both bands, inside the 1.5 s of `L` that every caller waits
+  anyway: the earliest key-up after an unheard Connect is a long frame and 2.55 s past `D`, after an
+  unheard signature a short frame and 2.55 s. So a retry on a free frequency is never delayed. If the
+  missed answer was on the air, Busy ends up to 1.5 s after it, inside the 2.55 s. Only after a lost
+  frame 3 or 4, whose wait ends on the peer's announced deaf-after, can the sensor hold the next
+  Connect: by up to 1.4 s, when that frame was sent as late as the protocol allows.
+- **When it was Busy**, wait for it to be clear, then a random number of slots, still listening,
+  and start again on Busy. Else all who waited key together. A slot is 0.8 s, 90 % of chirps being
+  heard within 0.64 s down to -9 dB on AWGN and -3 dB on Good, plus the sensor's block of 0.17 s;
+  the station's own key-up comes on top. With eight slots two waiting stations meet in 1 of 8 when
+  their slots line up, in at most 15 of 64 when they do not, for 2.8 s of waiting on average. Drawn
+  from the station's back-off generator; a station that found the frequency clear draws nothing.
+- **The operator decides.** Show Unknown as "listening", Busy with what was heard and where ("in use:
+  signal at 1405 Hz"), and offer "call anyway", which skips the wait for that call, its retries
+  included. The sensor has false alarms (under one an hour) and is deaf to some signals (rx.md,
+  Limits): it advises, and never cancels a call.
 
 Why the closer's Ident rides its Disconnect: the Disconnect is sent once and never acknowledged,
 so the two frames cost one transmission, and the station that heard it identifies alone after it;

@@ -272,7 +272,10 @@ configuration of the same code; the narrow chirp is 2.2 s (session.md, Open).
 Gate: a three-station monitor test; file transfers with 500 ms VOX. Station ID, monitor mode (a
 call's DATA and ACKs are sealed to the callee's full callsign, wire.md: a monitor reads a full call
 from its Connect and ConnectAck, but a short call carries only hashes, so the monitor needs the
-callee's callsign from elsewhere), VOX handling, carrier sense. Manual accept is written
+callee's callsign from elsewhere), VOX handling. Whether the frequency is in use is written in rx
+([rx.md](docs/design/rx.md#is-the-frequency-in-use); Mac). Left of it: the engine's use before each
+unasked transmission ([session.md](docs/design/session.md#a-short-call), Listening before
+transmitting), its show in the frontends, and a check on real recordings. Manual accept is written
 (session.md, The operator accepts; Windows). The periodic Ident inside a long
 contact is written: both stations name themselves at least every ten minutes, with no setting
 (session.md, Inside a long contact; Windows). Turn
@@ -342,8 +345,8 @@ timings on the Pi 5. 75801-75805 are S4a-2's stream A/B (Windows) and 75903 a on
 76001-76100 for smoke and tuning and 76101-78000 for its acceptance A/B (protocol:
 `docs/study/s5a/README.md`, deferred until the link is built; 76101-76120 assigned, the rest
 unused). S6's curves and shifts use 78001-78090 (fit) and 78101-78190 (held out;
-docs/study/s6_curves). S7 reserves 78301-79300 (docs/study/s7_structure; 78901-79300 are its W2 placement sweep's, stopped when S7 was parked, and the placement hold's render-equality check (`a53ee985`, tx only, no decodes); 78201-78290 are S6 amendment 4's). 79301-79320 are whole-call demos of the air audit and the transfer span (Mac, 2026-12-18). The burst-length measurement reserves 79401-80400 (wide: training 79401-79408, evaluation 79501-79564; 500 Hz: 79601-79608 and 79701-79764) and its probe 79321-79325. 79326-79400 are free for one-off runs; 80401-80600 are the burst placement's held-out check (sync.md). 80601-80800 went to the lost-descriptor and burst-line calls (rate.md, sync.md). The next free
-block starts at 81301 (80801-80900 the first v1 comparison, 80901-81000 the OFDM copies and held
+docs/study/s6_curves). S7 reserves 78301-79300 (docs/study/s7_structure; 78901-79300 are its W2 placement sweep's, stopped when S7 was parked, and the placement hold's render-equality check (`a53ee985`, tx only, no decodes); 78201-78290 are S6 amendment 4's). 79301-79320 are whole-call demos of the air audit and the transfer span (Mac, 2026-12-18). The burst-length measurement reserves 79401-80400 (wide: training 79401-79408, evaluation 79501-79564; 500 Hz: 79601-79608 and 79701-79764) and its probe 79321-79325. 79326-79400 are free for one-off runs; 80401-80600 are the burst placement's held-out check (sync.md). 80601-80800 went to the lost-descriptor and burst-line calls (rate.md, sync.md). 81301-81600 are the channel sensor's (rx.md, Is the frequency in use). The next free
+block starts at 81601 (80801-80900 the first v1 comparison, 80901-81000 the OFDM copies and held
 rungs, 81001-81300 the short chirps on frames 3 and 4). The short call study's per-trial streams
 are 1,000,000-1,099,999 (docs/study/short_call, one seed a trial, tagged fit or validation).
 
