@@ -30,8 +30,9 @@ std::size_t ItemSearch::Run::headsEnd() const {
 }
 
 // `next` begins inside `run` or at its end. The bytes `run` holds win. The offsets neither had a
-// whole header for are new to both.
-void ItemSearch::join(Run& run, Run next) {
+// whole header for are new to both, but for those of a record read already: the resend that joins
+// them can bring its first bytes again.
+void ItemSearch::join(Run& run, Run next) const {
     const std::size_t seam = run.headsEnd();
     const std::size_t tried_from = std::max(seam, next.start);
     const std::size_t tried_to = next.headsEnd();
@@ -47,6 +48,9 @@ void ItemSearch::join(Run& run, Run next) {
     if (after < run.headsEnd()) run.untried.emplace(after, run.headsEnd());
     for (auto& [end, waiting] : next.waiting)
         if (waiting.start >= tried_from) run.waiting.emplace(end, waiting);
+    for (const auto& [start, record] : records_)
+        subtract(run.untried, start, record.end);
+    std::erase_if(run.waiting, [this](const auto& w) { return records_.contains(w.second.start); });
     run.grown = true;
 }
 

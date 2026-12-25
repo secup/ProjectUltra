@@ -81,7 +81,7 @@ class ItemSearch {
     };
     enum class Tried : std::uint8_t { NoItem, Taken, Incomplete };
 
-    static void join(Run& run, Run next);
+    void join(Run& run, Run next) const;
     void search(Run& run, std::vector<FoundItem>& found);
     void takeWaiting(Run& run, std::vector<FoundItem>& found);
     std::size_t believedUntil(const Run& run) const;

@@ -168,7 +168,25 @@ ULTRA_TEST(aNameHeardLateIsGivenAfterwards) {
     CHECK(search.sender() == caller() && search.takeDescribed().empty());
 }
 
-// Whatever order the frames come in, each item is given once and no other is.
+// A resend is cut into other frames, so the prefix can bring part of the item again, or all of it.
+ULTRA_TEST(aPrefixThatOverlapsItsItemGivesItOnce) {
+    const Sent s = sent();
+    const std::size_t record = kFileHeaderBytes + s.items[0].size();
+    const std::size_t content = s.starts[1] - record;
+    for (const std::size_t overlap :
+         {std::size_t{0}, kFileHeaderBytes - 1, kFileHeaderBytes, kFileHeaderBytes + 1, record}) {
+        ItemSearch search = searchOf();
+        hear(search, s, content, s.starts[1]);
+        CHECK(search.take().size() == 1);
+        hear(search, s, 0, content + overlap);
+        CHECK(search.take().empty());
+        const std::vector<DescribedItem> late = search.takeDescribed();
+        CHECK(late.size() == 1 && late.front().metadata.name == "notes.bin");
+    }
+}
+
+// Whatever order the frames come in and however they overlap, each item is given once and no other
+// is.
 ULTRA_TEST(theOrderHeardDoesNotMatter) {
     const Sent s = sent();
     constexpr std::size_t kPiece = 37;
@@ -182,7 +200,9 @@ ULTRA_TEST(theOrderHeardDoesNotMatter) {
         ItemSearch search = searchOf();
         std::vector<std::vector<std::uint8_t>> given;
         for (const std::size_t piece : order) {
-            hear(search, s, piece * kPiece, std::min((piece + 1) * kPiece, s.stream.size()));
+            const std::size_t overlap = splitmix64Next(state) % kPiece;
+            hear(search, s, piece * kPiece,
+                 std::min((piece + 1) * kPiece + overlap, s.stream.size()));
             for (FoundItem& found : search.take())
                 given.push_back(std::move(found.item.bytes));
         }
