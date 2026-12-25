@@ -220,7 +220,7 @@ class StationController {
     void lookAtTest();
     void collect();
     void take(const engine::StationEvent& event);
-    bool takeItem();
+    void takeItem();
     void tellKeying(SampleTime latest);
     void measure(SampleTime now);
     // What keyed its radio, still open: for a station that starts again, closed otherwise.

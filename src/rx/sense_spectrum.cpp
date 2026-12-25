@@ -7,13 +7,7 @@
 #include <utility>
 
 namespace ultra::rx {
-namespace {
-
-// The channel's centre falls on a bin, so the baseband needs no mixer.
-constexpr std::size_t kCentreBin = 64;
-static_assert(static_cast<double>(kCentreBin) * kSenseBinHz == kChannelCentreHz);
-
-}  // namespace
+namespace {}  // namespace
 
 std::vector<float> hannWindow(std::size_t samples) {
     std::vector<float> window(samples);
@@ -64,8 +58,7 @@ void SenseSpectrum::rebuild() {
     std::ranges::fill(baseband_, dsp::Complex{});
     for (std::size_t k = sent_.first; k < sent_.end; ++k) {
         if (left_out_[k]) continue;
-        const std::size_t bin = kSenseFirstBin + k;
-        baseband_[(bin + kSenseBasebandFft - kCentreBin) % kSenseBasebandFft] = work_[bin];
+        baseband_[basebandBin(k)] = work_[kSenseFirstBin + k];
     }
     baseband_fft_.inverse(baseband_);
     for (std::size_t n = 0; n < kSenseBasebandHop; ++n) {

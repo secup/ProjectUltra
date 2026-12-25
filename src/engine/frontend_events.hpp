@@ -48,7 +48,7 @@ class FrontendEvents {
                kind == Kind::IncomingGone || kind == Kind::Yielded ||
                kind == Kind::PeerIdentified || kind == Kind::ItemsTaken ||
                kind == Kind::ItemsDropped || kind == Kind::FileSent || kind == Kind::FileReceived ||
-               kind == Kind::TransferFailed;
+               kind == Kind::TransferFailed || kind == Kind::IdentSettled;
     }
 
     // No frame evidence or decoder work is attached to a call or item result.
@@ -59,6 +59,7 @@ class FrontendEvents {
               peer(e.peer),
               reason(e.transfer_end),
               failure(e.call_failure),
+              ident_owed(e.ident_owed),
               seq(e.seq),
               rung(e.data_rung),
               code(e.short_code),
@@ -77,6 +78,7 @@ class FrontendEvents {
             e.peer = peer;
             e.transfer_end = reason;
             e.call_failure = failure;
+            e.ident_owed = ident_owed;
             e.seq = seq;
             e.data_rung = rung;
             e.short_code = code;
@@ -95,6 +97,7 @@ class FrontendEvents {
         wire::StationHash peer;
         TransferEnd reason;
         session::CallFailure failure;
+        bool ident_owed;
         std::uint16_t seq;
         RungCode rung;
         std::optional<wire::ControlCode> code;

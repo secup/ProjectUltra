@@ -89,7 +89,7 @@ StationCore::Impl::Impl(const StationSettings& s)
       receiver(listeningOf(s), session::ControlCheck(session::Acceptance::None, me, me,
                                                      std::nullopt, session::CallKeys{})),
       render_cache(s.peak),
-      watch(s.seed ^ me.value),
+      watch(s.seed ^ me.value, rx::ChannelSense::clearSamples(s.band)),
       duty_meter(s.duty_window) {
     assert(validStationSettings(s));
     if (s.listen_first) sense.emplace(s.band);
@@ -201,8 +201,8 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
         abandonDial(from);
         call_anyway = false;
     }
-    flushFiles(from);
     emitCallEvents(from);
+    tellIdentSettled(from);
     publishStatus();
 }
 
@@ -371,6 +371,8 @@ bool StationCore::settled() const {
 }
 
 std::size_t StationCore::poll(std::span<StationEvent> events) {
+    // Nothing else retries once control has stopped.
+    if (impl_->stopping.load(std::memory_order_acquire)) impl_->events_out.flush();
     return impl_->events_out.poll(events);
 }
 

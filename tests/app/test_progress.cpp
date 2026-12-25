@@ -28,7 +28,7 @@ ULTRA_TEST(aTransferHasNoBarBeforeItsFirstReceipt) {
 ULTRA_TEST(aSpeedIsWhatWasReceivedOverTheTimeItTook) {
     TransferSpeed speed;
     const auto look = [&speed](bool sending, std::uint32_t done, double seconds) {
-        speed.look(engine::TransferProgress{.sending = sending, .done = done},
+        speed.look(1, engine::TransferProgress{.sending = sending, .done = done},
                    samplesFromSeconds(seconds));
         return speed.bitsPerSecond();
     };
@@ -36,10 +36,12 @@ ULTRA_TEST(aSpeedIsWhatWasReceivedOverTheTimeItTook) {
     CHECK_NEAR(look(true, 1000, 18.0).value_or(0.0), 1000.0, 1e-9);
     // Between two receipts it stands, and between two transfers.
     CHECK_NEAR(look(true, 1000, 30.0).value_or(0.0), 1000.0, 1e-9);
-    speed.look(std::nullopt, samplesFromSeconds(31.0));
+    speed.look(1, std::nullopt, samplesFromSeconds(31.0));
     CHECK_NEAR(look(false, 0, 40.0).value_or(0.0), 1000.0, 1e-9);
     CHECK_NEAR(look(false, 500, 50.0).value_or(0.0), 400.0, 1e-9);
-    speed.clear();
+    // Another call's bytes are not counted on from this one's.
+    speed.look(2, engine::TransferProgress{.sending = false, .done = 900},
+               samplesFromSeconds(60.0));
     CHECK(!speed.bitsPerSecond());
 }
 
@@ -48,6 +50,32 @@ ULTRA_TEST(aTimeAheadReadsInRoundWords) {
     CHECK(text(3.0) == "less than 10 s" && text(37.0) == "about 40 s");
     CHECK(text(100.0) == "about 2 min" && text(29.0 * 60.0) == "about 29 min");
     CHECK(text(3.0 * 3600.0) == "about 3 h");
+}
+
+// One call ends and the next comes up between two looks: its speed starts from nothing.
+ULTRA_TEST(aCallsSpeedIsNeverTheOneBefores) {
+    SimulatedStations on;
+    std::string error;
+    const auto send = [&on, &error] {
+        CHECK(on.a.sendFile("W1AW", "log.bin", incompressible(24'000), error));
+        CHECK(on.a.call("W1AW", error));
+    };
+    send();
+    CHECK(on.runUntil(300.0, [&on] { return on.b.snapshot().speed.measured_bps.has_value(); }));
+    // B's frontend looks no more until the second call is up.
+    const auto unseen = [&on](CallPhase until) {
+        for (int k = 0; k < 6000 && on.a.snapshot().call.phase != until; ++k) {
+            on.air.run(samplesFromMs(50));
+            on.a.update();
+        }
+        CHECK(on.a.snapshot().call.phase == until);
+    };
+    unseen(CallPhase::Idle);
+    send();
+    unseen(CallPhase::Connected);
+    on.b.update();
+    CHECK(on.b.snapshot().call.phase == CallPhase::Connected);
+    CHECK(!on.b.snapshot().speed.measured_bps);
 }
 
 ULTRA_TEST(bothStationsSeeAFileAdvance) {

@@ -75,6 +75,29 @@ ULTRA_TEST(theIdOwedAfterAStopGoesOnTheOperatorsWord) {
     CHECK(on.runUntil(60.0, [&on] { return !on.a.snapshot().ident_owed; }));
 }
 
+// Asked for in the same breath as the stop, before the state says that it is owed.
+ULTRA_TEST(anIdAskedForAtOnceIsSettledBehindTheCallsEnd) {
+    MidFile mid;
+    SimulatedStations& on = mid.on;
+    const EventFeed::Reader told = on.a.events();
+    CHECK(on.a.abort(mid.error) && on.a.sendOwedIdent(mid.error));
+    const auto count = [&told](EventKind kind) {
+        return std::ranges::count(*told, kind, &Event::kind);
+    };
+    const auto place = [&told](EventKind kind) {
+        return std::ranges::find(*told, kind, &Event::kind) - told->begin();
+    };
+    CHECK(on.runUntil(60.0, [&count] { return count(EventKind::IdentSettled) == 1; }));
+    CHECK(!on.a.snapshot().ident_owed && place(EventKind::Ended) < place(EventKind::Keyed));
+    CHECK(place(EventKind::Keyed) < place(EventKind::IdentSettled) && !told->back().ident_owed);
+    // Nothing owed is an answer too, and a word given twice has one.
+    told->clear();
+    CHECK(on.a.sendOwedIdent(mid.error));
+    CHECK(!on.runUntil(5.0, [] { return false; }));
+    CHECK(count(EventKind::IdentSettled) == 1 && !told->back().ident_owed);
+    CHECK(count(EventKind::Keyed) == 0);
+}
+
 // An operator who will not transmit any more: off is the way out, and nothing is sent on it.
 ULTRA_TEST(aStationThatOwesItsIdTurnsOffWithoutSendingIt) {
     for (const bool asked : {false, true}) {

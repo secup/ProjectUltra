@@ -106,12 +106,14 @@ frontend that looks away for a minute reads the same story as one that looks all
   not be known yet: `Named` follows once it is.
 - **Items.** `Turn` starts this station's batch, and `Item` gives each entry's way: Sending, then
   Delivered or Failed. A failure can follow the end of its call. `Received` comes before that end,
-  unless more than four items waited for a frontend that did not look: the fifth and later ones can
-  follow it. Each is booked to the call it names itself, by its station and seq, so neither a late
+  however many waited for a frontend that did not look. Each is booked to the call it names itself, by its station and seq, so neither a late
   look nor a missing event puts it in another call.
 - **An offer** is a caller, its call's seq and its band. It ends in one `OfferGone`, or in its
   caller's `Connected`. `acceptCall` and `refuseCall` take the offer itself, so that a late word
   never answers a later call.
+- **`IdentSettled`** answers `sendOwedIdent()`, once for all asked for until then and behind the end of
+  the call it is owed for: the ID is on the air whole, or none was owed; with `ident_owed`, it did not
+  go out.
 - **`Keyed` and `Unkeyed`** come from the card's own thread (`KeyEdges`), which notes each edge with
   its time; the frontend's thread puts it in its place among the engine's events. They are the
   station's own transmission, not the radio's: whether that followed is `may_transmit`. Keyed by VOX,
@@ -187,7 +189,8 @@ Three numbers for a host interface, each with its source:
 - **`Speed::rung_bps`:** what the call's present rung carries with nothing lost, turnarounds
   counted. It moves with the rung, before anything is received.
 - **`Speed::measured_bps`:** what was received whole, over the time since the transfer first showed.
-  It moves at each receipt, and stands between two transfers of a call.
+  It moves at each receipt, and stands between two transfers of a call; another call
+  (`CallStatus::number`) starts from nothing, however long nobody looked.
 
 Both speeds count bits of the encoded stream, compressed: a text moves faster than they say. Outside
 a call there is neither.
@@ -207,6 +210,10 @@ least time left before it calls again. No operator can answer inside the reply w
 caller is answered at its next call, and stays listed until then. The operator's word goes to the
 engine with the call's seq and band, so it never answers a later call of the same station. A refused
 caller is not shown again while it goes on calling.
+
+From this station's answer until the call is up there is no call to tell of: the phase stays Idle and
+`CallStatus::answers` says so. The window then reads "Answering a call", and `hangUp()` takes the
+answer back.
 
 `answering()` is what a call gets now, from the engine's own state. After an abort that is Off while
 the setting stands; `setAnswering(settings().answering)` puts it back.

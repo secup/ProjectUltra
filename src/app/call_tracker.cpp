@@ -86,12 +86,15 @@ bool CallTracker::carries(std::uint64_t id) const {
 void CallTracker::showCall() {
     const Dial* const placed = calling();
     status_.phase = CallPhase::Idle;
+    status_.number = 0;
     status_.peer.clear();
     if (up_) {
         status_.phase = CallPhase::Connected;
+        status_.number = up_->number;
         status_.peer = up_->name;
     } else if (placed != nullptr) {
         status_.phase = CallPhase::Calling;
+        status_.number = placed->number;
         status_.peer = placed->name;
     } else {
         status_.rung.reset();
@@ -136,6 +139,10 @@ void CallTracker::observe(const engine::StationEvent& event) {
     switch (event.kind) {
         case Kind::FrameHeard:
             heard(event);
+            break;
+        case Kind::IdentSettled:
+            feed_.tell({.kind = EventKind::IdentSettled, .ident_owed = event.ident_owed});
+            if (event.ident_owed) notice("the station ID did not go out: it is still owed");
             break;
         case Kind::RenderLate:
             notice("this computer prepares its transmissions too slowly");
@@ -280,6 +287,7 @@ std::optional<double> CallTracker::heardSnrDb(const std::string& peer) const {
 }
 
 void CallTracker::look(const engine::StationStatus& now) {
+    status_.answers = status_.phase == CallPhase::Idle && now.call == session::CallState::Answered;
     if (now.call == session::CallState::Idle) return;
     if (now.heard_snr_db) snr_db_[now.peer.value] = *now.heard_snr_db;
     const Dial* const placed = calling();
@@ -323,6 +331,7 @@ void CallTracker::stationGone() {
     dials_.clear();
     up_.reset();
     status_.duty_exceeded = false;
+    status_.answers = false;
     showCall();
 }
 

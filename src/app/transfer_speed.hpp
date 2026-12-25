@@ -13,13 +13,15 @@ namespace ultra::app {
 
 class TransferSpeed {
    public:
-    // The transfer as shown at `now`; none: none is under way, and the last one's speed stands.
-    void look(const std::optional<engine::TransferProgress>& transfer, SampleTime now);
-    void clear() { *this = {}; }
+    // The transfer of `call`, by its number, as shown at `now`; none: none is under way, and the
+    // speed of that call's last one stands. Another call, or none (0), starts from nothing.
+    void look(std::uint32_t call, const std::optional<engine::TransferProgress>& transfer,
+              SampleTime now);
     // Bits of the encoded stream a second, once something was received whole.
     std::optional<double> bitsPerSecond() const { return bits_per_second_; }
 
    private:
+    std::uint32_t call_ = 0;
     std::optional<engine::TransferProgress> last_;
     SampleTime begun_ = 0;
     std::uint32_t done_then_ = 0;  // at `begun_`

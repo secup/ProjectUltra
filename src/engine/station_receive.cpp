@@ -292,31 +292,24 @@ void StationCore::Impl::deliverIdentified(SampleTime at) {
     const bool own_call = data_generation && calls->setupGeneration() == data_generation;
     const std::optional<wire::Callsign>& from = calls->peerCallsign();
     if (!file_unidentified || !own_call || !calls->peerIdentified() || !from) return;
-    // Kept until the frontend's queue has room: FileReceived means takeFile() has it.
-    for (auto& item : *file_unidentified)
-        files_waiting.push_back({.peer = data_peer,
-                                 .seq = calls->callSeq(),
-                                 .content = std::move(item),
-                                 .turn = data_turn,
-                                 .from = *from});
-    file_unidentified.reset();
-    file_received = data_rx->status() == link::FileAssembler::Status::Complete;
-    flushFiles(at);
-}
-
-void StationCore::Impl::flushFiles(SampleTime at) {
-    while (!files_waiting.empty()) {
+    for (auto& item : *file_unidentified) {
         StationEvent event{};
         event.kind = StationEventKind::FileReceived;
         event.at = at;
-        event.peer = files_waiting.front().peer;
-        event.seq = files_waiting.front().seq;
-        event.turn = files_waiting.front().turn;
-        event.item_end = files_waiting.front().content.end;
-        if (!files_out.tryPush(std::move(files_waiting.front()))) return;
+        event.peer = data_peer;
+        event.seq = calls->callSeq();
+        event.turn = data_turn;
+        event.item_end = item.end;
+        // In the frontend's reach before its event is.
+        received.push({.peer = data_peer,
+                       .seq = event.seq,
+                       .content = std::move(item),
+                       .turn = data_turn,
+                       .from = *from});
         emit(event);
-        files_waiting.pop_front();
     }
+    file_unidentified.reset();
+    file_received = data_rx->status() == link::FileAssembler::Status::Complete;
 }
 
 }  // namespace ultra::engine

@@ -141,6 +141,12 @@ void checkReceived(const SimulatedStations& on, const Events& events,
             .emplace_back(bytes.begin(), bytes.end());
     }
     CHECK(texts == calls);
+    // Each before its own call's end.
+    std::uint32_t received = 0;
+    for (const Event& event : events) {
+        if (event.kind == EventKind::Received) received = event.call;
+        CHECK(event.kind != EventKind::Ended || received == event.call);
+    }
 }
 
 // A sends each call's texts, and B's frontend does not look.
@@ -170,23 +176,22 @@ ULTRA_TEST(whatTwoCallsBroughtUnseenIsBookedToEach) {
     const Events b = drain(told.b);
     checkWhole(b);
     checkReceived(told.on, b, calls);
-    // Each before its own call's end.
-    std::uint32_t received = 0;
-    for (const Event& event : b) {
-        if (event.kind == EventKind::Received) received = event.call;
-        CHECK(event.kind != EventKind::Ended || received == event.call);
-    }
 }
 
-// More than the engine hands over at once: the rest comes after both calls have ended.
-ULTRA_TEST(itemsHandedOverLateStillBelongToTheirCall) {
-    Told told;
+// However many wait, and also when the station is turned off at the first look.
+ULTRA_TEST(noReceivedItemIsLostToALateLook) {
     const std::vector<std::vector<std::string>> calls{{"1", "2", "3", "4", "5", "6"}, {"7", "8"}};
-    sendUnseen(told, calls);
-    CHECK(!told.on.runUntil(2.0, [] { return false; }));
-    const Events b = drain(told.b);
-    checkWhole(b);
-    checkReceived(told.on, b, calls);
+    for (const bool stopped : {false, true}) {
+        Told told;
+        sendUnseen(told, calls);
+        if (stopped)
+            told.on.b.stopAtOnce();
+        else
+            told.on.b.update();
+        const Events b = drain(told.b);
+        checkWhole(b);
+        checkReceived(told.on, b, calls);
+    }
 }
 
 // Its event is gone, or late: the item names its call itself.

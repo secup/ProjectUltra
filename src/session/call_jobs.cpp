@@ -136,6 +136,13 @@ void CallControl::sendOwedIdent() {
     identifyAtEnd(0);
 }
 
+std::optional<bool> CallControl::identSettled() const {
+    const auto ident = [](const auto& job) { return job.kind == ControlJob::Ident; };
+    if (std::ranges::any_of(jobs_, ident) || std::ranges::any_of(taken_, ident))
+        return std::nullopt;
+    return naming_.owed();
+}
+
 bool CallControl::closingWork() const {
     return naming_.owed() ||
            std::ranges::any_of(jobs_, [](const QueuedJob& q) { return !q.teardown; });

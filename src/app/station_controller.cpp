@@ -242,11 +242,9 @@ void StationController::take(const engine::StationEvent& event) {
     constellation_.heard(event);
 }
 
-bool StationController::takeItem() {
+void StationController::takeItem() {
     engine::ReceivedItem item;
-    if (!station_->core.takeItem(item)) return false;
-    tracker_.received(std::move(item));
-    return true;
+    if (station_->core.takeItem(item)) tracker_.received(std::move(item));
 }
 
 void StationController::tellKeying(SampleTime latest) {
@@ -261,8 +259,6 @@ RadioConnection StationController::turnOff() {
     readRadio();
     station_->core.stop();
     collect();
-    while (takeItem()) {
-    }  // one whose event the engine still held
     if (std::exchange(keyed_, false)) feed_.tell({.kind = EventKind::Unkeyed});
     if (snapshot_.ident_owed)
         tracker_.notice(
@@ -294,8 +290,7 @@ RadioConnection StationController::turnOff() {
 
 void StationController::measure(SampleTime now) {
     const CallStatus& call = snapshot_.call;
-    if (call.phase == CallPhase::Idle) transfer_speed_.clear();
-    transfer_speed_.look(call.transfer, now);
+    transfer_speed_.look(call.number, call.transfer, now);
     snapshot_.speed.measured_bps = transfer_speed_.bitsPerSecond();
     snapshot_.speed.rung_bps.reset();
     if (call.rung)

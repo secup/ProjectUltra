@@ -73,11 +73,8 @@ void SweepSense::add(std::span<const dsp::Complex, kSenseBasebandHop> phases) {
             work_[n + kSenseBasebandHop] = phases[n] * d.turn[n + kSenseBasebandHop];
         }
         fft_.forward(work_);
-        // Kept bin k is bin k + kSenseFirstBin - 64 of the baseband.
         for (std::size_t k = 0; k < power_.size(); ++k)
-            power_[k] =
-                std::norm(work_[(sent_.first + k + kSenseFirstBin + kSenseBasebandFft - 64) %
-                                kSenseBasebandFft]);
+            power_[k] = std::norm(work_[basebandBin(sent_.first + k)]);
         const std::size_t shift = std::min(shiftOf(bins_a_frame_, frame_), last);
         d.sum.add(power_, way == 0 ? shift : last - shift);
     }

@@ -57,6 +57,7 @@ Observation kindOf(const engine::StationEvent& event) {
         case Kind::ItemsTaken:
         case Kind::ItemsDropped:
         case Kind::Yielded:
+        case Kind::IdentSettled:
         case Kind::IncomingCall:
         case Kind::IncomingGone:
             // The sweep filters the first three, and its calls never cross nor wait for an
