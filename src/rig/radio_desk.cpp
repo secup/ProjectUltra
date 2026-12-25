@@ -8,6 +8,10 @@
 #include <string>
 #include <utility>
 
+#include "audio/ptt.hpp"
+#include "base/sample_time.hpp"
+#include "rig/radio_use.hpp"
+
 namespace ultra::rig {
 
 namespace {
@@ -23,10 +27,22 @@ constexpr std::array kReadsInTurn{Kind::ReadPtt, Kind::ReadFrequency, Kind::Read
                                   Kind::ReadFrequency};
 // One reading may still see a VOX radio's hang after the station's last sound.
 constexpr int kSureOnAir = 2;
+// A read may take half the room a caller's answer leaves. One that fails takes more, and is over in
+// time by a little: it is not risked again soon.
+constexpr std::chrono::milliseconds kReadFits = kAnswerRoom / 2;
+// Longer than a caller waits between two of its calls (61 s at 500 Hz): no caller meets two.
+constexpr std::chrono::minutes kPause{2};
+// The dial is read every second.
+constexpr std::chrono::milliseconds kLive{2500};
+constexpr std::chrono::milliseconds kSilentLong(audio::kLongestCommand / kSamplesPerMs);
+
+bool isRead(Kind kind) {
+    return kind == Kind::ReadPtt || kind == Kind::ReadFrequency || kind == Kind::ReadMode;
+}
 
 }  // namespace
 
-std::optional<RadioStep> Radio::Desk::next(Clock::time_point now) {
+std::optional<RadioStep> RadioDesk::next(Clock::time_point now) {
     const std::scoped_lock lock(mutex_);
     if (now < look_at_ || now < held_until_) return std::nullopt;
     const bool due =
@@ -40,16 +56,18 @@ std::optional<RadioStep> Radio::Desk::next(Clock::time_point now) {
         step = choose(allowed, now);
     if (!step) look_at_ = now + kLookAgain;
     under_way_ = step.has_value();
+    asked_at_ = now;
     return step;
 }
 
-std::optional<RadioStep> Radio::Desk::choose(RadioUse allowed, Clock::time_point now) {
+std::optional<RadioStep> RadioDesk::choose(RadioUse allowed, Clock::time_point now) {
     operators_ = false;
+    const bool follows = allowed == RadioUse::Free || now >= paused_until_;
     if (!known_.connected) {
-        // Connecting may take a second, in which no caller can be answered. A lost connection that
-        // keys the radio has lost that already; beside another path it waits for a better time.
-        const bool worth_it = keys_radio_ || allowed == RadioUse::Free;
-        if (wanted_.empty() && (!worth_it || now < connect_due_)) return std::nullopt;
+        // Without the connection that keys the radio no caller is answered at all; beside another
+        // path it is worth no late answer.
+        const bool may = keys_radio_ || follows;
+        if (wanted_.empty() && (!may || now < connect_due_)) return std::nullopt;
         connect_due_ = now + kConnectEvery;
         return RadioStep{.kind = Kind::Connect};
     }
@@ -59,7 +77,7 @@ std::optional<RadioStep> Radio::Desk::choose(RadioUse allowed, Clock::time_point
         operators_ = true;
         return step;
     }
-    if (allowed != RadioUse::Free || now < read_due_) return std::nullopt;
+    if (!follows || now < read_due_) return std::nullopt;
     read_due_ = now + kReadEvery;
     const Kind kind = kReadsInTurn[read_next_];
     read_next_ = (read_next_ + 1) % kReadsInTurn.size();
@@ -67,7 +85,7 @@ std::optional<RadioStep> Radio::Desk::choose(RadioUse allowed, Clock::time_point
 }
 
 // A tune cut in two leaves the radio on the one half: the state names the other.
-void Radio::Desk::drop() {
+void RadioDesk::drop() {
     if (wanted_.empty()) return;
     std::string missing;
     for (const RadioStep& step : wanted_) {
@@ -83,7 +101,7 @@ void Radio::Desk::drop() {
         wish_fault_ = "a call took the radio first: ask again";
 }
 
-void Radio::Desk::answer(const RadioStep& step, const RadioAnswer& got, Clock::time_point now) {
+void RadioDesk::answer(const RadioStep& step, const RadioAnswer& got, Clock::time_point now) {
     const std::scoped_lock lock(mutex_);
     under_way_ = false;
     known_.connected = got.connected && got.answered;
@@ -92,6 +110,8 @@ void Radio::Desk::answer(const RadioStep& step, const RadioAnswer& got, Clock::t
         read_at_ = now;
     }
     if (got.mode) known_.mode = *got.mode;
+    if (isRead(step.kind))
+        paused_until_ = got.answered && got.took <= kReadFits ? now : now + kPause;
     if (got.transmitting) {
         on_air_ = *got.transmitting ? on_air_ + 1 : 0;
         known_.alarm = on_air_ >= kSureOnAir ? kStuckOnAir : "";
@@ -112,19 +132,19 @@ void Radio::Desk::answer(const RadioStep& step, const RadioAnswer& got, Clock::t
     if (got.answered) wanted_ = {{.kind = Kind::ReadFrequency}, {.kind = Kind::ReadMode}};
 }
 
-void Radio::Desk::keyed(bool connected, const std::string& error) {
+void RadioDesk::keyed(bool connected, const std::string& error) {
     const std::scoped_lock lock(mutex_);
     known_.connected = connected;
     link_fault_ = error;
 }
 
-void Radio::Desk::closed() {
+void RadioDesk::closed() {
     const std::scoped_lock lock(mutex_);
     known_.connected = false;
     wanted_.clear();
 }
 
-bool Radio::Desk::ask(std::deque<RadioStep> steps) {
+bool RadioDesk::ask(std::deque<RadioStep> steps) {
     const std::scoped_lock lock(mutex_);
     if (busy() || use_() == RadioUse::Station) return false;
     wish_fault_.clear();
@@ -133,23 +153,28 @@ bool Radio::Desk::ask(std::deque<RadioStep> steps) {
     return true;
 }
 
-bool Radio::Desk::holdForCall(Clock::time_point now) {
+bool RadioDesk::holdForCall(Clock::time_point now) {
     const std::scoped_lock lock(mutex_);
     if (under_way_ || !wanted_.empty()) return false;
     held_until_ = now + kHold;
     return true;
 }
 
-bool Radio::Desk::busy() const {
+bool RadioDesk::busy() const {
     return !wanted_.empty() || (under_way_ && operators_);
 }
 
-RadioState Radio::Desk::state(Clock::time_point now) const {
+RadioState RadioDesk::state(Clock::time_point now) const {
     const std::scoped_lock lock(mutex_);
     RadioState seen = known_;
     seen.busy = busy();
     seen.error = link_fault_.empty() ? wish_fault_ : link_fault_;
     if (read_at_) seen.age_s = std::chrono::duration<double>(now - *read_at_).count();
+    seen.live = seen.connected && read_at_ && now - *read_at_ < kLive;
+    // Nothing takes the connection from a command inside Hamlib: a key-up waits for it.
+    if (under_way_ && now - asked_at_ > kSilentLong)
+        seen.error =
+            "the radio has not answered for over a second: it cannot be keyed until it does";
     return seen;
 }
 

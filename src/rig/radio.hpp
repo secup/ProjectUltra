@@ -17,7 +17,7 @@
 
 namespace ultra::rig {
 
-// Between two of the reads the radio is asked by itself, frequency and mode in turn.
+// Between two of the reads the radio is asked by itself.
 inline constexpr std::chrono::milliseconds kReadEvery{500};
 
 inline constexpr const char* kStuckOnAir = "The radio is transmitting. Unkey it by hand.";
@@ -27,6 +27,7 @@ struct RadioState {
     std::optional<std::int64_t> frequency_hz{};  // as last read
     std::string mode{};                          // Hamlib's name for it: USB, PKTUSB; empty: unread
     std::optional<double> age_s{};               // since the frequency was read
+    bool live = false;                           // read just now: else show it grey, with its age
     bool busy = false;                           // something the operator asked is under way
     std::string error{};                         // plain words, empty while all is well
     // Not empty: the radio transmits though it was released. To be shown over everything else.
@@ -35,6 +36,7 @@ struct RadioState {
 };
 
 struct OpenedRadio;
+class RadioDesk;
 
 class Radio {
    public:
@@ -64,9 +66,8 @@ class Radio {
 
    private:
     friend class RadioSwitch;
-    struct Desk;
-    explicit Radio(std::unique_ptr<Desk> desk);
-    std::unique_ptr<Desk> desk_;
+    explicit Radio(std::unique_ptr<RadioDesk> desk);
+    std::unique_ptr<RadioDesk> desk_;
 };
 
 struct OpenedRadio {

@@ -31,6 +31,7 @@ constexpr std::chrono::milliseconds kConnectedInTime =
 
 RadioAnswer carryOut(HamlibLink& link, const RadioStep& step) {
     RadioAnswer got;
+    const auto sent = Clock::now();
     switch (step.kind) {
         case Kind::Connect:
             got.done = link.open(kAnswerConnecting);
@@ -57,6 +58,7 @@ RadioAnswer carryOut(HamlibLink& link, const RadioStep& step) {
     got.answered = link.answered();
     got.connected = link.isOpen();
     got.error = link.error();
+    got.took = Clock::now() - sent;
     return got;
 }
 
@@ -108,7 +110,7 @@ class RadioSwitch : public audio::PttSwitch {
     bool keys_;
 };
 
-Radio::Radio(std::unique_ptr<Desk> desk) : desk_(std::move(desk)) {}
+Radio::Radio(std::unique_ptr<RadioDesk> desk) : desk_(std::move(desk)) {}
 Radio::~Radio() = default;
 
 RadioState Radio::state() const {
@@ -144,7 +146,7 @@ std::optional<OpenedRadio> Radio::open(const RadioConfig& config, std::function<
         return std::nullopt;
     }
     const std::shared_ptr<Radio> radio(
-        new Radio(std::make_unique<Desk>(std::move(use), keys, warningOf(config))));
+        new Radio(std::make_unique<RadioDesk>(std::move(use), keys, warningOf(config))));
     radio->desk_->keyed(true, {});
     const auto read = [&](Kind kind) {
         const RadioStep step{.kind = kind};

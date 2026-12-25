@@ -69,7 +69,8 @@ ULTRA_TEST(anIdleStationLeavesItsRadioTimeBeforeItAnswers) {
                     band == Band::Wide ? "wideband" : "500 Hz",
                     static_cast<long long>(*at_once / kSamplesPerMs),
                     static_cast<long long>(*accepted / kSamplesPerMs));
-        CHECK(*at_once > samplesFromMs(900) && *accepted > 2 * audio::kLongestCommand);
+        CHECK(*at_once > samplesFromMs(kAnswerRoom.count()) &&
+              *accepted > 2 * audio::kLongestCommand);
     }
 }
 

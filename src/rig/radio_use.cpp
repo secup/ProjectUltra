@@ -10,7 +10,7 @@ RadioUse radioUse(const engine::StationCore& station, session::Answering answeri
     const engine::StationStatus now = station.status();
     if (now.call != session::CallState::Idle || now.receiving || !station.settled())
         return RadioUse::Station;
-    return answering == session::Answering::Automatic ? RadioUse::Operator : RadioUse::Free;
+    return answering == session::Answering::Automatic ? RadioUse::Soon : RadioUse::Free;
 }
 
 }  // namespace ultra::rig

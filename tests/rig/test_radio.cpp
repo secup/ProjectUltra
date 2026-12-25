@@ -250,14 +250,14 @@ ULTRA_TEST(theRadioIsAskedOnlyWhenTheStationLeavesIt) {
     };
     CHECK(quiet_for(1'200) && rigctld.reads == at_first);
     CHECK(!net.radio().refresh() && !net.radio().tune(7'000'000, ""));
-    // Callers are answered at once: only what the operator asks for.
-    net.use = RadioUse::Operator;
-    CHECK(quiet_for(1'200));
-    CHECK(net.radio().refresh());
-    CHECK(until([&] { return rigctld.reads == at_first + 3; }) && quiet_for(1'200));
-    net.use = RadioUse::Free;
-    rigctld.hz = 7'050'000;
-    CHECK(until([&] { return net.radio().state().frequency_hz == 7'050'000; }));
+    // Idle, the display follows the dial, with callers answered at once or not.
+    std::int64_t dial = 7'050'000;
+    for (const RadioUse use : {RadioUse::Soon, RadioUse::Free}) {
+        net.use = use;
+        rigctld.hz = ++dial;
+        CHECK(until([&] { return net.radio().state().frequency_hz == dial; }));
+        CHECK(net.radio().state().live);
+    }
     // A call is about to be made: once told so, nothing starts for a second.
     CHECK(until([&] { return net.radio().readyToCall(); }));
     CHECK(quiet_for(700));
@@ -268,7 +268,7 @@ ULTRA_TEST(theRadioIsAskedOnlyWhenTheStationLeavesIt) {
 ULTRA_TEST(aRadioThatTransmitsThoughReleasedRaisesTheAlarm) {
     FakeRigctld rigctld;
     rigctld.stuck = true;
-    const Opened net(rigctldAt(rigctld.port()), RadioUse::Operator);
+    const Opened net(rigctldAt(rigctld.port()), RadioUse::Soon);
     CHECK(static_cast<bool>(net));
     if (!net) return;
     CHECK(net.radio().state().alarm == kStuckOnAir);
@@ -290,7 +290,7 @@ ULTRA_TEST(aRadioThatTransmitsThoughReleasedRaisesTheAlarm) {
 // Beside VOX, or a key line on another port, CAT only asks, and its loss is not the keying's.
 ULTRA_TEST(aRadioKeyedElsewhereIsOnlyRead) {
     auto rigctld = std::make_unique<FakeRigctld>();
-    const Opened net(rigctldAt(rigctld->port(), RadioKeying::Elsewhere), RadioUse::Operator);
+    const Opened net(rigctldAt(rigctld->port(), RadioKeying::Elsewhere), RadioUse::Soon);
     CHECK(static_cast<bool>(net));
     if (!net) return;
     CHECK(net.radio().state().frequency_hz == 7'074'000);

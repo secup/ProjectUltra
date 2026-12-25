@@ -103,21 +103,28 @@ else. A driver that cannot ask says that it does not transmit.
 
 A key-up waits for a read under way, and paying for that in `command_latency` would slow every
 turn. So the radio is asked only while the station is idle: no call, no frame on its way in,
-nothing left to send. That is not enough when callers are answered at once. From the last idle
-moment to the answer's key-up, on a station with no delays of its own
-(`anIdleStationLeavesItsRadioTimeBeforeItAnswers`):
+nothing left to send. From the last idle moment to the answer's key-up, on a station with no delays
+of its own (`anIdleStationLeavesItsRadioTimeBeforeItAnswers`):
 
 | Band | Answered at once (short call) | After the operator accepts (Connect) |
 | --- | --- | --- |
-| Wideband | 0.28 s | 5.38 s |
-| 500 Hz | 0.13 s | 6.45 s |
+| Wideband | 0.94 s | 6.05 s |
+| 500 Hz | 1.05 s | 7.96 s |
 
-A failing read takes 0.62 s, so with `Answering::Automatic` the radio is not asked by itself. With
-`Ask` and `Off` it is: frequency and mode in turn, one every half second. The cause is that
-`StationStatus::receiving` rises some 0.8 s after a wideband short call's chirp has ended. If it
-rose with the chirp's end, about 1 s would be left there and a read would fit; 500 Hz is to be
-measured.
+`StationStatus::receiving` rises when the chirp's second sweep is known (engine.md, The status);
+from the detector's verdict on it, 0.28 s and 0.13 s were left.
 
+- **By itself**, twice a second, it is asked the frequency, the mode and whether it transmits, the
+  frequency every other time. With `Answering::Automatic` (`RadioUse::Soon`) a read may take 0.45 s,
+  half of `kAnswerRoom`. A longer or failed one stops the reads for two minutes, longer than a
+  caller waits between two of its calls: no caller meets two. `refresh` starts them at once. A read
+  that fails takes 0.62 s and is over before an answer is due, so reads keep the commands' own time
+  limit: on a network connection a shorter one would only drop a slow radio's connection.
+- **`RadioState::live`** is false once the frequency is over 2.5 s old, as in every call: a frontend
+  shows it grey, with its age.
+- **Behind a command that hangs** a key-up waits, since nothing stops a command inside Hamlib. Each
+  answer has its 0.4 s, so only a driver that sends many commands for one, or a port whose system
+  calls do not return, takes longer. Past one second the state says that the radio cannot be keyed.
 - **What the operator asks for** (`refresh`, `tune`) runs whenever the station is idle, one command
   at a time. A caller answered in that moment may miss the start of the answer. A wish the station
   cuts short is dropped, and the state names what was not set: a tune cut in two leaves the new
@@ -125,15 +132,11 @@ measured.
   second wish is taken before the first one's last answer.
 - **Placing a call** is a key-up out of idleness: a frontend waits for `readyToCall()` first,
   true once no wish is left and nothing is under way; only then is the radio held for the call.
-- **At the opening** both are read once, before the station runs, so a station that answers at once
-  shows where the radio was, and `age_s` says when.
-- **A lost connection** that keys the radio is tried again every five seconds while idle. Beside
-  another keying path it waits for `Free`, or for the operator to ask.
+- **A lost connection** that keys the radio is tried again every five seconds while idle: without it
+  no caller is answered. Beside another keying path it waits for the pause to end too.
 
 ## Limits
 
-- `PttFault::CommandHangs` times the key commands, not what `rest()` asks. A read that hangs leaves
-  the radio released, but a key-up due then waits without a warning.
 - A rigctld whose radio has no PTT command still answers that it keyed it. Only a test
   transmission shows that.
 - On Windows Hamlib's port settings keep DTR raised: a driver that sets the port up again while it

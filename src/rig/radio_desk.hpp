@@ -41,12 +41,14 @@ struct RadioAnswer {
     std::optional<std::int64_t> frequency_hz{};
     std::optional<std::string> mode{};
     std::optional<bool> transmitting{};
+    std::chrono::steady_clock::duration took{};
 };
 
-struct Radio::Desk {
+class RadioDesk {
+   public:
     using Clock = std::chrono::steady_clock;
     // `keys`: the connection is what keys the radio.
-    Desk(std::function<RadioUse()> rule, bool keys, std::string warning)
+    RadioDesk(std::function<RadioUse()> rule, bool keys, std::string warning)
         : use_(std::move(rule)), keys_radio_(keys) {
         known_.warning = std::move(warning);
     }
@@ -80,6 +82,8 @@ struct Radio::Desk {
     int on_air_ = 0;                // readings in a row of a released radio that transmits
     RadioState known_;
     std::optional<Clock::time_point> read_at_;  // the frequency's last reading
+    Clock::time_point asked_at_{};              // when the step under way went out
+    Clock::time_point paused_until_{};          // no reads by themselves where a caller may wait
     Clock::time_point look_at_{};               // nothing to decide before it
     Clock::time_point read_due_{};
     Clock::time_point connect_due_{};

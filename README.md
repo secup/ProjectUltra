@@ -300,10 +300,8 @@ PTT by a serial port's RTS or DTR line or by CAT through rigctld is written
 ([audio.md](docs/design/audio.md#ptt); Windows); a command that hangs is told while it does.
 CAT through Hamlib, with the radio's frequency and mode, is written below the window
 ([rig.md](docs/design/rig.md); Mac): next, its settings page, the frequency in the header and a test
-button. Then audio's own rigctld client goes, since Hamlib covers it. The frequency can follow the
-radio's dial while calls are answered at once only if the receiver tells of a frame sooner (rig.md,
-When the radio is asked). Next: a try against a real rigctld and a real
-serial interface. A recording of all a station hears and plays, off by default, is written
+button. Then audio's own rigctld client goes, since Hamlib covers it. Next: a try against a real
+rigctld and a real serial interface. A recording of all a station hears and plays, off by default, is written
 ([audio.md](docs/design/audio.md#recording); Windows).
 
 Gate: the TNC compatibility suite and a GUI smoke run. GUI, TNC API and CLI on `engine` only; the
