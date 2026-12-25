@@ -67,6 +67,7 @@ class PttDriver {
     // Releases the radio if it may be keyed; true once it is released.
     bool release();
     bool keyed() const { return at_ == At::Keyed; }
+    bool released() const { return at_ == At::Released; }
     // The commands the radio has answered; one step may send two.
     std::uint64_t answered() const { return answered_; }
     PttFault fault() const;
@@ -135,7 +136,8 @@ class PttLine {
     // Any thread: the radio is keyed, as far as its switch answered.
     bool keyed() const { return keyed_.load(std::memory_order_relaxed); }
     // Any thread: the longest a command has taken from the poll before it to its answer. What
-    // KeyingTiming::command_latency must cover; the operator's settings show it.
+    // KeyingTiming::command_latency must cover; the operator's settings show it. The switch's
+    // rest() is not in it: no key-up comes while one blocks.
     SampleTime slowestCommand() const { return slowest_.load(std::memory_order_relaxed); }
 
    private:

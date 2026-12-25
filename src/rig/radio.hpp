@@ -1,0 +1,78 @@
+#pragma once
+
+// The station's radio on CAT (docs/design/rig.md): one connection that keys it, reads its frequency
+// and mode, and sets them. audio::PttLine drives the connection on its thread; Radio is what a
+// frontend sees of it from any other.
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+
+#include "audio/ptt.hpp"
+#include "rig/radio_config.hpp"
+#include "rig/radio_use.hpp"
+
+namespace ultra::rig {
+
+// Between two of the reads the radio is asked by itself.
+inline constexpr std::chrono::milliseconds kReadEvery{500};
+
+inline constexpr const char* kStuckOnAir = "The radio is transmitting. Unkey it by hand.";
+
+struct RadioState {
+    bool connected = false;
+    std::optional<std::int64_t> frequency_hz{};  // as last read
+    std::string mode{};                          // Hamlib's name for it: USB, PKTUSB; empty: unread
+    std::optional<double> age_s{};               // since the frequency was read
+    bool live = false;                           // read just now: else show it grey, with its age
+    bool busy = false;                           // something the operator asked is under way
+    std::string error{};                         // plain words, empty while all is well
+    // Not empty: the radio transmits though it was released. To be shown over everything else.
+    std::string alarm{};
+    std::string warning{};  // what this radio's settings ask of its own menu, as long as it is open
+};
+
+struct OpenedRadio;
+class RadioDesk;
+
+class Radio {
+   public:
+    // Opens the radio, released, and reads it once. None, and `error`, when it cannot. It may take
+    // seconds: before the station runs, or off the window's thread. `use` is called on PttLine's
+    // thread and on the frontend's, and must outlive both. `beside`: the path that keys a radio of
+    // RadioKeying::Elsewhere; none there for VOX, whose line then keys nothing and only asks.
+    static std::optional<OpenedRadio> open(const RadioConfig& config, std::function<RadioUse()> use,
+                                           std::unique_ptr<audio::PttSwitch> beside,
+                                           std::string& error);
+    ~Radio();
+    Radio(const Radio&) = delete;
+    Radio& operator=(const Radio&) = delete;
+
+    // Any thread, all of these.
+    RadioState state() const;
+    // Asks for the frequency and mode now, connecting again first if need be. False, and nothing
+    // asked, unless the station is idle and no earlier wish is still to be done; what a
+    // call keeps from being done is dropped, and named in the state's error until the next wish.
+    bool refresh();
+    // The same for setting them: a frequency, a mode by Hamlib's name, or both. Read back after.
+    bool tune(std::optional<std::int64_t> frequency_hz, const std::string& mode);
+    // Before StationCore::call: true once no command is under way and the operator's last wish is
+    // done or refused, and then none starts for a second. A frontend asks again until it is true,
+    // then calls.
+    bool readyToCall();
+
+   private:
+    friend class RadioSwitch;
+    explicit Radio(std::unique_ptr<RadioDesk> desk);
+    std::unique_ptr<RadioDesk> desk_;
+};
+
+struct OpenedRadio {
+    std::shared_ptr<Radio> radio;              // for the frontend
+    std::unique_ptr<audio::PttSwitch> keying;  // for audio::PttLine
+};
+
+}  // namespace ultra::rig

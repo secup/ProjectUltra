@@ -8,7 +8,7 @@ Function size, nesting and parameter counts are clang-tidy's (readability-functi
   pragma-once     every header starts with #pragma once
   layering        a module includes only the modules cmake/modules.txt allows it
   unknown-module  every src/ directory is a module listed in cmake/modules.txt
-  wall-clock      no wall-clock time outside audio, app, sim and tools       (standard 8)
+  wall-clock      no wall-clock time outside audio, app, rig, sim and tools       (standard 8)
   env-switch      no environment reads in src/ or tests/                     (standard 2)
   experiment-if   no #if on an ULTRA_ macro in src/                          (standard 2)
   banned-word     no legacy/hack/kludge, TODO/FIXME/XXX in src/ or tests/    (standards 13, 4)
@@ -25,7 +25,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 CPP_SUFFIXES = {".cpp", ".hpp", ".h"}
 MAX_FILE_LINES = 400
-WALL_CLOCK_ALLOWED = {"audio", "app", "sim", "tools"}
+WALL_CLOCK_ALLOWED = {"audio", "app", "rig", "sim", "tools"}
 
 WALL_CLOCK = re.compile(r"\b(system_clock|steady_clock|high_resolution_clock|sleep_for|"
                         r"sleep_until|gettimeofday)\b")

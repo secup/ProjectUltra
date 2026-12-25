@@ -1,0 +1,181 @@
+# rig
+
+## Purpose
+
+The radio on CAT, through Hamlib (SPEC, standard 17): it keys the radio, reads its frequency and
+mode, sets them, and lists the radios Hamlib knows. It never decides when to key: `audio::PttLine`
+does (audio.md, PTT). It is the only module that sees Hamlib, and the build leaves it out where
+Hamlib is missing.
+
+## Interface
+
+- **`rig/radio.hpp`:** `Radio::open(config, use, beside, error)` gives two ends of one connection.
+  - `keying`, an `audio::PttSwitch` for `PttLine`. Every command, reads included, runs on the line's
+    thread. The connection closes with the line.
+  - `radio`, for the frontend, from any thread: `state()` (connected, frequency, mode, the
+    reading's age, an error in plain words, `alarm`, `warning`), `refresh()`,
+    `tune(frequency, mode)`, `readyToCall()`.
+- **`rig/radio_config.hpp`:** the radio as its operator describes it. `RadioKeying`:
+  - `Cat`: the radio's own PTT command, on the input `RadioAudio` names where the radio can choose;
+  - `Rts`, `Dtr`: a line of the CAT port itself, which one program can open only once;
+  - `Elsewhere`: `beside` keys it (a line of another port), or its VOX does. CAT then only asks. A
+    VOX station's `PttLine` keys nothing and gives the reads their thread.
+- **`rig/radio_models.hpp`:** every radio with its maker, name, Hamlib's status, what it is reached
+  by, and whether CAT can key it. Ports come from `audio::listSerialPorts`.
+- **`rig/radio_settings.hpp`:** the same as text, for a settings page, a file or a command line.
+  `radioConfigOf` reads the settings below, `radioNamed` one radio, `radioTitle` writes it.
+- **`rig/radio_use.hpp`:** `radioUse(station, answering)`, the one rule for when the radio may be
+  asked. The frontend passes it as `use`.
+
+A rigctld is Hamlib's network radio, `kRigctld`, at `host` and `tcp_port`: the same path.
+
+## The settings
+
+| Setting | Text | Left empty |
+| --- | --- | --- |
+| `radio` | Hamlib's number, the maker and model as listed, or the model alone | an error |
+| `keying` | `vox`, `rts`, `dtr`, `cat` | `cat` |
+| `keying_port` | a serial port; for a network radio `host:port`, `host` or `[IPv6]:port` | this computer, at the port that radio's server usually has |
+| `keying_baud` | the serial port's speed | the radio's own |
+| `keying_audio` | `data`, `mic` | the data input where there is a choice |
+| `cat_lines` | `low`, `high` | `low` |
+
+Capitals, blanks and dashes in a radio's name do not count: `ft891` is the Yaesu FT-891. A name of
+several radios or of none is never guessed at: the error lists the radios of that name, or the five
+nearest. `rts` and `dtr` with a radio are lines of its CAT port. Without a radio, `vox`, `rts` and
+`dtr` are `audio::openPtt`'s, with no CAT at all.
+
+## How long a command takes
+
+A switch may block for `audio::kLongestCommand`, one second. Hamlib's defaults for rigctld are ten
+seconds and five repeats, so each connection sets them:
+
+- `timeout` 400 ms an answer; `retry` and `timeout_retry` 0. The line repeats a release itself;
+- `poll_interval` 0, or Hamlib asks the radio every second from a thread of its own, and
+  `cache_timeout` 0, or an old reading passes for a new one.
+
+After a timeout on a network connection the late answer would be taken for the next command's: a
+release believed that never happened. The connection is dropped, and the next command makes a new
+one. A serial radio keeps its port, which Hamlib empties before each command.
+
+Hamlib's own connect has no time limit. `audio::TcpClient` connects first, within 300 ms, to the
+address looked up at the start, and Hamlib is only sent where that was accepted. A new connection
+that took too long leaves the command to the line's next turn, 50 ms later.
+
+Measured against a fake rigctld (`noCommandTakesASecond`); on macOS Hamlib's own with its process
+stopped agrees within 30 ms. The Windows machine was under load, and before `kAnswerConnecting` went
+from 250 to 200 ms:
+
+| The other end | macOS | Windows |
+| --- | --- | --- |
+| Answers at once | under 1 ms | under 1 ms |
+| Takes the command, never answers | 0.62 s: 0.4 s, and Hamlib sleeps 0.2 s as it closes | 0.64 s |
+| Accepts the new connection, never answers | 0.74 s | 0.90 s, 0.75 s expected now |
+| Dies in mid command | 0.22 s | 0.22 s |
+| Is gone, the connection closed | under 1 ms | 0.31 s: a closed port is not refused at once |
+| Is back: connecting and the release | 0.17 s | 0.17 s |
+
+**A mode counts as set once it is read back.** Hamlib reports success without sending it when a
+rigctld's mode lock is on, and may do so when the rigctld does not know the lock command, since it
+then reads a variable it never set. So the mode is read before and after
+(`aModeTheRadioDidNotTakeIsSaid`). That takes 0.62 s with a silent radio and 0.40 s with a rigctld
+that does not know the lock. Hamlib asks nine or ten things for one mode, so a network radio that
+takes 100 ms an answer needs 0.96 s, and a slower one more than a second. It happens only on the
+operator's wish.
+
+**Not bounded by this:** a new connection asks about six things in turn, 200 ms each at most. A
+rigctld that answers each in over 150 ms takes up to 1.3 s to connect again. That happens only
+after a failure, with the warning already standing, and the release follows. A serial radio's
+backend may send several commands for one, each with its own timeout: `PttFault::CommandHangs` is
+the net under both.
+
+## The lines of the CAT port
+
+Hamlib raises DTR and RTS as it opens a serial port (Windows: its `FillDCB`; elsewhere the driver
+does) and lowers only a line that is its PTT. Many radios' menus can key by either line, and such a
+radio would transmit from the moment of connecting, with no CAT release to end it. So `linkSettings`
+holds every line that does not key: low, or high by `cat_lines` for an interface that takes its
+power from them (`kCatLinesHelp` is the setting's text). One line cannot be held: RTS of a radio
+with hardware handshake, 54 of Hamlib's models, the FT-891 and FT-991 among them. Hamlib refuses the
+setting there, and `RadioState::warning` says that its menu must not key by RTS.
+
+**The pulse at opening** cannot be avoided from outside. Hamlib sleeps 50 ms between opening the
+port and setting the lines, and 100 ms more before it lowers one that is its PTT: a line is up for
+50 ms at least, the PTT line for 150 ms, at every connection. Holding the port first does not help:
+Windows lets nobody else open it then, and Linux raises the lines again at a second opening and at
+the change of speed. On closing, the lines stay as they were last set.
+
+**The alarm** catches a stuck transmitter whatever its cause: at the opening and in turn with the
+other reads the radio is asked whether it transmits, always after it was released. Two readings in a
+row, since a VOX radio may still hang, set `RadioState::alarm`, which a frontend shows over all
+else. A driver that cannot ask says that it does not transmit.
+
+**Before the first connection** the operator:
+
+1. sets the radio's USB SEND or PC KEYING menu to off, or to the line the settings name;
+2. connects a dummy load, or turns the power to its least;
+3. connects, and sees that the radio stays in receive;
+4. only then keys the test transmission.
+
+## When the radio is asked
+
+A key-up waits for a read under way, and paying for that in `command_latency` would slow every
+turn. So the radio is asked only while the station is idle: no call, no frame on its way in,
+nothing left to send. From the last idle moment to the answer's key-up, on a station with no delays
+of its own (`anIdleStationLeavesItsRadioTimeBeforeItAnswers`):
+
+| Band | Answered at once (short call) | After the operator accepts (Connect) |
+| --- | --- | --- |
+| Wideband | 0.94 s | 6.05 s |
+| 500 Hz | 1.05 s | 7.96 s |
+
+`StationStatus::receiving` rises when the chirp's second sweep is known (engine.md, The status);
+from the detector's verdict on it, 0.28 s and 0.13 s were left.
+
+- **By itself**, twice a second, it is asked the frequency, the mode and whether it transmits, the
+  frequency every other time. With `Answering::Automatic` (`RadioUse::Soon`) a read may take 0.45 s,
+  half of `kAnswerRoom`. A longer or failed one stops the reads for two minutes, longer than a
+  caller waits between two of its calls: no caller meets two. `refresh` starts them at once. A read
+  that fails takes 0.62 s and is over before an answer is due, so reads keep the commands' own time
+  limit: on a network connection a shorter one would only drop a slow radio's connection.
+- **`RadioState::live`** is false once the frequency is over 2.5 s old, as in every call: a frontend
+  shows it grey, with its age.
+- **Behind a command that hangs** a key-up waits, since nothing stops a command inside Hamlib. Each
+  answer has its 0.4 s, so only a driver that sends many commands for one, or a port whose system
+  calls do not return, takes longer. Past one second the state says that the radio cannot be keyed.
+- **What the operator asks for** (`refresh`, `tune`) runs whenever the station is idle, one command
+  at a time. A caller answered in that moment may miss the start of the answer. A wish the station
+  cuts short is dropped, and the state names what was not set: a tune cut in two leaves the new
+  frequency on the old mode. That, a refusal and a mode not confirmed stand until the next wish. No
+  second wish is taken before the first one's last answer.
+- **Placing a call** is a key-up out of idleness: a frontend waits for `readyToCall()` first,
+  true once no wish is left and nothing is under way; only then is the radio held for the call.
+- **A lost connection** that keys the radio is tried again every five seconds while idle: without it
+  no caller is answered. Beside another keying path it waits for the pause to end too.
+
+## Limits
+
+- A rigctld whose radio has no PTT command still answers that it keyed it. Only a test
+  transmission shows that.
+- On Windows Hamlib's port settings keep DTR raised: a driver that sets the port up again while it
+  is open may raise it for that moment.
+- The input can be chosen by CAT on the 13 models whose driver has both PTT commands and through a
+  rigctld (`RadioModel::chooses_audio`). There the data input is the default. All others, the
+  FT-891, FT-991 and IC-7300 among them, get the plain PTT: which input they send is their own
+  mode's and menu's, and a data mode is usually what takes the rear or USB input.
+- A rigctld takes the PTT that names an input for any radio. A far end that refuses it gets the
+  plain one, unless the operator chose the input. Whether the radio behind a rigctld can choose is
+  not told.
+- Hamlib ignores SIGPIPE for the whole process once it has opened a network radio.
+
+## Packaging
+
+Hamlib is LGPL and linked as a shared library. Windows takes the project's own 4.7.1 package from
+`thirdparty/hamlib-windows`; `ultra_ship_hamlib(program)` puts its four DLLs and its licence beside
+a program. macOS and Linux link the system's.
+
+## Tests
+
+Hamlib's dummy radio, and a fake rigctld that answers, is slow, is silent, refuses, dies while
+keyed, transmits by itself and comes back. The lines are tested as what Hamlib is told, on every
+serial model of its list. No test opens a serial port, so no test has seen a line move.

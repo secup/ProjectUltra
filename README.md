@@ -12,6 +12,10 @@ cmake --build build --parallel 4
 ctest --test-dir build --output-on-failure
 ```
 
+The programs an operator runs need Hamlib (radio control) and SDL2 (the window): `brew install
+hamlib sdl2` on macOS, `libhamlib-dev libsdl2-dev` on Debian and Ubuntu; Windows takes Hamlib from
+`thirdparty`. Without Hamlib modules `rig` and `app` are left out, without SDL2 the window alone.
+
 CI (`.github/workflows/ci.yml`) builds and tests on Linux, macOS and Windows, runs ASan/UBSan and
 TSan builds, and lints: `tools/check_standards.py`, clang-format and clang-tidy over `src`, `tests`
 and `tools`. The tidy header filter takes either path separator, so a Windows run checks headers
@@ -25,7 +29,7 @@ widths.
 | `src/<module>/` | One directory per module; `cmake/modules.txt` lists the modules and what each may depend on |
 | `tests/<module>/` | That module's tests, one executable per module (`tests/check.hpp` is the harness) |
 | `tools/` | The standards checker and measurement tools |
-| `thirdparty/` | PocketFFT, miniaudio, Dear ImGui and [miniz](thirdparty/miniz/), each under its own licence |
+| `thirdparty/` | PocketFFT, miniaudio, Dear ImGui, [miniz](thirdparty/miniz/) and Hamlib for Windows, each under its own licence |
 | `docs/SPEC.md` | The specification |
 | `docs/design/<module>.md` | One design note per module |
 | `docs/decisions.md` | One line per decision, with its measurement |
@@ -293,8 +297,11 @@ frame is being received) is written ([engine.md](docs/design/engine.md#status); 
 an operator places has a number, which its events carry, and every item it took ends in one report,
 a hang-up's included (engine.md, A call's number; Windows).
 PTT by a serial port's RTS or DTR line or by CAT through rigctld is written
-([audio.md](docs/design/audio.md#ptt); Windows); a command that hangs is told while it does. Next: a try against a real rigctld and a real
-serial interface. A recording of all a station hears and plays, off by default, is written
+([audio.md](docs/design/audio.md#ptt); Windows); a command that hangs is told while it does.
+CAT through Hamlib, with the radio's frequency and mode, is written below the window
+([rig.md](docs/design/rig.md); Mac): next, its settings page, the frequency in the header and a test
+button. Then audio's own rigctld client goes, since Hamlib covers it. Next: a try against a real
+rigctld and a real serial interface. A recording of all a station hears and plays, off by default, is written
 ([audio.md](docs/design/audio.md#recording); Windows).
 
 Gate: the TNC compatibility suite and a GUI smoke run. GUI, TNC API and CLI on `engine` only; the

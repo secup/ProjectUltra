@@ -1025,8 +1025,10 @@ What a frontend shows between events. It decides nothing.
 - **The reading** is how this station hears its peer, from the latest decoded frame that a chirp
   headed. How the peer hears this station is not on the wire.
 - **Receiving** says that a frame's chirp was heard and the frame is not decided yet, in a call or
-  out of one. It rises once the whole chirp has been heard, and a false chirp raises it for up to
-  the longest frame. A tone ACK does not raise it.
+  out of one. It rises when the detector knows the chirp's second sweep, before it has ruled out
+  every rival (`ChirpDetector::chirpWaiting`): some 0.7 s sooner wideband and up to 1.9 s at
+  500 Hz. No decision reads it. A false chirp raises it for up to the longest frame. A tone ACK
+  does not raise it.
 - **`hears(at)`:** whether the radio could hear when it gave the card a captured sample, by the
   rule the station itself blanks its input with. A display asks it before `period()`.
 - **`takeHeardPeak()`:** the highest level heard since the last take, for one consumer. The

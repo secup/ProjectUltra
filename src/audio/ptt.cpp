@@ -70,6 +70,10 @@ std::unique_ptr<PttSwitch> openPtt(const PttConfig& config, std::string& error) 
         error = "a VOX radio has no PTT to open";
         return nullptr;
     }
+    if (config.kind == PttKind::Cat) {
+        error = "CAT needs the radio's model: it is opened with the radio";
+        return nullptr;
+    }
     if (config.kind == PttKind::Rigctld) return openRigctld(config, error);
     std::unique_ptr<SerialLine> port = SerialLine::open(config.port, error);
     if (!port) return nullptr;
