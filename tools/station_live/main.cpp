@@ -204,6 +204,7 @@ bool runFor(app::Radio& radio, engine::StationCore& core, Watch& watch, double s
     while (Clock::now() < until) {
         std::this_thread::sleep_for(kPoll);
         watch.poll(core);
+        (void)radio.followDial(core);  // not taken: at the next look
         const std::string why = deafness(radio, core);
         if (why.empty()) continue;
         std::cerr << "station_live: the receiver stopped (" << why
@@ -229,14 +230,29 @@ bool drain(engine::StationCore& core, Watch& watch, app::Radio& radio) {
     return false;
 }
 
+// A card typed in part becomes the one name that holds it: the station opens whole names.
+bool nameCards(audio::SoundCardConfig& card, std::string& error) {
+    if (card.capture.empty() && card.playback.empty()) return true;
+    const std::optional<audio::CardDevices> devices = audio::listCardDevices(error);
+    if (!devices) return false;
+    const auto whole = [&error](std::string& name, const std::vector<std::string>& names) {
+        if (name.empty()) return true;
+        const std::optional<std::size_t> at = audio::pickCardDevice(names, name, error);
+        if (at) name = names[*at];
+        return at.has_value();
+    };
+    return whole(card.capture, devices->capture) && whole(card.playback, devices->playback);
+}
+
 int live(const Plan& plan) {
     const app::Machine machine = app::thisMachine();
     app::StationPlan opened = plan.station;
     opened.station.seed = machine.seed();
     Station station(opened.station);
     std::string error;
-    const std::unique_ptr<app::Radio> radio = app::Radio::open(machine, opened, station, error);
     const auto use = [&station] { return rig::radioUse(station.core); };
+    std::unique_ptr<app::Radio> radio;
+    if (nameCards(opened.card, error)) radio = app::Radio::open(machine, opened, station, error);
     if (!radio || !radio->connect(machine, opened, use, {}, error)) {
         std::cerr << "station_live: " << error << "\n";
         return 1;

@@ -148,6 +148,7 @@ struct StationCore::Impl {
     bool mayKey(SampleTime take_until) const;
     void submitJobs(SampleTime take_until);
     void senseChannel(std::span<const float> samples);
+    void noteChannel(const RxItem& progress);
     bool mayUseAir(const session::ControlJobInfo& job);
     bool keysNow(SampleTime not_before, SampleTime end) const;
     audio::KeyDown keyDownAt(SampleTime not_before, SampleTime take_until,
@@ -282,8 +283,9 @@ struct StationCore::Impl {
     std::optional<SampleTime> ident_wished_until;  // sendOwedIdent()'s, until it is queued
     bool ident_asked = false;                      // and until its IdentSettled
     FrequencyWatch watch;
-    bool call_anyway = false;       // the operator's word on the call being placed
-    std::uint32_t aborted_cut = 0;  // the last abort carried out (Playout::cut)
+    std::atomic<SampleTime> frequency_from{0};  // the frontend's last change of frequency
+    bool call_anyway = false;                   // the operator's word on the call being placed
+    std::uint32_t aborted_cut = 0;              // the last abort carried out (Playout::cut)
     // This station hung up where only the peer may start: session's call is over and its Disconnect
     // held (station_close.cpp). A receiver stays, answering the call's bursts with Close; a sender
     // in the peer's grant stays for its last burst's answer.
@@ -333,6 +335,7 @@ struct StationCore::Impl {
     std::vector<RxItem> step;
     audio::NewestSlot<MemberPoints> constellation;  // receiver -> frontend
     std::optional<rx::ChannelSense> sense;          // while listen_first
+    SampleTime sensed_from = 0;                     // what it heard before was another frequency
     SampleTime rx_consumed = 0;  // the stream position of the receiver's next sample
 
     // Inline.

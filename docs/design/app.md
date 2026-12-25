@@ -280,6 +280,9 @@ shown with its error and its last frequency, and the station goes on: what canno
   or when another station's call comes first, it is given up: `takeRefusal()` says why, and the
   events tell of its one end (`CallEnd::NotPlaced`). Every dial passes the same gate (`place`), at
   once or after its wait.
+- **A radio on another frequency or mode is listened to anew** (`Radio::followDial`,
+  `StationCore::frequencyChanged`), once the radio itself has confirmed it, by a command or by its
+  own knob. The first look after a start is no change. No call is placed until the station knows.
 - **While a call waits for the frequency the radio is not asked**: a read may hold a key-up that
   comes at any moment. A knob turned then is not seen before the call is over.
 - **New settings leave the radio's connection open** where they name the same radio and port

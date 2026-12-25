@@ -235,6 +235,9 @@ class StationCore {
     // A station that listens first (StationSettings::listen_first): the call it is placing keys
     // whatever is on the frequency, this time and every later one. Nothing for any other call.
     bool callAnyway();
+    // The radio was just tuned elsewhere: what was heard until now says nothing of the frequency it
+    // is on, and a call asked for after this listens anew. Nothing for a call that is up.
+    bool frequencyChanged();
     // Keys that Ident once the air it may still owe a peer is over and nothing is being heard (a
     // frame; with listen_first, the frequency in use), never into a call; after a minute without
     // its chance it stays owed. IdentSettled tells which.

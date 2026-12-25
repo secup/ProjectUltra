@@ -31,10 +31,12 @@ class CardCallback {
 class CardPeriods {
    public:
     CardPeriods(CardCallback& callback, std::size_t period_samples)
-        : callback_(callback), period_samples_(period_samples) {}
+        : callback_(callback), period_samples_(period_samples), unplayed_(period_samples) {}
 
     // Fills `played` and returns the PTT.
     bool run(std::span<const float> heard, std::span<float> played);
+    // A card opened for capture alone: what the station fills goes nowhere, and it keys nothing.
+    void listen(std::span<const float> heard) { (void)run(heard, unplayed_); }
 
     // Any thread: the malformed periods, counting every one after the first fault.
     std::uint64_t badPeriods() const { return bad_.load(std::memory_order_relaxed); }
@@ -53,6 +55,7 @@ class CardPeriods {
    private:
     CardCallback& callback_;
     std::size_t period_samples_;
+    std::vector<float> unplayed_;
     bool faulted_ = false;  // the audio thread's
     std::atomic<std::uint64_t> bad_{0};
     std::atomic<std::uint64_t> delivered_{0};
@@ -73,9 +76,15 @@ struct CardDevices {
     bool playback_default = false;
 };
 
-// Which of `names` the operator meant by `wanted` (not empty): the one name equal to it, else the
-// one name holding it; none, and `error` naming the candidates, when no name or several do (two
-// devices may share a name).
+// The one of `names` equal to `name`; none, and `error`, when no name or several are (two devices
+// may share a name). What SoundCard::open goes by.
+std::optional<std::size_t> cardDeviceNamed(std::span<const std::string> names,
+                                           const std::string& name, std::string& error);
+
+// Which of `names` the operator meant by `wanted` (not empty), as typed: the one name equal to it,
+// else the one name holding it; none, and `error` naming the candidates, when no name or several
+// do. A typed name is resolved once, before it is kept: the part that names one device today may
+// name another once a card is unplugged.
 std::optional<std::size_t> pickCardDevice(std::span<const std::string> names,
                                           const std::string& wanted, std::string& error);
 
@@ -111,17 +120,20 @@ std::optional<std::size_t> soleDefault(const std::vector<bool>& flagged,
 std::optional<CardDevices> listCardDevices(std::string& error);
 
 struct SoundCardConfig {
-    // A device's name, or a part of it no other device's name holds; empty: the system default.
+    // A device's whole name; empty: the system default.
     std::string capture;
     std::string playback;
     std::size_t period_samples = 480;
     std::uint32_t periods = 3;  // the card's buffering, each way
+    // No playback device is opened: a station that only listens.
+    bool capture_only = false;
 };
 
 class SoundCard {
    public:
-    // Opens capture and playback; none, and `error`, when either fails. The callback is called
-    // from start() to stop(), every period with exactly period_samples samples each way.
+    // Opens capture and, unless capture_only, playback; none, and `error`, when either fails. The
+    // callback is called from start() to stop(), every period with exactly period_samples samples
+    // each way.
     static std::unique_ptr<SoundCard> open(const SoundCardConfig& config, CardCallback& callback,
                                            std::string& error);
     ~SoundCard();
@@ -133,7 +145,7 @@ class SoundCard {
 
     // The devices opened, by name.
     std::string captureName() const;
-    std::string playbackName() const;
+    std::string playbackName() const;  // empty with capture_only
     // The buffering each way, in samples: the card's own latency, a lower bound on the station's
     // (the driver and the radio add theirs).
     SampleTime bufferedSamples() const;

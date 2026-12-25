@@ -61,6 +61,10 @@ StationController::Placing StationController::place(const wire::Callsign& peer,
         why = "the radio did not finish its last command";
         return Placing::Waits;
     }
+    if (!radio_->followDial(*core())) {
+        why = kStationBusy;
+        return Placing::Waits;
+    }
     outbox_.hand(*core());
     if (outbox_.handed(callsignText(peer)) && core()->call(peer, number, settings_.keep_open))
         return Placing::Placed;

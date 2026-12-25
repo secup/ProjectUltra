@@ -279,8 +279,10 @@ from its Connect and ConnectAck, but a short call carries only hashes, so the mo
 callee's callsign from elsewhere), VOX handling. Whether the frequency is in use is written in rx
 ([rx.md](docs/design/rx.md#is-the-frequency-in-use); Mac), and the engine asks it before a call or a
 lone Ident ([engine.md](docs/design/engine.md#listening-first); Windows). Left of
-it: the operator's setting and its show in the frontends (Mac), the clear time per band, and a check
-on real recordings. Manual accept is written
+it: the operator's setting and its show in the frontends (Mac), the word that the radio was tuned
+(`frequencyChanged()`, built in the engine; the frontends call it: Mac), the clear time per band, and
+a check on real recordings. The sound card opens by its whole name, and for capture alone where a
+station only listens (audio.md; Windows): not yet tried on a real card. Manual accept is written
 (session.md, The operator accepts; Windows). The periodic Ident inside a long
 contact is written: both stations name themselves at least every ten minutes, with no setting
 (session.md, Inside a long contact; Windows). Turn

@@ -93,22 +93,6 @@ ULTRA_TEST(aStopWhileTheRadioIsReachedTurnsTheStationOff) {
     }));
 }
 
-// A frontend that follows the events hears of it as of any other call.
-ULTRA_TEST(aCallTheRadioKeepsWaitingTooLongIsGivenUp) {
-    CatStation on;
-    const EventFeed::Reader told = on.station.events();
-    CHECK(on.turnOn());
-    on.rigctld.delay_ms = 350;
-    CHECK(on.station.tuneRadio(7'102'000, "PKTUSB", on.error) && on.station.call("W1AW", on.error));
-    CHECK(within(10.0, [&on] {
-        on.period();
-        return on.station.snapshot().call.phase == CallPhase::Idle;
-    }));
-    CHECK(on.station.takeRefusal().starts_with("W1AW was not called: the radio did not finish"));
-    CHECK(count(told, EventKind::Calling) == 1 && count(told, EventKind::Ended) == 1);
-    CHECK(told->back().end == CallEnd::NotPlaced && !told->back().why.empty());
-}
-
 ULTRA_TEST(aCallWaitsForTheRadioAndThenForTheFrequency) {
     rig::FakeRigctld rigctld;
     ListeningStation on(keyedBy(rigctld));
@@ -134,6 +118,38 @@ ULTRA_TEST(aCallWaitsForTheRadioAndThenForTheFrequency) {
     CHECK(within(5.0, [&rigctld] { return rigctld.keyed.load(); }));
 }
 
+// What was heard before says nothing of where the radio now stands.
+ULTRA_TEST(aStationListensAnewWhereItsRadioIsTuned) {
+    for (const bool by_knob : {true, false}) {
+        rig::FakeRigctld rigctld;
+        ListeningStation on(keyedBy(rigctld));
+        const StationSnapshot& now = on.station.snapshot();
+        const auto keys = [&now] { return now.transmitting; };
+        const auto placed = [&] {
+            return within(5.0, [&] {
+                on.station.update();
+                return !now.waits_for_radio;
+            });
+        };
+        // Turned, or typed, just before the call: no reading by itself has seen it.
+        if (by_knob)
+            rigctld.hz = 7'102'000;
+        else
+            CHECK(within(5.0, [&] {
+                on.station.update();
+                return on.station.tuneRadio(7'102'000, "", on.error);
+            }));
+        CHECK(within(5.0, [&] {
+            on.station.update();
+            return !now.radio->busy;
+        }));
+        CHECK(on.station.call("W1AW", on.error) && placed());
+        CHECK(now.radio->frequency_hz == 7'102'000);
+        CHECK(!on.hear(0.5, keys) && now.frequency && now.frequency->waiting_s);
+        CHECK(on.hear(10.0, keys));
+    }
+}
+
 // The answer that lets the call go may be the one that says that the radio transmits.
 ULTRA_TEST(aCallThatWaitedIsNotPlacedOnARadioThatTransmits) {
     rig::FakeRigctld rigctld;
@@ -154,15 +170,19 @@ ULTRA_TEST(aCallThatWaitedIsNotPlacedOnARadioThatTransmits) {
     CHECK(now.may_transmit && !on.hear(5.0, [&now] { return now.transmitting; }));
 }
 
+// A frontend that follows the events hears of it as of any other call.
 ULTRA_TEST(aCallFoundReadyTooLateIsGivenUpAllTheSame) {
     CatStation on;
+    const EventFeed::Reader told = on.station.events();
     CHECK(on.turnOn());
     on.rigctld.delay_ms = 100;
     CHECK(on.station.tuneRadio(7'102'000, "", on.error) && on.station.call("W1AW", on.error));
     std::this_thread::sleep_for(std::chrono::milliseconds(3'200));
     on.station.update();
     CHECK(on.station.snapshot().call.phase == CallPhase::Idle);
-    CHECK(!on.station.takeRefusal().empty());
+    CHECK(on.station.takeRefusal().starts_with("W1AW was not called: the radio did not finish"));
+    CHECK(count(told, EventKind::Calling) == 1 && count(told, EventKind::Ended) == 1);
+    CHECK(told->back().end == CallEnd::NotPlaced && !told->back().why.empty());
 }
 
 }  // namespace ultra::app

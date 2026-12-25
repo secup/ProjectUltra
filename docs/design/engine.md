@@ -1145,6 +1145,9 @@ digital; a frontend sets it, and shows it while it is off.
   `NoAudio`, bound or not: nothing is received, so the sound card or the radio is set wrong. A lone
   Ident goes back to being owed and is asked for again in every step for a minute, like the
   operator's (`sendOwedIdent`); so it is in no answer's way when a call comes. Then it stays owed.
+- **Another frequency.** The frontend calls `frequencyChanged()` when the radio was tuned. The sensor
+  starts anew on what is on the air from then on, readings still on their way to control count for
+  nothing, and a call asked for afterwards listens its whole time. A call that is up goes on.
 - **The operator.** `callAnyway()` keys the call being placed and its retries whatever is heard;
   `hangUp()` and `abort()` take a waiting call back, nothing keyed. `StationStatus::frequency` has the
   reading, with what is heard and where, and since when a key-down waits. `Clear` is to be shown as

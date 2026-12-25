@@ -91,6 +91,18 @@ bool Radio::openConnection(const Machine& machine, const StationPlan& plan,
     return true;
 }
 
+bool Radio::followDial(engine::StationCore& station) {
+    if (!connection_.cat) return true;
+    const rig::RadioState now = connection_.cat->state();
+    // What it had not told before is no change.
+    retuned_ = retuned_ || (dial_hz_ && now.frequency_hz && *dial_hz_ != *now.frequency_hz) ||
+               (!dial_mode_.empty() && !now.mode.empty() && dial_mode_ != now.mode);
+    if (now.frequency_hz) dial_hz_ = now.frequency_hz;
+    if (!now.mode.empty()) dial_mode_ = now.mode;
+    if (retuned_ && station.frequencyChanged()) retuned_ = false;
+    return !retuned_;
+}
+
 void Radio::stop() {
     if (line_) released_ = line_->close();
     card_->stop();

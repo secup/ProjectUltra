@@ -4,6 +4,7 @@
 // it, and its CAT where the settings name a radio (docs/design/app.md, Keying). The radio is let go
 // before the card stops.
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -14,6 +15,7 @@
 #include "app/operator_settings.hpp"
 #include "audio/ptt_line.hpp"
 #include "audio/sound_card.hpp"
+#include "engine/station_core.hpp"
 #include "rig/radio.hpp"
 #include "rig/radio_use.hpp"
 
@@ -60,6 +62,10 @@ class Radio {
     bool keyed() const { return line_ && keys_ && line_->keyed(); }
     // The radio on CAT; null where the settings name none.
     rig::Radio* cat() { return connection_.cat.get(); }
+    // Tells the station when the radio stands on another frequency or mode than at the last look,
+    // by a command or by its own knob: it then listens anew. False until the station has taken
+    // that, which the next look tries again: no call goes out before.
+    bool followDial(engine::StationCore& station);
     // CAT can say, while the radio is keyed, whether it transmits.
     bool tellsWhenKeyed() const { return connection_.cat && connection_.cat->tellsWhenKeyed(); }
     // The longest its switch took to answer; none for VOX.
@@ -77,7 +83,10 @@ class Radio {
     RadioConnection connection_;
     std::unique_ptr<audio::PttLine> line_;  // after the card it follows: destroyed first
     bool keys_ = false;                     // by the line: not for VOX, whose line only asks CAT
-    bool released_ = true;                  // false once the line closed without a release
+    std::optional<std::int64_t> dial_hz_;   // where the station listened last, as the radio says
+    std::string dial_mode_;
+    bool retuned_ = false;  // the station does not know it yet
+    bool released_ = true;  // false once the line closed without a release
 };
 
 }  // namespace ultra::app

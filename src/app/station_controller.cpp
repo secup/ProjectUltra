@@ -190,6 +190,7 @@ void StationController::update() {
     }
     collect();
     if (!lookAtRadio()) return;
+    (void)radio_->followDial(station_->core);  // not taken: at the next look
     // The receiver never hears again, but the card still runs: the other station gets its
     // Disconnect.
     if (station_->core.droppedSamples() != 0) {
@@ -303,11 +304,14 @@ void StationController::refresh() {
     const engine::StationStatus now = core.status();
     answering_ = now.answering;
     snapshot_.ident_owed = now.ident_owed;
+    snapshot_.transmitting = core.transmitting();
     snapshot_.frequency.reset();
     if (now.frequency) {
         const std::optional<SampleTime> since = now.frequency->waiting_since;
         Frequency frequency{.reading = now.frequency->reading};
-        if (since) frequency.waiting_s = secondsFromSamples(core.now() - *since);
+        // The card keys a step before control's word that the wait is over.
+        if (since && !snapshot_.transmitting)
+            frequency.waiting_s = secondsFromSamples(core.now() - *since);
         snapshot_.frequency = frequency;
     }
     snapshot_.call = tracker_.status();
@@ -317,7 +321,6 @@ void StationController::refresh() {
         station_->keysSoon(false);
     }
     measure(core.now());
-    snapshot_.transmitting = core.transmitting();
     snapshot_.duty = core.duty();
     snapshot_.underruns = core.underruns();
     snapshot_.recording_failed = core.recordingFailed();
