@@ -49,8 +49,6 @@ SampleTime leadInOf(const audio::KeyingTiming& keying);
 // What a short call's chirp report may take past the call's end (session::maxReportLag): over the
 // receiver's analytic delay, and under what answerLateness charges for the call's read.
 inline constexpr SampleTime kAnalyticDelayBound = 2048;
-// Link lost (docs/design/link.md): 180 s, v1's bound, with nothing of the call from the peer.
-inline constexpr SampleTime kLinkLostSamples = samplesFromMs(180'000);
 
 struct StationCore::Impl {
     explicit Impl(const StationSettings& s);
@@ -384,7 +382,6 @@ std::optional<SampleTime> shortCallReportLag(const StationSettings& settings, Ba
 SampleTime answeredFrameLag(const StationSettings& settings);
 std::vector<rx::RobustShape> controlShapes();
 std::vector<rx::RobustShape> shortCallShapes();
-std::vector<rx::RobustShape> stationShapes(Band band);
 // Only a control decode on the call waveform can reach closing or session state.
 std::optional<wire::ControlFrame> decodedControl(const rx::RxEvent& event);
 

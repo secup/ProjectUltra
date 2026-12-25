@@ -37,9 +37,16 @@ inline constexpr SampleTime kMaxBurstSamples = 912'000;
 // waits on the peer in wall time counts this, not kMaxBurstSamples.
 inline constexpr SampleTime kMaxKeyDownSpanSamples = wire::kMaxAnswerLateness + kMaxBurstSamples;
 
+// Link lost (docs/design/link.md): 180 s, v1's bound, with nothing of the call from the peer.
+inline constexpr SampleTime kLinkLostSamples = samplesFromMs(180'000);
+
 // Every function below reads a rung on the call's band (session::DataSetup::band): an OFDM rung
 // on phy::ofdmOf(band), a robust one on its band's modem after its band's chirp. The band must
 // carry it (base's carries; engine.md, The 500 Hz call).
+
+// Every robust frame a station on `band` may hear behind a chirp: the control frames, the short
+// call's frames and a data frame on each robust rung the band carries.
+std::vector<rx::RobustShape> stationShapes(Band band);
 
 // A data block's bytes at `rung` (wire's sealed block, header and CRC included): rx::kDataInfoBits
 // on every robust rung, rx::ofdmDataShape's code on an OFDM rung. A frame cut for one rung goes as
