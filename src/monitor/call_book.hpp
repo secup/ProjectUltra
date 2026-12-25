@@ -4,11 +4,10 @@
 
 #include <cstddef>
 #include <deque>
-#include <optional>
 #include <span>
 #include <vector>
 
-#include "link/file_stream.hpp"
+#include "link/item_search.hpp"
 #include "monitor/heard.hpp"
 #include "monitor/key_ring.hpp"
 
@@ -16,7 +15,7 @@ namespace ultra::monitor {
 
 struct Call {
     CallRecord record;
-    std::optional<link::FileAssembler> stream{};  // the caller's, from its first DATA read
+    std::vector<link::ItemSearch> streams{};  // record.streams' bytes, in the same order
 };
 
 class CallBook {
@@ -46,8 +45,11 @@ class CallBook {
     CallNumber last_number_ = kNoCall;
 };
 
-// Places a DATA payload in its call's stream; the items it completed.
-std::vector<link::DeliveredItem> place(Call& call, const std::optional<Opening>& opening,
-                                       const wire::DataFrame& frame);
+struct Placed {
+    std::vector<link::FoundItem> items;
+    std::vector<link::DescribedItem> described;
+};
+// Places a DATA payload, opened under `key`, in its turn's stream; what it completed.
+Placed place(Call& call, const PathKey& key, const wire::DataFrame& frame);
 
 }  // namespace ultra::monitor

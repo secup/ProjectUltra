@@ -3,7 +3,7 @@
 // The checksum keys of the calls a listener hears (docs/design/monitor.md, How a call opens). A
 // call request read without its key only shows a candidate; the first DATA frame whose CRC passes
 // under a candidate proves it. Several candidates of one call are held side by side, since a retry
-// or the answer may show another.
+// or the answer may show another. A remembered callsign that gives a frame's own key proves it too.
 
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "base/sample_time.hpp"
+#include "monitor/names.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/station.hpp"
 
@@ -31,11 +32,17 @@ struct Opening {
     SampleTime deaf_after = 0;
 };
 
-// One direction of a call under one pair key.
+// One direction of a call under one pair key. `turn` is the latest known (link.md, Turn hand-over),
+// and it is mixed into the keys below; the caller's first transfer is turn 0.
 struct PathKey {
     CallId call;
+    // A guess where only a TurnOver or a Disconnect showed the call, until its callee's key is
+    // known.
     bool from_caller;
     std::uint32_t pair;
+    std::uint16_t turn = 0;
+    // The called station's, once known: both directions come from it, and one proves the other.
+    std::optional<std::uint32_t> callee_key{};
     bool proven = false;
     std::optional<Opening> opening{};  // only a caller's
 
@@ -50,32 +57,50 @@ class KeyRing {
     // Four calls (the ends of two, twice over) with both directions under three candidates each.
     // Every key held costs each DATA check another 2^-32 of a false pass.
     static constexpr std::size_t kMaxKeys = 24;
+    // Turns tried past the latest heard, on a call's proven keys: a turn costs a Grant and either
+    // an Empty or a burst, so this many pass only while the listener misses all of them.
+    static constexpr std::uint16_t kTurnsAhead = 3;
 
     // The keys a decoded control frame shows, its block's own `key` (wire::keyOfBlock); true when
     // one was new.
     bool learn(const wire::ControlFrame& frame, std::uint32_t key);
 
-    // The key a DATA block, or a control frame of this sender and receiver, was sealed with.
+    // Both directions of a call whose callee's key is known; true when one was new.
+    bool addBoth(const CallId& call, std::uint32_t callee_key, bool proven);
+
+    // The key a DATA block, or a control frame of this sender and receiver, was sealed with, in the
+    // turn it was. `ofEarlierData` looks through every turn the call has had.
     std::optional<PathKey> ofData(std::uint32_t key) const;
+    std::optional<PathKey> ofEarlierData(std::uint32_t key) const;
     std::optional<PathKey> ofControl(const wire::ControlFrame& frame, std::uint32_t key) const;
     std::optional<PathKey> ofAck(std::span<const std::uint8_t> block) const;
-    // Every key a tone ACK from `from` to `to` may be sealed under.
+    // Every key from `from` to `to`.
     std::vector<PathKey> ofPath(wire::StationHash from, wire::StationHash to) const;
-    // A DATA frame passed under this key: that direction's other candidates go.
+    // A DATA frame passed under this key, in its turn: that direction's other candidates go.
     void prove(const PathKey& key);
+    // The paths whose other direction no key shows.
+    std::vector<PathKey> oneSided() const;
 
     std::vector<PathKey> all() const { return keys_; }
+    Names& names() { return names_; }
+    const Names& names() const { return names_; }
 
    private:
     bool add(const PathKey& key);
-    bool addBoth(const CallId& call, std::uint32_t callee_key, bool proven);
+    std::optional<PathKey> named(const wire::ControlFrame& frame, std::uint32_t key) const;
+    bool learnMidCall(const wire::ControlFrame& frame, PathKey shown);
+    void reachTurn(const CallId& call, std::uint16_t turn);
+    void makeRoom();
     bool learnIdent(const wire::ControlFrame& frame, const wire::Ident& ident);
 
     std::vector<PathKey> keys_;  // the least recently shown first
+    Names names_;
 };
 
 // The candidate a CallBurst or another call request shows: its claimed ends and seq under the key
-// its block carries. None for a frame that shows no direction's key.
+// its block carries. The caller of a TurnOver's or a
+// Disconnect's call is a guess. None for a frame that shows no direction's
+// key.
 std::optional<PathKey> candidateOf(const wire::ControlFrame& frame, std::uint32_t key);
 
 }  // namespace ultra::monitor

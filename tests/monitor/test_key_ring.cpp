@@ -1,12 +1,16 @@
 // The keys of the calls a listener hears: candidates beside each other, and what proves one.
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <vector>
 
 #include "check.hpp"
 #include "monitor/key_ring.hpp"
+#include "monitor/key_search.hpp"
 #include "monitor/listened_air.hpp"
+#include "monitor/names.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/station.hpp"
 
@@ -118,6 +122,52 @@ ULTRA_TEST(aFullRingKeepsTheProvenKey) {
         ring.learn(request(60, static_cast<std::uint16_t>(kSeq + 1 + other)), 1000U + other);
     CHECK(ring.all().size() == KeyRing::kMaxKeys);
     CHECK(ring.ofData(wire::dataKey(right, kSeq)).has_value());
+}
+
+// A remembered callee opens a call from any frame sealed for it, whoever sent it and in whatever
+// turn, and nothing else does.
+ULTRA_TEST(aRememberedCalleeOpensAnyFrameOfItsCall) {
+    const wire::ControlFrame grant{.seq = kSeq,
+                                   .from = wire::hashCallsign(callee()),
+                                   .to = wire::hashCallsign(caller()),
+                                   .body = wire::TurnOver{.word = wire::TurnWord::Grant,
+                                                          .turn = 4,
+                                                          .attempt = 1,
+                                                          .rung = RungCode{6},
+                                                          .deaf_after_ms = 100}};
+    KeyRing ring;
+    ring.names().add(callee());
+    CHECK(!ring.ofControl(grant, keyBetween(callee(), caller()) ^ 1U));
+    CHECK(ring.learn(grant, keyBetween(callee(), caller())));
+    const std::uint32_t pair = keyBetween(caller(), callee());
+    for (const std::uint16_t turn : std::array<std::uint16_t, 3>{4, 5, 7}) {
+        const std::optional<PathKey> data =
+            ring.ofData(wire::dataKey(wire::turnPairKey(pair, turn), kSeq));
+        CHECK(data && data->proven && data->from_caller && data->turn == turn);
+    }
+    CHECK(!ring.ofData(wire::dataKey(wire::turnPairKey(pair, 3), kSeq)));
+    CHECK(!ring.ofData(wire::dataKey(wire::turnPairKey(pair, 8), kSeq)));
+    CHECK(ring.ofEarlierData(wire::dataKey(pair, kSeq)).has_value());
+}
+
+// The search from one direction's key finds the callee's, and the seq table a call's seq once two
+// blocks fit it.
+ULTRA_TEST(whatTheOpeningWouldHaveShownIsFound) {
+    const std::uint32_t key = wire::callsignKey(callee());
+    const std::uint32_t answer = keyBetween(callee(), caller());
+    const std::vector<std::uint32_t> found = wire::calleeKeysOf(
+        wire::hashCallsign(callee()), wire::hashCallsign(caller()), answer, key - 1000ULL, 2000);
+    CHECK(std::ranges::find(found, key) != found.end());
+
+    Names names;
+    names.add(callee());
+    SeqSearch seqs;
+    seqs.listen(wire::hashCallsign(caller()), wire::hashCallsign(callee()),
+                names.of(wire::hashCallsign(callee())));
+    const std::uint32_t data = wire::dataKey(keyBetween(caller(), callee()), kSeq);
+    CHECK(!seqs.fit(data));
+    const std::optional<FoundCall> call = seqs.fit(data);
+    CHECK(call && call->call.seq == kSeq && call->callee_key == key);
 }
 
 }  // namespace ultra::monitor

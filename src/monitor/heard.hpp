@@ -7,11 +7,13 @@
 #include <cstdint>
 #include <optional>
 #include <variant>
+#include <vector>
 
 #include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "link/file_stream.hpp"
+#include "link/item_search.hpp"
 #include "wire/ack_word.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/data_frame.hpp"
@@ -29,6 +31,7 @@ struct BurstHeard {
 };
 struct DataHeard {
     wire::DataHeader header;
+    std::uint16_t turn;  // of its call; 0 is the caller's first
     std::size_t bytes;
     bool late;  // read before its key was known, opened by it now
 };
@@ -39,9 +42,15 @@ struct Unread {
 struct AckHeard {
     wire::AckWord word;
 };
-// An item whose own checksum is right.
+// An item whose own checksum is right. Not `described`: what stands before it was missed, and with
+// it perhaps its name and type.
 struct ItemRead {
     link::DeliveredItem item;
+    bool described;
+};
+// The name and type of an item of the same call, sender and turn told undescribed before.
+struct ItemDescribed {
+    link::DescribedItem what;
 };
 
 enum class CallEnd : std::uint8_t {
@@ -52,6 +61,19 @@ enum class CallEnd : std::uint8_t {
 };
 struct CallEnded {
     CallEnd how;
+};
+
+// What a sender sent in one turn, as far as it was heard.
+struct StreamRecord {
+    wire::StationHash from;
+    std::uint16_t turn;  // 0 is the caller's first (link.md, Turn hand-over)
+    std::size_t held = 0;
+    std::size_t holes = 0;               // in front of and between the bytes held
+    std::optional<std::size_t> total{};  // where the call announced it
+    std::size_t items = 0;               // read whole
+
+    // Every byte announced is held; false also where nothing was announced.
+    bool whole() const { return total && held >= *total; }
 };
 
 using CallNumber = std::uint32_t;  // from 1, in the order the calls were first heard
@@ -68,7 +90,9 @@ struct Heard {
     bool proven = false;
     double snr_db;  // PEP over the noise in 3 kHz; NaN where not measured
     double cfo_hz;  // the sender's signal arrives this far up
-    std::variant<ControlHeard, BurstHeard, DataHeard, Unread, AckHeard, ItemRead, CallEnded> what;
+    std::variant<ControlHeard, BurstHeard, DataHeard, Unread, AckHeard, ItemRead, ItemDescribed,
+                 CallEnded>
+        what;
 };
 
 struct CallRecord {
@@ -85,8 +109,7 @@ struct CallRecord {
     std::size_t frames_read = 0;  // DATA, copies included
     std::size_t frames_missed = 0;
     std::size_t acks = 0;
-    std::uint32_t bytes_held = 0;                // of the caller's stream
-    std::optional<std::uint32_t> bytes_total{};  // where it was announced
+    std::vector<StreamRecord> streams{};  // one a turn that sent anything heard
     std::optional<CallEnd> end{};
 };
 

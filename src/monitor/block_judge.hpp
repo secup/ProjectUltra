@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -28,12 +29,15 @@ class UnopenedBlocks {
 
     struct Block {
         std::vector<std::uint8_t> info;
-        SampleTime at;  // the stream when it was read
+        std::uint32_t key;  // the one it was sealed with, if it is right
+        SampleTime at;      // the stream when it was read
     };
 
-    void hold(std::span<const std::uint8_t> info, SampleTime at);
-    // Takes out, in order, every block sealed with `key`.
-    std::vector<Block> open(std::uint32_t key);
+    // False for one held already.
+    bool hold(std::span<const std::uint8_t> info, SampleTime at);
+    // Takes out, in order, every block whose key `opens`.
+    std::vector<Block> open(const std::function<bool(std::uint32_t)>& opens);
+    bool empty() const { return blocks_.empty(); }
     std::size_t bytes() const { return bytes_; }
 
    private:

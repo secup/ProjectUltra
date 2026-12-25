@@ -22,11 +22,6 @@ namespace {
 
 using namespace test_air;
 
-std::size_t lostOf(const std::set<Frame>& readable, const Listened& listened) {
-    return static_cast<std::size_t>(std::ranges::count_if(
-        readable, [&](const Frame& frame) { return !listened.frames.contains(frame); }));
-}
-
 const CallRecord* recordOf(const Listened& listened, const CallId& id) {
     const auto found = std::ranges::find_if(listened.calls, [&](const CallRecord& c) {
         return c.caller == id.caller && c.callee == id.callee && c.seq == id.seq;
@@ -46,8 +41,9 @@ void checkReadWhole(const Scene& scene) {
     CHECK(lostOf(readable, listened) == 0);
     CHECK(listened.calls.size() == air.calls.size());
     for (const SentCall& call : air.calls) {
-        CHECK(call.delivered);
-        CHECK(std::ranges::find(listened.items, call.file) != listened.items.end());
+        CHECK(call.delivered());
+        for (const std::vector<std::uint8_t>& file : call.files)
+            CHECK(std::ranges::find(listened.items, file) != listened.items.end());
         const CallRecord* record = recordOf(listened, call.id);
         CHECK(record != nullptr);
         if (record == nullptr) continue;
@@ -153,17 +149,17 @@ ULTRA_TEST(callsThatCrossMakeOneCall) {
     CHECK(!readable.empty() && lostOf(readable, listened) == 0);
     CHECK(listened.calls.size() == 1 && listened.items.size() == 1);
     for (const SentCall& call : air.calls) {
-        if (!call.delivered) continue;
-        CHECK(!listened.items.empty() && listened.items.front() == call.file);
+        if (!call.delivered()) continue;
+        CHECK(!listened.items.empty() && listened.items.front() == call.files.front());
         CHECK(recordOf(listened, call.id) != nullptr);
     }
-    CHECK(air.calls[0].delivered != air.calls[1].delivered);
+    CHECK(air.calls[0].delivered() != air.calls[1].delivered());
 }
 
 // Near the limit the listener may lose what the missing key costs it: a call whose request it reads
 // wrongly or not at all where a station would have read it. At worst 2.2 calls in 100 (monitor.md:
 // 66.2 % read with the key, 64.0 % without), so one in these twelve at the most, and no frame of
-// any other call. Nothing it reads is made up.
+// any other call; what its Disconnect still opens of it is read. Nothing it reads is made up.
 ULTRA_TEST(nearTheLimitOnlyALostRequestCosts) {
     const std::uint64_t calls = ultra::test::kMeasuringBuild ? 12 : 2;
     std::size_t with_frames = 0;
@@ -179,7 +175,6 @@ ULTRA_TEST(nearTheLimitOnlyALostRequestCosts) {
         const std::size_t lost = lostOf(readable, listened);
         with_frames += readable.empty() ? 0 : 1;
         lost_calls += lost == 0 ? 0 : 1;
-        CHECK(lost == 0 || lost == readable.size());
         CHECK(listened.frames.size() == readable.size() - lost);
     }
     std::printf("%zu calls with frames, %zu lost\n", with_frames, lost_calls);

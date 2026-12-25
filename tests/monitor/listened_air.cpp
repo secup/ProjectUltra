@@ -98,14 +98,37 @@ std::size_t poll(const Scene& scene, std::size_t started, Stations& stations, Ai
         const std::size_t count = stations.all[i]->core.poll(events);
         for (const engine::StationEvent& event : std::span(events).first(count)) {
             using Kind = engine::StationEventKind;
+            if (event.kind == Kind::FileSent)
+                for (SentCall& call : air.calls)
+                    call.answered |= call.id.caller == event.peer && !call.answer.empty() &&
+                                     call.id.callee == wire::hashCallsign(callsignOf(i));
             if (!latest || event.peer != air.calls[*latest].id.callee) continue;
             SentCall& call = air.calls[*latest];
             if (event.kind == Kind::Connected) call.id.seq = event.seq;
-            if (event.kind == Kind::FileSent) call.delivered = true;
+            if (event.kind == Kind::FileSent) ++call.files_sent;
             over += event.kind == Kind::Disconnected || event.kind == Kind::CallFailed;
         }
     }
     return over;
+}
+
+// Queues what a dial sends, both ways, and calls.
+void start(const Dial& dial, const SentCall& call, Stations& stations) {
+    engine::StationCore& caller = stations.all[dial.from]->core;
+    for (const std::vector<std::uint8_t>& file : call.files)
+        caller.queueItem(callsignOf(dial.to), {}, file);
+    if (!call.answer.empty())
+        stations.all[dial.to]->core.queueItem(callsignOf(dial.from), {}, call.answer);
+    caller.call(callsignOf(dial.to), 1, !call.answer.empty());
+}
+
+// The caller of a call kept open ends it once both sent what they had.
+void hangUpDone(const Scene& scene, Stations& stations, Air& air) {
+    for (std::size_t d = 0; d < scene.dials.size(); ++d) {
+        SentCall& call = air.calls[d];
+        if (call.answer.empty() || call.hung_up || !call.delivered()) continue;
+        call.hung_up = stations.all[scene.dials[d].from]->core.hangUp();
+    }
 }
 
 }  // namespace
@@ -122,25 +145,26 @@ Air play(const Scene& scene) {
         count = std::max({count, dial.from + 1, dial.to + 1});
         out.calls.push_back({.id = {wire::hashCallsign(callsignOf(dial.from)),
                                     wire::hashCallsign(callsignOf(dial.to)), 0},
-                             .file = fileOf(dial.bytes, scene.seed + 100 * (d + 1))});
+                             .files = {},
+                             .answer = fileOf(dial.answer_bytes, scene.seed + 50 * (d + 1))});
+        for (std::size_t i = 0; i < dial.items && dial.bytes > 0; ++i)
+            out.calls.back().files.push_back(fileOf(dial.bytes, scene.seed + 100 * (d + 1) + i));
     }
     Stations stations;
     build(scene, count, stations);
     constexpr double kStepS = 0.1;
-    constexpr int kTailSteps = 60;  // the last key-down's end, and the receivers' decision on it
+    constexpr int kTailSteps = 100;  // the last key-down's end, and the receivers' decision on it
     std::size_t next = 0;
     std::size_t over = 0;
     int tail = 0;
     for (int step = 0; step * kStepS < scene.max_s && tail < kTailSteps; ++step) {
         while (next < scene.dials.size() && step * kStepS >= scene.dials[next].at_s) {
-            const Dial& dial = scene.dials[next];
-            engine::StationCore& caller = stations.all[dial.from]->core;
-            if (dial.bytes > 0) caller.sendFile(out.calls[next].file);
-            caller.call(callsignOf(dial.to));
+            start(scene.dials[next], out.calls[next], stations);
             ++next;
         }
         stations.air->run(sweep::samplesOf(kStepS));
         over += poll(scene, next, stations, out);
+        hangUpDone(scene, stations, out);
         if (over >= scene.dials.size()) ++tail;
     }
     out.heard = std::move(stations.listener.all);
@@ -172,10 +196,11 @@ std::set<Frame> readWithKeys(const Air& air, Band band) {
             const std::optional<PathKey> key = keys.ofData(wire::keyOfBlock(event.info));
             if (!key) continue;
             ear.noteSender(key->from(), event.evidence.start);
+            keys.prove(*key);
             std::vector<std::uint8_t> content(wire::contentBytes(event.info.size()));
             wire::openInfoBlock(event.info, content);
             if (const auto frame = wire::parseData(content))
-                read.emplace(key->call.seq, frame->header.seq, frame->header.offset,
+                read.emplace(key->call.seq, key->turn, frame->header.seq, frame->header.offset,
                              frame->payload.size());
         }
         frames.clear();
@@ -191,8 +216,15 @@ std::set<Frame> readWithKeys(const Air& air, Band band) {
     return read;
 }
 
-Listened listen(const std::vector<float>& audio, std::size_t piece) {
+std::size_t lostOf(const std::set<Frame>& readable, const Listened& listened) {
+    return static_cast<std::size_t>(std::ranges::count_if(
+        readable, [&](const Frame& frame) { return !listened.frames.contains(frame); }));
+}
+
+Listened listen(const std::vector<float>& audio, std::size_t piece,
+                std::span<const wire::Callsign> remembered) {
     Monitor monitor;
+    monitor.remember(remembered);
     Listened out;
     for (std::size_t at = 0; at < audio.size(); at += piece)
         monitor.push(std::span(audio).subspan(at, std::min(piece, audio.size() - at)), out.heard);
@@ -207,8 +239,8 @@ Listened listen(const std::vector<float>& audio, std::size_t piece) {
         const auto call = std::ranges::find(out.calls, heard.call, &CallRecord::number);
         CHECK(call != out.calls.end() && call->seq.has_value());
         if (call != out.calls.end())
-            out.frames.emplace(call->seq.value_or(0), data->header.seq, data->header.offset,
-                               data->bytes);
+            out.frames.emplace(call->seq.value_or(0), data->turn, data->header.seq,
+                               data->header.offset, data->bytes);
     }
     return out;
 }

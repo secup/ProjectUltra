@@ -44,22 +44,27 @@ accepted: the decoder goes on to its last iteration, so a right key loses nothin
 A DATA block the decoder gave twice running is set aside, bounded in bytes (`UnopenedBlocks`), and a
 key that comes later opens it.
 
-**Without frame 3 or 4**, in this order:
-1. A remembered callsign whose hash fits, for the callee or, from the middle of a call, either
-   station. The seq is then the only unknown: 65,536 DATA keys a callsign. The first frame that fits
-   one only nominates it (131,070 keys: up to 5e-4 per unreadable frame, at 16 iterations). The next
-   frame under that one key proves it. [M: 7 ms to build; joined 40 s into a call, all read.]
-2. One direction's pair key known: the callee's 32-bit key by search, 2.1 s of one M4 core, on
-   average 1.3 false ones beside it [M, 6 searches]. An ACK or control the other way decides. Once
-   a call at most, off the receiver's thread.
-3. Otherwise wait for an Ident. A long call has one from each station at least every ten minutes.
+**Without frame 3 or 4**, whichever comes first:
+1. A remembered callsign (`Names`) of the callee. Every frame of a call but its Ident and
+   descriptors is sealed with the callee's key, so any one of them opens the call as the callee
+   itself would. Where only DATA is heard the seq is the one unknown (`SeqSearch`): a DATA block is
+   looked up among the 65,536 keys of its descriptor's two ends. One block fits by chance at 2^-16,
+   so a seq becomes a candidate when two blocks fit it.
+2. One direction's key shown, by the answer to a request that was lost: the callee's 32-bit key by
+   trying them all (`CalleeSearch`), 2.1 s of one M4 core, on average 1.3 false ones beside it
+   [M, 6 searches], all of them candidates. It runs only where a DATA block waits that this could
+   open, once a path, 2^21 keys a step of 21 ms: 44 s of air. A recording's end finishes it at once.
+3. The call's Disconnect, or a TurnOver: a candidate like a request, for its sender's direction. So a
+   stranger's call joined late is read when it ends.
+4. An Ident. A long call has one from each station at least every ten minutes.
 
-Until then the call is shown with its hashes, its bursts and speeds, and "not readable".
+Until then the call is shown with its hashes, its bursts and speeds, and "not readable". A robust
+burst has no descriptor and stops at its first frame that no key opens, so what waits of it is that
+one frame: a robust call opened late keeps holes that a remembered callsign would have saved it.
 
 **False readings.** Every DATA check costs 2^-32 per key held. The busiest call made 55 checks a
-second [M]. With 24 keys held that is 0.03 false blocks a day of unbroken traffic, and such a block
-must still parse. An hour of noise through four receivers gave no chirp and so no check [M]. Other
-modes' signals are not measured; slice 1 does it.
+second [M]. With 24 keys held, each tried for the three turns ahead of its own once proven, that is
+0.03 to 0.11 false blocks a day of unbroken traffic, and such a block must still parse. An hour of noise through four receivers gave no chirp and so no check [M].
 
 ## What it reads
 
@@ -69,13 +74,15 @@ modes' signals are not measured; slice 1 does it.
 - **Holes.** The monitor places payloads by offset and cannot ask again. A resend fills a hole if it
   hears it. Behind one that stays, each byte is tried as an item header until its length and content
   CRC-32C fit. An item is shown or saved only if its CRC passes; any other as "heard 71 %".
-  Live chunks (each complete by itself) go the same way.
-- **A live stream's end** is a chunk of no bytes. A transfer that fails sends none, so a stream whose
+  One whose name may have been missed is told so, and its name and type if they come later.
+  Live chunks (each complete by itself) will go the same way once `link` sends them.
+- **A live stream's end** will be a chunk of no bytes. A transfer that fails sends none, so a stream whose
   call ended, or was lost, before that chunk is shown as cut off, never as still running.
 - **Turns.** Offsets and keys restart with each turn. TurnOver names the turn; if it was missed, the
-  next few turn numbers are tried.
+  next three turn numbers are tried. Each turn's stream is held and told by itself.
 - **ACKs.** `AckReceiver`, in the window after each burst, at the answerer's last CFO. With no frame
-  heard from the answerer there is no CFO and no ACK is shown.
+  heard from the answerer there is no CFO and no ACK is shown: the callee of a first burst sends no
+  frame of its own before its Ident or its turn, so its ACKs are missing until then.
 - **Both ends.** One keyless receiver a band reads either sender: every chirp brings its own CFO, a
   descriptor's burst its own channel pool. The clock model is the exception, one per receiver, so it
   starts anew when the sender changes. A receiver per direction could add what a station has beyond
@@ -115,8 +122,29 @@ first row of the table above). Measured, 40 calls of 200 bytes a row, listener w
 | Wide, rung 2, AWGN | 0 / -7 dB | 120 | 0 |
 | 500 Hz, stations' pick, Good | 5 / -2 dB | 23 | 0 |
 
-In the lost call the request failed and the answer was read: the search of the callee's key (2,
-above) would open it.
+In the lost call the request failed and the answer was read: what the search of the callee's key (2,
+above) is for. The rows are from before it was built.
+
+In the 0 dB rows the pair goes on to a rung that a listener 5 to 7 dB weaker cannot read, so its
+calls stay without their end, keys or no keys.
+
+**Against the called station itself**, which also joins the copies of a resent frame, knows bits of
+the descriptor and asks for what it missed: 20 calls a row, all delivered, items whole.
+
+| Call | Pair and listener | At the listener's place | From the station's own audio |
+| --- | --- | --- | --- |
+| Wide, 1,500 bytes, Good | 8 dB | 9 | 18 |
+| Wide, 1,500 bytes, Good | 15 dB | 19 | 20 |
+| 500 Hz, 600 bytes, Good | 8 dB | 16 | 19 |
+| Wide, 200 bytes, rung 2, AWGN | -5 dB | 20 | not run |
+
+The last column is what the monitor's receiver costs: 3 items of 60. The rest of what is missing at
+the listener's place is its own fade: the call resends what its receiver missed, not what a listener
+did.
+
+Beyond the clean calls the gate holds: a call joined after its second burst, with the callee remembered and
+as a stranger's; a request lost and its answer heard; both turns of a call kept open, and the second
+alone; the items behind a stretch of silence (`tests/monitor/test_late_listening.cpp`).
 
 Noise gives nothing. Of twelve signals of other modes and our own pieces, 40 s each at 20 dB on both
 bands, none gave a frame or a call; voice gave two false chirps a band, told as unread.
@@ -148,14 +176,13 @@ deadline: the work runs on its own thread behind a ring, and samples lost to a f
 
 ## Needed elsewhere
 
-- `link`: finding the next item behind a hole. `engine`: `readRecording` moved. `audio`: capture
-  without playback.
+- `engine`: `readRecording` moved. `audio`: capture without playback.
 - The channel sensor (rx.md), for "on the air, not readable".
 
 ## Slices
 
 1. Built: `monitor/` and its gate (above), SPEC's M7 gate for the monitor.
-2. Late joins, holes, turns, remembered callsigns, the callee's key search; the receiver per
-   direction, if it pays; the Pi 5.
+2. Built: late joins, holes, turns, remembered callsigns, the callee's key search. Left: the receiver
+   per direction, for at most the 3 items in 60 of the table above; the Pi 5's cost.
 3. The recording reader and the command line on it.
 4. `app`: thread, files, heard list, sensor, the switch from station to monitor. Then the window.

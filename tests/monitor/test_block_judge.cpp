@@ -1,6 +1,7 @@
 // What a listener takes for a block without its key, and the blocks it keeps for a late one.
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -53,6 +54,10 @@ std::vector<std::uint8_t> dataBlock(std::uint16_t seq) {
     return sealed(content, wire::dataKey(kPair, kSeq));
 }
 
+std::function<bool(std::uint32_t)> sealedWith(std::uint32_t key) {
+    return [key](std::uint32_t k) { return k == key; };
+}
+
 }  // namespace
 
 // A call request is taken once the decoder gives it twice running, and its members then open under
@@ -89,12 +94,13 @@ ULTRA_TEST(dataWithoutAKeyWaitsForOne) {
     const auto settled = judge.takeSettled();
     CHECK(settled.size() == 2);
     UnopenedBlocks held;
-    for (const auto& info : settled)
-        for (int copy = 0; copy < 2; ++copy)
-            held.hold(info, 48'000);
+    for (const auto& info : settled) {
+        CHECK(held.hold(info, 48'000));
+        CHECK(!held.hold(info, 48'000));
+    }
     CHECK(held.bytes() == 2 * block.size());
-    CHECK(held.open(wire::dataKey(kPair, kSeq + 1)).empty());
-    const auto opened = held.open(wire::dataKey(kPair, kSeq));
+    CHECK(held.open(sealedWith(wire::dataKey(kPair, kSeq + 1))).empty());
+    const auto opened = held.open(sealedWith(wire::dataKey(kPair, kSeq)));
     CHECK(opened.size() == 1 && opened.front().info == block && opened.front().at == 48'000);
     CHECK(held.bytes() == block.size());
 }

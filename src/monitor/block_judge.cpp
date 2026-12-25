@@ -34,24 +34,27 @@ wire::Descriptor descriptorOf(const wire::CallBurst& head) {
 
 }  // namespace
 
-void UnopenedBlocks::hold(std::span<const std::uint8_t> info, SampleTime at) {
+bool UnopenedBlocks::hold(std::span<const std::uint8_t> info, SampleTime at) {
     // A frame's copies and a decoder's second pass give the same block again.
     if (std::ranges::any_of(blocks_,
                             [&](const Block& b) { return std::ranges::equal(b.info, info); }))
-        return;
-    blocks_.push_back({.info = {info.begin(), info.end()}, .at = at});
+        return false;
+    blocks_.push_back(
+        {.info = {info.begin(), info.end()}, .key = wire::keyOfBlock(info), .at = at});
     bytes_ += info.size();
     while (bytes_ > kMaxBytes) {
         bytes_ -= blocks_.front().info.size();
         blocks_.pop_front();
     }
+    return true;
 }
 
-std::vector<UnopenedBlocks::Block> UnopenedBlocks::open(std::uint32_t key) {
+std::vector<UnopenedBlocks::Block> UnopenedBlocks::open(
+    const std::function<bool(std::uint32_t)>& opens) {
     std::vector<Block> opened;
     std::deque<Block> left;
     for (Block& block : blocks_) {
-        if (wire::infoBlockAccepts(block.info, &key)) {
+        if (opens(block.key)) {
             bytes_ -= block.info.size();
             opened.push_back(std::move(block));
         } else {

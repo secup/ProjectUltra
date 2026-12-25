@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -25,7 +26,10 @@ struct Dial {
     std::size_t from;
     std::size_t to;
     double at_s = 1.0;
-    std::size_t bytes = 0;
+    std::size_t bytes = 0;  // each item's
+    std::size_t items = 1;
+    std::size_t answer_bytes =
+        0;  // the called station's own item: the call is then kept open for it
 };
 
 struct Scene {
@@ -42,8 +46,13 @@ struct Scene {
 
 struct SentCall {
     CallId id;
-    std::vector<std::uint8_t> file;
-    bool delivered = false;
+    std::vector<std::vector<std::uint8_t>> files;
+    std::vector<std::uint8_t> answer{};
+    std::size_t files_sent = 0;
+    bool answered = false;
+    bool hung_up = false;
+
+    bool delivered() const { return files_sent == files.size() && (answer.empty() || answered); }
 };
 
 struct Air {
@@ -57,11 +66,14 @@ wire::Callsign callsignOf(std::size_t index);
 // Runs the scene until its calls are over.
 Air play(const Scene& scene);
 
-// A DATA frame: its call's seq, its own, its offset and its bytes.
-using Frame = std::tuple<std::uint16_t, std::uint16_t, std::uint32_t, std::size_t>;
+// A DATA frame: its call's seq, its turn, its own seq, its offset and its bytes.
+using Frame = std::tuple<std::uint16_t, std::uint16_t, std::uint16_t, std::uint32_t, std::size_t>;
 
 // What a receiver that holds every call's keys from the start reads of the calls' DATA.
 std::set<Frame> readWithKeys(const Air& air, Band band);
+// The frames of `readable` the listener did not read.
+struct Listened;
+std::size_t lostOf(const std::set<Frame>& readable, const Listened& listened);
 
 struct Listened {
     std::vector<Heard> heard;
@@ -69,6 +81,7 @@ struct Listened {
     std::set<Frame> frames;
     std::vector<std::vector<std::uint8_t>> items;
 };
-Listened listen(const std::vector<float>& audio, std::size_t piece = 480);
+Listened listen(const std::vector<float>& audio, std::size_t piece = 480,
+                std::span<const wire::Callsign> remembered = {});
 
 }  // namespace ultra::monitor::test_air

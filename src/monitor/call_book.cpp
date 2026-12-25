@@ -1,7 +1,10 @@
 #include "monitor/call_book.hpp"
 
 #include <algorithm>
+#include <limits>
+#include <optional>
 #include <ranges>
+#include <utility>
 
 namespace ultra::monitor {
 
@@ -25,25 +28,27 @@ Call& CallBook::open(const CallRecord& record) {
 }
 
 Call& CallBook::of(const PathKey& key, Band band, SampleTime at) {
-    for (Call& call : calls_ | std::views::reverse) {
-        const CallRecord& r = call.record;
-        if (r.seq == key.call.seq && r.caller == key.call.caller && r.callee == key.call.callee)
-            return call;
+    const CallId& id = key.call;
+    Call* known = nullptr;
+    for (Call& call : calls_)
+        if (call.record.seq == id.seq && joins(call.record, id.caller, id.callee)) known = &call;
+    if (known == nullptr) known = between(id.caller, id.callee);
+    if (known == nullptr || (known->record.seq && known->record.seq != id.seq))
+        known = &open({.number = kNoCall,
+                       .band = band,
+                       .caller = id.caller,
+                       .callee = id.callee,
+                       .first = at,
+                       .last = at});
+    CallRecord& r = known->record;
+    // Who called is known where the callee's key is, or the call's request was read.
+    if (!r.seq || key.callee_key || key.opening) {
+        if (r.caller != id.caller) std::swap(r.caller_sign, r.callee_sign);
+        r.caller = id.caller;
+        r.callee = id.callee;
     }
-    Call* unnamed = between(key.call.caller, key.call.callee);
-    if (unnamed == nullptr || unnamed->record.seq)
-        return open({.number = kNoCall,
-                     .band = band,
-                     .caller = key.call.caller,
-                     .callee = key.call.callee,
-                     .seq = key.call.seq,
-                     .first = at,
-                     .last = at});
-    CallRecord& r = unnamed->record;
-    r.caller = key.call.caller;
-    r.callee = key.call.callee;
-    r.seq = key.call.seq;
-    return *unnamed;
+    r.seq = id.seq;
+    return *known;
 }
 
 Call* CallBook::between(wire::StationHash a, wire::StationHash b) {
@@ -71,20 +76,39 @@ std::vector<CallNumber> CallBook::silentSince(SampleTime before) const {
     return silent;
 }
 
-std::vector<link::DeliveredItem> place(Call& call, const std::optional<Opening>& opening,
-                                       const wire::DataFrame& frame) {
-    if (!call.stream)
-        call.stream = opening ? link::FileAssembler(
-                                    opening->callsign_item ? call.record.caller : wire::kNoStation,
-                                    opening->payload_bytes)
-                              : link::FileAssembler::openEnded();
-    link::FileAssembler& stream = *call.stream;
+namespace {
+
+// The bytes a stream was announced to have, unless its field is at its limit (wire.md, Connect).
+std::optional<std::size_t> totalOf(const PathKey& key) {
+    if (key.turn != 0 || !key.opening) return std::nullopt;
+    const std::uint16_t announced = key.opening->payload_bytes;
+    const bool says = announced != 0 && announced != std::numeric_limits<std::uint16_t>::max();
+    return says ? std::optional<std::size_t>(announced) : std::nullopt;
+}
+
+}  // namespace
+
+Placed place(Call& call, const PathKey& key, const wire::DataFrame& frame) {
+    CallRecord& record = call.record;
+    const auto known = std::ranges::find_if(record.streams, [&](const StreamRecord& s) {
+        return s.turn == key.turn && s.from == key.from();
+    });
+    const auto index = static_cast<std::size_t>(known - record.streams.begin());
+    if (known == record.streams.end()) {
+        record.streams.push_back({.from = key.from(), .turn = key.turn});
+        call.streams.emplace_back(key.from());
+    }
+    StreamRecord& told = record.streams[index];
+    link::ItemSearch& stream = call.streams[index];
     stream.add(frame.header.offset, frame.payload);
-    std::vector<link::DeliveredItem> items = stream.finishBurst();
-    call.record.bytes_held = stream.heldBytes();
-    call.record.bytes_total = stream.streamBytes();
-    if (stream.caller()) call.record.caller_sign = stream.caller();
-    return items;
+    Placed placed{.items = stream.take(), .described = stream.takeDescribed()};
+    told.held = stream.heldBytes();
+    told.holes = stream.holes();
+    if (!told.total) told.total = totalOf(key);
+    told.items += placed.items.size();
+    if (stream.sender())
+        (key.from() == record.caller ? record.caller_sign : record.callee_sign) = stream.sender();
+    return placed;
 }
 
 }  // namespace ultra::monitor
