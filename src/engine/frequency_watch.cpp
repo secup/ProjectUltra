@@ -4,12 +4,15 @@
 
 namespace ultra::engine {
 
+void FrequencyWatch::callBegins() {
+    since_.reset();
+    waited_ = 0;
+    no_verdict_since_.reset();
+}
+
 bool FrequencyWatch::free(session::AirUse use, SampleTime now) {
     const bool opens = use == session::AirUse::Opens;
-    if (!since_) {
-        since_ = now;
-        if (opens) waited_ = 0;
-    }
+    if (!since_) since_ = now;
     asked_ = now;
     asked_now_ = true;
     if (reading_.use == rx::ChannelUse::Busy) {
@@ -34,7 +37,7 @@ session::CallFailure FrequencyWatch::hopeless(std::optional<SampleTime> longest)
 }
 
 void FrequencyWatch::endStep() {
-    if (!asked_now_ && since_) {
+    if (!asked_now_) {
         waited_ = waited();
         since_.reset();
         found_busy_ = false;

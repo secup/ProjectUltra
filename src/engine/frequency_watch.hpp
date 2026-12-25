@@ -32,6 +32,8 @@ class FrequencyWatch {
     }
     const rx::ChannelReading& reading() const { return reading_; }
 
+    // A call is placed: its waits count from none, whatever waited in this same step before it.
+    void callBegins();
     // Asked in each control step with such a key-down due: true, it may key now.
     bool free(session::AirUse use, SampleTime now);
     // The step is over: a key-down not asked for in it waits no more.

@@ -92,6 +92,7 @@ void StationCore::Impl::dial(const wire::Callsign& to, std::uint32_t number, boo
     // sent stays queued for its callsign alone, never this one's.
     abandonDial(step_from);
     call_anyway = false;
+    watch.callBegins();
     if (wire::hashCallsign(to) == me) {
         calls->call(to, 0,
                     number);  // session reports the rejected dial, without touching the queue

@@ -97,7 +97,10 @@ ULTRA_TEST(aCallsWaitsAddUp) {
     for (int i = 0; i < 3; ++i)
         CHECK(!s.step(ChannelUse::Busy, AirUse::Repeats));
     CHECK(s.watch.waited() == 6 * kStep);
-    s.watch.endStep();
+    s.watch.callBegins();
+    CHECK(!s.step(ChannelUse::Busy, AirUse::Opens) && s.watch.waited() == 0);
+    CHECK(!s.step(ChannelUse::Busy, AirUse::Opens) && s.watch.waited() == kStep);
+    s.watch.callBegins();  // in the step after, no step without a wait between them
     CHECK(!s.step(ChannelUse::Busy, AirUse::Opens) && s.watch.waited() == 0);
 }
 

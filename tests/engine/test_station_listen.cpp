@@ -145,6 +145,29 @@ ULTRA_TEST(aCallThatNeverFindsItClearFails) {
     }
 }
 
+// A call taken back and another placed at once: the second has its whole wait before it.
+ULTRA_TEST(aCallPlacedAnewWaitsItsOwnTime) {
+    for (const bool silent : {false, true}) {
+        const auto of_b = settingsFor("W1AW", 2);
+        auto of_a = listening(settingsFor("K1ABC", 1));
+        if (!silent) of_a.longest_wait = kLongest;
+        const SampleTime ends = silent ? FrequencyWatch::kNoAudio : kLongest;
+        Shared s(of_a, of_b);
+        s.morse = !silent;
+        if (silent) s.air.level = 0.0;
+        CHECK(s.a.core.call(of_b.callsign, 11));
+        s.run(ends - kSecond);
+        const SampleTime again = s.air.at;
+        CHECK(s.a.core.hangUp() && s.a.core.call(of_b.callsign, 12));
+        s.run(kSecond);
+        CHECK(frequencyOf(s.a).waiting_since.value_or(0) >= again);
+        s.run(ends - 2 * kSecond);
+        CHECK(!s.a.saw(Kind::CallFailed) && starts(s.a).empty());
+        CHECK(s.until(2 * kSecond, [&] { return s.a.saw(Kind::CallFailed); }));
+        CHECK(starts(s.a).empty());
+    }
+}
+
 // The operator's word is for the call being placed, not for the next.
 ULTRA_TEST(callAnywayIsForThisCall) {
     const auto of_b = settingsFor("W1AW", 2);
