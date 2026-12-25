@@ -17,6 +17,7 @@ Listener::Listener(engine::Threading threading, HeardQueue& shown, std::size_t p
     : tap_(shown, period_samples),
       queue_(kQueuedSamples / std::min<std::size_t>(period_samples, 512)) {
     monitor_.remember(known);
+    names_added_ = monitor_.namesAdded();
     if (threading == engine::Threading::Threads) thread_ = std::thread([this] { run(); });
 }
 
@@ -107,6 +108,8 @@ void Listener::tell() {
     std::ranges::move(heard_, std::back_inserter(told_.heard));
     std::ranges::move(calls, std::back_inserter(told_.calls));
     told_.names = std::move(names);
+    const std::uint64_t before = std::exchange(names_added_, monitor_.namesAdded());
+    told_.learned = told_.learned || names_added_ != before;
     heard_.clear();
 }
 

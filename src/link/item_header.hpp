@@ -36,9 +36,14 @@ inline void seal(std::span<std::uint8_t> header, std::uint32_t flags,
     putBigEndian(wire::crc32c(content), header.subspan(4, 4));
 }
 
+// The content's checksum, as its header gives it.
+inline std::uint32_t sealedCrc(std::span<const std::uint8_t> header) {
+    return readBigEndian(header.subspan(4, 4));
+}
+
 inline bool crcMatches(std::span<const std::uint8_t> header,
                        std::span<const std::uint8_t> content) {
-    return wire::crc32c(content) == readBigEndian(header.subspan(4, 4));
+    return wire::crc32c(content) == sealedCrc(header);
 }
 
 }  // namespace item

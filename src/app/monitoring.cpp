@@ -53,12 +53,13 @@ bool Monitoring::listen(const MonitorPlan& plan, std::string& error) {
     if (!names_file_.empty()) {
         names_.emplace(names_file_);
         files_problem_ = names_->problem();
-        list_.setNames(names_->names());
+        callsigns_ = names_->names();
+        list_.setNames(callsigns_);
     }
     if (plan.save_to) files_.emplace(*plan.save_to, plan.bytes_a_day);
     try {
         listener_ = std::make_unique<Listener>(machine_.threading, shown_, plan.card.period_samples,
-                                               list_.names());
+                                               callsigns_);
         if (plan.radio) reader_ = std::make_unique<RadioReader>(*plan.radio);
     } catch (const std::system_error& refused) {
         error = std::string("cannot start the monitor: ") + refused.what();
@@ -137,9 +138,9 @@ void Monitoring::take() {
         list_.add(std::move(heard), clock);
     for (const monitor::CallRecord& record : told.calls)
         list_.add(record, clock);
-    const bool learned = told.names.size() > list_.names().size();
-    list_.setNames(std::move(told.names));
-    if (learned) saveNames();
+    callsigns_ = std::move(told.names);
+    list_.setNames(callsigns_);
+    if (told.learned) saveNames();
     saveItems(clock.utc);
 }
 
@@ -165,9 +166,9 @@ void Monitoring::saveItems(std::chrono::system_clock::time_point now) {
 }
 
 void Monitoring::saveNames() {
-    if (!names_ || list_.names().empty()) return;
+    if (!names_ || callsigns_.empty()) return;
     std::string error;
-    files_problem_ = names_->save(list_.names(), error) ? names_->problem() : error;
+    files_problem_ = names_->save(callsigns_, error) ? names_->problem() : error;
 }
 
 double Monitoring::lostSeconds() const {

@@ -42,13 +42,14 @@ ULTRA_TEST(aStationIsNamedOnlyOnceItsCallsignIsKnown) {
 // Received text cannot move a terminal's cursor or fill its screen.
 ULTRA_TEST(aReceivedMessageStaysOnOneLine) {
     monitor::Heard heard = heardFrom(named("VE2ABC"), named("W1AW"));
-    std::string text = "two\nlines\x1b[2J\x7f";
+    std::string text = "two\nlines\x1b[2J\x7f\xC2\x9B\xE2\x80\xAE\xFF";
     text.append(1000, 'x');
     monitor::ItemRead read{.item = {}, .turn = 0, .described = true};
     read.item.bytes.assign(text.begin(), text.end());
     heard.what = read;
     const std::string shown = heardText(heard, {});
-    CHECK(shown.size() < 300 && shown.find("message: two lines [2J ") != std::string::npos);
+    CHECK(shown.size() < 300 &&
+          shown.find("message: two lines\\x1B[2J\\x7F\\x9B\\u202E\\xFFx") != std::string::npos);
     for (const char c : shown)
         CHECK(static_cast<unsigned char>(c) >= 0x20U && c != '\x7f');
     read.described = false;

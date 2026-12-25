@@ -19,12 +19,12 @@ class NamesFile {
     explicit NamesFile(std::filesystem::path file);
 
     const std::vector<wire::Callsign>& names() const { return names_; }
-    // What could not be read, in plain words, and where the file was then kept; empty when
-    // everything was.
+    // What could not be read, or is more than the monitor remembers (monitor::Names), in plain
+    // words, and where the file was then kept; empty when everything was.
     const std::string& problem() const { return problem_; }
 
-    // Replaces the file whole (saveWhole). One that was not read whole is first kept under another
-    // name, so nothing the operator wrote is lost; where that fails nothing is saved.
+    // Replaces the file whole (saveWhole). One not read or not used whole is first kept under
+    // another name, so nothing the operator wrote is lost; where that fails nothing is saved.
     bool save(std::span<const wire::Callsign> names, std::string& error);
 
    private:

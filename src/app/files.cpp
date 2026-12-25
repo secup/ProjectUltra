@@ -8,6 +8,7 @@
 #include <string_view>
 #include <system_error>
 
+#include "app/shown_text.hpp"
 #include "wire/data_frame.hpp"
 
 #if defined(_WIN32)
@@ -61,17 +62,70 @@ std::filesystem::path unusedBeside(const std::filesystem::path& file) {
            (".ultra-" + std::to_string(chance()) + "-" + std::to_string(chance()) + ".part");
 }
 
-// The names Windows keeps for devices, whatever follows a dot.
+// The names Windows keeps for devices, whatever follows a dot and with spaces before it.
 bool isDeviceName(std::string stem) {
     stem = stem.substr(0, stem.find('.'));
+    stem.erase(stem.find_last_not_of(' ') + 1);
     std::ranges::transform(stem, stem.begin(), [](char c) {
         return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
     });
-    constexpr std::array<std::string_view, 4> kDevices{"CON", "PRN", "AUX", "NUL"};
+    constexpr std::array<std::string_view, 7> kDevices{"CON",    "PRN",     "AUX",   "NUL",
+                                                       "CONIN$", "CONOUT$", "CLOCK$"};
     if (std::ranges::find(kDevices, stem) != kDevices.end()) return true;
-    return stem.size() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) &&
-           stem[3] >= '0' && stem[3] <= '9';
+    if (!stem.starts_with("COM") && !stem.starts_with("LPT")) return false;
+    // A port's number, also as the raised digits of Latin-1.
+    constexpr std::array<std::string_view, 3> kRaised{"\xC2\xB9", "\xC2\xB2", "\xC2\xB3"};
+    const std::string number = stem.substr(3);
+    return (number.size() == 1 && number[0] >= '0' && number[0] <= '9') ||
+           std::ranges::find(kRaised, number) != kRaised.end();
 }
+
+// The longest file name the usual systems take, in bytes; Windows counts no more than those.
+constexpr std::size_t kLongestName = 255;
+
+// `name` with `tail` in front of its ending, cut there to what a system takes. An ending that
+// leaves no room for more is cut like the rest.
+std::string withTail(const std::string& name, const std::string& tail) {
+    const std::size_t dot = name.find_last_of('.');
+    std::string ending = dot == std::string::npos || dot == 0 ? "" : name.substr(dot);
+    if (ending.size() + tail.size() >= kLongestName) ending.clear();
+    const std::string stem = name.substr(0, name.size() - ending.size());
+    const std::size_t room = kLongestName - ending.size() - tail.size();
+    return stem.substr(0, cutAt(bytesOf(stem), room)) + tail + ending;
+}
+
+// What Windows, macOS and Linux desktops start, install or mount, run a script or a macro from, or
+// follow elsewhere, when it is opened. Office's own old formats can hold macros too.
+constexpr std::array kProgramEndings = std::to_array<std::string_view>(
+    {"accda",        "accdb",       "accde",      "accdr",       "action",
+     "ade",          "adp",         "apk",        "app",         "appimage",
+     "appinstaller", "application", "appref-ms",  "appx",        "appxbundle",
+     "bash",         "bat",         "cdxml",      "chm",         "cmd",
+     "com",          "command",     "cpl",        "csh",         "deb",
+     "desktop",      "diagcab",     "dll",        "dmg",         "doc",
+     "docm",         "dot",         "dotm",       "exe",         "fileloc",
+     "fish",         "flatpak",     "flatpakref", "flatpakrepo", "gadget",
+     "hlp",          "hta",         "img",        "inetloc",     "inf",
+     "ins",          "iqy",         "iso",        "isp",         "jar",
+     "jnlp",         "js",          "jse",        "ksh",         "library-ms",
+     "lnk",          "mda",         "mdb",        "mde",         "mobileconfig",
+     "mpkg",         "msc",         "msh",        "msi",         "msix",
+     "msixbundle",   "msp",         "mst",        "msu",         "ocx",
+     "out",          "pif",         "pkg",        "pl",          "pot",
+     "potm",         "ppa",         "ppam",       "pps",         "ppsm",
+     "ppt",          "pptm",        "ps1",        "ps1xml",      "psc1",
+     "psd1",         "psm1",        "py",         "pyc",         "pyw",
+     "pyz",          "pyzw",        "rb",         "rdp",         "reg",
+     "rpm",          "run",         "scf",        "scpt",        "scptd",
+     "scr",          "sct",         "search-ms",  "service",     "settingcontent-ms",
+     "sh",           "shb",         "shs",        "sldm",        "slk",
+     "snap",         "sys",         "terminal",   "theme",       "themepack",
+     "tool",         "url",         "vb",         "vbe",         "vbs",
+     "vhd",          "vhdx",        "webloc",     "website",     "workflow",
+     "ws",           "wsc",         "wsf",        "wsh",         "xbap",
+     "xla",          "xlam",        "xll",        "xls",         "xlsb",
+     "xlsm",         "xlt",         "xltm",       "zsh"});
+static_assert(std::ranges::is_sorted(kProgramEndings));
 
 }  // namespace
 
@@ -128,31 +182,23 @@ std::optional<std::vector<std::uint8_t>> readToSend(const std::filesystem::path&
 
 std::string safeFileName(const std::string& name) {
     const std::size_t folder = name.find_last_of("/\\");
-    std::string safe = folder == std::string::npos ? name : name.substr(folder + 1);
-    std::ranges::replace_if(
-        safe,
-        [](char c) {
-            return static_cast<unsigned char>(c) < 0x20U || c == 0x7F ||
-                   std::string_view(":*?\"<>|").find(c) != std::string_view::npos;
-        },
-        '_');
+    const std::string last = folder == std::string::npos ? name : name.substr(folder + 1);
+    std::string safe;
+    for (std::size_t at = 0; at < last.size();) {
+        const Character next = firstCharacter(bytesOf(last).subspan(at));
+        const bool refused = !next.plain() || static_cast<unsigned char>(last[at]) < 0x20U ||
+                             std::string_view(":*?\"<>|").find(last[at]) != std::string_view::npos;
+        safe += refused ? "_" : last.substr(at, next.bytes);
+        at += next.bytes;
+    }
     // A leading dot hides the file, and Windows drops dots and spaces at the end.
     safe.erase(0, std::min(safe.find_first_not_of(". "), safe.size()));
     safe.erase(safe.find_last_not_of(". ") + 1);
     if (safe.empty()) return "received";
-    return isDeviceName(safe) ? "_" + safe : safe;
+    return withTail(isDeviceName(safe) ? "_" + safe : safe, "");
 }
 
 bool namesProgram(const std::string& name) {
-    // What Windows, macOS and Linux desktops start, install or run a script or macro from.
-    constexpr std::array<std::string_view, 53> kEndings{
-        "action", "apk",  "app",     "appimage", "bat", "chm",  "cmd",  "com",          "command",
-        "cpl",    "deb",  "desktop", "dll",      "dmg", "docm", "dotm", "exe",          "gadget",
-        "hta",    "inf",  "iso",     "jar",      "js",  "jse",  "lnk",  "mobileconfig", "msc",
-        "msi",    "msix", "msp",     "pif",      "pkg", "ppam", "pptm", "ps1",          "psm1",
-        "py",     "pyw",  "reg",     "rpm",      "run", "scpt", "scr",  "sh",           "terminal",
-        "url",    "vbe",  "vbs",     "workflow", "wsf", "wsh",  "xlam", "xlsm"};
-    static_assert(std::ranges::is_sorted(kEndings));
     const std::string safe = safeFileName(name);  // as it would be saved
     const std::size_t dot = safe.find_last_of('.');
     if (dot == std::string::npos) return false;
@@ -160,15 +206,13 @@ bool namesProgram(const std::string& name) {
     std::ranges::transform(ending, ending.begin(), [](char c) {
         return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
     });
-    return std::ranges::binary_search(kEndings, std::string_view(ending));
+    return std::ranges::binary_search(kProgramEndings, std::string_view(ending));
 }
 
 std::filesystem::path numberedPath(const std::filesystem::path& file, std::size_t number) {
     if (number == 1) return file;
-    std::filesystem::path name = file.stem();
-    name += " (" + std::to_string(number) + ")";
-    name += file.extension();
-    return file.parent_path() / name;
+    const std::string tail = " (" + std::to_string(number) + ")";
+    return file.parent_path() / pathOf(withTail(pathText(file.filename()), tail));
 }
 
 std::optional<std::filesystem::path> keepAside(const std::filesystem::path& file,

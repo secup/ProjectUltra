@@ -1,5 +1,6 @@
 #include "app/received_files.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <system_error>
 
@@ -12,6 +13,14 @@ namespace {
 // Items of one name kept side by side before the operator has to clear some away: every attempt
 // looks at one more file.
 constexpr std::size_t kSameName = 1000;
+
+// What a file takes on the disk: whole blocks, 4 kB on the usual systems, and one at least for its
+// entry, or empty files would cost nothing.
+constexpr std::uint64_t kDiskBlock = 4096;
+
+std::uint64_t diskBytes(std::size_t bytes) {
+    return std::max<std::uint64_t>(1, (bytes + kDiskBlock - 1) / kDiskBlock) * kDiskBlock;
+}
 
 }  // namespace
 
@@ -43,12 +52,13 @@ std::optional<std::filesystem::path> ReceivedFiles::save(const link::DeliveredIt
         day_ = today;
         saved_ = 0;
     }
-    if (item.bytes.size() > bytes_a_day_ - saved_) {
+    const std::uint64_t needed = diskBytes(item.bytes.size());
+    if (needed > bytes_a_day_ - saved_) {
         error = "not saved: past the day's limit for received files";
         return std::nullopt;
     }
     const auto file = saveReceived(folder_, item, error);
-    if (file) saved_ += item.bytes.size();
+    if (file) saved_ += needed;
     return file;
 }
 

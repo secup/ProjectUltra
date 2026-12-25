@@ -40,6 +40,31 @@ ULTRA_TEST(aReceivedNameNeverLeavesTheFolderNorBreaksASystem) {
     CHECK(safeFileName("nul") == "_nul" && safeFileName("Com1.txt") == "_Com1.txt" &&
           safeFileName("common.txt") == "common.txt");
     CHECK(safeFileName("caf\xC3\xA9.txt") == "caf\xC3\xA9.txt");
+    for (const char* device :
+         {"NUL .txt", "COM\xC2\xB9.txt", "lpt\xC2\xB3", "CONIN$", "conout$.a.b"})
+        CHECK(safeFileName(device) == std::string("_") + device);
+    CHECK(safeFileName("COM12.txt") == "COM12.txt" && safeFileName("CONIN.txt") == "CONIN.txt");
+    // What shownText writes out: turned writing, C1 controls, bytes that are no UTF-8.
+    CHECK(safeFileName("photo\xE2\x80\xAEgpj.exe") == "photo_gpj.exe");
+    CHECK(safeFileName("a\xC2\x9B"
+                       "b\xFF"
+                       "c\td") == "a_b_c_d");
+}
+
+// A name may be as long as a system takes: its copies lose the stem's end, never the ending.
+ULTRA_TEST(aCopyOfTheLongestNameKeepsItsEnding) {
+    const auto copied = [](const std::string& name) {
+        return pathText(numberedPath(pathOf("folder") / pathOf(name), 12).filename());
+    };
+    CHECK(copied("photo.jpg") == "photo (12).jpg" && copied("photo") == "photo (12)");
+    CHECK(copied(std::string(251, 'a') + ".txt") == std::string(246, 'a') + " (12).txt");
+    // 125 letters of two bytes and one more: the cut goes back to a letter's edge.
+    std::string accented = "a";
+    for (int k = 0; k < 125; ++k)
+        accented += "\xC3\xA9";
+    CHECK(copied(accented + ".txt") == accented.substr(0, 245) + " (12).txt");
+    CHECK(copied("a." + std::string(253, 'b')) == "a." + std::string(248, 'b') + " (12)");
+    CHECK(safeFileName("nul." + std::string(251, 'b')).size() == 255);
 }
 
 ULTRA_TEST(aSavedFileReplacesNoneUnasked) {
@@ -130,8 +155,9 @@ ULTRA_TEST(theSettingsLiveUnderTheOperatorsOwnFolder) {
 }
 
 ULTRA_TEST(aNameThatASystemWouldRunIsKnown) {
-    for (const char* name : {"setup.exe", "photo.jpg.EXE", "run.Bat", "a/b/tool.sh", "x.exe. ",
-                             "list.xlsm", "Radio.app"})
+    for (const char* name :
+         {"setup.exe", "photo.jpg.EXE", "run.Bat", "a/b/tool.sh", "x.exe. ", "list.xlsm",
+          "Radio.app", "run.tool", "types.ps1xml", "disk.vhdx", "log.xls", "photo.jpg.webloc"})
         CHECK(namesProgram(name));
     for (const char* name : {"photo.jpg", "exe", "notes.txt", "", "schedule.exe.txt", "log"})
         CHECK(!namesProgram(name));

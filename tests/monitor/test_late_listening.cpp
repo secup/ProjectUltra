@@ -103,6 +103,26 @@ ULTRA_TEST(aBurstBegunInTimeKeepsItsCall) {
     CHECK(listened.frames.size() == listen(whole.heard).frames.size());
 }
 
+// A listener that hears nothing for longer than a station would wait gives the call up, and finds
+// it again: one call, which ends by its Disconnect, and no other left open.
+ULTRA_TEST(aCallHeardAgainAfterALongSilenceIsOne) {
+    const Air whole = play({.dials = {{.from = 0, .to = 1, .bytes = 8000}}, .seed = 27});
+    const std::vector<SampleTime> bursts = burstTimes(listen(whole.heard));
+    CHECK(bursts.size() >= 2);
+    if (bursts.size() < 2) return;
+    std::vector<float> audio = whole.heard;
+    audio.insert(audio.begin() + (bursts[1] - samplesFromMs(20)),
+                 static_cast<std::size_t>(engine::kLinkLostSamples + samplesFromMs(15'000)), 0.0F);
+    const Listened listened = listen(audio);
+    CHECK(listened.calls.size() == 1);
+    CHECK(listened.calls.front().end == CallEnd::Disconnected);
+    CHECK(listened.frames.size() == listen(whole.heard).frames.size());
+    CHECK(std::ranges::any_of(listened.heard, [](const Heard& heard) {
+        const auto* ended = std::get_if<CallEnded>(&heard.what);
+        return ended != nullptr && ended->how == CallEnd::Lost;
+    }));
+}
+
 // The request of a short call is lost and its answer heard: the callee's key is found from it, and
 // with it the DATA that waited, without the Disconnect.
 ULTRA_TEST(aCallOpensFromItsAnswerAlone) {

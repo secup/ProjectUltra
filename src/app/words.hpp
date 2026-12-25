@@ -100,7 +100,8 @@ std::optional<double> partDone(const engine::TransferProgress& transfer);
 std::string queuedText(std::size_t next_call, std::size_t later);
 
 std::string progressText(const LogEntry& entry);
-// A message's text or a file's name on one line, cut to `limit` bytes at a character's edge.
+// A message's text or a file's name on one line, written out as shownText does and cut after
+// `limit` of its bytes at a character's edge.
 std::string summaryText(const LogEntry& entry, std::size_t limit);
 std::string summaryText(const link::ItemMetadata& content, std::span<const std::uint8_t> bytes,
                         std::size_t limit);

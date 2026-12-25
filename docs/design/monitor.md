@@ -52,7 +52,9 @@ prove it.
    descriptors is sealed with the callee's key, so any one of them opens the call as the callee
    itself would. Where only DATA is heard the seq is the one unknown (`SeqSearch`): a DATA block is
    looked up among the 65,536 keys of its descriptor's two ends. One block fits by chance at 2^-16,
-   so a seq becomes a candidate when two blocks fit it.
+   so a seq becomes a candidate when two blocks fit it. The table is for the caller's DATA of turn 0
+   only: of a call joined in a later turn, or while the called station sends, a control frame has to
+   be heard first.
 2. One direction's key shown, by the answer to a request that was lost: the callee's 32-bit key by
    trying them all (`CalleeSearch`), 2.1 s of one M4 core, on average 1.3 false ones beside it
    [M, 6 searches], all of them candidates. It runs only where a DATA block waits that this could
@@ -67,7 +69,9 @@ one frame: a robust call opened late keeps holes that a remembered callsign woul
 
 **False readings.** Every DATA check costs 2^-32 per key held. The busiest call made 55 checks a
 second [M]. With 24 keys held, each tried for the three turns ahead of its own once proven, that is
-0.03 to 0.11 false blocks a day of unbroken traffic, and such a block must still parse. An hour of noise through four receivers gave no chirp and so no check [M].
+0.03 to 0.11 false blocks a day of unbroken traffic, and such a block must still parse. A key that
+comes late is tried on what was set aside in the 256 turns before the latest heard and no further:
+a TurnOver read wrongly can say turn 65,000. Its turn moves its own candidate, never another's. An hour of noise through four receivers gave no chirp and so no check [M].
 
 ## What it reads
 
@@ -84,6 +88,13 @@ second [M]. With 24 keys held, each tried for the three turns ahead of its own o
   reading goes on at the next type 3. It waits for `link` to send them.
 - **A live stream's end** will be a chunk of no bytes. A transfer that fails sends none, so a stream whose
   call ended, or was lost, before that chunk is shown as cut off, never as still running.
+- **A long silence.** After 180 s without a sign a call is told as lost. The descriptor that comes
+  next names both ends and no call: it is told as a call of its own until DATA names the call's seq.
+  If that is the lost one, the two become one again (`CallResumed`), for two stations are in one call
+  at a time; if not, it is another call.
+- **What others can cost.** What a stream costs to search grows with its bytes, whatever its headers
+  claim (link.md, Read in part). What the streams of all calls hold is bounded to 32 MB; past it the
+  oldest is forgotten, not what was told of it.
 - **Turns.** Offsets and keys restart with each turn. TurnOver names the turn; if it was missed, the
   next three turn numbers are tried. Each turn's stream is held and told by itself.
 - **ACKs.** `AckReceiver`, in the window after each burst, at the answerer's last CFO. With no frame
@@ -188,7 +199,7 @@ One receiver a band: `rx` takes a chirp's mark in either order, since a listener
 - **`app`** holds the rest, for every frontend alike. A callsign is learned only from a frame whose
   CRC is proven. Received content is never opened.
   - `Monitoring` is the switch (`monitoring.hpp`). The station stands aside, refused in a call, and
-    comes back as it was, answering as it did. When the card fails, the station stays off: the
+    comes back as it was, answering as it did, or as chosen meanwhile. When the card fails, the station stays off: the
     operator asked for one that only listens.
   - `Listener` is the thread. The card's callback copies each period into a queue of ten seconds and
     never waits. What does not fit is lost and counted, and silence stands for it, so what follows
@@ -198,12 +209,16 @@ One receiver a band: `rx` takes a chirp's mark in either order, since a listener
     its item. UTC is read off this computer's clock at each look, so the card's drift does not add up.
   - `NamesFile` is the remembered callsigns, one a line, written when one is learned and at the end. A
     line that is no callsign is left out and told; the file is then kept under another name before
-    the first save, as is one that cannot be read.
+    the first save, as is one that cannot be read or has more than the 4,096 the monitor remembers.
+    While it listens a full list loses its least recently heard callsign to each new one.
   - `ReceivedFiles` saves, through `safeFileName` and `saveWhole`; a name already taken gets a number.
   - `monitor_words.hpp` has the one wording of what was heard.
 - **Saving is off** unless the operator turns it on: nobody at this station asked for these files.
   Turned on, it is bounded on the disk too, in bytes a UTC day, counted anew when listening starts; an
-  item past the bound is shown, not saved. A file whose name was missed is saved when its call ends.
+  item past the bound is shown, not saved. Each file counts in whole blocks of 4 kB, an empty one as
+  one. A file is saved as soon as it is read and its name known. One whose name was missed waits for
+  it until its call ends, by its end or by 180 s of silence, or listening stops; one read after its
+  call ended, its key known late, is saved at once.
 - **The radio on CAT is read** (`RadioReader`, on a thread of its own), so that the frequency is
   shown: through `rig::Radio::openToRead`, which sends no PTT command, not even a release. Neither is
   it set from here, and the station refuses to test it meanwhile. One that does not answer is told
@@ -244,8 +259,8 @@ One `Monitoring` beside its `StationController`, given the callsigns' file, from
 - `update()` at every look, as often as the controller's. Then `on()`, and `fault()` when it stopped
   unasked.
 - `heard()`: `lines()` through `heardText`, `calls()` through `callText`, `stations()` through
-  `stationText`, each with `names()`. A line changes when a late name comes, and `saved` says where
-  its file went or why it did not.
+  `stationText`, each with `names()`. A line changes when a late name comes or its call turns out to
+  be one told before, and `saved` says where its file went or why it did not.
 - `airText(air())`: receiving, an unreadable signal, channel busy, or no signal heard.
 - `filesProblem()` and `lostSeconds()`, shown when there is something to show.
 - `radio()`: where the radio on CAT stands, as the snapshot's `radio` for a station.
@@ -267,10 +282,15 @@ More for a frontend that shows the band:
   whole (`itemState`: "Verified", "73 %, unverified").
 - `markedText`: a name that is only remembered is marked, until its station has given its callsign or
   a checksum has proved it (`HeardList::remembered`). A hash is 24 bits: another station can share it.
+  So the callsign proved since stands before any remembered one, a call shows those its own frames
+  proved, and where two were proved with one hash the name stays marked.
 - `heardLog(heard())`: everything as one text. `clearHeard()` empties the list, not the names.
-- `shownText` writes out what could deceive in a text others sent: control characters, those that turn
-  the writing's direction, bytes that are no UTF-8. It shows 64 kB at most. `namesProgram`: a system
-  may run a file of this name.
+- `writtenOut` writes out what could deceive in a text others sent: control characters, those that turn
+  the writing's direction, bytes that are no UTF-8. It is the one rule for a message shown whole
+  (`shownText`, 64 kB at most), for messages and file names on one line, in the list, the saved log and
+  the TNC's lines (`summaryText`), and for the name a file is saved under, where each stands as "_"
+  (`safeFileName`). A saved file keeps its bytes. `namesProgram`: a system may run a file of
+  this name.
 
 ## The window
 

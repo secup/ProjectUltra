@@ -45,7 +45,7 @@ bool StationController::configure(const OperatorSettings& settings, std::string&
     if (!holds || (station_ && !isIdle("changing settings", error))) return false;
     const bool on = station_ != nullptr;
     // An operator who stopped the station stays unanswering, unless these settings say otherwise.
-    session::Answering answers = aside_ ? aside_->answering : answering();
+    session::Answering answers = answering();
     if (settings.answering != settings_.answering) answers = settings.answering;
     if (aside_) aside_->answering = answers;
     RadioConnection kept;

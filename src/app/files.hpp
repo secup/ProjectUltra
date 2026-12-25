@@ -27,13 +27,14 @@ std::optional<std::vector<std::uint8_t>> readToSend(const std::filesystem::path&
                                                     std::string& error);
 
 // A name the other station gave, as one safe to save under here: no folder, no character a system
-// refuses, never empty.
+// refuses or that deceives (Character::plain), no longer than a system takes, never empty.
 std::string safeFileName(const std::string& name);
 
 // Whether a system may run a file of this name, or what is in it, when somebody opens it.
 bool namesProgram(const std::string& name);
 
-// The `number`th file of one name, side by side: "photo.jpg", "photo (2).jpg".
+// The `number`th file of one name, side by side: "photo.jpg", "photo (2).jpg". A name too long for
+// it loses its stem's end.
 std::filesystem::path numberedPath(const std::filesystem::path& file, std::size_t number);
 // Names a file anew beside itself, with the first number that is free. Its new path; else `error`.
 std::optional<std::filesystem::path> keepAside(const std::filesystem::path& file,

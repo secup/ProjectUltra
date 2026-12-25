@@ -1153,7 +1153,10 @@ inside a file is taken for an item. Behind a hole every byte is tried as a heade
 fits what is held and the content's CRC-32C passes; an empty item is taken only at a boundary, since
 eight zero bytes are one. A file that itself holds a recorded stream can so give an inner item when
 it is entered behind a hole. Each byte is tried once: a head whose record is not whole waits for the
-frame that reaches its end. An item whose preceding record was not read is given at once, marked
+frame that reaches its end. Its check costs under 130 bytes read however long its record claims to be
+(`StretchCrc`): others decide what is on the air, and heads that all end together would otherwise
+cost the square of their bytes. A record whose checksum is right and whose content does not open
+gives nothing, nor does what lies inside it. An item whose preceding record was not read is given at once, marked
 undescribed: holding a message back until its call ends would cost a listener more than a missing
 name. If its metadata comes later, as a repeat, the name and type are given then. `FileAssembler` and `ItemSearch` share one parser (`item_record.hpp`).
 

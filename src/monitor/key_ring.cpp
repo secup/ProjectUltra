@@ -103,8 +103,7 @@ bool KeyRing::learn(const wire::ControlFrame& frame, std::uint32_t key) {
     return add(*shown) || learned;
 }
 
-// A TurnOver or a Disconnect does not say who called: a call already known does, and is moved to
-// the TurnOver's turn.
+// A TurnOver or a Disconnect does not say who called: a call already known does.
 bool KeyRing::learnMidCall(const wire::ControlFrame& frame, PathKey shown) {
     const CallId back{frame.to, frame.from, frame.seq};
     if (std::ranges::any_of(keys_, [&](const PathKey& k) { return k.call == back; })) {
@@ -112,14 +111,19 @@ bool KeyRing::learnMidCall(const wire::ControlFrame& frame, PathKey shown) {
         shown.from_caller = false;
     }
     const bool learned = add(shown);
-    if (const std::optional<PathKey> held = ofControl(frame, shown.pair))
-        reachTurn(held->call, shown.turn);
+    if (std::optional<PathKey> held = ofControl(frame, shown.pair)) {
+        held->turn = shown.turn;
+        reachTurn(*held);
+    }
     return learned;
 }
 
-void KeyRing::reachTurn(const CallId& call, std::uint16_t turn) {
+// The turn a proven key was heard in is its call's. A candidate's is its own: it may be wrong, and
+// the right one beside it is still where it was.
+void KeyRing::reachTurn(const PathKey& shown) {
     for (PathKey& k : keys_)
-        if (k.call == call) k.turn = std::max(k.turn, turn);
+        if (k.call == shown.call && (shown.proven || k.pair == shown.pair))
+            k.turn = std::max(k.turn, shown.turn);
 }
 
 // An Ident proves its callsigns and the call's seq, not which end called: a known call says, else
@@ -197,7 +201,8 @@ void KeyRing::prove(const PathKey& key) {
         makeRoom();
         keys_.push_back(other);
     }
-    reachTurn(key.call, key.turn);
+    other.turn = key.turn;
+    reachTurn(other);
 }
 
 std::vector<PathKey> KeyRing::oneSided() const {
@@ -220,7 +225,7 @@ std::optional<PathKey> KeyRing::ofData(std::uint32_t key) const {
 
 std::optional<PathKey> KeyRing::ofEarlierData(std::uint32_t key) const {
     for (const PathKey& k : keys_)
-        if (const auto in = inTurns(k, 0, k.turn + kTurnsAhead,
+        if (const auto in = inTurns(k, k.turn - std::min(k.turn, kTurnsBack), k.turn + kTurnsAhead,
                                     [key](const PathKey& t) { return t.dataKey() == key; }))
             return in;
     return std::nullopt;

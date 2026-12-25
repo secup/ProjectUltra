@@ -22,6 +22,9 @@
 
 namespace ultra::monitor {
 
+using CallNumber = std::uint32_t;  // from 1, in the order the calls were first heard
+inline constexpr CallNumber kNoCall = 0;
+
 struct ControlHeard {
     wire::ControlFrame frame;
 };
@@ -77,6 +80,11 @@ struct CallEnded {
     CallEnd how;
 };
 
+// A call given up for lost goes on: what was told as call `was`, which is none, is this one's.
+struct CallResumed {
+    CallNumber was;
+};
+
 // What a sender sent in one turn, as far as it was heard.
 struct StreamRecord {
     wire::StationHash from;
@@ -97,9 +105,6 @@ struct OnAir {
     SampleTime unread_for = 0;  // how long a signal has gone on that cannot be read; 0: none
 };
 
-using CallNumber = std::uint32_t;  // from 1, in the order the calls were first heard
-inline constexpr CallNumber kNoCall = 0;
-
 struct Heard {
     SampleTime at;  // its transmission's first sample in the stream
     Band band;
@@ -112,7 +117,7 @@ struct Heard {
     double snr_db;  // PEP over the noise in 3 kHz; NaN where not measured
     double cfo_hz;  // the sender's signal arrives this far up
     std::variant<ControlHeard, BurstHeard, DataHeard, Unread, AckHeard, ItemRead, ItemDescribed,
-                 CallEnded, NotReadable>
+                 CallEnded, CallResumed, NotReadable>
         what;
 };
 

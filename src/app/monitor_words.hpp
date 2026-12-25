@@ -11,7 +11,7 @@
 
 namespace ultra::app {
 
-// The station's callsign, if one of `names` has its hash; else the hash, "#B4DC2C".
+// The station's callsign, the first of `names` with its hash; without one the hash, "#B4DC2C".
 std::string stationText(wire::StationHash station, std::span<const wire::Callsign> names);
 // The same, with a name that is only remembered marked: "W1AW (remembered)".
 std::string markedText(const HeardList& heard, wire::StationHash station);
@@ -26,7 +26,8 @@ std::string whatText(const monitor::Heard& heard);
 // (channelText); empty before there is one.
 std::string airText(const monitor::OnAir& air);
 
-// A call and how it went: "VE2ABC to W1AW: Disconnected, 17 frames received, 1 missed".
+// A call by the callsigns its own frames proved, else by `names`, and how it went: "VE2ABC to W1AW:
+// Disconnected, 17 frames received, 1 missed".
 std::string callText(const monitor::CallRecord& call, std::span<const wire::Callsign> names);
 // What of it follows the stations: "Disconnected, 17 frames received, 1 missed".
 std::string howText(const monitor::CallRecord& call);

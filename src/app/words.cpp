@@ -4,6 +4,9 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <string_view>
+
+#include "app/shown_text.hpp"
 
 namespace ultra::app {
 
@@ -45,11 +48,6 @@ const char* sourceText(rx::ChannelSignal kind) {
             break;
     }
     return "";
-}
-
-// A byte inside a UTF-8 character, not its first.
-bool continues(char byte) {
-    return (static_cast<unsigned char>(byte) & 0xC0U) == 0x80U;
 }
 
 }  // namespace
@@ -319,24 +317,17 @@ std::string summaryText(const LogEntry& entry, std::size_t limit) {
 
 std::string summaryText(const link::ItemMetadata& content, std::span<const std::uint8_t> bytes,
                         std::size_t limit) {
-    std::string text;
-    if (content.type == link::ContentType::Message) {
-        const auto shown = bytes.first(std::min(bytes.size(), limit + 1));
-        text.assign(shown.begin(), shown.end());
-    } else {
-        text = content.name.empty() ? "Data" : content.name;
-    }
-    std::ranges::replace_if(
-        text, [](char c) { return static_cast<unsigned char>(c) < 0x20U || c == '\x7F'; }, ' ');
-    return cutText(text, limit);
+    if (content.type != link::ContentType::Message)
+        bytes = bytesOf(content.name.empty() ? std::string_view("Data") : content.name);
+    const std::size_t taken = cutAt(bytes, limit);
+    std::string text = writtenOut(bytes.first(taken));
+    std::ranges::replace_if(text, [](char c) { return c == '\t' || c == '\n'; }, ' ');
+    return taken < bytes.size() ? text + "..." : text;
 }
 
 std::string cutText(const std::string& text, std::size_t limit) {
-    if (text.size() <= limit) return text;
-    std::size_t end = limit;
-    while (end > 0 && continues(text[end]))
-        --end;
-    return text.substr(0, end) + "...";
+    const std::size_t taken = cutAt(bytesOf(text), limit);
+    return taken < text.size() ? text.substr(0, taken) + "..." : text;
 }
 
 }  // namespace ultra::app

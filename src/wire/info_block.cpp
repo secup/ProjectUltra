@@ -68,6 +68,26 @@ void whitenContent(std::span<std::uint8_t> bytes, std::span<const std::uint8_t> 
     if (bytes.size() > kHeadBytes) xorStream(bytes.subspan(kHeadBytes), bodySeed(plain_head));
 }
 
+// The product of two polynomials modulo the CRC's, reflected: x^0 is the top bit.
+constexpr std::uint32_t timesModulo(std::uint32_t a, std::uint32_t b) {
+    std::uint32_t product = 0;
+    for (std::uint32_t term = std::uint32_t{1} << 31; term != 0; term >>= 1) {
+        if ((a & term) != 0) product ^= b;
+        b = (b >> 1) ^ ((b & 1U) != 0 ? kCrc32cPolynomial : 0U);
+    }
+    return product;
+}
+
+// x^(8 * 2^k) modulo the polynomial: what 2^k zero bytes behind it do to a checksum.
+constexpr std::array<std::uint32_t, 32> zeroBytePowers() {
+    std::array<std::uint32_t, 32> powers{std::uint32_t{1} << (31 - 8)};
+    for (std::size_t k = 1; k < powers.size(); ++k)
+        powers[k] = timesModulo(powers[k - 1], powers[k - 1]);
+    return powers;
+}
+
+constexpr std::array<std::uint32_t, 32> kZeroBytes = zeroBytePowers();
+
 }  // namespace
 
 void whiten(std::span<std::uint8_t> bytes) {
@@ -75,10 +95,24 @@ void whiten(std::span<std::uint8_t> bytes) {
 }
 
 std::uint32_t crc32c(std::span<const std::uint8_t> bytes) {
-    std::uint32_t crc = 0xFFFFFFFFU;
+    return crc32cAfter(0, bytes);
+}
+
+std::uint32_t crc32cAfter(std::uint32_t before, std::span<const std::uint8_t> bytes) {
+    std::uint32_t crc = before ^ 0xFFFFFFFFU;
     for (const std::uint8_t b : bytes)
         crc = (crc >> 8) ^ kCrcTable[(crc ^ b) & 0xFFU];
     return crc ^ 0xFFFFFFFFU;
+}
+
+// The checksum of two parts is the first one's times x^(8 n), n the second one's bytes, plus the
+// second one's: the initial and the final value cancel out.
+std::uint32_t crc32cOfLast(std::uint32_t whole, std::uint32_t front, std::uint32_t count) {
+    for (const std::uint32_t power : kZeroBytes) {
+        if ((count & 1U) != 0) front = timesModulo(front, power);
+        count >>= 1;
+    }
+    return whole ^ front;
 }
 
 void sealInfoBlock(std::span<const std::uint8_t> content, std::uint32_t key,

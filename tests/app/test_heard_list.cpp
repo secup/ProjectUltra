@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -41,6 +42,17 @@ monitor::ItemRead itemOf(std::uint16_t turn, std::uint32_t end, std::size_t byte
             .described = false};
 }
 
+monitor::CallRecord callOf(monitor::CallNumber number, double last,
+                           std::optional<monitor::CallEnd> end = {}) {
+    return {.number = number,
+            .band = Band::Wide,
+            .caller = kSender,
+            .callee = wire::StationHash{0x654321},
+            .first = samplesFromSeconds(80.0),
+            .last = samplesFromSeconds(last),
+            .end = end};
+}
+
 monitor::ItemDescribed nameOf(std::uint16_t turn, std::uint32_t end, const std::string& name) {
     return {.what = {.end = end, .metadata = {.type = link::ContentType::File, .name = name}},
             .turn = turn};
@@ -61,32 +73,26 @@ ULTRA_TEST(aLateNameGoesToItsOwnItem) {
           "photo.jpg");
     CHECK(!std::get<monitor::ItemRead>(list.lines()[0].heard.what).described);
     // The other is given up on once its call has ended.
-    list.add(heardAt(93.0, monitor::CallEnded{monitor::CallEnd::Lost}), kClock);
+    list.add(callOf(1, 93.0, monitor::CallEnd::Lost), kClock);
     CHECK(list.takeItems() == std::vector<std::uint64_t>{0});
     CHECK(list.takeItems().empty());
+    // One read only then, its key known late, waits for nothing.
+    list.add(heardAt(85.0, itemOf(2, 50)), kClock);
+    list.add(callOf(1, 93.0, monitor::CallEnd::Disconnected), kClock);
+    CHECK(list.takeItems() == std::vector<std::uint64_t>{2});
 }
 
 ULTRA_TEST(theSpeedOnTheAirIsTheLatestCallsUntilItEnds) {
     HeardList list;
-    const auto record = [](monitor::CallNumber number, double last) {
-        return monitor::CallRecord{.number = number,
-                                   .band = Band::Wide,
-                                   .caller = kSender,
-                                   .callee = wire::StationHash{0x654321},
-                                   .first = samplesFromSeconds(80.0),
-                                   .last = samplesFromSeconds(last)};
-    };
-    list.add(record(1, 90.0), kClock);
+    list.add(callOf(1, 90.0), kClock);
     CHECK(!list.rungNow());  // no data yet
     list.add(heardAt(90.0, monitor::BurstHeard{.rung = RungCode{5}, .members = 2}), kClock);
     list.add(heardAt(91.0, monitor::Unread{}), kClock);
     CHECK(list.rungNow() == RungCode{5});
-    list.add(record(2, 95.0), kClock);
+    list.add(callOf(2, 95.0), kClock);
     list.add(heardAt(95.0, monitor::BurstHeard{.rung = RungCode{7}, .members = 2}, 2), kClock);
     CHECK(list.rungNow() == RungCode{7});
-    monitor::CallRecord ended = record(2, 96.0);
-    ended.end = monitor::CallEnd::Disconnected;
-    list.add(ended, kClock);
+    list.add(callOf(2, 96.0, monitor::CallEnd::Disconnected), kClock);
     CHECK(list.rungNow() == RungCode{5});
     list.close();
     CHECK(!list.rungNow());

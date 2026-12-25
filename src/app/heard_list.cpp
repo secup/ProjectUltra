@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <ranges>
 #include <utility>
@@ -23,6 +24,19 @@ std::optional<RungCode> rungOf(const monitor::Heard& heard) {
     return {};
 }
 
+// A station by what was heard of it before and what is told now, which may be of an earlier time: a
+// block is opened minutes late once its key is known.
+HeardList::Station latestOf(const HeardList::Station& before, const HeardList::Station& now) {
+    const bool late = now.heard_at < before.heard_at;
+    HeardList::Station latest = late ? before : now;
+    const HeardList::Station& other = late ? now : before;
+    if (!std::isfinite(latest.snr_db)) latest.snr_db = other.snr_db;
+    if (!std::isfinite(latest.cfo_hz)) latest.cfo_hz = other.cfo_hz;
+    if (!latest.rung) latest.rung = other.rung;
+    latest.best_snr_db = std::fmax(before.best_snr_db, now.best_snr_db);
+    return latest;
+}
+
 }  // namespace
 
 std::chrono::system_clock::time_point AirClock::of(SampleTime at) const {
@@ -32,8 +46,7 @@ std::chrono::system_clock::time_point AirClock::of(SampleTime at) const {
 
 void HeardList::add(monitor::Heard heard, const AirClock& clock) {
     if (heard.call != monitor::kNoCall) heard.call += before_;
-    if (describe(heard)) return;
-    const bool ends = std::holds_alternative<monitor::CallEnded>(heard.what);
+    if (describe(heard) || resume(heard)) return;
     const Line& line =
         place({.id = next_id_++, .at = clock.of(heard.at), .heard = std::move(heard)});
     if (const auto* read = std::get_if<monitor::ItemRead>(&line.heard.what)) {
@@ -47,7 +60,6 @@ void HeardList::add(monitor::Heard heard, const AirClock& clock) {
             noteName(ident->station);
             noteName(ident->peer);
         }
-    if (ends) settle(line.heard.call);
     drop();
 }
 
@@ -63,6 +75,7 @@ void HeardList::add(const monitor::CallRecord& record, const AirClock& clock) {
     known->record = record;
     known->record.number = number;
     known->last = clock.of(record.last);
+    if (record.end) settle(number);
     if (calls_.size() > kMaxCalls) calls_.pop_front();
 }
 
@@ -81,6 +94,8 @@ void HeardList::close() {
         if (!call.record.end) call.record.end = monitor::CallEnd::Lost;
         before_ = std::max(before_, call.record.number);
     }
+    for (Station& station : stations_)
+        station.heard_at = std::numeric_limits<SampleTime>::min();
     settle();
 }
 
@@ -99,7 +114,18 @@ void HeardList::clear() {
 }
 
 void HeardList::noteName(const std::optional<wire::Callsign>& callsign) {
-    if (callsign) said_.insert(wire::hashCallsign(*callsign).value);
+    if (!callsign || std::ranges::find(said_, *callsign) != said_.end()) return;
+    said_.push_back(*callsign);
+    names_.insert(names_.begin(), *callsign);
+}
+
+void HeardList::setNames(std::vector<wire::Callsign> names) {
+    names_.assign(said_.rbegin(), said_.rend());
+    names_.insert(names_.end(), names.rbegin(), names.rend());
+}
+
+bool HeardList::remembered(wire::StationHash station) const {
+    return std::ranges::count(said_, station, wire::hashCallsign) != 1;
 }
 
 std::vector<std::uint64_t> HeardList::takeItems() {
@@ -131,17 +157,29 @@ void HeardList::noteStation(const Line& line) {
                     .snr_db = heard.snr_db,
                     .cfo_hz = heard.cfo_hz,
                     .best_snr_db = heard.snr_db,
-                    .rung = rungOf(heard)};
+                    .rung = rungOf(heard),
+                    .heard_at = heard.at};
     const auto known = std::ranges::find(stations_, heard.from, &Station::hash);
     if (known != stations_.end()) {
-        if (!std::isfinite(station.snr_db)) station.snr_db = known->snr_db;
-        if (!std::isfinite(station.cfo_hz)) station.cfo_hz = known->cfo_hz;
-        station.best_snr_db = std::fmax(known->best_snr_db, station.best_snr_db);
-        if (!station.rung) station.rung = known->rung;
+        const Station before = *known;
         stations_.erase(known);
+        station = latestOf(before, station);
     }
-    stations_.push_back(station);
+    const auto later = std::ranges::find_if(
+        stations_, [&](const Station& other) { return other.last > station.last; });
+    stations_.insert(later, station);
     if (stations_.size() > kMaxStations) stations_.erase(stations_.begin());
+}
+
+// True for the word that a call goes on: what was told as another call is its own.
+bool HeardList::resume(const monitor::Heard& heard) {
+    const auto* resumed = std::get_if<monitor::CallResumed>(&heard.what);
+    if (resumed == nullptr) return false;
+    const monitor::CallNumber was = resumed->was + before_;
+    for (Line& line : lines_)
+        if (line.heard.call == was) line.heard.call = heard.call;
+    std::erase_if(calls_, [was](const Call& call) { return call.record.number == was; });
+    return true;
 }
 
 // True when it said what an item told before is, and so needs no line.
