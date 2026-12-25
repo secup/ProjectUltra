@@ -172,6 +172,28 @@ ULTRA_TEST(aRememberedCalleeOpensAnyFrameOfItsCall) {
     CHECK(ring.ofEarlierData(wire::dataKey(pair, kSeq)).has_value());
 }
 
+// A TurnOver read wrongly shows a key and a turn that are none of the call's: the right candidate
+// still opens its DATA. And what is looked through for a late key is bounded, whatever turn is
+// said.
+ULTRA_TEST(aWrongTurnMovesNoOtherCandidate) {
+    const std::uint32_t right = keyBetween(caller(), callee());
+    KeyRing ring;
+    ring.learn(request(60), right);
+    wire::ControlFrame wrong = request(0);
+    wrong.body = wire::TurnOver{.word = wire::TurnWord::Grant,
+                                .turn = 300,
+                                .attempt = 1,
+                                .rung = RungCode{6},
+                                .deaf_after_ms = 100};
+    ring.learn(wrong, right ^ 5U);
+    CHECK(ring.ofData(wire::dataKey(right, kSeq)).has_value());
+    const auto earlier = [&](unsigned turn) {
+        const auto of = static_cast<std::uint16_t>(turn);
+        return ring.ofEarlierData(wire::dataKey(wire::turnPairKey(right ^ 5U, of), kSeq));
+    };
+    CHECK(earlier(300) && earlier(300 - 256) && !earlier(300 - 257));
+}
+
 // The search from one direction's key finds the callee's, and the seq table a call's seq once two
 // blocks fit it.
 ULTRA_TEST(whatTheOpeningWouldHaveShownIsFound) {

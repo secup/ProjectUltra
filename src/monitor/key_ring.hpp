@@ -60,6 +60,11 @@ class KeyRing {
     // Turns tried past the latest heard, on a call's proven keys: a turn costs a Grant and either
     // an Empty or a burst, so this many pass only while the listener misses all of them.
     static constexpr std::uint16_t kTurnsAhead = 3;
+    // Turns tried before the latest heard, for what was held back: more than pass between two
+    // Idents of a station, ten minutes at most (session.md) and either would have opened it, since
+    // a turn is a transmission of each end. Each one tried costs every block held another 2^-32
+    // too.
+    static constexpr std::uint16_t kTurnsBack = 256;
 
     // The keys a decoded control frame shows, its block's own `key` (wire::keyOfBlock); true when
     // one was new.
@@ -69,7 +74,7 @@ class KeyRing {
     bool addBoth(const CallId& call, std::uint32_t callee_key, bool proven);
 
     // The key a DATA block, or a control frame of this sender and receiver, was sealed with, in the
-    // turn it was. `ofEarlierData` looks through every turn the call has had.
+    // turn it was. `ofEarlierData` also looks through the turns before (kTurnsBack).
     std::optional<PathKey> ofData(std::uint32_t key) const;
     std::optional<PathKey> ofEarlierData(std::uint32_t key) const;
     std::optional<PathKey> ofControl(const wire::ControlFrame& frame, std::uint32_t key) const;
@@ -89,7 +94,7 @@ class KeyRing {
     bool add(const PathKey& key);
     std::optional<PathKey> named(const wire::ControlFrame& frame, std::uint32_t key) const;
     bool learnMidCall(const wire::ControlFrame& frame, PathKey shown);
-    void reachTurn(const CallId& call, std::uint16_t turn);
+    void reachTurn(const PathKey& shown);
     void makeRoom();
     bool learnIdent(const wire::ControlFrame& frame, const wire::Ident& ident);
 
