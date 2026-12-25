@@ -22,17 +22,17 @@ Word drawCaller(const Caller& caller) {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, kCallerBack);
     if (ImGui::BeginChild("caller", {0.0F, 0.0F},
                           ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY)) {
-        const float buttons_at = rightEdge() - em(15.0F);
+        const float refuse_at = rightEdge() - em(7.0F);
         ImGui::AlignTextToFramePadding();
         heading((caller.name + " is calling").c_str());
         ImGui::SameLine(em(14.0F));
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(callerText(caller).c_str());
-        ImGui::SameLine(buttons_at);
-        ImGui::BeginDisabled(caller.accepted);
-        if (ImGui::Button("Accept", {em(7.0F), 0.0F})) word = Word::Accept;
-        ImGui::EndDisabled();
-        ImGui::SameLine();
+        if (!caller.accepted) {
+            ImGui::SameLine(refuse_at - em(8.0F));
+            if (ImGui::Button("Accept", {em(7.0F), 0.0F})) word = Word::Accept;
+        }
+        ImGui::SameLine(refuse_at);
         if (ImGui::Button("Refuse", {em(7.0F), 0.0F})) word = Word::Refuse;
     }
     ImGui::EndChild();
