@@ -28,54 +28,46 @@ LogEntry entryOf(const std::string& text) {
 }  // namespace
 
 ULTRA_TEST(aStationsHeadlineIsWhatItDoesNow) {
-    constexpr auto kAnswers = session::Answering::Automatic;
-    CHECK(headlineOf(stationThat(Power::Off, CallPhase::Idle), kAnswers).state ==
-          StationState::Off);
-    const Headline listening =
-        headlineOf(stationThat(Power::On, CallPhase::Idle), session::Answering::Off);
-    CHECK(listening.state == StationState::Listening &&
-          listening.detail == "Does not answer calls");
-    CHECK(headlineOf(stationThat(Power::On, CallPhase::Idle), session::Answering::Ask).detail ==
-          "Asks you before it answers a call");
-    CHECK(headlineOf(stationThat(Power::On, CallPhase::Calling), kAnswers).text == "Calling W1AW");
-    const Headline contact = headlineOf(stationThat(Power::On, CallPhase::Connected), kAnswers);
-    CHECK(contact.state == StationState::InContact && contact.text == "In contact with W1AW");
+    CHECK(headlineOf(stationThat(Power::Off, CallPhase::Idle)).state == StationState::Off);
+    const Headline listening = headlineOf(stationThat(Power::On, CallPhase::Idle));
+    CHECK(listening.state == StationState::Listening && listening.detail.empty());
+    CHECK(headlineOf(stationThat(Power::On, CallPhase::Calling)).text == "Calling W1AW");
+    const Headline contact = headlineOf(stationThat(Power::On, CallPhase::Connected));
+    CHECK(contact.state == StationState::InContact && contact.text == "Connected to W1AW");
     // On the air comes before all else, and says with whom.
-    const Headline keyed = headlineOf(stationThat(Power::On, CallPhase::Connected, true), kAnswers);
+    const Headline keyed = headlineOf(stationThat(Power::On, CallPhase::Connected, true));
     CHECK(keyed.state == StationState::Transmitting && keyed.detail == contact.text);
-    CHECK(headlineOf(stationThat(Power::Stopping, CallPhase::Connected, true), kAnswers).state ==
+    CHECK(headlineOf(stationThat(Power::Stopping, CallPhase::Connected, true)).state ==
           StationState::Transmitting);
-    CHECK(headlineOf(stationThat(Power::Stopping, CallPhase::Connected), kAnswers).state ==
+    CHECK(headlineOf(stationThat(Power::Stopping, CallPhase::Connected)).state ==
           StationState::Stopping);
     StationSnapshot unnamed = stationThat(Power::On, CallPhase::Connected);
     unnamed.call.peer.clear();
-    CHECK(headlineOf(unnamed, kAnswers).text == "In contact with a station not known by name");
+    CHECK(headlineOf(unnamed).text == "Connected to Unknown Station");
 }
 
 ULTRA_TEST(theFrequencyIsNeverCalledFree) {
-    constexpr auto kAnswers = session::Answering::Automatic;
     rx::ChannelReading clear;
     clear.use = rx::ChannelUse::Clear;
-    CHECK(heardText({}).empty() && heardText(clear) == "nothing heard");
+    CHECK(channelText({}).empty() && channelText(clear) == "No Signal Heard");
     rx::ChannelReading busy;
     busy.use = rx::ChannelUse::Busy;
     busy.signal = rx::HeardSignal{
         .kind = rx::ChannelSignal::Line, .frequency_hz = 1450.2, .over_noise_db = 12.1};
-    CHECK(heardText(busy) == "in use, 1450 Hz, 12 dB over the noise");
+    CHECK(channelText(busy) == "Channel Busy: 1450 Hz, 12 dB over the noise");
     StationSnapshot calling = stationThat(Power::On, CallPhase::Calling);
     CHECK(waitingText(calling).empty());
     calling.frequency = {.reading = busy, .waiting_s = 8.0};
-    CHECK(waitingText(calling) ==
-          "Waiting: the frequency is in use, 1450 Hz, 12 dB over the noise, for 8 s");
+    CHECK(waitingText(calling) == "Channel Busy, 8 s");
     calling.frequency = {.reading = clear, .waiting_s = 9.0};
-    CHECK(headlineOf(calling, kAnswers).detail == "Waiting: it listens a moment longer");
+    CHECK(headlineOf(calling).detail == "Checking Channel");
     // In no call it is the ID that waits, and a signal may have no frequency of its own.
     busy.signal =
         rx::HeardSignal{.kind = rx::ChannelSignal::Ofdm, .frequency_hz = {}, .over_noise_db = {}};
+    CHECK(channelText(busy) == "Channel Busy: modem signal");
     StationSnapshot owing = stationThat(Power::On, CallPhase::Idle);
     owing.frequency = {.reading = busy, .waiting_s = 3.0};
-    CHECK(headlineOf(owing, kAnswers).detail ==
-          "The station ID waits: the frequency is in use, another modem like this one, for 3 s");
+    CHECK(headlineOf(owing).detail == "Station ID Pending: Channel Busy, 3 s");
 }
 
 ULTRA_TEST(aRecordingSaysWhatItLacks) {
@@ -102,7 +94,7 @@ ULTRA_TEST(sizesTimesAndNumbersReadPlainly) {
           "07:05");
     CHECK(numberText(3.14159, 1, true) == "+3.1" && numberText(-2.0, 0) == "-2");
     CHECK(numberText(-0.04, 1) == "0.0" && numberText(-0.06, 1) == "-0.1");
-    CHECK(sentence("the station is off") == "The station is off." && sentence("").empty());
+    CHECK(sentence("station is off") == "Station is off." && sentence("").empty());
 }
 
 ULTRA_TEST(aMemberTellsHowItWasReceived) {
@@ -111,7 +103,13 @@ ULTRA_TEST(aMemberTellsHowItWasReceived) {
     CHECK(memberText(member) == "16QAM, not decoded");
     member.evm_db = -17.6;
     member.decoded = true;
-    CHECK(memberText(member) == "16QAM, error -18 dB, decoded");
+    CHECK(memberText(member) == "16QAM, EVM -18 dB, decoded");
+}
+
+ULTRA_TEST(aSpeedIsWhatWasMeasuredOnceItWas) {
+    CHECK(speedText({}).empty());
+    CHECK(speedText({.rung_bps = 2400.4, .measured_bps = {}}) == "up to 2400 bps");
+    CHECK(speedText({.rung_bps = 2400.4, .measured_bps = 1849.6}) == "1850 bps");
 }
 
 ULTRA_TEST(anEmptyConstellationSaysWhy) {
@@ -120,8 +118,8 @@ ULTRA_TEST(anEmptyConstellationSaysWhy) {
     call.rung = RungCode{1};
     CHECK(noMemberText(call, true) == "Not OFDM" && noMemberText(call, false).empty());
     call.rung = RungCode{9};
-    CHECK(noMemberText(call, true) == "Nothing\nreceived now");
-    CHECK(noMemberText(call, false) == "Nothing\nreceived now");
+    CHECK(noMemberText(call, true) == "No signal");
+    CHECK(noMemberText(call, false) == "No signal");
 }
 
 ULTRA_TEST(theSoundCardsAreNamedOnceOrEachOnItsLine) {
@@ -129,7 +127,7 @@ ULTRA_TEST(theSoundCardsAreNamedOnceOrEachOnItsLine) {
     on.capture = on.playback = "USB Audio CODEC";
     CHECK(soundText(on) == "USB Audio CODEC");
     on.playback = "Speakers (USB Audio CODEC)";
-    CHECK(soundText(on) == "In: USB Audio CODEC\nOut: Speakers (USB Audio CODEC)");
+    CHECK(soundText(on) == "Input: USB Audio CODEC\nOutput: Speakers (USB Audio CODEC)");
 }
 
 ULTRA_TEST(aSummaryIsOneLineCutBetweenCharacters) {
@@ -149,8 +147,8 @@ ULTRA_TEST(anEntryTellsHowItEnded) {
     entry.direction = Direction::Received;
     CHECK(progressText(entry) == "Received");
     entry.progress = Progress::Failed;
-    entry.why = "too little got through";
-    CHECK(progressText(entry) == "Failed: too little got through");
+    entry.why = "link too weak";
+    CHECK(progressText(entry) == "Failed: link too weak");
 }
 
 }  // namespace ultra::app

@@ -20,7 +20,7 @@ bool isFinished(const LogEntry& entry) {
 
 std::optional<wire::Callsign> stationNamed(const std::string& text, std::string& error) {
     const std::optional<wire::Callsign> callsign = wire::makeCallsign(text);
-    if (!callsign) error = "\"" + text + "\" is not a valid callsign";
+    if (!callsign) error = "invalid callsign \"" + text + "\"";
     return callsign;
 }
 

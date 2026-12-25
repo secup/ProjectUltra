@@ -63,8 +63,8 @@ std::vector<HeardItem> heardItems(const HeardList& heard) {
 
 std::string itemName(const HeardItem& item, std::size_t limit) {
     const monitor::ItemRead* const read = item.read();
-    if (read == nullptr) return item.going_on ? "Under way" : "Not whole";
-    if (!read->described) return "Name and type not heard";
+    if (read == nullptr) return item.going_on ? "Receiving" : "Incomplete";
+    if (!read->described) return "Name unknown";
     return summaryText(read->item.metadata, read->item.bytes, limit);
 }
 
@@ -75,14 +75,14 @@ std::string itemSize(const HeardItem& item) {
 
 std::string itemState(const HeardItem& item) {
     if (item.line != nullptr) {
-        if (item.line->saved.empty()) return "Checked";
-        return item.line->on_disk ? "Checked, saved" : "Checked, not saved";
+        if (item.line->saved.empty()) return "Verified";
+        return item.line->on_disk ? "Verified, saved" : "Verified, not saved";
     }
     const monitor::StreamRecord& part = *item.part;
-    std::string text = "Its size was not heard";
+    std::string text = "Size unknown";
     if (part.total)
-        text = std::to_string(100 * std::min(part.held, *part.total) / *part.total) + " % heard";
-    return text + (item.going_on ? " so far" : ", not checked");
+        text = std::to_string(100 * std::min(part.held, *part.total) / *part.total) + " %";
+    return text + (item.going_on ? "" : ", unverified");
 }
 
 }  // namespace ultra::app

@@ -162,7 +162,8 @@ struct HostPlan {
     std::filesystem::path received_to;  // empty: files from the air are not kept
 };
 std::optional<HostPlan> planHost(const OperatorSettings& settings, std::string& error,
-                                 const SettingsSource& source = {});
+                                 const SettingsSource& source = {},
+                                 std::vector<std::string>* fields = nullptr);
 
 // The radio alone, by the same check, whatever else is not set yet: `longest_key_down` is the
 // caller's to say.

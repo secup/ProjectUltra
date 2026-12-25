@@ -18,7 +18,7 @@ ULTRA_TEST(theMonitorNeedsOnlyACardToHear) {
     std::vector<std::string> fields;
     CHECK(!planMonitor(settings, error, {}, &fields));  // never a device nobody chose
     CHECK(fields == std::vector<std::string>{"capture"});
-    CHECK(error == "no sound card input is chosen");
+    CHECK(error == "no audio input selected");
     settings.capture = "the radio";
     settings.playback = "gone";
     const auto plan = planMonitor(settings, error);

@@ -31,10 +31,10 @@
 namespace ultra::app {
 
 inline constexpr const char* kUnkeyFirst =
-    "the radio may still be transmitting: unkey it by hand, then confirm it";
-inline constexpr const char* kBeingTested = "the radio is being tested";
-inline constexpr const char* kConnecting = "the radio is still being connected";
-inline constexpr const char* kOnlyListens = "the station only listens now: stop that first";
+    "radio may be transmitting, unkey it manually and confirm";
+inline constexpr const char* kBeingTested = "PTT test in progress";
+inline constexpr const char* kConnecting = "still connecting to the radio";
+inline constexpr const char* kOnlyListens = "not available in Monitor mode";
 
 enum class Power : std::uint8_t {
     Off,

@@ -53,11 +53,11 @@ ULTRA_TEST(settingsThatCannotWorkAreRefusedInPlainWords) {
         models, [](const RadioModel& m) { return m.port == RadioPort::Serial && !m.keys_by_cat; });
     CHECK(serial != models.end() && deaf != models.end());
     const Opened unknown({.model = -5});
-    CHECK(!unknown && unknown.error.find("does not know") != std::string::npos);
+    CHECK(!unknown && unknown.error.find("unknown to") != std::string::npos);
     const Opened portless({.model = serial->number});
     CHECK(!portless && portless.error.find("no serial port") != std::string::npos);
     const Opened mute({.model = deaf->number, .port = "no-such-port"});
-    CHECK(!mute && mute.error.find("cannot key") != std::string::npos);
+    CHECK(!mute && mute.error.find("no PTT by CAT") != std::string::npos);
     const Opened lineless({.model = kRigctld, .keying = RadioKeying::Rts});
     CHECK(!lineless && lineless.error.find("no serial port") != std::string::npos);
 }
@@ -144,10 +144,10 @@ ULTRA_TEST(theInputIsChosenOnlyWhereTheRadioCan) {
     const auto& models = radioModels();
     CHECK(std::ranges::count_if(models, &RadioModel::chooses_audio) > 5);
     const Opened dummy({.model = dummyRadio(), .audio = RadioAudio::Data});
-    CHECK(!dummy && dummy.error.find("audio input") != std::string::npos);
+    CHECK(!dummy && dummy.error.find("audio source") != std::string::npos);
     const Opened lines(
         {.model = kRigctld, .keying = RadioKeying::Elsewhere, .audio = RadioAudio::Data});
-    CHECK(!lines && lines.error.find("CAT does not key") != std::string::npos);
+    CHECK(!lines && lines.error.find("without PTT by CAT") != std::string::npos);
 }
 
 ULTRA_TEST(aRefusedKeyUpIsReportedAndTheConnectionKept) {

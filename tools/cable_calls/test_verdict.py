@@ -7,10 +7,10 @@ from verdict import Sent
 
 LINE = "received N0AAA 1.bin 00ff"
 SENDER = ["item 0 queued ", "notice calling N0BBB", "call calling", "keyed", "released",
-          "item 0 sending ", "notice connected to N0BBB", "notice the call with N0BBB ended",
+          "item 0 sending ", "notice connected to N0BBB", "notice disconnected from N0BBB",
           "item 0 delivered ", "call idle"]
 RECEIVER = ["notice connected to N0AAA", "call connected", LINE, "keyed", "released",
-            "notice the call with N0AAA ended", "call idle"]
+            "notice disconnected from N0AAA", "call idle"]
 
 
 def without(lines, *left_out):
@@ -40,7 +40,7 @@ class Faults(unittest.TestCase):
         self.assertIn("content arrived that was not sent so", self.faults(SENDER, changed))
 
     def test_no_end_and_two(self):
-        end = "notice the call with N0AAA ended"
+        end = "notice disconnected from N0AAA"
         self.assertEqual(self.faults(SENDER, without(RECEIVER, end)),
                          ["the receiver told 0 ends of the call"])
         self.assertEqual(self.faults(SENDER, [*RECEIVER, end]),
@@ -51,9 +51,9 @@ class Faults(unittest.TestCase):
                          ["the sender told: underruns 1", "the receiver told: terminating"])
 
     def test_a_station_stopped_half_way(self):
-        lost = "nothing more was heard from the other station"
+        lost = "connection lost"
         sender = ["notice calling N0BBB", f"item 0 failed {lost}",
-                  "notice the call with N0BBB ended"]
+                  "notice disconnected from N0BBB"]
         self.assertEqual(self.faults(sender, ["call connected"], "receiver"), [])
         self.assertEqual(len(self.faults(sender, RECEIVER)), 2)
         # The receipt may be what was lost, but never the end the station still there must tell.

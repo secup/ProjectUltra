@@ -68,8 +68,7 @@ ULTRA_TEST(theIdOwedAfterAStopGoesOnTheOperatorsWord) {
     // Other settings would forget it.
     CHECK(!on.a.configure(on.a.settings(), mid.error));
     CHECK(mid.error ==
-          "the station ID is not sent yet: send it, or turn the station off, before changing the "
-          "station's settings");
+          "station ID pending: send it or turn the station off before changing settings");
     CHECK(on.a.sendOwedIdent(mid.error));
     CHECK(on.runUntil(60.0, [&on] { return on.a.snapshot().transmitting; }));
     CHECK(on.runUntil(60.0, [&on] { return !on.a.snapshot().ident_owed; }));
@@ -127,7 +126,7 @@ ULTRA_TEST(aStopThatIsNotTakenTurnsTheStationOff) {
     CHECK(station.abort(mid.error));
     CHECK(station.snapshot().power == Power::Off && !station.snapshot().transmitting);
     CHECK(silentPeriod(mid.on.a_computer));
-    CHECK(!station.abort(mid.error) && mid.error == "the station is off");
+    CHECK(!station.abort(mid.error) && mid.error == "station is off");
 }
 
 ULTRA_TEST(aStopWhileTheStationIsStoppingEndsThatAtOnce) {
@@ -185,7 +184,7 @@ ULTRA_TEST(aCallUnderWayKeepsItsSettings) {
     OperatorSettings narrow = mid.on.a.settings();
     narrow.band = Band::Narrow;
     CHECK(!mid.on.a.configure(narrow, mid.error));
-    CHECK(mid.error == "end the call before changing the station's settings");
+    CHECK(mid.error == "disconnect before changing settings");
     CHECK(mid.on.a.settings().band == Band::Wide && mid.on.a.snapshot().transmitting);
 }
 

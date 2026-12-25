@@ -24,9 +24,9 @@ bool StationController::call(const std::string& to, std::string& error) {
     if (snapshot_.power == Power::Connecting)
         error = kConnecting;
     else if (snapshot_.power != Power::On)
-        error = "the station is off";
+        error = "station is off";
     else if (snapshot_.call.phase != CallPhase::Idle)
-        error = "a call is already up";
+        error = "already in a call";
     else if (snapshot_.may_transmit)
         error = kUnkeyFirst;
     else if (const std::string refused = outbox_.refusalOf(callsignText(*peer)); !refused.empty())
@@ -58,7 +58,7 @@ StationController::Placing StationController::place(const wire::Callsign& peer,
         return Placing::Refused;
     }
     if (!may_key) {
-        why = "the radio did not finish its last command";
+        why = "radio busy";
         return Placing::Waits;
     }
     if (!radio_->followDial(*core())) {
@@ -80,15 +80,15 @@ void StationController::placeWaiting() {
     const Waiting call = *waiting_;
     std::string why;
     if (core()->status().call != session::CallState::Idle) {
-        why = "another station's call came first";
+        why = "incoming call came first";
     } else if (Clock::now() >= call.until) {
-        why = "the radio did not finish its last command in time";
+        why = "no response from the radio in time";
     } else {
         const Placing placing = place(call.peer, call.number, why);
         if (placing == Placing::Placed) waiting_.reset();
         if (placing != Placing::Refused) return;
     }
-    refusal_ = callsignText(call.peer) + " was not called: " + why;
+    refusal_ = "call to " + callsignText(call.peer) + " failed: " + why;
     dropWaiting(CallEnd::NotPlaced, why);
 }
 
@@ -100,7 +100,7 @@ void StationController::dropWaiting(CallEnd end, const std::string& why) {
 
 bool StationController::hangUp(std::string& error) {
     if (snapshot_.power != Power::On) {
-        error = "the station is off";
+        error = "station is off";
         return false;
     }
     if (waiting_) {
@@ -120,7 +120,7 @@ bool StationController::hangUp(std::string& error) {
 
 bool StationController::abort(std::string& error) {
     if (snapshot_.power == Power::Off) {
-        error = "the station is off";
+        error = "station is off";
         return false;
     }
     // Its radio is being reached or tested: nothing goes out, or for a moment only.
@@ -144,13 +144,13 @@ bool StationController::abort(std::string& error) {
 
 bool StationController::sendOwedIdent(std::string& error) {
     if (snapshot_.power != Power::On) {
-        error = "the station is off";
+        error = "station is off";
         return false;
     }
     ident_waits_ = true;
     ident_until_ = core()->now() + kIdentWish;
     sendWaitingIdent();
-    tracker_.notice("the station ID goes out, if it is owed, once nobody is heard");
+    tracker_.notice("station ID requested: sent once the channel is clear");
     return true;
 }
 
@@ -162,15 +162,15 @@ void StationController::sendWaitingIdent() {
 
 bool StationController::callAnyway(std::string& error) {
     if (snapshot_.call.phase != CallPhase::Calling)
-        error = "no call is being placed";
+        error = "no call in progress";
     else if (waiting_)
-        error = "the call waits for the radio, and not for the frequency";
+        error = "call waiting for the radio, not the channel";
     else {
         // The radio may be read while the call waits: that ends first, or the call loses its start.
         station_->opens(false);
         anyway_waits_ = true;
         callAnywayOnceReady();
-        tracker_.notice("calling whatever is heard on the frequency");
+        tracker_.notice("channel check skipped");
         return true;
     }
     return false;
@@ -187,13 +187,13 @@ void StationController::giveUpUnderAlarm() {
     if (snapshot_.call.phase != CallPhase::Calling || !core()->hangUp()) return;
     station_->opens(false);
     anyway_waits_ = false;
-    refusal_ = snapshot_.call.peer + " was not called: " + kUnkeyFirst;
+    refusal_ = "call to " + snapshot_.call.peer + " failed: " + kUnkeyFirst;
     tracker_.hungUp(CallEnd::NotPlaced, kUnkeyFirst);
 }
 
 bool StationController::setAnswering(session::Answering answering, std::string& error) {
     if (snapshot_.power == Power::Stopping) {
-        error = "the station is stopping";
+        error = "station is stopping";
         return false;
     }
     if (begun_ && !core()->takeCalls(answering)) {
@@ -208,7 +208,7 @@ bool StationController::setAnswering(session::Answering answering, std::string& 
 bool StationController::acceptCall(const Offer& offer, std::string& error) {
     const Caller* const waiting = callers_.find(offer);
     if (waiting == nullptr)
-        error = offer.caller + " is not calling any more";
+        error = offer.caller + " is no longer calling";
     else if (!core()->acceptCall(waiting->callsign, offer.seq, offer.band))
         error = kStationBusy;
     else {
@@ -221,7 +221,7 @@ bool StationController::acceptCall(const Offer& offer, std::string& error) {
 bool StationController::refuseCall(const Offer& offer, std::string& error) {
     const Caller* const waiting = callers_.find(offer);
     if (waiting == nullptr)
-        error = offer.caller + " is not calling any more";
+        error = offer.caller + " is no longer calling";
     else if (!core()->refuseCall(waiting->callsign, offer.seq, offer.band))
         error = kStationBusy;
     else {

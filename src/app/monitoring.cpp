@@ -38,7 +38,7 @@ bool Monitoring::start(std::string& error) {
     if (!plan || !station_.standAside(error)) return false;
     if (listen(*plan, error)) return true;
     std::string also;
-    if (!station_.comeBack(also)) error += "; the station did not come back: " + also;
+    if (!station_.comeBack(also)) error += "; station not restarted: " + also;
     return false;
 }
 
@@ -61,7 +61,7 @@ bool Monitoring::listen(const MonitorPlan& plan, std::string& error) {
                                                list_.names());
         if (plan.radio) reader_ = std::make_unique<RadioReader>(*plan.radio);
     } catch (const std::system_error& refused) {
-        error = std::string("the system refused the monitor its thread: ") + refused.what();
+        error = std::string("cannot start the monitor: ") + refused.what();
         listener_.reset();
         return false;
     }

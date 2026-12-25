@@ -17,10 +17,11 @@ SettingsPage pageOf(std::string_view setting) {
         return std::ranges::find(names, setting) != names.end();
     };
     if (on(kStation)) return SettingsPage::Station;
-    if (on(kSound)) return SettingsPage::Sound;
+    if (on(kSound)) return SettingsPage::Audio;
     if (setting.starts_with("duty_") || setting.starts_with("recording"))
         return SettingsPage::Limits;
     if (setting.starts_with("monitor_")) return SettingsPage::Monitor;
+    if (setting.starts_with("host_")) return SettingsPage::Tnc;
     return SettingsPage::Radio;
 }
 
@@ -34,7 +35,8 @@ PageFaults faultsIn(const OperatorSettings& settings) {
         // Listening asks for its input itself.
         OperatorSettings listening = settings;
         if (listening.capture.empty()) listening.capture = "any";
-        if (planMonitor(listening, error, {}, &fields)) return faults;
+        if (planMonitor(listening, error, {}, &fields) && planHost(settings, error, {}, &fields))
+            return faults;
     }
     for (const std::string& field : fields)
         faults.at(indexOf(pageOf(field))) = error;

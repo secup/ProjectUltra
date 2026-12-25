@@ -43,9 +43,8 @@ struct Waiting {
 ULTRA_TEST(aCallOnAQuietFrequencyGoesOutAtOnce) {
     ListeningStation on;
     const StationSnapshot& now = on.station.snapshot();
-    CHECK(headlineOf(now, on.station.answering()).detail ==
-          "Answers a station that calls. The frequency: nothing heard");
-    CHECK(!on.station.callAnyway(on.error) && on.error == "no call is being placed");
+    CHECK(headlineOf(now).detail == "No Signal Heard");
+    CHECK(!on.station.callAnyway(on.error) && on.error == "no call in progress");
     CHECK(on.station.call("W1AW", on.error));
     CHECK(on.hear(1.0, [&now] { return now.transmitting; }));
 }
@@ -55,12 +54,12 @@ ULTRA_TEST(aCallWaitsForTheFrequencyAndSaysWhatItHears) {
     ListeningStation& on = waiting.on;
     const StationSnapshot& now = on.station.snapshot();
     CHECK(now.call.phase == CallPhase::Calling && waiting.count(EventKind::Keyed) == 0);
-    const Headline headline = headlineOf(now, on.station.answering());
+    const Headline headline = headlineOf(now);
     CHECK(headline.text == "Calling W1AW");
-    CHECK(headline.detail.starts_with("Waiting: the frequency is in use, 14"));
-    CHECK(headline.detail.ends_with(" dB over the noise, for 8 s"));
+    CHECK(headline.detail == "Channel Busy, 8 s");
     CHECK(now.frequency && now.frequency->reading.signal &&
-          now.frequency->reading.signal->frequency_hz);
+          now.frequency->reading.signal->frequency_hz &&
+          channelText(now.frequency->reading).starts_with("Channel Busy: 14"));
     // The carrier ends: it goes by itself.
     on.air = Air::Quiet;
     CHECK(on.hear(20.0, [&now] { return now.transmitting; }));
@@ -82,7 +81,7 @@ ULTRA_TEST(aWaitingCallIsTakenBackWithNothingSent) {
     CHECK(on.station.snapshot().call.phase == CallPhase::Idle);
     CHECK(waiting.count(EventKind::Keyed) == 0 && waiting.count(EventKind::Ended) == 1);
     CHECK(waiting.told->back().end == CallEnd::HungUp && !on.station.snapshot().ident_owed);
-    CHECK(on.station.notices().back() == "the call to W1AW was taken back");
+    CHECK(on.station.notices().back() == "call to W1AW cancelled");
 }
 
 ULTRA_TEST(aCallWithNoSoundComingInSaysSo) {
@@ -94,8 +93,7 @@ ULTRA_TEST(aCallWithNoSoundComingInSaysSo) {
     CHECK(on.hear(30.0, [&on] { return on.station.snapshot().call.phase == CallPhase::Idle; }));
     CHECK(std::ranges::count(*told, EventKind::Keyed, &Event::kind) == 0);
     CHECK(told->back().kind == EventKind::Ended && told->back().end == CallEnd::NoAudio);
-    CHECK(on.station.notices().back() ==
-          "the call to W1AW was given up: no sound comes in, check the cable and the sound card");
+    CHECK(on.station.notices().back() == "call to W1AW failed: no audio input");
 }
 
 ULTRA_TEST(aStationThatDoesNotListenShowsNoFrequency) {

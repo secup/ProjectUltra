@@ -35,7 +35,7 @@ ULTRA_TEST(aModeTheRadioDidNotTakeIsSaid) {
     rigctld.mode_locked = true;
     tune_to("LSB");
     CHECK(!rigctld.lsb && net.radio().state().mode == "USB");
-    CHECK(net.radio().state().error.find("does not take LSB") != std::string::npos);
+    CHECK(net.radio().state().error.find("LSB not accepted") != std::string::npos);
     std::this_thread::sleep_for(std::chrono::milliseconds(600));
     const int before = rigctld.reads;
     net.keying().rest();  // the next reading by itself leaves the refusal standing
@@ -85,14 +85,14 @@ ULTRA_TEST(aRefusedModeStandsBeforeACall) {
     CHECK(net.radio().tune(3'590'000, "LSB"));
     finishWish(net);
     CHECK(net.radio().readyToCall());
-    CHECK(says(net, "does not take LSB"));
+    CHECK(says(net, "LSB not accepted"));
     // Nor does a call that cuts the look afterwards short hide it.
     CHECK(net.radio().tune(std::nullopt, "LSB"));
     std::this_thread::sleep_for(std::chrono::milliseconds(1'050));
     net.keying().rest();
     net.use = RadioUse::Station;
     net.keying().rest();
-    CHECK(!net.radio().state().busy && says(net, "does not take LSB"));
+    CHECK(!net.radio().state().busy && says(net, "LSB not accepted"));
 }
 
 // The frequency is set and the mode is not: the operator hears of both, until the next wish.
@@ -106,14 +106,14 @@ ULTRA_TEST(aTuneThatACallCutsInTwoSaysWhatIsMissing) {
     net.use = RadioUse::Station;
     net.keying().rest();
     CHECK(rigctld.hz == 3'590'000 && !rigctld.lsb && !net.radio().state().busy);
-    CHECK(says(net, "the mode LSB was not set"));
+    CHECK(says(net, "mode LSB not set"));
     net.use = RadioUse::Free;
     for (int i = 0; i < 4; ++i) {
         std::this_thread::sleep_for(kReadEvery);
         net.keying().rest();
     }
     CHECK(net.radio().state().frequency_hz == 3'590'000);
-    CHECK(says(net, "the mode LSB was not set"));
+    CHECK(says(net, "mode LSB not set"));
 }
 
 ULTRA_TEST(aModeTheRadioCannotTellIsNotCalledSet) {
@@ -142,10 +142,10 @@ ULTRA_TEST(aWishIsOneUntilItsLastAnswer) {
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
     CHECK(net.radio().state().busy && !net.radio().tune(7'100'000, "LSB"));
     line.join();
-    CHECK(!net.radio().state().busy && says(net, "does not answer"));
+    CHECK(!net.radio().state().busy && says(net, "no response"));
     rigctld.silent = false;
     net.keying().rest();  // it connects again: what the wish lacks is still told
-    CHECK(net.radio().state().connected && says(net, "does not answer"));
+    CHECK(net.radio().state().connected && says(net, "no response"));
 }
 
 // Over the wire: the connection lost at a read is made once, released and looked at, with callers

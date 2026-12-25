@@ -330,7 +330,7 @@ pieces.
   ([cable_calls](docs/design/tools.md#cable_calls)). Left: a run of hours, and two real sound cards,
   whose clocks differ.
 - Built: the library every frontend shares (docs/design/app.md): the operator's settings and their
-  file, the station's controller, the contact log. One channel of the sound input can be chosen, and
+  file, the station's controller, the contact log. One channel of the audio input can be chosen, and
   calls work with no latency set on sound paths of 20 to 300 ms there and back, simulated
   ([audio.md](docs/design/audio.md)). Left: both on real sound cards of each system.
 - The operator's guide (`packaging/GUIDE.txt`) has four tests in order: Windows over a USB sound card

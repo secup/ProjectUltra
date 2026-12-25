@@ -66,7 +66,7 @@ ULTRA_TEST(aDialRefusedForAnotherCallLeavesThatCallAndItsOwnQueueAlone) {
     CHECK(on.b.snapshot().call.phase == CallPhase::Connected);
     CHECK(on.a.call("K1ABC", error));
     CHECK(on.runUntil(
-        10.0, [&] { return told(on.a, "K1ABC was not called: another call was under way") == 1; }));
+        10.0, [&] { return told(on.a, "call to K1ABC failed: another call in progress") == 1; }));
     CHECK(on.a.snapshot().call.phase == CallPhase::Connected);
     CHECK(on.a.log().queued("K1ABC").size() == 1);
     CHECK(on.runUntilIdle(300.0));
@@ -84,7 +84,7 @@ ULTRA_TEST(aCrossedCallSaysSoAndCarriesOneSidesMessage) {
     StationController& yielded = receivedBy(on.a).empty() ? on.b : on.a;
     const StationController& caller = receivedBy(on.a).empty() ? on.a : on.b;
     const std::string other = &yielded == &on.a ? "W1AW" : "VE2ABC";
-    CHECK(told(yielded, other + " called at the same time: its call is answered first") == 1);
+    CHECK(told(yielded, "simultaneous call from " + other + " answered first") == 1);
     CHECK(told(yielded, "connected to " + other) == 1);
     CHECK(delivered(caller) && yielded.log().queued(other).size() == 1);
 }
@@ -99,8 +99,7 @@ ULTRA_TEST(aHangUpInMidTransferFailsWhatWasNotConfirmedAndSaysWhy) {
         100.0, [&on] { return on.a.log().entries().front().progress == Progress::Delivered; }));
     CHECK(on.a.hangUp(error) && on.runUntilIdle(300.0));
     const LogEntry& file = on.a.log().entries().back();
-    CHECK(file.progress == Progress::Failed &&
-          file.why == "you hung up before the other station confirmed it");
+    CHECK(file.progress == Progress::Failed && file.why == "disconnected before confirmation");
     CHECK(on.a.log().entries().front().progress == Progress::Delivered);
 }
 

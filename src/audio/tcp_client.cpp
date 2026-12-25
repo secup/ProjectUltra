@@ -64,7 +64,7 @@ std::shared_ptr<const TcpClient::Addresses> TcpClient::find(const std::string& h
     if (found->network.up &&
         getaddrinfo(host.c_str(), service.c_str(), &wanted, &found->first) == 0)
         return found;
-    error = "no such host: " + host;
+    error = "host not found: " + host;
     return nullptr;
 }
 
@@ -81,7 +81,7 @@ std::unique_ptr<TcpClient> TcpClient::connect(const Addresses& to, std::chrono::
         }
         closeHandle(handle);
     }
-    error = "nothing answers at " + to.name;
+    error = "no response from " + to.name;
     return nullptr;
 }
 

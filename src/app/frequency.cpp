@@ -74,8 +74,8 @@ std::optional<std::int64_t> frequencyOf(std::string_view text) {
 }
 
 std::string modeText(const std::string& mode) {
-    if (mode.starts_with("PKT") && mode.size() > 3) return mode.substr(3) + " data";
-    if (mode.starts_with("USBD") || mode.starts_with("LSBD")) return mode.substr(0, 3) + " data";
+    if (mode.starts_with("PKT") && mode.size() > 3) return mode.substr(3) + " Data";
+    if (mode.starts_with("USBD") || mode.starts_with("LSBD")) return mode.substr(0, 3) + " Data";
     return mode;
 }
 

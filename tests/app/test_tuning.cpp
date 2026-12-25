@@ -88,11 +88,11 @@ ULTRA_TEST(theTuningReadsAlikeAt500Hz) {
 }
 
 ULTRA_TEST(aStationFarOffIsWorthRetuning) {
-    CHECK(textAt(7.3) == "+7.3 Hz off, corrected");
-    CHECK(textAt(-7.3) == "-7.3 Hz off, corrected");
-    CHECK(textAt(kRetuneFromHz - 0.1) == "+49.9 Hz off, corrected");
-    CHECK(textAt(kRetuneFromHz + 0.1) == "+50.1 Hz off, retune");
-    CHECK(textAt(-62.0) == "-62.0 Hz off, retune");
+    CHECK(textAt(7.3) == "+7.3 Hz, corrected");
+    CHECK(textAt(-7.3) == "-7.3 Hz, corrected");
+    CHECK(textAt(kRetuneFromHz - 0.1) == "+49.9 Hz, corrected");
+    CHECK(textAt(kRetuneFromHz + 0.1) == "+50.1 Hz, retune");
+    CHECK(textAt(-62.0) == "-62.0 Hz, retune");
     CallStatus unheard = contactAt(0.0);
     unheard.cfo_hz.reset();
     CHECK(!tuningOf(unheard));

@@ -14,21 +14,21 @@ const char* reasonOf(engine::TransferEnd end) {
     switch (end) {
         case engine::TransferEnd::SendsSpent:
         case engine::TransferEnd::NoProgress:
-            return "too little got through";
+            return "link too weak";
         case engine::TransferEnd::LinkLost:
-            return "nothing more was heard from the other station";
+            return "connection lost";
         case engine::TransferEnd::FileCorrupt:
-            return "it arrived damaged";
+            return "data corrupted";
         case engine::TransferEnd::PeerClosed:
-            return "the other station ended the call";
+            return "disconnected by the other station";
         case engine::TransferEnd::HungUp:
-            return "you hung up before the other station confirmed it";
+            return "disconnected before confirmation";
         case engine::TransferEnd::PeerUnidentified:
-            return "the other station never gave its callsign";
+            return "other station not identified";
         case engine::TransferEnd::None:
             break;
     }
-    return "no reason given";
+    return "unknown reason";
 }
 
 }  // namespace
@@ -69,7 +69,7 @@ const CallTracker::Dial* CallTracker::calling() const {
 
 std::string CallTracker::shownStation(const engine::StationEvent& event) const {
     const std::string name = stationOf(event);
-    return name.empty() ? "a station not known by name" : name;
+    return name.empty() ? "unknown station" : name;
 }
 
 std::string CallTracker::stationOf(const engine::StationEvent& event) const {
@@ -144,17 +144,17 @@ void CallTracker::observe(const engine::StationEvent& event) {
             break;
         case Kind::IdentSettled:
             feed_.tell({.kind = EventKind::IdentSettled, .ident_owed = event.ident_owed});
-            if (event.ident_owed) notice("the station ID did not go out: it is still owed");
+            if (event.ident_owed) notice("station ID not sent, still pending");
             break;
         case Kind::RenderLate:
-            notice("this computer prepares its transmissions too slowly");
+            notice("computer too slow to prepare transmissions");
             break;
         case Kind::DutyExceeded:
         case Kind::DutyCleared:
             status_.duty_exceeded = event.kind == Kind::DutyExceeded;
             break;
         case Kind::KeyDownTooLong:
-            notice("a transmission was longer than the rig's rating allows");
+            notice("transmission exceeded the max TX time");
             break;
         case Kind::IncomingCall:
             if (event.incoming && std::isfinite(event.incoming->channel_snr_db))
@@ -247,7 +247,7 @@ void CallTracker::transferFailed(const engine::StationEvent& event) {
     failed_why_ = reasonOf(event.transfer_end);
     const auto batch = batchOf(event);
     if (batch == batches_.end()) {
-        notice("what " + shownStation(event) + " was sending did not arrive whole: " + failed_why_);
+        notice("incomplete reception from " + shownStation(event) + ": " + failed_why_);
         return;
     }
     fail(*batch, failed_why_);
@@ -320,7 +320,7 @@ void CallTracker::received(engine::ReceivedItem item) {
 
 void CallTracker::stationGone() {
     for (const Batch& batch : batches_)
-        fail(batch, "the station stopped before the other one confirmed it");
+        fail(batch, "station stopped before confirmation");
     batches_.clear();
     const auto end = [this](std::uint32_t call, const std::string& peer, bool placed,
                             CallEnd left) {

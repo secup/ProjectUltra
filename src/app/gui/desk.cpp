@@ -18,8 +18,8 @@ OperatorSettings settingsAtStart(const std::filesystem::path& file, std::string&
     SettingsSource source;
     const std::optional<OperatorSettings> settings = loadSettings(file, error, &source);
     if (settings && !source.host_fault.empty())
-        error = "Setting not used, and saving replaces it: " + source.host_fault;
-    if (!settings) error.insert(0, "The settings file was not taken, and saving replaces it: ");
+        error = "setting not used, saving replaces it: " + source.host_fault;
+    if (!settings) error.insert(0, "settings file not loaded, saving replaces it: ");
     return settings.value_or(OperatorSettings{});
 }
 
@@ -71,7 +71,7 @@ void Desk::keepSettings() {
     makeFolderOf(settings_file_);
     std::string error;
     if (!saveSettings(station_.settings(), settings_file_, error))
-        refusal_ = "the settings are in use but were not saved: " + error;
+        refusal_ = "settings applied but not saved: " + error;
 }
 
 void Desk::toMonitor() {
@@ -247,12 +247,12 @@ std::string Desk::questionBefore(const std::vector<std::uint64_t>& ids) const {
         if (entry->direction == Direction::Received) ++received;
     }
     std::string question;
-    if (queued > 1) question = std::to_string(queued) + " queued entries will not be sent.";
+    if (queued > 1) question = std::to_string(queued) + " queued items will not be sent.";
     if (received != 0) {
         if (!question.empty()) question += " ";
-        question += received == 1 ? "What was received is lost, unless you saved it."
-                                  : std::to_string(received) +
-                                        " received entries are lost, but for what you saved.";
+        question += std::to_string(received) +
+                    (received == 1 ? " received item" : " received items") +
+                    " will be deleted. Saved copies are kept.";
     }
     return question;
 }

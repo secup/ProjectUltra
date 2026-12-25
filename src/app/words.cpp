@@ -10,19 +10,7 @@ namespace ultra::app {
 namespace {
 
 std::string onLine(const char* doing, const std::string& peer) {
-    return std::string(doing) + (peer.empty() ? "a station not known by name" : peer);
-}
-
-const char* whenCalled(session::Answering answering) {
-    switch (answering) {
-        case session::Answering::Off:
-            return "Does not answer calls";
-        case session::Answering::Ask:
-            return "Asks you before it answers a call";
-        case session::Answering::Automatic:
-            return "Answers a station that calls";
-    }
-    return "";
+    return std::string(doing) + (peer.empty() ? "Unknown Station" : peer);
 }
 
 // A signal with no frequency of its own.
@@ -40,6 +28,23 @@ const char* kindText(rx::ChannelSignal kind) {
             break;
     }
     return "a signal over the noise";
+}
+
+// The same for the window: "modem signal"; empty: nothing to add.
+const char* sourceText(rx::ChannelSignal kind) {
+    switch (kind) {
+        case rx::ChannelSignal::Ofdm:
+        case rx::ChannelSignal::Spread:
+        case rx::ChannelSignal::Chirp:
+            return "modem signal";
+        case rx::ChannelSignal::Change:
+            return "voice or CW";
+        case rx::ChannelSignal::Line:
+        case rx::ChannelSignal::Hump:
+        case rx::ChannelSignal::Rise:
+            break;
+    }
+    return "";
 }
 
 // A byte inside a UTF-8 character, not its first.
@@ -73,33 +78,27 @@ std::string rateText(const CodeRate& rate) {
     return std::to_string(rate.numerator) + "/" + std::to_string(rate.denominator);
 }
 
-Headline headlineOf(const StationSnapshot& snapshot, session::Answering answering) {
+Headline headlineOf(const StationSnapshot& snapshot) {
     const CallStatus& call = snapshot.call;
     if (snapshot.power == Power::Off) return {StationState::Off, "Off", {}};
     if (snapshot.power == Power::Connecting)
-        return {StationState::Connecting, "Connecting to the radio", "This can take some seconds"};
-    if (snapshot.power == Power::Testing)
-        return {StationState::Testing, "Testing the radio", "It transmits for a moment"};
+        return {StationState::Connecting, "Connecting to Radio", {}};
+    if (snapshot.power == Power::Testing) return {StationState::Testing, "Testing PTT", {}};
     std::string with;
     if (call.phase == CallPhase::Calling) with = onLine("Calling ", call.peer);
-    if (call.answers) with = "Answering a call";
-    if (call.phase == CallPhase::Connected) with = onLine("In contact with ", call.peer);
+    if (call.answers) with = "Incoming Call";
+    if (call.phase == CallPhase::Connected) with = onLine("Connected to ", call.peer);
     const bool stopping = snapshot.power == Power::Stopping;
     if (snapshot.transmitting)
-        return {StationState::Transmitting, "TRANSMITTING",
-                stopping ? "The station stops after its last transmission" : with};
-    if (stopping)
-        return {StationState::Stopping, "Stopping", "Ending the call and its last transmission"};
+        return {StationState::Transmitting, "TRANSMITTING", stopping ? "Stopping" : with};
+    if (stopping) return {StationState::Stopping, "Stopping", with.empty() ? "" : "Disconnecting"};
     const std::string waiting = waitingText(snapshot);
     if (call.phase == CallPhase::Calling) return {StationState::Calling, with, waiting};
     if (call.phase == CallPhase::Connected) return {StationState::InContact, with, {}};
     if (call.answers) return {StationState::Calling, with, {}};
     if (!waiting.empty()) return {StationState::Listening, "Listening", waiting};
-    std::string detail = whenCalled(answering);
-    if (snapshot.frequency)
-        if (const std::string heard = heardText(snapshot.frequency->reading); !heard.empty())
-            detail += ". The frequency: " + heard;
-    return {StationState::Listening, "Listening", detail};
+    return {StationState::Listening, "Listening",
+            snapshot.frequency ? channelText(snapshot.frequency->reading) : std::string{}};
 }
 
 std::string signalText(const rx::HeardSignal& signal) {
@@ -110,60 +109,59 @@ std::string signalText(const rx::HeardSignal& signal) {
     return text;
 }
 
-std::string heardText(const rx::ChannelReading& reading) {
-    if (reading.use == rx::ChannelUse::Clear) return "nothing heard";
+std::string channelText(const rx::ChannelReading& reading) {
+    if (reading.use == rx::ChannelUse::Clear) return "No Signal Heard";
     if (reading.use == rx::ChannelUse::Unknown) return {};
-    return reading.signal ? "in use, " + signalText(*reading.signal) : "in use";
+    if (!reading.signal) return "Channel Busy";
+    const rx::HeardSignal& signal = *reading.signal;
+    const std::string what = signal.frequency_hz ? signalText(signal) : sourceText(signal.kind);
+    return what.empty() ? "Channel Busy" : "Channel Busy: " + what;
 }
 
 std::string waitingText(const StationSnapshot& snapshot) {
-    if (snapshot.waits_for_radio) return "Waiting for the radio";
+    if (snapshot.waits_for_radio) return "Waiting for Radio";
     if (!snapshot.frequency || !snapshot.frequency->waiting_s) return {};
-    const rx::ChannelReading& reading = snapshot.frequency->reading;
-    const std::string what =
-        snapshot.call.phase == CallPhase::Idle ? "The station ID waits: " : "Waiting: ";
-    if (reading.use != rx::ChannelUse::Busy) return what + "it listens a moment longer";
-    return what + "the frequency is " + heardText(reading) + ", for " +
-           numberText(*snapshot.frequency->waiting_s, 0) + " s";
+    const std::string what = snapshot.call.phase == CallPhase::Idle ? "Station ID Pending: " : "";
+    if (snapshot.frequency->reading.use != rx::ChannelUse::Busy) return what + kCheckingChannel;
+    return what + "Channel Busy, " + numberText(*snapshot.frequency->waiting_s, 0) + " s";
 }
 
 std::string inputChannelText(int channel) {
-    if (channel == 0) return "All together";
-    if (channel == 1) return "Left (channel 1)";
-    if (channel == 2) return "Right (channel 2)";
+    if (channel == 0) return "Mix";
+    if (channel == 1) return "Left";
+    if (channel == 2) return "Right";
     return "Channel " + std::to_string(channel);
 }
 
 std::string answeringText(session::Answering answering) {
     switch (answering) {
         case session::Answering::Off:
-            return "Answer no calls";
+            return "Do Not Answer";
         case session::Answering::Ask:
-            return "Ask me first";
+            return "Ask First";
         case session::Answering::Automatic:
-            return "Answer calls";
+            return "Auto-Answer";
     }
     return "?";
 }
 
 std::string recordingText(const StationSnapshot& snapshot) {
-    if (snapshot.recording_failed) return "Recording stopped: its folder takes no more";
+    if (snapshot.recording_failed) return "Recording stopped: folder not writable";
     if (!snapshot.recording) return {};
     if (snapshot.recording_lost_s <= 0.0) return "Recording";
-    return "Recording, " + numberText(snapshot.recording_lost_s, 1) +
-           " s missing: the disk is slow";
+    return "Recording, " + numberText(snapshot.recording_lost_s, 1) + " s lost: disk too slow";
 }
 
 std::string keyingText(audio::PttKind kind) {
     switch (kind) {
         case audio::PttKind::Vox:
-            return "Its VOX";
+            return "VOX";
         case audio::PttKind::SerialRts:
-            return "Serial port, RTS";
+            return "RTS";
         case audio::PttKind::SerialDtr:
-            return "Serial port, DTR";
+            return "DTR";
         case audio::PttKind::Cat:
-            return "CAT (its own command)";
+            return "CAT";
     }
     return "?";
 }
@@ -171,10 +169,10 @@ std::string keyingText(audio::PttKind kind) {
 std::string callerText(const Caller& caller) {
     std::string text;
     if (caller.snr_db) text = "SNR " + numberText(*caller.snr_db, 0) + " dB, ";
-    text += caller.band == Band::Narrow ? "500 Hz. " : "2.8 kHz. ";
-    if (caller.accepted) return text + "Accepted: answered when it calls again";
-    if (caller.seconds_left < 1.0) return text + "It may call again at any moment";
-    return text + "At least " + numberText(caller.seconds_left, 0) + " s left to accept";
+    text += caller.band == Band::Narrow ? "500 Hz, " : "2.8 kHz, ";
+    if (caller.accepted) return text + "accepted, answering at the next call";
+    if (caller.seconds_left < 1.0) return text + "less than 1 s left";
+    return text + numberText(caller.seconds_left, 0) + " s left";
 }
 
 std::string rungText(RungCode code) {
@@ -192,19 +190,24 @@ std::string shortRungText(RungCode code) {
 
 std::string memberText(const engine::MemberPoints& member) {
     std::string text = modulationText(member.modulation);
-    if (std::isfinite(member.evm_db)) text += ", error " + numberText(member.evm_db, 0) + " dB";
+    if (std::isfinite(member.evm_db)) text += ", EVM " + numberText(member.evm_db, 0) + " dB";
     return text + (member.decoded ? ", decoded" : ", not decoded");
 }
 
 std::string noMemberText(const CallStatus& call, bool hears) {
     const Rung* const rung = call.rung ? rungOfCode(*call.rung) : nullptr;
-    if (rung != nullptr && isOfdm(*rung)) return "Nothing\nreceived now";
+    if (rung != nullptr && isOfdm(*rung)) return "No signal";
     return hears ? "Not OFDM" : "";
+}
+
+std::string speedText(const Speed& speed) {
+    if (speed.measured_bps) return numberText(*speed.measured_bps, 0) + " bps";
+    return speed.rung_bps ? "up to " + numberText(*speed.rung_bps, 0) + " bps" : "";
 }
 
 std::string soundText(const StationSnapshot& snapshot) {
     if (snapshot.capture == snapshot.playback) return snapshot.capture;
-    return "In: " + snapshot.capture + "\nOut: " + snapshot.playback;
+    return "Input: " + snapshot.capture + "\nOutput: " + snapshot.playback;
 }
 
 std::string sizeText(std::size_t bytes) {
@@ -265,18 +268,18 @@ std::string durationText(double seconds) {
 }
 
 std::string forecastText(const std::string& peer, const Forecast& forecast) {
-    if (!forecast.snr_db) return "Not known how long: " + peer + " was not heard yet";
-    if (!forecast.time) return peer + " was last heard too weak for data";
-    return "Should take " + durationText(forecast.time->setup_s + forecast.time->data_s);
+    if (!forecast.snr_db) return "Transfer time unknown: " + peer + " not heard yet";
+    if (!forecast.time) return "Signal from " + peer + " too weak for data";
+    return "Transfer time: " + durationText(forecast.time->setup_s + forecast.time->data_s);
 }
 
 std::string transferText(const engine::TransferProgress& transfer) {
     const std::string whole = transfer.total ? " of " + sizeText(*transfer.total) : "";
     if (transfer.sending)
-        return transfer.done == 0 ? "Sending, waiting for the first receipt"
+        return transfer.done == 0 ? "Sending, not yet confirmed"
                                   : "Confirmed: " + sizeText(transfer.done) + whole;
-    if (transfer.done == 0) return "Receiving, nothing whole yet";
-    return "Receiving: " + sizeText(transfer.done) + (whole.empty() ? " so far" : whole);
+    if (transfer.done == 0) return "Receiving";
+    return "Receiving: " + sizeText(transfer.done) + whole;
 }
 
 std::optional<double> partDone(const engine::TransferProgress& transfer) {
@@ -286,9 +289,8 @@ std::optional<double> partDone(const engine::TransferProgress& transfer) {
 
 std::string queuedText(std::size_t next_call, std::size_t later) {
     if (next_call == 0) return {};
-    std::string text = std::to_string(next_call) + (next_call == 1 ? " item goes" : " items go") +
-                       " with the next call";
-    if (later != 0) text += ", " + std::to_string(later) + " with a later one";
+    std::string text = "Queued: " + std::to_string(next_call) + " for the next call";
+    if (later != 0) text += ", " + std::to_string(later) + " for later";
     return text;
 }
 
@@ -321,6 +323,10 @@ std::string summaryText(const link::ItemMetadata& content, std::span<const std::
     }
     std::ranges::replace_if(
         text, [](char c) { return static_cast<unsigned char>(c) < 0x20U || c == '\x7F'; }, ' ');
+    return cutText(text, limit);
+}
+
+std::string cutText(const std::string& text, std::size_t limit) {
     if (text.size() <= limit) return text;
     std::size_t end = limit;
     while (end > 0 && continues(text[end]))

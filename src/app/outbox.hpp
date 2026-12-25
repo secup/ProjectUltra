@@ -23,7 +23,7 @@
 namespace ultra::app {
 
 // Why a command is refused when the core has no room for it.
-inline constexpr const char* kStationBusy = "the station is busy: try again";
+inline constexpr const char* kStationBusy = "station busy, try again";
 
 class Outbox {
    public:

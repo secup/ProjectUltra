@@ -90,10 +90,10 @@ void theFaultsPages() {
     only(wrong, SettingsPage::Station);
     wrong = good;
     wrong.tx_level = 2.0;
-    only(wrong, SettingsPage::Sound);
+    only(wrong, SettingsPage::Audio);
     wrong = good;
     wrong.input_latency_ms = 2000.0;
-    only(wrong, SettingsPage::Sound);
+    only(wrong, SettingsPage::Audio);
     wrong = good;
     wrong.ptt.kind = audio::PttKind::SerialDtr;  // and no port
     only(wrong, SettingsPage::Radio);
@@ -103,6 +103,12 @@ void theFaultsPages() {
     wrong = good;
     wrong.monitor_save = true;  // and no folder
     only(wrong, SettingsPage::Monitor);
+    wrong = good;
+    wrong.host_port = 65535;  // and none left for the data
+    only(wrong, SettingsPage::Tnc);
+    wrong = good;
+    wrong.host_address = "localhost";
+    only(wrong, SettingsPage::Tnc);
     // Neither a callsign nor a sound device not chosen yet is a fault: starting asks for them.
     for (const std::string& fault : faultsIn({}))
         CHECK(fault.empty());
@@ -126,7 +132,7 @@ void theSharedTimes() {
     CHECK(!planStation(settings, error));
     for (const SettingsPage page : kSettingsPages)
         CHECK(faultsIn(settings).at(indexOf(page)).empty() ==
-              (page != SettingsPage::Sound && page != SettingsPage::Radio));
+              (page != SettingsPage::Audio && page != SettingsPage::Radio));
 }
 
 // The longest each page gets.
@@ -138,12 +144,14 @@ void theFullPages(Pictures& pictures) {
     settings.duty_limit_pct = 50.0;
     settings.duty_longest_s = 120.0;
     theSettingsOf(pictures, settings, SettingsPage::Station, "60-settings-station");
-    theSettingsOf(pictures, settings, SettingsPage::Sound, "61-settings-sound");
+    theSettingsOf(pictures, settings, SettingsPage::Audio, "61-settings-audio");
     theSettingsOf(pictures, settings, SettingsPage::Radio, "62-settings-vox");
     theSettingsOf(pictures, settings, SettingsPage::Limits, "63-settings-limits");
     settings.monitor_save = true;
     settings.monitor_folder = "/data/heard";
     theSettingsOf(pictures, settings, SettingsPage::Monitor, "69-settings-monitor");
+    settings.received_folder = "/data/received";
+    theSettingsOf(pictures, settings, SettingsPage::Tnc, "74-settings-tnc");
     settings.ptt = {.kind = audio::PttKind::SerialRts, .port = "/dev/cu.usbserial-10"};
     theSettingsOf(pictures, settings, SettingsPage::Radio, "64-settings-rts");
     settings.radio = "Icom IC-7300";
@@ -171,15 +179,14 @@ void theFullPages(Pictures& pictures) {
     theSettingsOf(pictures, settings, SettingsPage::Radio, "71-settings-network-radio");
 }
 
-// A channel the input does not have: chosen, refused by the card, and named alike in both places.
+// A channel the input does not have: selected, and refused by the device.
 void theMissingChannel(Pictures& pictures) {
     OperatorSettings settings = operatorOf("VE2ABC");
     settings.input_channel = 2;
-    theSettingsOf(pictures, settings, SettingsPage::Sound, "98-settings-right-channel");
+    theSettingsOf(pictures, settings, SettingsPage::Audio, "98-settings-right-channel");
     SimulatedComputer computer(1);
     CHECK(!audio::hasInputChannel(2, 1, computer.refusal));
     CHECK(computer.refusal.find("channel 2") != std::string::npos);
-    CHECK(inputChannelText(2).find("channel 2") != std::string::npos);
     StationController station(settings, computer.machine());
     Desk desk(station, {});
     View view(desk, twoCards);
@@ -199,7 +206,7 @@ void theMissingChannel(Pictures& pictures) {
 // What a new operator sees: only what they must set.
 void theFirstPages(Pictures& pictures) {
     theSettingsOf(pictures, {}, SettingsPage::Station, "66-settings-first");
-    theSettingsOf(pictures, {}, SettingsPage::Sound, "67-settings-first-sound");
+    theSettingsOf(pictures, {}, SettingsPage::Audio, "67-settings-first-audio");
     theSettingsOf(pictures, {}, SettingsPage::Radio, "68-settings-first-radio");
 }
 

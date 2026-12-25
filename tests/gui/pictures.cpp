@@ -29,7 +29,7 @@ namespace ultra::app::gui {
 namespace {
 
 StationState stateOf(const StationController& station) {
-    return headlineOf(station.snapshot(), station.answering()).state;
+    return headlineOf(station.snapshot()).state;
 }
 
 void theCaller(SimulatedStations& on, Pictures& pictures) {
@@ -111,7 +111,7 @@ void theCalled(SimulatedStations& on, Pictures& pictures) {
     pictures.take(view, "6-file-received");
     view.log().choose(file - 1);
     pictures.take(view, "7-message-received");
-    on.b_computer.fault = "the sound card is gone (unplugged, or taken by another program)";
+    on.b_computer.fault = "audio device disconnected";
     on.b.update();
     desk.form.to = "NOT A CALL";
     desk.queueText();

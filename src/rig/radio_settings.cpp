@@ -130,7 +130,7 @@ bool choose(std::string_view setting, std::string_view text,
         }
         known += (known.empty() ? "" : ", ") + std::string(name);
     }
-    error = std::string(setting) + " is " + known + ", not " + word;
+    error = std::string(setting) + " must be " + known + ", not " + word;
     return false;
 }
 
@@ -152,7 +152,8 @@ bool readAddress(std::string_view setting, std::string_view text, RadioConfig& c
     const bool named = !port.empty();
     const auto number = numberIn<std::uint16_t>(named ? port.substr(1) : port);
     if (host.empty() || (named && (port.front() != ':' || number.value_or(0) == 0))) {
-        error = std::string(setting) + " is host:port for this radio, not " + std::string(text);
+        error =
+            std::string(setting) + " must be host:port for this radio, not " + std::string(text);
         return false;
     }
     config.host = std::string(host);
@@ -164,7 +165,7 @@ bool readBaud(std::string_view text, RadioConfig& config, std::string& error) {
     if (text.empty()) return true;
     const int baud = numberIn<int>(text).value_or(0);
     if (baud <= 0) {
-        error = "keying_baud is a number such as 38400, not " + std::string(text);
+        error = "keying_baud must be a number such as 38400, not " + std::string(text);
         return false;
     }
     config.baud = baud;
@@ -181,7 +182,7 @@ const RadioModel* radioNamed(std::string_view text, std::string& error,
                              const std::vector<RadioModel>& among) {
     const std::string_view name = trimmed(text);
     if (name.empty()) {
-        error = "no radio is named";
+        error = "no radio model given";
         return nullptr;
     }
     if (const auto number = numberIn<int>(name)) {
@@ -192,11 +193,11 @@ const RadioModel* radioNamed(std::string_view text, std::string& error,
         const auto found = modelsWritten(as, name, among);
         if (found.size() == 1) return found.front();
         if (found.empty()) continue;
-        error = "several radios are named " + std::string(name) + ": " + titlesOf(found);
+        error = "several radio models match " + std::string(name) + ": " + titlesOf(found);
         return nullptr;
     }
-    error = "no radio is named " + std::string(name) +
-            ". The nearest: " + titlesOf(nearestTo(name, among));
+    error = "unknown radio model " + std::string(name) +
+            ". Closest: " + titlesOf(nearestTo(name, among));
     return nullptr;
 }
 

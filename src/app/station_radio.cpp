@@ -31,7 +31,7 @@ bool StationController::reachRadio(const StationPlan& plan, RadioConnection kept
     try {
         reaching_ = std::async(slow ? std::launch::async : std::launch::deferred, reach);
     } catch (const std::system_error& refused) {
-        error = std::string("the system refused the station a thread: ") + refused.what();
+        error = std::string("cannot start the station: ") + refused.what();
         return false;
     }
     return true;
@@ -55,7 +55,7 @@ bool StationController::begin(std::string& error) {
             station_->core.start();
             runs = radio_->start(error);
         } catch (const std::system_error& refused) {
-            error = std::string("the system refused the station its threads: ") + refused.what();
+            error = std::string("cannot start the station: ") + refused.what();
             runs = false;
         }
     }
@@ -124,13 +124,13 @@ bool StationController::tuneRadio(std::optional<std::int64_t> frequency_hz, cons
                                   std::string& error) {
     rig::Radio* const cat = begun_ ? radio_->cat() : nullptr;
     if (snapshot_.power != Power::On)
-        error = "the radio can be tuned once the station is on";
+        error = "frequency cannot be set: station off";
     else if (cat == nullptr)
-        error = "no radio is on CAT";
+        error = "no radio on CAT";
     else if (snapshot_.may_transmit)
-        error = "the radio may be transmitting: unkey it by hand first";
+        error = kUnkeyFirst;
     else if (snapshot_.call.phase != CallPhase::Idle || !cat->tune(frequency_hz, mode))
-        error = "the radio can be tuned only while no call is up or coming in";
+        error = "frequency cannot be set during a call";
     else {
         readRadio();
         return true;
@@ -140,18 +140,18 @@ bool StationController::tuneRadio(std::optional<std::int64_t> frequency_hz, cons
 
 bool StationController::testRadio(const OperatorSettings& settings, std::string& error) {
     if (snapshot_.power != Power::Off)
-        error = "turn the station off before testing its radio";
+        error = "turn the station off to test PTT";
     else if (aside_)
         error = kOnlyListens;
     else if (snapshot_.may_transmit)
         error = kUnkeyFirst;
     else if (settings.ptt.kind == audio::PttKind::Vox)
-        error = "only sound keys a radio on VOX: there is no command to test";
+        error = "VOX has no PTT command to test";
     else if (const std::optional<RadioPlan> plan = planRadio(settings, error)) {
         try {
             test_ = std::make_unique<RadioTest>(machine_, *plan);
         } catch (const std::system_error& refused) {
-            error = std::string("the system refused the test a thread: ") + refused.what();
+            error = std::string("cannot start the PTT test: ") + refused.what();
             return false;
         }
         snapshot_.power = Power::Testing;

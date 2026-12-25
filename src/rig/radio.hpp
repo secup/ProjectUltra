@@ -25,9 +25,8 @@ inline constexpr std::chrono::milliseconds kReadEvery{500};
 // a relay that falls late, is over by then.
 inline constexpr std::chrono::milliseconds kSettles{300};
 
-inline constexpr const char* kStuckOnAir = "The radio is transmitting. Unkey it by hand.";
-inline constexpr const char* kReleaseUnconfirmed =
-    "The radio may be transmitting: it did not take its release. Unkey it by hand.";
+inline constexpr const char* kStuckOnAir = "Radio is transmitting. Unkey it manually.";
+inline constexpr const char* kReleaseUnconfirmed = "Radio may be transmitting. Unkey it manually.";
 
 struct RadioState {
     bool connected = false;  // open: with an error beside it the radio did not answer the last time

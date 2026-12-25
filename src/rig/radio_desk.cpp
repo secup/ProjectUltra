@@ -128,7 +128,7 @@ void RadioDesk::releaseConfirmed() {
 }
 
 void RadioDesk::releaseFailed(const std::string& error) {
-    release_fault_ = "the radio did not take its release: " + error;
+    release_fault_ = "PTT release failed: " + error;
     receives_ = 0;
 }
 
@@ -138,19 +138,19 @@ void RadioDesk::drop() {
     std::string missing;
     for (const RadioStep& step : wanted_) {
         if (step.kind == Kind::SetFrequency)
-            missing += " the frequency " + std::to_string(step.frequency_hz) + " Hz was not set";
+            missing += " frequency " + std::to_string(step.frequency_hz) + " Hz not set";
         if (step.kind == Kind::SetMode) {
             if (!missing.empty()) missing += ",";
-            missing += " the mode ";
+            missing += " mode ";
             missing += step.mode;
-            missing += " was not set";
+            missing += " not set";
         }
     }
     wanted_.clear();
     if (!missing.empty())
-        wish_fault_ = "a call took the radio first:" + missing;
+        wish_fault_ = "interrupted by a call:" + missing;
     else if (wish_fault_.empty())
-        wish_fault_ = "a call took the radio first: ask again";
+        wish_fault_ = "interrupted by a call: try again";
 }
 
 void RadioDesk::answer(const RadioStep& step, const RadioAnswer& got, Clock::time_point now) {
@@ -185,7 +185,7 @@ void RadioDesk::answer(const RadioStep& step, const RadioAnswer& got, Clock::tim
     const bool opens = step.kind == Kind::Connect || step.kind == Kind::Release;
     const bool ends = operators_ ? sets(step) || !got.answered : opens;
     if (!ends || (!operators_ && wanted_.empty())) return;
-    wish_fault_ = operators_ && got.answered ? got.error : "not carried out: " + got.error;
+    wish_fault_ = operators_ && got.answered ? got.error : "radio command failed: " + got.error;
     wanted_.clear();
     // What the radio now stands at is worth a look all the same.
     if (operators_ && got.answered)
@@ -208,7 +208,7 @@ void RadioDesk::keyed(const KeyOutcome& got) {
     else if (got.error.empty())
         return;  // the opening took its time: the line sends the command again
     else if (got.keyed)
-        key_fault_ = "the radio was not keyed: " + got.error;
+        key_fault_ = "PTT failed: " + got.error;
     else
         releaseFailed(got.error);
 }
@@ -255,8 +255,7 @@ RadioState RadioDesk::state(Clock::time_point now) const {
     seen.live = seen.connected && read_at_ && now - *read_at_ < kLive;
     // Nothing takes the connection from a command inside Hamlib: a key-up waits for it.
     if (under_way_ && now - asked_at_ > kSilentLong)
-        seen.error =
-            "the radio has not answered for over a second: it cannot be keyed until it does";
+        seen.error = "no response from the radio: PTT not available";
     return seen;
 }
 

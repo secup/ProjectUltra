@@ -73,7 +73,7 @@ void theFirstStart(Pictures& pictures) {
     const auto modal = [] { return ImGui::GetTopMostPopupModal() != nullptr; };
     {
         Mouse mouse(pictures, view);
-        // "Listen now", in the right half.
+        // "Start Monitor", in the right half.
         const ImVec2 size = ImGui::GetIO().DisplaySize;
         CHECK(mouse.clickDown(size.x * 0.75F, size.y * 0.5F, size.y, modal));
         CHECK(!desk.inMonitor());
@@ -92,7 +92,7 @@ void theFirstStart(Pictures& pictures) {
     }
     CHECK(desk.monitoring().on() && desk.refusal().empty());
     pictures.take(view, "71-monitor-nothing-heard");
-    computer.fault = "the sound card is gone";
+    computer.fault = "audio device disconnected";
     desk.update();
     pictures.take(view, "72-monitor-stopped");
     Mouse mouse(pictures, view);

@@ -15,14 +15,14 @@ bool isStuck(audio::PttFault fault) {
 const char* reasonOf(audio::PttFault fault) {
     switch (fault) {
         case audio::PttFault::CommandFailed:
-            return "a keying command failed, and the radio was released";
+            return "PTT released: PTT command failed";
         case audio::PttFault::CardStalled:
-            return "the sound card stopped while the radio was keyed, and the radio was released";
+            return "PTT released: audio device stopped";
         case audio::PttFault::HeldTooLong:
-            return "the radio was keyed longer than any transmission lasts, and was released";
+            return "PTT released: transmission too long";
         case audio::PttFault::ReleaseFailed:
         case audio::PttFault::CommandHangs:
-            return "the radio does not answer the command that releases it";
+            return "no response to the PTT release command";
         case audio::PttFault::None:
             break;
     }

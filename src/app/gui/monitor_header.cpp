@@ -26,20 +26,16 @@ bool drawMode(const char* name, bool shown, const char* tip) {
 void drawModeSwitch(Desk& desk) {
     const bool monitors = desk.inMonitor();
     ImGui::BeginGroup();
-    if (drawMode("Station", !monitors, "Calls and answers other stations.")) desk.toStation();
-    if (drawMode("Monitor", monitors,
-                 "Only listens, and reads the calls between other stations.\n"
-                 "The station is off meanwhile and comes back as it was."))
+    if (drawMode("Station", !monitors, "Send and receive messages and files.")) desk.toStation();
+    if (drawMode("Monitor", monitors, "Receive only: the station is off while monitoring."))
         desk.toMonitor();
     ImGui::EndGroup();
 }
 
 Title monitorTitle(const Monitoring& monitoring) {
-    if (!monitoring.on())
-        return {.text = "Not listening", .detail = "What was heard is still here."};
+    if (!monitoring.on()) return {.text = "Monitor", .detail = "Stopped"};
     const std::string air = airText(monitoring.air());
-    return {.text = "Monitoring: never transmits",
-            .detail = sentence(air.empty() ? "it listens a moment longer" : air)};
+    return {.text = "Monitor", .detail = air.empty() ? kCheckingChannel : air};
 }
 
 bool drawMonitorControls(Desk& desk) {
@@ -55,14 +51,12 @@ bool drawMonitorControls(Desk& desk) {
         ImGui::SetItemTooltip("%s", text.c_str());
         ImGui::SameLine(em(17.0F));
     };
-    cut(monitoring.on() ? "Hears: " + monitoring.capture() : "The sound input is closed");
+    cut(monitoring.on() ? "Input: " + monitoring.capture() : "Input Closed");
     const bool wants_settings = ImGui::Button("Settings", {em(8.0F), 0.0F});
-    cut(settings.monitor_save
-            ? "Saves files, " + numberText(settings.monitor_mb_a_day, 0) + " MB a day"
-            : "Files are saved by hand");
+    cut(settings.monitor_save ? "Auto-Save On" : "");
     if (monitoring.on())
         ImGui::NewLine();
-    else if (ImGui::Button("Listen again", {em(8.0F), 0.0F}))
+    else if (ImGui::Button("Start", {em(8.0F), 0.0F}))
         desk.toMonitor();
     ImGui::EndGroup();
     return wants_settings;
@@ -70,14 +64,14 @@ bool drawMonitorControls(Desk& desk) {
 
 void drawMonitorWarnings(const Monitoring& monitoring) {
     if (!monitoring.fault().empty())
-        strip("monitor fault", sentence("the listening stopped: " + monitoring.fault()),
+        strip("monitor fault", "Monitor stopped. " + sentence(monitoring.fault()),
               colour::kFaultBack, false);
     if (!monitoring.filesProblem().empty())
         strip("names", sentence(monitoring.filesProblem()), colour::kRefusalBack, false);
     if (monitoring.lostSeconds() > 0.0)
         strip("lost",
-              "This computer was too slow to read all: " + numberText(monitoring.lostSeconds(), 1) +
-                  " s were left out.",
+              "Computer too slow: " + numberText(monitoring.lostSeconds(), 1) +
+                  " s of audio skipped.",
               colour::kRefusalBack, false);
 }
 

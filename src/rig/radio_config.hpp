@@ -16,9 +16,8 @@ enum class RadioKeying : std::uint8_t { Cat, Rts, Dtr, Elsewhere };
 enum class CatLines : std::uint8_t { Low, High };
 // For the setting that chooses it.
 inline constexpr std::string_view kCatLinesHelp =
-    "Low suits most radios. High is for an interface that takes its power from the RTS and DTR "
-    "lines: with Low it stays dead. With High, a radio whose menu keys it by RTS or DTR transmits "
-    "as soon as the program connects.";
+    "High powers some interfaces, but a radio set to PTT by RTS or DTR then transmits as soon as "
+    "it is connected.";
 
 // Which of its inputs a radio keyed by CAT sends. Offered only for RadioModel::chooses_audio.
 enum class RadioAudio : std::uint8_t {
@@ -27,9 +26,8 @@ enum class RadioAudio : std::uint8_t {
     Microphone,
 };
 inline constexpr std::string_view kKeyingAudioHelp =
-    "Which input the radio sends when the program keys it. Data is the USB or rear input, where "
-    "the modem's sound arrives. With the wrong one the radio sends silence, or the sound of the "
-    "room.";
+    "Select Data for audio over USB or the rear connector: with Microphone the radio transmits "
+    "the sound of the room.";
 
 struct RadioConfig {
     int model = 0;                   // RadioModel::number

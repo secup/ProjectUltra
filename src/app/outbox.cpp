@@ -13,10 +13,10 @@ namespace ultra::app {
 // The core goes by the address on the air, a hash of the callsign.
 std::string Outbox::refusalOf(const std::string& peer) const {
     const std::optional<wire::Callsign> to = wire::makeCallsign(peer);
-    if (!to) return "\"" + peer + "\" is not a valid callsign";
+    if (!to) return "invalid callsign \"" + peer + "\"";
     if (!own_ || wire::hashCallsign(*to) != wire::hashCallsign(*own_)) return {};
-    return *to == *own_ ? "that is this station's own callsign"
-                        : "that callsign has this station's own address on the air";
+    return *to == *own_ ? "callsign is this station's own"
+                        : "callsign has the same on-air address as this station";
 }
 
 // Whether an entry can be encoded is settled here, once: its content never changes.
@@ -26,7 +26,7 @@ bool Outbox::queue(const wire::Callsign& to, LogEntry entry, std::string& error)
     if (!error.empty()) return false;
     const std::optional<link::FileStream> encoded = link::encodeItem(entry.content, entry.bytes);
     if (!encoded) {
-        error = "it is too large to send";
+        error = "too large to send";
         return false;
     }
     entry.stream_bytes = encoded->bytes.size();
@@ -37,7 +37,7 @@ bool Outbox::queue(const wire::Callsign& to, LogEntry entry, std::string& error)
 bool Outbox::sendAgain(std::uint64_t id, std::string& error) {
     const LogEntry* const sent = log_.find(id);
     if (sent == nullptr || sent->direction != Direction::Sent || !isFinished(*sent)) {
-        error = "only what was sent, or failed to be, can be sent again";
+        error = "only sent or failed items can be sent again";
         return false;
     }
     error = refusalOf(sent->peer);
@@ -58,8 +58,8 @@ bool Outbox::remove(std::span<const std::uint64_t> ids, engine::StationCore* cor
         const LogEntry* const entry = log_.find(id);
         if (entry == nullptr || isFinished(*entry) || deleted_.contains(id)) continue;
         if (underWay(*entry)) {
-            error = ids.size() == 1 ? "the call under way carries it: hang up first"
-                                    : "the call under way carries some of these: hang up first";
+            error = ids.size() == 1 ? "item is in the current call: disconnect first"
+                                    : "some items are in the current call: disconnect first";
             return false;
         }
         if (holds(*entry)) peers.insert(entry->peer);
@@ -90,13 +90,12 @@ bool Outbox::removeQueued(const std::string& peer, engine::StationCore* core, st
     });
     if (ids.empty()) {
         error =
-            stay == 0 ? "nothing is queued" : "the call under way carries it all: hang up first";
+            stay == 0 ? "nothing queued" : "all items are in the current call: disconnect first";
         return false;
     }
     if (!remove(ids, core, error)) return false;
     std::string done = std::to_string(ids.size()) + " queued deleted";
-    if (stay != 0)
-        done += ", " + std::to_string(stay) + " kept for the call under way: hang up first";
+    if (stay != 0) done += ", " + std::to_string(stay) + " kept in the current call";
     calls_.notice(done);
     return true;
 }
@@ -197,9 +196,7 @@ Outbox::Ids Outbox::taken(const engine::StationEvent& event) {
         if (drop.peer == peer) drop.covers -= std::min(drop.covers, ids.size());
     const auto late =
         std::ranges::count_if(ids, [this](std::uint64_t id) { return deleted_.erase(id) != 0; });
-    if (late != 0)
-        calls_.notice(std::to_string(late) +
-                      " deleted too late: the call had already taken it, and it is being sent");
+    if (late != 0) calls_.notice(std::to_string(late) + " deleted too late, already being sent");
     return ids;
 }
 

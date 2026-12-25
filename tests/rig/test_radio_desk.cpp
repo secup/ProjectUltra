@@ -276,7 +276,8 @@ ULTRA_TEST(aCommandOutOverASecondIsTold) {
     Asked radio;
     CHECK(radio.desk.next(radio.now).has_value());
     CHECK(radio.desk.state(radio.now + 900ms).error.empty());
-    CHECK(radio.desk.state(radio.now + 1100ms).error.find("cannot be keyed") != std::string::npos);
+    CHECK(radio.desk.state(radio.now + 1100ms).error.find("PTT not available") !=
+          std::string::npos);
 }
 
 }  // namespace ultra::rig

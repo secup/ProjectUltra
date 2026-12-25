@@ -30,8 +30,7 @@ std::string Callers::take(const engine::StationEvent& event) {
         if (known == nullptr || known->seq != event.seq) return {};
         const bool accepted = known->accepted;
         forget(name);
-        return name +
-               (accepted ? " stopped calling before it could be answered" : " stopped calling");
+        return name + (accepted ? " stopped calling before it was answered" : " stopped calling");
     }
     if (event.kind != Kind::IncomingCall) return {};
     Caller caller{.callsign = event.incoming->caller,

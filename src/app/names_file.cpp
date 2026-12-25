@@ -36,19 +36,19 @@ void NamesFile::read() {
     // A folder opens on some systems and reads as an empty file.
     std::error_code unknown;
     if (!in.eof() || !std::filesystem::is_regular_file(file_, unknown))
-        problem_ = pathText(file_) + " cannot be read";
+        problem_ = "cannot read " + pathText(file_);
     else if (bad == 1)
-        problem_ = pathText(file_) + ": line " + std::to_string(first_bad) + " is no callsign";
+        problem_ = pathText(file_) + ", line " + std::to_string(first_bad) + ": invalid callsign";
     else if (bad > 1)
         problem_ = pathText(file_) + ": " + std::to_string(bad) +
-                   " lines are no callsigns, the first is line " + std::to_string(first_bad);
+                   " invalid callsigns, first on line " + std::to_string(first_bad);
 }
 
 bool NamesFile::save(std::span<const wire::Callsign> names, std::string& error) {
     if (unread_) {
         const std::optional<std::filesystem::path> aside = keepAside(file_, error);
         if (!aside) return false;
-        problem_ += ". It is kept as " + pathText(*aside);
+        problem_ += ". Backup: " + pathText(*aside);
         unread_ = false;
     }
     std::vector<std::uint8_t> text;

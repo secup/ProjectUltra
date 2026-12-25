@@ -52,11 +52,11 @@ ULTRA_TEST(aChannelTheInputLacksIsRefusedWithHowManyItHas) {
     std::string error;
     CHECK(hasInputChannel(1, 1, error) && hasInputChannel(2, 2, error) && error.empty());
     CHECK(!hasInputChannel(3, 2, error));
-    CHECK(error == "the sound input has 2 channels, and channel 3 was chosen");
+    CHECK(error == "input channel 3 not available: the device has 2 channels");
     CHECK(!hasInputChannel(2, 1, error));
-    CHECK(error == "the sound input has 1 channel, and channel 2 was chosen");
+    CHECK(error == "input channel 2 not available: the device has 1 channel");
     CHECK(!hasInputChannel(1, 0, error));
-    CHECK(error.find("does not tell") != std::string::npos);
+    CHECK(error.find("unknown number") != std::string::npos);
 }
 
 // The station gets the channel's samples of a whole period. A short, a long or an empty one is

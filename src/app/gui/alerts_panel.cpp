@@ -10,17 +10,17 @@ namespace ultra::app::gui {
 
 namespace {
 
-// The radio's own words where it has some: they say more than that its switch does not answer.
+// The radio's own words where it has some: they may say more than that its PTT does not answer.
 const char* headingOf(const StationSnapshot& now) {
-    return now.alarm.empty() ? "Unkey the radio by hand" : now.alarm.c_str();
+    return now.alarm.empty() ? rig::kReleaseUnconfirmed : now.alarm.c_str();
 }
 
 std::string whyOf(const StationSnapshot& now) {
     const bool off = now.power == Power::Off;
-    const std::string then = off ? " See that it does not transmit, then confirm it here."
-                                 : " The station goes on asking it.";
-    return (now.alarm == rig::kStuckOnAir ? "It was released, and says that it still transmits."
-                                          : "It never answered the command that releases it.") +
+    const std::string then =
+        off ? " Confirm once the radio is in receive." : " Release is being retried.";
+    return (now.alarm == rig::kStuckOnAir ? "PTT released, but the radio still reports TX."
+                                          : "No response to the PTT release command.") +
            then;
 }
 
@@ -49,9 +49,9 @@ void drawKeyedRadio(Desk& desk, const StationSnapshot& now) {
         const bool off = now.power == Power::Off;
         ImGui::PushTextWrapPos(0.0F);
         ImGui::TextUnformatted(whyOf(now).c_str());
-        if (off && desk.closing()) ImGui::TextUnformatted("The window stays open until then.");
+        if (off && desk.closing()) ImGui::TextUnformatted("The window closes after confirmation.");
         ImGui::PopTextWrapPos();
-        if (off && ImGui::Button("The radio is not transmitting")) desk.radioIsReleased();
+        if (off && ImGui::Button("Confirm: Not Transmitting")) desk.radioIsReleased();
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
@@ -66,13 +66,15 @@ void drawAfterStop(Desk& desk, const StationSnapshot& now) {
         desk.station().answering() == session::Answering::Off && chosen != session::Answering::Off;
     const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2.0F;
     if (now.ident_owed) {
-        if (stripWith("Send the ID", "ident", "Station ID not sent yet.", colour::kRefusalBack,
+        if (stripWith("Send ID", "ident", "Station ID Pending", colour::kRefusalBack,
                       silenced ? half : 0.0F))
             desk.sendOwedIdent();
         if (silenced) ImGui::SameLine();
     }
-    if (silenced &&
-        stripWith("Answer again", "unanswered", "Calls are not answered.", colour::kRefusalBack))
+    if (silenced && stripWith("Resume", "unanswered",
+                              chosen == session::Answering::Automatic ? "Auto-Answer Paused"
+                                                                      : "Incoming Calls Paused",
+                              colour::kRefusalBack))
         desk.setAnswering(chosen);
 }
 

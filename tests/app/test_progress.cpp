@@ -14,13 +14,13 @@
 namespace ultra::app {
 
 ULTRA_TEST(aTransferHasNoBarBeforeItsFirstReceipt) {
-    CHECK(transferText({.sending = true}) == "Sending, waiting for the first receipt");
+    CHECK(transferText({.sending = true}) == "Sending, not yet confirmed");
     CHECK(!partDone({.sending = true, .total = 5000}));
     CHECK(transferText({.sending = true, .done = 1200, .total = 5000}) ==
           "Confirmed: 1.2 kB of 5.0 kB");
     CHECK_NEAR(partDone({.sending = true, .done = 1200, .total = 5000}).value_or(0.0), 0.24, 1e-9);
-    CHECK(transferText({}) == "Receiving, nothing whole yet");
-    CHECK(transferText({.done = 900}) == "Receiving: 900 bytes so far");
+    CHECK(transferText({}) == "Receiving");
+    CHECK(transferText({.done = 900}) == "Receiving: 900 bytes");
     CHECK(!partDone({.done = 900}));
     CHECK(transferText({.done = 900, .total = 1800}) == "Receiving: 900 bytes of 1.8 kB");
 }
@@ -146,11 +146,11 @@ ULTRA_TEST(theDeskSaysHowLongTheNextCallTakes) {
     desk.form.to = "W1AW";
     desk.form.text = "hello";
     desk.queueText();
-    CHECK(desk.timeForCall() == "Not known how long: W1AW was not heard yet");
+    CHECK(desk.timeForCall() == "Transfer time unknown: W1AW not heard yet");
     desk.call();
     CHECK(on.runUntilIdle(300.0) && desk.timeForCall().empty());
     CHECK(on.a.sendFile("W1AW", "log.bin", incompressible(12'000), error));
-    CHECK(desk.timeForCall().starts_with("Should take about "));
+    CHECK(desk.timeForCall().starts_with("Transfer time: about "));
     desk.form.to.clear();
     CHECK(desk.timeForCall().empty());
 }

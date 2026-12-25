@@ -1,5 +1,9 @@
 #include "app/gui/style.hpp"
 
+#include <algorithm>
+
+#include "app/words.hpp"
+
 namespace ultra::app::gui {
 
 namespace {
@@ -111,6 +115,20 @@ bool strip(const char* id, const std::string& text, const ImVec4& back, bool dis
 void fieldLabel(const char* text) {
     quietText(text);
     ImGui::SetNextItemWidth(-1.0F);
+}
+
+std::string fittedText(const std::string& text) {
+    const float room = std::max(ImGui::GetContentRegionAvail().x, 0.0F);
+    std::string shown = text;
+    std::size_t limit = text.size();
+    float wide = ImGui::CalcTextSize(shown.c_str()).x;
+    while (wide > room && limit > 1) {
+        const float share = room / wide;
+        limit = std::min(limit - 1, static_cast<std::size_t>(static_cast<float>(limit) * share));
+        shown = cutText(text, limit);
+        wide = ImGui::CalcTextSize(shown.c_str()).x;
+    }
+    return shown;
 }
 
 }  // namespace ultra::app::gui

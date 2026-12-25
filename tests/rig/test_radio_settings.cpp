@@ -54,7 +54,7 @@ ULTRA_TEST(aNameOfNoRadioIsAnsweredWithTheNearest) {
         CHECK(radioNamed(text, error) == nullptr);
         CHECK(holds(error, "Yaesu FT-891"));
     }
-    CHECK(radioNamed("  ", error) == nullptr && holds(error, "no radio is named"));
+    CHECK(radioNamed("  ", error) == nullptr && holds(error, "no radio model"));
 }
 
 // Neither is guessed, however the shared name is written; a title still tells them apart.
@@ -124,7 +124,8 @@ ULTRA_TEST(aCatPortApartFromTheKeyingLinesIsTheRadios) {
     const auto cat = radioConfigOf(
         {.radio = "FT-891", .keying = "cat", .keying_port = "COM3", .cat_port = "COM4"}, error);
     CHECK(cat && cat->port == "COM3" && cat->keying == RadioKeying::Cat);
-    CHECK(holds(refusalOf({.radio = "2", .keying = "rts", .cat_port = "shack:x"}), "cat_port is"));
+    CHECK(holds(refusalOf({.radio = "2", .keying = "rts", .cat_port = "shack:x"}),
+                "cat_port must be"));
 }
 
 ULTRA_TEST(aNetworkRadioIsNamedByHostAndPort) {

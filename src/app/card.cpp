@@ -42,14 +42,11 @@ class WatchedCard final : public Card {
 
     std::string fault() override {
         lookForStall();
-        if (card_->loss() == audio::CardLoss::Stopped)
-            return "the sound card is gone (unplugged, or taken by another program)";
-        if (card_->loss() == audio::CardLoss::Rerouted)
-            return "the sound card was moved to another device";
-        if (stalled_) return "the sound card stopped delivering audio";
+        if (card_->loss() == audio::CardLoss::Stopped) return "audio device disconnected";
+        if (card_->loss() == audio::CardLoss::Rerouted) return "audio device changed by the system";
+        if (stalled_) return "no data from the audio device";
         if (card_->badPeriods() != 0)
-            return "the sound card delivered " + std::to_string(card_->badPeriods()) +
-                   " bad periods";
+            return std::to_string(card_->badPeriods()) + " invalid blocks from the audio device";
         return {};
     }
 
@@ -82,7 +79,7 @@ bool openedAsNamed(const audio::SoundCardConfig& named, const std::string& captu
                    const std::string& playback, std::string& error) {
     const auto same = [&error](const std::string& wanted, const std::string& opened) {
         if (!wanted.empty() && wanted == opened) return true;
-        error = "the sound device \"" + wanted + "\" was chosen, and \"" + opened + "\" opened";
+        error = "audio device \"" + wanted + "\" selected, but \"" + opened + "\" opened";
         return false;
     };
     return same(named.capture, capture) && (named.capture_only || same(named.playback, playback));

@@ -58,7 +58,8 @@ ULTRA_TEST(theTestKeysTheRadioForAMomentAndTellsWhatItSays) {
     CHECK(within(10.0, [&on] { return !on.rigctld.keyed; }));
     const RadioTestResult& result = finished(on.station);
     CHECK(result.verdict == RadioTestVerdict::Passed && !result.may_transmit);
-    CHECK(says(result.text, "The radio says it transmitted") && says(result.text, "7.074.000 MHz"));
+    CHECK(says(result.text, "Transmission confirmed by radio") &&
+          says(result.text, "7.074.000 MHz"));
     CHECK(!on.rigctld.keyed && on.station.snapshot().power == Power::Off);
     CHECK(on.turnOn());
 }
@@ -92,7 +93,7 @@ ULTRA_TEST(aRadioThatTakesTheCommandAndDoesNotTransmitIsSaid) {
     CHECK(on.station.testRadio(on.station.settings(), on.error));
     const RadioTestResult& result = finished(on.station);
     CHECK(result.verdict == RadioTestVerdict::Unsure && !result.may_transmit);
-    CHECK(says(result.text, "says it did not transmit") && says(result.text, "USB SEND"));
+    CHECK(says(result.text, "No transmission detected") && says(result.text, "USB SEND"));
     CHECK(!on.rigctld.keyed);
 }
 
@@ -116,7 +117,7 @@ ULTRA_TEST(aRadioThatDoesNotAnswerWhileKeyedIsReleasedInTime) {
     CHECK_ON_TIME(on_time, Clock::now() - keyed < std::chrono::seconds(1));
     const RadioTestResult& result = finished(on.station);
     CHECK(result.verdict == RadioTestVerdict::Unsure && !result.may_transmit);
-    CHECK(says(result.text, "did not say in time") && says(result.text, "watch the radio"));
+    CHECK(says(result.text, "not confirmed") && says(result.text, "check the radio"));
 }
 
 ULTRA_TEST(aTestThatCannotKeySaysWhy) {
@@ -168,7 +169,7 @@ ULTRA_TEST(theTestAsksForNothingButWhatKeysTheRadio) {
     CHECK(finished(on.station).verdict == RadioTestVerdict::Passed);
     settings.radio.clear();
     CHECK(!on.station.testRadio(settings, on.error));
-    CHECK(on.error == "no radio is chosen, and CAT needs to know which it is");
+    CHECK(on.error == "no radio model selected for CAT");
 }
 
 ULTRA_TEST(hamlibsDummyRadioPassesTheTest) {
@@ -199,7 +200,7 @@ ULTRA_TEST(aLinesTestLeavesTheRadioToTheOperator) {
     CHECK(station.testRadio(settings, error));
     const RadioTestResult& result = finished(station);
     CHECK(result.verdict == RadioTestVerdict::Passed && ups == 1);
-    CHECK(says(result.text, "Only the radio shows") && says(result.text, "watch the radio"));
+    CHECK(says(result.text, "No TX status") && says(result.text, "check it"));
 }
 
 // A keying interface on a port of its own, and the radio's CAT on another: the line keys it, and
@@ -222,11 +223,11 @@ ULTRA_TEST(aRadioKeyedByALineOfAnotherPortIsAskedByCat) {
     std::string error;
     CHECK(station.testRadio(settings, error));
     CHECK(finished(station).verdict == RadioTestVerdict::Passed && opened == "a line");
-    CHECK(says(finished(station).text, "The radio says it transmitted"));
+    CHECK(says(finished(station).text, "Transmission confirmed by radio"));
     rigctld.muted = true;
     CHECK(station.testRadio(settings, error));
     CHECK(finished(station).verdict == RadioTestVerdict::Unsure);
-    CHECK(says(finished(station).text, "The line was raised, but"));
+    CHECK(says(finished(station).text, "No transmission detected"));
     CHECK(!rigctld.keyed && rigctld.key_commands == 0);
 }
 

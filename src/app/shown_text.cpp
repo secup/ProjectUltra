@@ -85,7 +85,7 @@ std::string shownText(std::span<const std::uint8_t> bytes, std::size_t limit) {
                              static_cast<unsigned>(next->code));
     }
     if (taken < whole)
-        shown += "\n... the first " + sizeText(taken) + " of " + sizeText(whole) + " are shown";
+        shown += "\n... first " + sizeText(taken) + " of " + sizeText(whole) + " shown";
     return shown;
 }
 

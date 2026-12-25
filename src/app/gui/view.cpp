@@ -56,23 +56,19 @@ void reading(const char* name, const std::string& value, const ImVec4* colour = 
 }
 
 void tuning(const Tuning& off) {
-    reading("Tuning", tuningText(off), off.retune ? &colour::kWaiting : nullptr);
-    ImGui::SetItemTooltip(
-        "How far the other station is from your frequency.\n"
-        "Plus: it is heard above yours. Minus: below.\n"
-        "The modem corrects it at any size shown here.\n"
-        "Past %.0f Hz one of you should still retune, by that much:\n"
-        "at %.0f Hz the modem no longer finds the call.",
-        kRetuneFromHz, sync::kMaxChirpCfoHz);
+    reading("Frequency Offset", tuningText(off), off.retune ? &colour::kWaiting : nullptr);
+    ImGui::SetItemTooltip("Corrected automatically below %.0f Hz; retune one radio from %.0f Hz.",
+                          sync::kMaxChirpCfoHz, kRetuneFromHz);
 }
 
 // The log with a message open and four entries over it.
 float logRoom() {
     return em(16.5F);
 }
-// The signal's five readings with one on two lines.
-constexpr float kReadings = 11.8F;
-constexpr float kReadingsWidth = 25.5F;  // the longest, the slowest speed's, on one line
+// The signal's six readings with one on two lines.
+constexpr float kReadings = 13.2F;
+constexpr float kReadingNames = 8.9F;
+constexpr float kReadingsWidth = 29.7F;  // the longest, the slowest mode's, on one line
 // The log's title and its first entry: it gives way to the readings down to this.
 constexpr float kLogLeast = 7.5F;
 // What the pictures leave under them however far they are dragged down.
@@ -86,7 +82,7 @@ View::View(Desk& desk, DeviceLister devices) : desk_(desk), settings_(std::move(
     // Without a callsign the window itself offers what to do first.
     const OperatorSettings& settings = desk_.station().settings();
     if (!settings.callsign.empty() && (settings.capture.empty() || settings.playback.empty()))
-        openSettings(SettingsPage::Sound);
+        openSettings(SettingsPage::Audio);
 }
 
 void View::draw(SDL_Renderer* renderer) {
@@ -108,7 +104,7 @@ void View::draw(SDL_Renderer* renderer) {
             firstStart();
         else
             body();
-        if (desk_.takeSoundWanted()) openSettings(SettingsPage::Sound);
+        if (desk_.takeSoundWanted()) openSettings(SettingsPage::Audio);
         settings_.draw(desk_);
     }
     ImGui::End();
@@ -142,11 +138,9 @@ void View::warnings() {
     if (desk_.inMonitor()) drawMonitorWarnings(desk_.monitoring());
     const std::string& fault = desk_.station().snapshot().fault;
     if (!fault.empty())
-        strip("fault", sentence("the station stopped: " + fault), colour::kFaultBack, false);
+        strip("fault", "Station stopped. " + sentence(fault), colour::kFaultBack, false);
     if (desk_.closing() && desk_.station().snapshot().power != Power::Off)
-        strip("closing",
-              "Closing once the station's last transmission is out. Close the window again to "
-              "stop at once.",
+        strip("closing", "Closing after the last transmission. Close the window again to stop now.",
               colour::kRefusalBack, false);
     if (const std::string trouble = desk_.radioTrouble();
         !trouble.empty() && strip("radio", sentence(trouble), colour::kRefusalBack, true))
@@ -157,7 +151,7 @@ void View::warnings() {
 }
 
 void View::header() {
-    const Headline headline = headlineOf(desk_.station().snapshot(), desk_.station().answering());
+    const Headline headline = headlineOf(desk_.station().snapshot());
     const bool monitors = desk_.inMonitor();
     ImGui::PushStyleColor(ImGuiCol_ChildBg, monitors ? kMonitorBack : backOf(headline.state));
     // As high in every state: what is under it must not move.
@@ -232,7 +226,7 @@ void View::controls() {
     const bool idle = power == Power::On && now.call.phase == CallPhase::Idle && !now.call.answers;
     ImGui::BeginGroup();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(settings.callsign.empty() ? "No callsign" : settings.callsign.c_str());
+    ImGui::TextUnformatted(settings.callsign.empty() ? "No Callsign" : settings.callsign.c_str());
     ImGui::SameLine(em(9.0F));
     ImGui::BeginDisabled(power != Power::Off && !idle);
     Band band = settings.band;
@@ -245,8 +239,8 @@ void View::controls() {
     if (chooseAnswering(answering, em(16.0F))) desk_.setAnswering(answering);
     ImGui::SameLine(em(17.0F));
     if (power == Power::Off || power == Power::Testing) {
-        if (ImGui::Button("Turn on", {em(8.0F), 0.0F})) desk_.turnOn();
-    } else if (ImGui::Button("Turn off", {em(8.0F), 0.0F})) {
+        if (ImGui::Button("Turn On", {em(8.0F), 0.0F})) desk_.turnOn();
+    } else if (ImGui::Button("Turn Off", {em(8.0F), 0.0F})) {
         desk_.turnOff();
     }
     ImGui::EndDisabled();
@@ -259,24 +253,24 @@ void View::call() {
         heading("Call");
         if (!desk_.station().settings().listen_first) {
             ImGui::SameLine();
-            ImGui::TextColored(colour::kWaiting, "Listen first: off");
-            ImGui::SetItemTooltip(
-                "A call goes out whoever is on the frequency.\n"
-                "It is a setting of the station's.");
+            ImGui::TextColored(colour::kWaiting, "Channel Check Off");
+            ImGui::SetItemTooltip("Calls are sent even if the channel is busy.");
         }
         ImGui::SetNextItemWidth(-1.0F);
-        const bool entered = ImGui::InputTextWithHint(
-            "##to", "The station's callsign", &desk_.form.to,
-            ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_CharsNoBlank |
-                ImGuiInputTextFlags_EnterReturnsTrue);
+        const bool entered = ImGui::InputTextWithHint("##to", "Callsign", &desk_.form.to,
+                                                      ImGuiInputTextFlags_CharsUppercase |
+                                                          ImGuiInputTextFlags_CharsNoBlank |
+                                                          ImGuiInputTextFlags_EnterReturnsTrue);
         drawTransfer(desk_);
         const float half =
             (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2.0F;
         const bool idle =
             now.power == Power::On && now.call.phase == CallPhase::Idle && !now.call.answers;
         if (now.call.phase == CallPhase::Calling && now.frequency && now.frequency->waiting_s) {
-            if (ImGui::Button("Call anyway", {half, 0.0F})) desk_.callAnyway();
-            ImGui::SetItemTooltip("This call goes out now, whoever is on the frequency.");
+            if (ImGui::Button("Call Anyway", {half, 0.0F})) desk_.callAnyway();
+            // What it would call over: the operator decides on that.
+            ImGui::SetItemTooltip("Calls now, even if the channel is busy.\n%s",
+                                  channelText(now.frequency->reading).c_str());
         } else {
             ImGui::BeginDisabled(!idle);
             if (ImGui::Button("Call", {half, 0.0F}) || (entered && idle)) desk_.call();
@@ -285,18 +279,16 @@ void View::call() {
         ImGui::SameLine();
         const bool in_call = now.call.phase != CallPhase::Idle || now.call.answers;
         ImGui::BeginDisabled(now.power != Power::On || !in_call);
-        if (ImGui::Button("Hang up", {half, 0.0F})) desk_.hangUp();
+        if (ImGui::Button("Disconnect", {half, 0.0F})) desk_.hangUp();
         ImGui::EndDisabled();
         ImGui::BeginDisabled(now.power == Power::Off);
         ImGui::PushStyleColor(ImGuiCol_Button, {0.48F, 0.16F, 0.15F, 1.0F});
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, {0.62F, 0.20F, 0.18F, 1.0F});
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, {0.72F, 0.24F, 0.21F, 1.0F});
-        if (ImGui::Button("Stop at once", {-1.0F, 0.0F})) desk_.abort();
-        ImGui::SetItemTooltip("%s",
-                              now.power == Power::Stopping
-                                  ? "Turns the station off now, whatever it is sending."
-                                  : "Off the air at once, in the middle of whatever is sent.\n"
-                                    "The station stays on and answers no calls until you say so.");
+        if (ImGui::Button("Stop TX", {-1.0F, 0.0F})) desk_.abort();
+        ImGui::SetItemTooltip("%s", now.power == Power::Stopping
+                                        ? "Stops the transmission and the station immediately."
+                                        : "Stops the transmission and the call immediately.");
         ImGui::PopStyleColor(3);
         ImGui::EndDisabled();
     }
@@ -311,16 +303,16 @@ void View::compose() {
     const float text = std::clamp(ImGui::GetContentRegionAvail().y - others, em(3.0F), em(12.0F));
     if (beginPanel("compose", 0.0F)) {
         heading("Send");
-        fieldLabel(ImGui::GetIO().ConfigMacOSXBehaviors ? "Message (Cmd+Enter queues it)"
-                                                        : "Message (Ctrl+Enter queues it)");
+        fieldLabel(ImGui::GetIO().ConfigMacOSXBehaviors ? "Message (Cmd+Enter to send)"
+                                                        : "Message (Ctrl+Enter to send)");
         // Enter alone starts a new line.
         const bool queue = ImGui::InputTextMultiline(
             "##text", &desk_.form.text, {-1.0F, text},
             ImGuiInputTextFlags_WordWrap | ImGuiInputTextFlags_EnterReturnsTrue);
-        if (ImGui::Button("Queue message", {-1.0F, 0.0F}) || queue) desk_.queueText();
+        if (ImGui::Button("Send", {-1.0F, 0.0F}) || queue) desk_.queueText();
         ImGui::SetNextItemWidth(-1.0F);
-        ImGui::InputTextWithHint("##file", "A file: its path, or drop one", &desk_.form.file);
-        if (ImGui::Button("Queue file", {-1.0F, 0.0F})) desk_.queueFile();
+        ImGui::InputTextWithHint("##file", "File path or drop a file here", &desk_.form.file);
+        if (ImGui::Button("Send File", {-1.0F, 0.0F})) desk_.queueFile();
     }
     ImGui::EndChild();
 }
@@ -331,17 +323,19 @@ void View::signal() {
                    std::max(ImGui::GetContentRegionAvail().x * 0.56F, em(kReadingsWidth)))) {
         heading("Signal");
         if (ImGui::BeginTable("readings", 2)) {
-            ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed, em(4.0F));
+            ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed, em(kReadingNames));
             ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
-            if (now.call.snr_db) reading("Heard", "SNR " + numberText(*now.call.snr_db, 1) + " dB");
+            if (now.call.snr_db) reading("SNR", numberText(*now.call.snr_db, 1) + " dB");
             if (const std::optional<Tuning> off = tuningOf(now.call)) tuning(*off);
-            if (now.call.rung) reading("Speed", rungText(*now.call.rung));
+            if (now.call.rung) reading("Mode", rungText(*now.call.rung));
+            if (const std::string speed = speedText(now.speed); !speed.empty())
+                reading("Data Rate", speed);
             const std::string duty = numberText(now.duty * 100.0, 0) + " %";
-            reading("Duty", now.call.duty_exceeded ? duty + ", past the radio's limit" : duty,
+            reading("TX Duty", now.call.duty_exceeded ? duty + ", over the limit" : duty,
                     now.call.duty_exceeded ? &colour::kBad : nullptr);
             if (now.underruns != 0)
-                reading("Cut", std::to_string(now.underruns) + " transmissions", &colour::kBad);
-            if (now.power != Power::Off) reading("Sound", soundText(now));
+                reading("TX Dropouts", std::to_string(now.underruns), &colour::kBad);
+            if (now.power != Power::Off) reading("Audio", soundText(now));
             if (now.recording) reading("Files", recordingText(now));
             ImGui::EndTable();
         }
@@ -351,7 +345,7 @@ void View::signal() {
 
 void View::happened() {
     if (beginPanel("happened", ImGui::GetContentRegionAvail().y)) {
-        heading("What happened");
+        heading("Event Log");
         ImGui::BeginChild("lines");
         const std::vector<std::string>& notices = desk_.station().notices();
         for (const std::string& notice : notices)

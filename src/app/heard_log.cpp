@@ -52,7 +52,7 @@ std::string stationLine(const HeardList& heard, const HeardList::Station& statio
 }  // namespace
 
 std::string heardLog(const HeardList& heard) {
-    std::string text = "What was heard, in UTC\n\n";
+    std::string text = "Monitor Log (UTC)\n\n";
     for (const HeardList::Line& line : heard.lines())
         text += lineText(heard, line);
     text += "\nCalls\n\n";

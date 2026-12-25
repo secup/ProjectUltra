@@ -140,7 +140,7 @@ ULTRA_TEST(aStationInACallDoesNotStandAside) {
     Monitoring monitoring(air.a, air.computers[0].machine(), {});
     CHECK(air.a.sendText("W1AW", "good evening", error) && air.a.call("W1AW", error));
     CHECK(air.runUntil(60.0, [&] { return air.a.snapshot().call.phase != CallPhase::Idle; }));
-    CHECK(!monitoring.start(error) && error.find("end the call") != std::string::npos);
+    CHECK(!monitoring.start(error) && error.find("disconnect before") != std::string::npos);
     CHECK(!monitoring.on() && air.a.snapshot().power == Power::On);
 }
 
@@ -193,17 +193,17 @@ ULTRA_TEST(aListenerNeedsNoCallsign) {
     settings.input_latency_ms = 20.0;
     settings.monitor_mb_a_day = 10.0;
     CHECK(station.configure(settings, error) && station.settings() == settings);
-    CHECK(!monitoring.start(error) && error == "no sound card input is chosen");
+    CHECK(!monitoring.start(error) && error == "no audio input selected");
     settings.capture = "simulated";
     CHECK(station.configure(settings, error) && monitoring.start(error) && monitoring.on());
     CHECK(monitoring.stop(error));
     settings.callsign = "no such call";
     CHECK(!station.configure(settings, error));
-    CHECK(!station.start(error) && error == "no callsign is set");
+    CHECK(!station.start(error) && error == "no callsign set");
     CHECK(station.snapshot().power == Power::Off);
     // A station that is on keeps the one it has.
     CHECK(station.configure(operatorOf("K1ABC"), error) && station.start(error));
-    CHECK(!station.configure(OperatorSettings{}, error) && error == "no callsign is set");
+    CHECK(!station.configure(OperatorSettings{}, error) && error == "no callsign set");
 }
 
 ULTRA_TEST(aStationThatWasOffStaysOffAfterTheListening) {

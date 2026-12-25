@@ -242,7 +242,7 @@ ULTRA_TEST(aCallThatFailsSaysWhatStoodInItsWay) {
         event.call_failure = failure;
         tracker.take(event);
         CHECK(reader->back().kind == EventKind::Ended && reader->back().end == end);
-        CHECK(tracker.notices().back().find("did not take") == std::string::npos);
+        CHECK(tracker.notices().back().find("no answer") == std::string::npos);
     }
 }
 

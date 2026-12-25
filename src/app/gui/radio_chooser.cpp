@@ -20,12 +20,12 @@ namespace {
 // A choice's text in the settings, and what the operator reads.
 using Choice = std::pair<const char*, const char*>;
 
-constexpr std::array kInputs{Choice{"", "Data (USB or rear)"}, Choice{"mic", "Microphone"}};
+constexpr std::array kInputs{Choice{"", "Data (USB/Rear)"}, Choice{"mic", "Microphone"}};
 constexpr std::array kLines{Choice{"", "Low"}, Choice{"high", "High"}};
 constexpr std::array kSpeeds{
-    Choice{"", "The radio's own"}, Choice{"1200", "1200 baud"},   Choice{"2400", "2400 baud"},
-    Choice{"4800", "4800 baud"},   Choice{"9600", "9600 baud"},   Choice{"19200", "19200 baud"},
-    Choice{"38400", "38400 baud"}, Choice{"57600", "57600 baud"}, Choice{"115200", "115200 baud"}};
+    Choice{"", "Default"},    Choice{"1200", "1200"},   Choice{"2400", "2400"},
+    Choice{"4800", "4800"},   Choice{"9600", "9600"},   Choice{"19200", "19200"},
+    Choice{"38400", "38400"}, Choice{"57600", "57600"}, Choice{"115200", "115200"}};
 
 template <std::size_t N>
 void choose(const char* name, std::string& value, const std::array<Choice, N>& offered,
@@ -67,7 +67,7 @@ bool matches(const std::string& title, const std::string& typed) {
 std::string whyNot(const rig::RadioModel& model, audio::PttKind keyed_by) {
     if (!model.unusable.empty()) return model.unusable;
     if (keyed_by == audio::PttKind::Cat && !model.keys_by_cat)
-        return "No command keys this radio: key it by RTS, DTR or its VOX";
+        return "No PTT by CAT on this radio: use RTS, DTR or VOX.";
     return {};
 }
 
@@ -96,8 +96,8 @@ const rig::RadioModel* radioOf(const OperatorSettings& settings) {
 
 void RadioChooser::models(OperatorSettings& draft, const rig::RadioModel* chosen) {
     const bool needed = draft.ptt.kind == audio::PttKind::Cat;
-    const char* const none = needed ? "None chosen" : "None: its frequency is not shown";
-    formLabel("Radio on CAT");
+    const char* const none = needed ? "Select..." : "None";
+    formLabel("Radio Model");
     ImGui::SetNextItemWidth(-1.0F);
     const std::string shown = chosen != nullptr ? rig::radioTitle(*chosen) : draft.radio;
     if (!ImGui::BeginCombo("##radio", shown.empty() ? none : shown.c_str(),
@@ -108,7 +108,7 @@ void RadioChooser::models(OperatorSettings& draft, const rig::RadioModel* chosen
         ImGui::SetKeyboardFocusHere();
     }
     ImGui::SetNextItemWidth(-1.0F);
-    ImGui::InputTextWithHint("##search", "Type a part of its name", &search_);
+    ImGui::InputTextWithHint("##search", "Search", &search_);
     if (ImGui::BeginChild("models", {0.0F, em(14.0F)})) {
         if (search_.empty() && ImGui::Selectable(none, draft.radio.empty())) {
             take(draft, chosen, nullptr);
@@ -143,40 +143,40 @@ void RadioChooser::draw(OperatorSettings& draft, const std::vector<std::string>&
     models(draft, radioOf(draft));
     const rig::RadioModel* const radio = radioOf(draft);
     const bool by_line = keyedByLine(draft.ptt.kind);
-    if (by_line) formChoice("Serial port", draft.ptt.port, ports, "None chosen");
+    if (by_line) formChoice("Serial Port", draft.ptt.port, ports, "Select...");
     if (radio == nullptr) return;
     std::string& port = by_line ? draft.cat_port : draft.ptt.port;
     switch (radio->port) {
         case rig::RadioPort::Serial:
             if (by_line)
-                formChoice("CAT port", port, ports, "The same port");
+                formChoice("CAT Port", port, ports, "Same as PTT");
             else
-                formChoice("Serial port", port, ports, "None chosen");
-            choose("Its speed", draft.keying_baud, kSpeeds, "As the radio's own menu has it.");
+                formChoice("Serial Port", port, ports, "Select...");
+            choose("Baud Rate", draft.keying_baud, kSpeeds, "Must match the radio's menu.");
             break;
         case rig::RadioPort::Network: {
             const std::string usual = "127.0.0.1:" + std::to_string(radio->tcp_port);
-            formText("Host and port", port, usual.c_str());
+            formText("Host and Port", port, usual.c_str());
             break;
         }
         case rig::RadioPort::Other:
-            formText("Port", port, "Hamlib's name for its device");
+            formText("Port", port, "Hamlib device name");
             break;
         case rig::RadioPort::None:
             break;
     }
     if (draft.ptt.kind == audio::PttKind::Cat && !radio->tells_ptt) {
         formLabel("");
-        quietText("It cannot say whether it transmits: set its own time-out timer.");
+        quietText("No TX status from this radio: set its time-out timer.");
     }
     if (draft.ptt.kind == audio::PttKind::Cat && radio->chooses_audio)
-        choose("Sends sound from", draft.keying_audio, kInputs, rig::kKeyingAudioHelp);
+        choose("Audio Source", draft.keying_audio, kInputs, rig::kKeyingAudioHelp);
 }
 
 void drawCatLines(OperatorSettings& draft) {
     const rig::RadioModel* const radio = radioOf(draft);
     if (radio != nullptr && radio->port == rig::RadioPort::Serial)
-        choose("Port's other lines", draft.cat_lines, kLines, rig::kCatLinesHelp);
+        choose("Unused RTS/DTR Lines", draft.cat_lines, kLines, rig::kCatLinesHelp);
 }
 
 }  // namespace ultra::app::gui
