@@ -20,6 +20,9 @@ std::optional<std::filesystem::path> saveReceived(const std::filesystem::path& f
                                                   const link::DeliveredItem& item,
                                                   std::string& error);
 
+// Whether a file can be made in `folder`: tried.
+bool takesFiles(const std::filesystem::path& folder, std::string& error);
+
 // Saves as they come, with nobody watching: so many bytes a UTC day and no more, since others
 // decide what is sent. The day's count is this object's.
 class ReceivedFiles {

@@ -23,7 +23,7 @@ ULTRA_TEST(anAddressOrPortNoHostCanUseIsRefusedAtItsLine) {
     for (const char* line :
          {"host_port = 0", "host_port = 65535", "host_address = localhost", "host_address = ::1",
           "host_address = 1.2.3", "host_address = 1.2.3.4.", "host_address = 1.2.3.256",
-          "host_address = 1..2.3", "host_address ="}) {
+          "host_address = 1..2.3", "host_address =", "host_port = abc"}) {
         file.write("callsign = ALPHA\n" + std::string(line));
         SettingsSource source;
         std::string error;

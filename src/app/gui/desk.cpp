@@ -15,7 +15,12 @@ namespace ultra::app::gui {
 OperatorSettings settingsAtStart(const std::filesystem::path& file, std::string& error) {
     std::error_code ignored;
     if (file.empty() || !std::filesystem::exists(file, ignored)) return {};
-    return loadSettings(file, error).value_or(OperatorSettings{});
+    SettingsSource source;
+    const std::optional<OperatorSettings> settings = loadSettings(file, error, &source);
+    if (settings && !source.host_fault.empty())
+        error = "Setting not used, and saving replaces it: " + source.host_fault;
+    if (!settings) error.insert(0, "The settings file was not taken, and saving replaces it: ");
+    return settings.value_or(OperatorSettings{});
 }
 
 namespace {

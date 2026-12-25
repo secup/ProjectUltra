@@ -1,6 +1,7 @@
 #include "app/received_files.hpp"
 
 #include <cstddef>
+#include <system_error>
 
 #include "app/files.hpp"
 
@@ -25,6 +26,14 @@ std::optional<std::filesystem::path> saveReceived(const std::filesystem::path& f
         if (saved == Saved::Failed) return std::nullopt;
     }
     return std::nullopt;
+}
+
+bool takesFiles(const std::filesystem::path& folder, std::string& error) {
+    const std::filesystem::path trial = folder / "ultra-write-test";
+    const Saved saved = saveWhole(trial, {}, Existing::Refuse, error);
+    std::error_code ignored;
+    if (saved == Saved::Yes) std::filesystem::remove(trial, ignored);
+    return saved != Saved::Failed;
 }
 
 std::optional<std::filesystem::path> ReceivedFiles::save(const link::DeliveredItem& item,

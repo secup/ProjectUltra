@@ -23,6 +23,9 @@ namespace ultra::app {
 struct SettingsSource {
     std::string file;
     std::map<std::string, std::size_t> lines;
+    // The first value that does not parse of those the TNC alone reads, with its line. It stands at
+    // its default, and planHost refuses it.
+    std::string host_fault{};
     std::string at(const std::string& name) const;
 };
 

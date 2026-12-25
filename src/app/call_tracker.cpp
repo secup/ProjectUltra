@@ -289,7 +289,10 @@ std::optional<double> CallTracker::heardSnrDb(const std::string& peer) const {
 }
 
 void CallTracker::look(const engine::StationStatus& now) {
-    status_.answers = status_.phase == CallPhase::Idle && now.call == session::CallState::Answered;
+    // Its Connected event is still to come where the state is that call's already.
+    const bool answers = now.call == session::CallState::Answered ||
+                         (status_.answers && now.call == session::CallState::Connected);
+    status_.answers = status_.phase == CallPhase::Idle && answers;
     if (now.call == session::CallState::Idle) return;
     if (now.heard_snr_db) snr_db_[now.peer.value] = *now.heard_snr_db;
     const Dial* const placed = calling();

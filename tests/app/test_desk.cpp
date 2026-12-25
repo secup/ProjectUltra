@@ -166,6 +166,14 @@ ULTRA_TEST(theFirstStartHasTheDefaultsAndADamagedFileSaysSo) {
     CHECK(settingsAtStart(file.path(), error).callsign == "VE2ABC" && error.empty());
     file.write("nonsense\n");
     CHECK(settingsAtStart(file.path(), error) == OperatorSettings{} && !error.empty());
+    // What only the TNC reads costs the window nothing but a word.
+    for (const char* line : {"host_port = abc", "ident_after_abort = maybe"}) {
+        file.write(std::string("callsign = VE2ABC\n") + line + "\ntx_level = 0.25\n");
+        const OperatorSettings kept = settingsAtStart(file.path(), error);
+        CHECK(kept.callsign == "VE2ABC" && kept.tx_level == 0.25);
+        CHECK(kept.host_port == 8300 && kept.ident_after_abort);
+        CHECK(error.find("line 2: ") != std::string::npos);
+    }
 }
 
 ULTRA_TEST(closingLetsTheStationEndItsCallAndClosingAgainCutsIt) {

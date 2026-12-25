@@ -36,6 +36,7 @@
 #include <vector>
 
 #include "app/card.hpp"
+#include "app/program_output.hpp"
 #include "app/radio.hpp"
 #include "app/version.hpp"
 #include "audio/ptt.hpp"
@@ -229,6 +230,7 @@ bool drain(engine::StationCore& core, Watch& watch, app::Radio& radio) {
 }
 
 int live(const Plan& plan) {
+    const app::ProgramOutput output;
     const app::Machine machine = app::thisMachine();
     app::StationPlan opened = plan.station;
     opened.station.seed = machine.seed();

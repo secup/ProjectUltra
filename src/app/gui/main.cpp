@@ -19,6 +19,7 @@
 #include "app/gui/desk.hpp"
 #include "app/gui/view.hpp"
 #include "app/gui/window.hpp"
+#include "app/program_output.hpp"
 #include "app/settings_file.hpp"
 #include "app/station_controller.hpp"
 #include "app/version.hpp"
@@ -36,12 +37,12 @@ std::optional<Devices> devicesHere(std::string& error) {
 }
 
 int run() {
+    const ProgramOutput output;
     const std::filesystem::path file = usualSettingsFile();
     std::string error;
     StationController station(settingsAtStart(file, error), thisMachine());
     Desk desk(station, file);
-    if (!error.empty())
-        desk.refuse("The settings file was not taken, and saving replaces it: " + error);
+    if (!error.empty()) desk.refuse(error);
     const std::unique_ptr<Window> window = Window::open(error);
     if (!window) {
         std::cerr << "ultra_gui: " << error << "\n";

@@ -334,7 +334,8 @@ std::optional<MonitorPlan> planMonitor(const OperatorSettings& settings, std::st
 
 std::optional<HostPlan> planHost(const OperatorSettings& settings, std::string& error,
                                  const SettingsSource& source) {
-    error.clear();
+    error = source.host_fault;
+    if (!error.empty()) return std::nullopt;
     const Refusal fault{source, error, nullptr};
     if (!isAddress(settings.host_address)) {
         fault.reject({"host_address"},

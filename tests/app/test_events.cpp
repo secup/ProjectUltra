@@ -347,4 +347,24 @@ ULTRA_TEST(callsThatFailOrCrossEndOnceEach) {
     CHECK(crossed(a) + crossed(b) == 1);
 }
 
+// The engine's state may be a step ahead of its events: an answer under way becomes the call that
+// Connected tells of a moment later, and is not over in between.
+ULTRA_TEST(anAnswerStandsUntilItsCallIsUpOrTheEngineIsIdle) {
+    ContactLog log;
+    EventFeed feed;
+    CallTracker tracker(log, feed);
+    engine::StationStatus now{};
+    now.call = session::CallState::Answered;
+    tracker.look(now);
+    CHECK(tracker.status().answers);
+    now.call = session::CallState::Connected;
+    tracker.look(now);
+    CHECK(tracker.status().answers && tracker.status().phase == CallPhase::Idle);
+    engine::StationEvent up{};
+    up.kind = engine::StationEventKind::Connected;
+    tracker.take(up);
+    tracker.look(now);
+    CHECK(!tracker.status().answers && tracker.status().phase == CallPhase::Connected);
+}
+
 }  // namespace ultra::app

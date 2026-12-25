@@ -151,7 +151,7 @@ void eachSetting(Settings& s, const Visit& visit) {
     visit("monitor_folder", s.monitor_folder, "Folder for the monitor's files.");
     visit("monitor_mb_a_day", s.monitor_mb_a_day, "Most the monitor saves a day, 1 to 100000 MB.");
     visit("host_address", s.host_address,
-          "Address where the TNC takes a host program. 127.0.0.1 is this computer alone.");
+          "Address where the TNC takes a host program. 127.0.0.1 is this computer's programs.");
     visit("host_port", s.host_port, "The TNC's command port, 1 to 65534. Data is on the next one.");
     visit("ident_after_abort", s.ident_after_abort,
           "Set on for the TNC to send the callsign it owes after a host's abort.");
@@ -162,6 +162,13 @@ void eachSetting(Settings& s, const Visit& visit) {
           "Duty limit in percent. Omit for no percentage limit.", "50");
     visit("duty_longest_s", s.duty_longest_s,
           "Longest transmission in seconds. Omit for the duty window.", "60");
+}
+
+// Those no frontend but the TNC reads: a wrong one costs the others nothing.
+bool hostsAlone(std::string_view name) {
+    constexpr std::array<std::string_view, 4> kNames{"host_address", "host_port",
+                                                     "ident_after_abort", "received_folder"};
+    return std::ranges::find(kNames, name) != kNames.end();
 }
 
 std::string trimmed(std::string_view text) {
@@ -332,8 +339,12 @@ std::optional<OperatorSettings> loadSettings(const std::filesystem::path& file, 
         const auto line = lines.find(name);
         if (line == lines.end()) return;
         from.lines.emplace(name, line->second.number);
-        if (!read(line->second.value, value) && error.empty())
-            error = from.at(name) + "invalid value. " + help;
+        const auto usual = value;
+        if (!read(line->second.value, value)) {
+            value = usual;
+            std::string& fault = hostsAlone(name) ? from.host_fault : error;
+            if (fault.empty()) fault = from.at(name) + "invalid value. " + help;
+        }
         lines.erase(line);
     });
     if (error.empty() && !lines.empty())

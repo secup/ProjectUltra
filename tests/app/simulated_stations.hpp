@@ -64,6 +64,7 @@ class SimulatedComputer final : public sim::CardClient {
 
     std::string fault;              // what the card says is wrong with it
     std::string refusal;            // why it does not start
+    int refusals = 0;               // how often it refuses before it starts again
     audio::SoundCardConfig opened;  // what the card was last opened with
 
    private:
@@ -73,6 +74,10 @@ class SimulatedComputer final : public sim::CardClient {
             : computer_(computer), opened_for_(station) {}
         bool start(std::string& error) override {
             error = computer_.refusal;
+            if (error.empty() && computer_.refusals > 0) {
+                --computer_.refusals;
+                error = "the card is busy";
+            }
             if (!error.empty()) return false;
             computer_.station_ = &opened_for_;
             return true;
