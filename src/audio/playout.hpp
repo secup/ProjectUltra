@@ -40,6 +40,7 @@ enum class KeyingMethod : std::uint8_t {
 struct KeyingTiming {
     KeyingMethod method = KeyingMethod::Ptt;
     SampleTime output_latency = 0;   // card position -> the radio's audio input
+    SampleTime output_spread = 0;    // how much sooner than output_latency it may get there
     SampleTime input_latency = 0;    // the air -> the card position the sample is captured at
     SampleTime command_latency = 0;  // PTT: the PTT line or CAT command -> the radio
     SampleTime command_spread = 0;   // PTT: how much sooner than command_latency it may arrive
@@ -48,7 +49,15 @@ struct KeyingTiming {
     SampleTime vox_attack = 0;       // VOX: audio the radio swallows before it keys
     SampleTime vox_hang = 0;         // VOX: keyed after the last non-zero sample
     SampleTime rx_recovery = 0;      // released -> the receiver hears again
+
+    // A frame that must not start early is timed by the soonest its audio may get there, the end
+    // of a key-down by the latest: neither cuts a frame nor meets a station still deaf.
+    SampleTime soonestOutput() const { return output_latency - output_spread; }
 };
+
+// Under PTT, how long before the audio's first card position the command goes: it and the relay
+// must reach the radio before the audio may. None on VOX.
+SampleTime keyLead(const KeyingTiming& timing);
 
 // A key-down's audio, its length fixed before it is submitted (audio.md, Appending a key-down).
 // One producer appends in order and publishes each append (release); the callback plays only the

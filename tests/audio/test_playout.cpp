@@ -53,6 +53,30 @@ ULTRA_TEST(pttKeysEarlyEnoughForTheFramesToStartOnTime) {
     CHECK(playout.deaf(4559) && !playout.deaf(4560));
 }
 
+// The output may be anywhere from 480 to 1440 late: the frames start late enough for the quickest
+// and PTT comes ahead of it, while the end is held for the slowest.
+ULTRA_TEST(anUncertainOutputNeitherStartsEarlyNorEndsCut) {
+    KeyingTiming timing = kCat;
+    timing.output_latency = 1440;
+    timing.output_spread = 960;
+    Playout playout(timing, 2);
+    CHECK(playout.submit(ones(4000, 2000)));
+    const Run run = play(playout, 24);
+    const std::size_t first = firstNonZero(run.air);
+    CHECK(first + 480 == 4000);
+    std::size_t up = 0;
+    while (up < run.ptt.size() && !run.ptt[up])
+        ++up;
+    CHECK(up + 240 + 480 <= first + 480);
+    std::size_t down = up;
+    while (down < run.ptt.size() && run.ptt[down])
+        ++down;
+    CHECK(down + 240 >= first + 2000 + 1440 + 100);
+    KeyDownReport report;
+    CHECK(playout.takeReport(report));
+    CHECK(report.frame_end == static_cast<SampleTime>(first) + 2000 + 1440);
+}
+
 // The radiated audio as it plays (the duty meter's): its start from the key on, open until its
 // last sample, then the report's span, kept until the next key-down keys. PTT with no lead-in:
 // the frames' span.
@@ -346,6 +370,10 @@ ULTRA_TEST(theDeafAfterBoundHoldsAndIsTight) {
             check(timing);
             timing.command_spread = command;
             check(timing);
+            // The peer may have heard the end that much sooner than it was reported.
+            const SampleTime known = deafAfterBound(timing, kPeriod);
+            timing.output_spread = output;
+            CHECK(deafAfterBound(timing, kPeriod) == known + output);
         }
     }
     CHECK(closest < 37);
@@ -353,6 +381,9 @@ ULTRA_TEST(theDeafAfterBoundHoldsAndIsTight) {
     vox.method = KeyingMethod::Vox;
     vox.vox_hang = 2400;
     CHECK(deafAfterBound(vox, kPeriod) == 2400 + kCat.rx_recovery);
+    vox.output_latency = 1440;
+    vox.output_spread = 960;
+    CHECK(deafAfterBound(vox, kPeriod) == 2400 + 960 + kCat.rx_recovery);
 }
 
 }  // namespace ultra::audio
