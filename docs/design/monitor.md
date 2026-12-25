@@ -153,8 +153,10 @@ Beyond the clean calls the gate holds: a call joined after its second burst, wit
 as a stranger's; a request lost and its answer heard; both turns of a call kept open, and the second
 alone; the items behind a stretch of silence (`tests/monitor/test_late_listening.cpp`).
 
-Noise gives nothing. Of twelve signals of other modes and our own pieces, 40 s each at 20 dB on both
-bands, none gave a frame or a call; voice gave two false chirps a band, told as unread.
+Ten minutes of noise give nothing. Of twelve signals of other modes and our own pieces, 40 s each at
+20 dB on both bands, none gave a frame or a call; voice gave two false chirps a band, told as unread.
+Nine are told once as on the air and not readable. An ACK and a chirp are too short, and a flat
+2.4 kHz signal that is there from the first sample is the band's noise to the sensor.
 
 ## Cost
 
