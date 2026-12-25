@@ -57,6 +57,10 @@ entry only on the core's word:
 - **A batch** is what one call's stream has room for (`link::BatchRoom`, the engine's own rule), on
   each item's encoded size, which is worked out once, when it is queued.
 - A station turned off takes its core's queue with it; the next one is handed the entries anew.
+- **An entry that can never go** is refused when it is queued, with the reason: for this station
+  itself, too large, or a file whose name cannot be sent. Only the first can come true later, when
+  the operator takes another callsign: the entry then fails, with that reason, and the others go on.
+  A full command queue is no reason: the entry waits for the next look.
 
 Deleting and sending again:
 
@@ -298,6 +302,22 @@ it, or on anything computed for it.
   double click there undoes that. The height is not kept past the window. The header over it has one
   height in every state, so the picture never moves by itself.
 
+## The window on the screen
+
+SDL's own first choice on Windows, Direct3D 9, left the window black on a real computer, where
+Direct3D 11, OpenGL and the software renderer drew it. So the window asks for Direct3D 11, and where
+there is none takes any other but Direct3D 9, the software renderer last. `SDL_RENDER_DRIVER` in the
+environment goes before that; the other systems keep SDL's choice.
+
+`ultra_gui --check-window` tells whether a computer draws the window. It opens the real one for a
+moment, with default settings and the station off, reads back what the renderer drew and compares
+the mean colours of 24 x 18 areas with the same window drawn in memory by the software renderer. It
+prints the renderer, the size, the scale and the verdict, and ends with 0 or 1. No sound card and no
+port is opened, and no settings are read or saved. On Windows the program has no console: send what
+it says to a file (`ultra_gui --check-window > check.txt`). The picture is read before it is
+presented, so a fault between the renderer and the display is the eye's to find. CTest runs it on
+SDL's dummy display.
+
 ## What a look costs
 
 On the frontend's thread, an Apple M4, Release, 25 frames a second, without the renderer:
@@ -338,5 +358,6 @@ of both, and the received picture untouched.
 constellation, one on a fading path, one at 500 Hz and a member that did not decode, at its usual
 and its least size and at two pixels a point, drags the waterfall's edge and double-clicks it back,
 and leaves its pictures in a folder when given one; `ultra_gui --self-test` draws a few frames over
-a computer with no sound card. `gui_clicks` marks and deletes log entries by mouse and key, with no
+a computer with no sound card. `test_frame`: a black window, a missing panel and swapped colours
+are no picture; a softer letter is. `gui_clicks` marks and deletes log entries by mouse and key, with no
 window.

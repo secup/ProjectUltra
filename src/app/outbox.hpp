@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -26,6 +27,11 @@ class Outbox {
     using Ids = std::vector<std::uint64_t>;
 
     Outbox(ContactLog& log, CallTracker& calls) : log_(log), calls_(calls) {}
+
+    // The station's own callsign, as its settings have it: nothing goes to that one.
+    void setOwn(const std::string& callsign) { own_ = wire::makeCallsign(callsign); }
+    // Why no call can ever carry anything to `peer`, in plain words; empty when one may.
+    std::string refusalOf(const std::string& peer) const;
 
     // Every command: false, and `error` in plain words, when it is refused. `core`: the station's
     // while it runs, else null.
@@ -45,7 +51,8 @@ class Outbox {
     // What those take of its stream.
     std::size_t batchBytes(const std::string& peer) const;
 
-    // Gives the core what it does not hold yet, in the log's order, as far as it has room.
+    // Gives the core what it does not hold yet, in the log's order, as far as it has room. An entry
+    // it can never take fails, with the reason, and does not hold up the others.
     void hand(engine::StationCore& core);
     // Whether the core holds all that waits for `peer`.
     bool handed(const std::string& peer) const;
@@ -69,6 +76,7 @@ class Outbox {
 
     ContactLog& log_;
     CallTracker& calls_;
+    std::optional<wire::Callsign> own_;
     std::map<std::string, std::deque<std::uint64_t>> held_;  // the core's queues, by station
     std::deque<Drop> drops_;
     std::set<std::uint64_t> deleted_;  // by the operator, and the core has yet to drop them
