@@ -50,7 +50,7 @@ enum class CallEnd : std::uint8_t {
     Aborted,        // by this operator, in the middle of whatever was sent
     NotTaken,       // nobody answered
     Crossed,        // the other station called at the same time: its call goes first
-    NotPlaced,      // another call was under way; or `why`, before the station was told of it
+    NotPlaced,      // another call was under way; or `why`, before it keyed
     FrequencyBusy,  // the frequency stayed in use
     NoAudio,        // nothing came in to judge the frequency by: the sound card or the radio
     StationOff,     // the station was turned off

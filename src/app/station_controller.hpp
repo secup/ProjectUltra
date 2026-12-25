@@ -217,6 +217,8 @@ class StationController {
     void placeWaiting();
     void dropWaiting(CallEnd end, const std::string& why = {});
     void sendWaitingIdent();
+    void callAnywayOnceReady();
+    void giveUpUnderAlarm();
     void lookAtTest();
     void collect();
     void take(const engine::StationEvent& event);
@@ -256,6 +258,7 @@ class StationController {
         std::chrono::steady_clock::time_point until;
     };
     std::optional<Waiting> waiting_;
+    bool anyway_waits_ = false;   // the word to call whatever is heard, for the radio
     bool ident_waits_ = false;    // the owed ident does: the core has no word of it yet
     SampleTime ident_until_ = 0;  // when a wish to send it is spent
     std::optional<RadioTestResult> test_result_;

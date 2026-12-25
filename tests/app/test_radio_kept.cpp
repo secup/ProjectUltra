@@ -109,12 +109,8 @@ ULTRA_TEST(aCallWaitsForTheRadioAndThenForTheFrequency) {
     }));
     CHECK(on.hear(10.0, [&now] { return now.frequency && now.frequency->waiting_s >= 2.0; }));
     CHECK(headlineOf(now, on.station.answering()).detail.starts_with("Waiting: the frequency"));
-    // The key-up may come at any moment now: no command stands in its way.
-    const int reads = rigctld.reads;
-    std::this_thread::sleep_for(std::chrono::milliseconds(700));
-    CHECK(rigctld.reads == reads && !rigctld.keyed);
     CHECK(on.station.callAnyway(on.error));
-    CHECK(on.hear(1.0, [&now] { return now.transmitting; }));
+    CHECK(within(5.0, [&on, &now] { return on.hear(0.05, [&now] { return now.transmitting; }); }));
     CHECK(within(5.0, [&rigctld] { return rigctld.keyed.load(); }));
 }
 
@@ -148,6 +144,50 @@ ULTRA_TEST(aStationListensAnewWhereItsRadioIsTuned) {
         CHECK(!on.hear(0.5, keys) && now.frequency && now.frequency->waiting_s);
         CHECK(on.hear(10.0, keys));
     }
+}
+
+// The operator hears the frequency busy, turns the knob, and the call goes out where it is free.
+ULTRA_TEST(aCallThatWaitsFollowsTheKnob) {
+    rig::FakeRigctld rigctld;
+    ListeningStation on(keyedBy(rigctld));
+    const StationSnapshot& now = on.station.snapshot();
+    on.air = Air::Carrier;
+    CHECK(!on.hear(5.0, [] { return false; }));
+    CHECK(on.station.call("W1AW", on.error));
+    CHECK(
+        within(5.0, [&] { return on.hear(0.05, [&] { return now.frequency->waiting_s > 1.0; }); }));
+    on.air = Air::Quiet;
+    rigctld.hz = 7'102'000;
+    const auto read = [&] { return now.radio && now.radio->frequency_hz == 7'102'000; };
+    CHECK(within(5.0, [&] {
+        on.station.update();
+        return read();
+    }));
+    CHECK(!on.hear(2.5, [&now] { return now.transmitting; }));
+    // The key-up is near: nothing stands in its way.
+    const int reads = rigctld.reads;
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    CHECK(rigctld.reads == reads && !rigctld.keyed);
+    CHECK(on.hear(10.0, [&now] { return now.transmitting; }));
+    CHECK(within(5.0, [&rigctld] { return rigctld.keyed.load(); }));
+}
+
+ULTRA_TEST(aRadioThatTransmitsEndsTheCallThatWaitsForTheFrequency) {
+    rig::FakeRigctld rigctld;
+    ListeningStation on(keyedBy(rigctld));
+    const EventFeed::Reader told = on.station.events();
+    const StationSnapshot& now = on.station.snapshot();
+    on.air = Air::Carrier;
+    CHECK(!on.hear(5.0, [] { return false; }));
+    CHECK(on.station.call("W1AW", on.error));
+    CHECK(
+        within(5.0, [&] { return on.hear(0.05, [&] { return now.frequency->waiting_s > 1.0; }); }));
+    rigctld.stuck = true;
+    CHECK(within(
+        10.0, [&] { return on.hear(0.05, [&now] { return now.call.phase == CallPhase::Idle; }); }));
+    CHECK(on.station.takeRefusal().starts_with("W1AW was not called: the radio may still"));
+    CHECK(count(told, EventKind::Ended) == 1 && told->back().end == CallEnd::NotPlaced);
+    CHECK(!told->back().why.empty() && !now.transmitting);
 }
 
 // The answer that lets the call go may be the one that says that the radio transmits.
