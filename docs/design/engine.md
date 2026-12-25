@@ -15,6 +15,7 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
     `refuseCall(caller, seq, band)` (session.md, The operator accepts). A false return means the command queue was full.
     A queued call to this station's own hash produces `CallFailed` without a transmission.
   - `poll(events)` for `StationEvent`s;
+  - `takeConstellation(points)`: the newest OFDM member's received points (The constellation);
   - `now()`.
 - **`engine/station_settings.hpp`** holds `StationSettings` and `validStationSettings`.
   Settings include the callsign, transmit peak, keying (`audio::KeyingTiming`), threading
@@ -92,7 +93,8 @@ samples delivered (SPEC, standard 8).
     period, and a separate test keeps it held to check the sample backlog diagnostic.
   - Playout's `busy()` and `readyToKey()` read the callback's state through atomics ordered so
     that control never sees a key-down in neither the queue nor the transmitter.
-  Between the threads, every hand-off is an `audio::SpscQueue`:
+  Between the threads, every hand-off is an `audio::SpscQueue`, but for the constellation, where
+  only the newest counts (`audio::NewestSlot`):
 
 | From -> to | Queue of | Producer | Consumer |
 | --- | --- | --- | --- |
@@ -103,6 +105,7 @@ samples delivered (SPEC, standard 8).
 | frontend -> control | commands | frontend | control |
 | control -> frontend | `StationEvent` | control | frontend |
 | control -> receiver | the acceptance, from its next push | control | receiver |
+| receiver -> frontend | `MemberPoints`, the newest alone | receiver | frontend |
 
 **Where a job leaves session.** Inline hands Playout a job in the period it keys, so a hang-up up
 to the key edge revokes it. Threads runs control beside the callback, so it hands Playout a job
@@ -179,6 +182,29 @@ last member skips (and is resent the next round).
   checked at construction). The receiver always runs the primary. The slowest station, declaring
   decode_bound = ofdm.read, answers inside the envelope (`test_answer_envelope`); its alternate and
   re-read do not fit there and are skipped. A station with ordinary buffers and CAT has about 1 s.
+
+## The constellation
+
+`takeConstellation(MemberPoints&)` gives a frontend what the receiver saw of the newest OFDM DATA
+member, decoded or failed: its modulation, rung, band, end and length, the measured EVM, and its
+points.
+
+- **The receiver's own.** They are the cells its soft bits came from (`rx::RxEvent::cells`), of the
+  attempt the event's evidence describes, each as z / g = y / H^ with its noise power 1 / g. Nothing
+  is demodulated or equalised again, and the ideal points are phy's tables as they stand.
+- **All of them.** A member is 2592 data cells on every rung and band (`phy::kOfdmMemberCells`), so
+  `MemberPoints` holds them all and none is chosen. A cell of an unheard symbol has no point.
+- **The EVM** is the evidence's (`hard_evm_db`, its sign turned): error power over reference power,
+  each point against the nearest ideal one. Where the nearest is often the wrong one, at low SNR, it
+  reads better than the truth.
+- **Robust frames and descriptors give none.**
+- **What it costs.** rx moves the cells it already holds into the event. The receive step copies
+  them once into a slot built with the station (31 KB, 5 to 15 us a member on an Apple M4, against
+  1.3 s of air or more) and publishes it by one atomic exchange, whether anyone looks or not. No
+  lock, no wait, and no allocation of its own. A member not taken is replaced by the next, so a
+  frontend that never asks changes nothing: `test_member_points` runs one call both ways and
+  compares every sample both stations sent and every reading. In Inline it is there as soon as the
+  receiver read it, ahead of the member's `FrameHeard`, which waits for the decode bound.
 
 ## What is built (M2)
 
@@ -811,8 +837,9 @@ burst is cut by `nextJob` only after the ACK is decided.
 - **The policy.** `StationSettings::ofdm_rate`, a `std::optional<rate::OfdmRatePolicy>` (H, C_sr,
   the bound): absent, the OFDM controller wishes nothing. The call is not held by that: the sender
   still steps down on unheard turns, and the robust controller still commands the climb back
-  (`receiver_commands` below turns both controllers off). src holds no value; the app's comes from
-  the campaigns, with its provenance in rate.md. `full_rate` per rung is `fullRate` (file bytes
+  (`receiver_commands` below turns both controllers off). A real station
+  sets `ofdmRatePolicy(band)` (data_geometry.hpp), its provenance in rate.md; the tools and
+  the match against v1 run the same one. `full_rate` per rung is `fullRate` (file bytes
   per second, every rung's on one scale: the robust controller reads the same function) from the
   call's announced deaf-afters, the peer sending. The answerer also prices the first
   rung using its own announced recovery time, rounded up to a whole tick. Both stations
@@ -877,6 +904,15 @@ one call: a first burst nobody answered gives way to frame 4 or a Connect whose 
 same batch again, kept with the dial until an answer. If that fails too, the batch is reported failed, never
 queued again: it may have arrived. Items that did not
 fit remain queued for their original peer.
+
+**Taking items back.** `dropItems(to)` empties that exact callsign's queue, in order with the other
+commands. Only while session is Calling does a dial count on the queue's first items; those stay,
+since the request has announced their size, and the rest go. In any other state nothing counts on
+them: a dial that answered a crossed call or was hung up earlier in the same step sends nothing more,
+so all go. A batch a sender holds has left the queue and is not touched. Dropping by callsign rather
+than by item needs no names for items: the frontend queues what it still wants anew. Each command is
+answered by one `ItemsDropped` with how many went, 0 included: until then the frontend cannot know
+whether a call was faster.
 
 **A call's number.** `call(to, dial)` takes a number of the frontend's own, never 0. Every call and
 transfer event of that call carries it as `dial`, so two calls placed in one control step cannot be

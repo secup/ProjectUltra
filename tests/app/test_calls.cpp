@@ -1,0 +1,149 @@
+// What becomes of each call and of what it carries: crossed, refused, cut, and kept open for both.
+
+#include <algorithm>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "app/station_controller.hpp"
+#include "check.hpp"
+#include "simulated_stations.hpp"
+
+namespace ultra::app {
+
+namespace {
+
+using Texts = std::vector<std::string>;
+
+void queueText(StationController& station, const std::string& to, const std::string& text) {
+    std::string error;
+    CHECK(station.sendText(to, text, error));
+}
+
+Texts receivedBy(const StationController& station) {
+    Texts texts;
+    for (const LogEntry& entry : station.log().entries())
+        if (entry.direction == Direction::Received)
+            texts.emplace_back(entry.bytes.begin(), entry.bytes.end());
+    return texts;
+}
+
+std::ptrdiff_t told(const StationController& station, const std::string& notice) {
+    return std::ranges::count(station.notices(), notice);
+}
+
+void keepCallsOpen(StationController& station) {
+    OperatorSettings settings = station.settings();
+    settings.keep_open = true;
+    std::string error;
+    station.stopAtOnce();
+    CHECK(station.configure(settings, error) && station.start(error));
+}
+
+bool delivered(const StationController& station) {
+    return std::ranges::all_of(station.log().entries(), [](const LogEntry& entry) {
+        return entry.progress == Progress::Delivered;
+    });
+}
+
+}  // namespace
+
+// The operator dials while the station, unseen, already answers another: that dial alone ends.
+ULTRA_TEST(aDialRefusedForAnotherCallLeavesThatCallAndItsOwnQueueAlone) {
+    SimulatedStations on;
+    std::string error;
+    // More than the first burst holds: under way still when A's operator dials.
+    CHECK(on.b.sendFile("VE2ABC", "long.bin", incompressible(20'000), error));
+    queueText(on.a, "K1ABC", "for K1ABC");
+    CHECK(on.b.call("VE2ABC", error));
+    // A's frontend looks away while its station answers.
+    for (int k = 0; k < 1200 && on.b.snapshot().call.phase != CallPhase::Connected; ++k) {
+        on.air.run(samplesFromMs(50));
+        on.b.update();
+    }
+    CHECK(on.b.snapshot().call.phase == CallPhase::Connected);
+    CHECK(on.a.call("K1ABC", error));
+    CHECK(on.runUntil(
+        10.0, [&] { return told(on.a, "K1ABC was not called: another call was under way") == 1; }));
+    CHECK(on.a.snapshot().call.phase == CallPhase::Connected);
+    CHECK(on.a.log().queued("K1ABC").size() == 1);
+    CHECK(on.runUntilIdle(300.0));
+    CHECK(receivedBy(on.a).size() == 1 && delivered(on.b));
+    CHECK(on.a.log().queued("K1ABC").size() == 1);
+}
+
+ULTRA_TEST(aCrossedCallSaysSoAndCarriesOneSidesMessage) {
+    SimulatedStations on;
+    std::string error;
+    queueText(on.a, "W1AW", "from A");
+    queueText(on.b, "VE2ABC", "from B");
+    CHECK(on.a.call("W1AW", error) && on.b.call("VE2ABC", error));
+    CHECK(on.runUntilIdle(400.0));
+    StationController& yielded = receivedBy(on.a).empty() ? on.b : on.a;
+    const StationController& caller = receivedBy(on.a).empty() ? on.a : on.b;
+    const std::string other = &yielded == &on.a ? "W1AW" : "VE2ABC";
+    CHECK(told(yielded, other + " called at the same time: its call is answered first") == 1);
+    CHECK(told(yielded, "connected to " + other) == 1);
+    CHECK(delivered(caller) && yielded.log().queued(other).size() == 1);
+}
+
+ULTRA_TEST(aHangUpInMidTransferFailsWhatWasNotConfirmedAndSaysWhy) {
+    SimulatedStations on;
+    std::string error;
+    queueText(on.a, "W1AW", "first");
+    CHECK(on.a.sendFile("W1AW", "long.bin", incompressible(20'000), error));
+    CHECK(on.a.call("W1AW", error));
+    CHECK(on.runUntil(
+        100.0, [&on] { return on.a.log().entries().front().progress == Progress::Delivered; }));
+    CHECK(on.a.hangUp(error) && on.runUntilIdle(300.0));
+    const LogEntry& file = on.a.log().entries().back();
+    CHECK(file.progress == Progress::Failed &&
+          file.why == "you hung up before the other station confirmed it");
+    CHECK(on.a.log().entries().front().progress == Progress::Delivered);
+}
+
+// One call, several batches each way: what is queued during it goes at that station's next turn.
+ULTRA_TEST(aCallKeptOpenCarriesWhatEitherStationQueues) {
+    SimulatedStations on;
+    std::string error;
+    keepCallsOpen(on.a);
+    queueText(on.a, "W1AW", "a1");
+    queueText(on.b, "VE2ABC", "b1");
+    CHECK(on.a.call("W1AW", error));
+    CHECK(on.runUntil(300.0, [&] { return receivedBy(on.a) == Texts{"b1"}; }));
+    CHECK(on.b.snapshot().call.peer == "VE2ABC" && on.a.snapshot().call.peer == "W1AW");
+    queueText(on.a, "W1AW", "a2");
+    queueText(on.b, "VE2ABC", "b2");
+    queueText(on.b, "VE2ABC", "b3");
+    CHECK(on.runUntil(300.0, [&] {
+        return receivedBy(on.a).size() == 3 && receivedBy(on.b).size() == 2 && delivered(on.a) &&
+               delivered(on.b);
+    }));
+    CHECK(on.a.hangUp(error) && on.runUntilIdle(300.0));
+    CHECK(receivedBy(on.a) == Texts({"b1", "b2", "b3"}) && receivedBy(on.b) == Texts({"a1", "a2"}));
+    CHECK(delivered(on.a) && delivered(on.b));
+    CHECK(told(on.a, "connected to W1AW") == 1 && told(on.b, "connected to VE2ABC") == 1);
+}
+
+ULTRA_TEST(whatIsDeletedDuringACallKeptOpenIsNeverSentAndTheRestOnce) {
+    SimulatedStations on;
+    std::string error;
+    keepCallsOpen(on.a);
+    CHECK(on.a.call("W1AW", error));
+    CHECK(on.runUntil(100.0, [&] {
+        return on.b.snapshot().call.phase == CallPhase::Connected &&
+               on.b.snapshot().call.peer == "VE2ABC";
+    }));
+    for (const char* text : {"one", "two", "three"})
+        queueText(on.b, "VE2ABC", text);
+    const std::uint64_t two = on.b.log().queued().at(1);
+    CHECK(!on.runUntil(0.1, [] { return false; }));  // the station's core has them now
+    CHECK(on.b.remove(std::vector{two}, error));
+    queueText(on.b, "VE2ABC", "four");
+    CHECK(on.runUntil(300.0, [&] { return receivedBy(on.a).size() == 3; }));
+    CHECK(on.b.log().find(two) == nullptr);
+    CHECK(!on.runUntil(40.0, [&] { return receivedBy(on.a).size() > 3; }));
+    CHECK(receivedBy(on.a) == Texts({"one", "three", "four"}) && delivered(on.b));
+}
+
+}  // namespace ultra::app

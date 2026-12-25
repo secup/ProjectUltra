@@ -240,4 +240,13 @@ std::size_t framesRenderedAhead(SampleTime air, SampleTime frame_render_bound,
     return std::min(candidates, frames - 1);
 }
 
+rate::OfdmRatePolicy ofdmRatePolicy(Band band) {
+    const RungCode rung = kOfdmRungCodes.front();  // a band's members are all as long
+    const double member_s = secondsFromSamples(fullBurstSamples(band, rung)) /
+                            static_cast<double>(dataWindow(band, rung));
+    return {.horizon_s = 60.0,
+            .cost = {.up_s = member_s, .down_s = member_s, .retry_up_s = member_s},
+            .bound = {}};
+}
+
 }  // namespace ultra::engine

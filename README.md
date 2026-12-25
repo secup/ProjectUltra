@@ -25,7 +25,7 @@ widths.
 | `src/<module>/` | One directory per module; `cmake/modules.txt` lists the modules and what each may depend on |
 | `tests/<module>/` | That module's tests, one executable per module (`tests/check.hpp` is the harness) |
 | `tools/` | The standards checker and measurement tools |
-| `thirdparty/` | PocketFFT, miniaudio and [miniz](thirdparty/miniz/), each under its own licence |
+| `thirdparty/` | PocketFFT, miniaudio, Dear ImGui and [miniz](thirdparty/miniz/), each under its own licence |
 | `docs/SPEC.md` | The specification |
 | `docs/design/<module>.md` | One design note per module |
 | `docs/decisions.md` | One line per decision, with its measurement |
@@ -303,6 +303,10 @@ operator's setup note on the radio's IF filter (link.md, Open). The expected tim
 written ([engine.md](docs/design/engine.md#the-expected-time); Windows); a frontend shows it, with a
 warning on a large file at a low SNR. The TNC's stream (unknown size, typed text)
 goes in compressed chunks, after a short wait to batch keystrokes (Windows).
+
+- Built: the library every frontend shares (docs/design/app.md): the operator's settings and their
+  file, the station's controller, the contact log. Left on it: PTT by CAT or RTS/DTR, an incoming
+  caller's name, transfer progress and the expected time.
 
 ### M9 Parity and cut-over
 

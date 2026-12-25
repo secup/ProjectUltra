@@ -183,12 +183,29 @@ void checkRedialAcrossBands(Band called, Band own, Redial redial) {
 
 }  // namespace
 
-ULTRA_TEST(aRedialOnTheOtherBandLeavesTheClosingCallItsOwn) {
-    for (const Redial redial :
-         {Redial::AtHangUp, Redial::AtHangUpCloseMissed, Redial::AfterItsClose}) {
-        checkRedialAcrossBands(Band::Narrow, Band::Wide, redial);
-        checkRedialAcrossBands(Band::Wide, Band::Narrow, redial);
-    }
+// One test a call: each is a whole contact and a redial, among the module's longest.
+ULTRA_TEST(aWideRedialAtTheHangUpLeavesTheNarrowCallItsOwn) {
+    checkRedialAcrossBands(Band::Narrow, Band::Wide, Redial::AtHangUp);
+}
+
+ULTRA_TEST(aNarrowRedialAtTheHangUpLeavesTheWideCallItsOwn) {
+    checkRedialAcrossBands(Band::Wide, Band::Narrow, Redial::AtHangUp);
+}
+
+ULTRA_TEST(aWideRedialWaitsForTheNarrowCallsMissedClose) {
+    checkRedialAcrossBands(Band::Narrow, Band::Wide, Redial::AtHangUpCloseMissed);
+}
+
+ULTRA_TEST(aNarrowRedialWaitsForTheWideCallsMissedClose) {
+    checkRedialAcrossBands(Band::Wide, Band::Narrow, Redial::AtHangUpCloseMissed);
+}
+
+ULTRA_TEST(aWideRedialAfterItsCloseLeavesTheNarrowCallItsOwn) {
+    checkRedialAcrossBands(Band::Narrow, Band::Wide, Redial::AfterItsClose);
+}
+
+ULTRA_TEST(aNarrowRedialAfterItsCloseLeavesTheWideCallItsOwn) {
+    checkRedialAcrossBands(Band::Wide, Band::Narrow, Redial::AfterItsClose);
 }
 
 }  // namespace ultra::engine

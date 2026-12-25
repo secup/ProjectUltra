@@ -77,7 +77,7 @@ These rules are not guidelines. A PR that breaks one is not merged, and CI check
 ### Language and tooling
 
 16. C++20 with clang-format and clang-tidy. Builds use `-Wall -Wextra -Werror` on clang, gcc and MSVC. CI runs ASan/UBSan and TSan builds.
-17. Allowed dependencies: PocketFFT, Dear ImGui (GUI only) and one portable audio library, miniaudio (the owner's choice). Anything else needs the owner's approval.
+17. Allowed dependencies: PocketFFT, Dear ImGui and SDL2 (GUI only) and one portable audio library, miniaudio (the owner's choice). Anything else needs the owner's approval.
 18. The real-time path does no allocation and no logging, and holds no lock across DSP. Logs go to a lock-free queue drained elsewhere.
 19. Errors are values (`expected`-style results). A fallback that hides a failure is a defect.
 
@@ -115,7 +115,7 @@ Samples rise from audio to rx as events, and jobs fall from control to tx. The l
 | `engine` | `StationCore`: builds the modules, owns the threads; the only interface frontends see | Algorithms |
 | `app` | GUI, TNC API, CLI, all thin | Modem logic of any kind |
 | `sim` | Channel models, channel server, virtual sound device on the sample clock, TX/PA model | Anything production links |
-| `tools` | Measurement harnesses built on `engine` or `rx` only | A private copy of any decoder |
+| `tools` | Measurement harnesses built on `engine` or `rx` only (`station_live`, a live station, on `app`) | A private copy of any decoder |
 
 `base` (units, the sample clock, spans, results) sits under every module and holds no state.
 

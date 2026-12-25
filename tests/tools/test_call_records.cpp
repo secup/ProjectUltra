@@ -148,11 +148,11 @@ ULTRA_TEST(theStationVerdictDoesNotInventAMissingRung) {
     CHECK(rungHistogram(frames).empty());
 }
 
-// S5a's provisional policy (calls.hpp): one the station accepts, its cost one member's airtime
-// (a full burst's airtime divided by its window) on every OFDM rung and in every direction.
+// S5a's provisional policy (data_geometry.hpp): one the station accepts, its cost one member's
+// airtime (a full burst's airtime divided by its window) on every OFDM rung and in every direction.
 ULTRA_TEST(theProvisionalPolicyIsOneMembersCostAndTheStationTakesIt) {
     for (const Band band : kBands) {
-        const rate::OfdmRatePolicy policy = provisionalOfdmPolicy(band);
+        const rate::OfdmRatePolicy policy = engine::ofdmRatePolicy(band);
         engine::StationSettings settings = stationSettings("N0CALL", {}, 1);
         settings.band = band;
         settings.ofdm_rate = policy;

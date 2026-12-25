@@ -1,0 +1,76 @@
+#pragma once
+
+// What a station's state and its log say in an operator's words and units: every frontend shows
+// them alike.
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+
+#include "app/contact_log.hpp"
+#include "app/station_controller.hpp"
+#include "base/rung.hpp"
+
+namespace ultra::app {
+
+enum class StationState : std::uint8_t {
+    Off,
+    Listening,
+    Calling,
+    InContact,
+    Transmitting,  // whatever else it is doing
+    Stopping,
+};
+
+struct Headline {
+    StationState state;
+    std::string text;    // the state, and the station it concerns
+    std::string detail;  // what goes with it; empty: nothing
+};
+
+Headline headlineOf(const StationSnapshot& snapshot, session::Answering answering);
+
+// The operator's choice: "Answer calls".
+std::string answeringText(session::Answering answering);
+// What of the recording the operator should know: it runs, it has gaps, it stopped; else empty.
+std::string recordingText(const StationSnapshot& snapshot);
+// What keys the radio: "Serial port, RTS".
+std::string keyingText(audio::PttKind kind);
+// How a caller is heard and how long there is to accept it.
+std::string callerText(const Caller& caller);
+// "OFDM 16QAM, rate 2/3".
+std::string rungText(RungCode rung);
+// An OFDM member as it was received: "16QAM, error -18 dB, decoded". The error is its symbols'
+// power off their ideal points against those points' own; left out where it was not measured.
+std::string memberText(const engine::MemberPoints& member);
+// The sound cards in use, each on a line of its own where they are two.
+std::string soundText(const StationSnapshot& snapshot);
+// "820 bytes", "14.2 kB".
+std::string sizeText(std::size_t bytes);
+// "14:05", UTC.
+std::string timeText(std::chrono::system_clock::time_point at);
+// `value` with `decimals` digits after the point, and its sign when `signed_value`.
+std::string numberText(double value, int decimals, bool signed_value = false);
+
+// `text`, one of the app layer's reasons or notices, as a sentence: "The station is off.".
+std::string sentence(std::string text);
+
+// "about 2 min", for a time ahead.
+std::string durationText(double seconds);
+// How long the next call to `peer` should take, or why that is not known.
+std::string forecastText(const std::string& peer, const Forecast& forecast);
+// "Confirmed: 1.2 kB of 5.0 kB".
+std::string transferText(const engine::TransferProgress& transfer);
+// The part of it that is done, for a bar; none before there is any, or without a size.
+std::optional<double> partDone(const engine::TransferProgress& transfer);
+
+// "2 items go with the next call, 1 with a later one"; empty when there are none.
+std::string queuedText(std::size_t next_call, std::size_t later);
+
+std::string progressText(const LogEntry& entry);
+// A message's text or a file's name on one line, cut to `limit` bytes at a character's edge.
+std::string summaryText(const LogEntry& entry, std::size_t limit);
+
+}  // namespace ultra::app

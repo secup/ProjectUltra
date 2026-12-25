@@ -82,21 +82,6 @@ ULTRA_TEST(bothStationsSendInOneCall) {
     CHECK(simultaneous(p.a, p.b) == 0);
 }
 
-// A later turn announces no size and still carries all that waits: two items, each delivered and
-// receipted under the one turn.
-ULTRA_TEST(aLaterTurnCarriesEveryItemQueuedForIt) {
-    Pair p;
-    const auto y = fileOf(120, 4);
-    const auto z = fileOf(90, 5);
-    CHECK(p.b.core.queueItem(p.of_a, {}, y) && p.b.core.queueItem(p.of_a, {}, z));
-    CHECK(p.a.core.call(p.of_b, 24, true));
-    CHECK(p.until(120.0,
-                  [&] { return receipts(p.b, Kind::FileSent) == 2 || !p.b.failed_why.empty(); }));
-    CHECK(p.b.failed_why.empty() && p.a.failed_why.empty());
-    CHECK(p.b.taken.size() == 1 && receipts(p.a, Kind::FileReceived) == 2);
-    CHECK(takeOne(p.a) == y && takeOne(p.a) == z);
-}
-
 // Called with nothing to send: the first Grant goes at once, and items B queues later go at a poll.
 ULTRA_TEST(anIdleCallCarriesWhatTheCalledStationQueues) {
     Pair p;
@@ -108,6 +93,19 @@ ULTRA_TEST(anIdleCallCarriesWhatTheCalledStationQueues) {
     CHECK(p.until(200.0, [&] { return receipts(p.b, Kind::FileSent) == 1; }));
     CHECK(takeOne(p.a) == y && p.a.taken.empty());
     CHECK(p.a.failed_why.empty() && p.b.failed_why.empty() && simultaneous(p.a, p.b) == 0);
+}
+
+// A later turn announces no size: all that waits goes in it, item after item.
+ULTRA_TEST(aLaterTurnCarriesSeveralItems) {
+    Pair p;
+    const std::vector files{fileOf(90, 5), fileOf(400, 6), fileOf(20, 7)};
+    for (const auto& file : files)
+        CHECK(p.b.core.queueItem(p.of_a, {}, file));
+    CHECK(p.a.core.call(p.of_b, 13, true));
+    CHECK(p.until(240.0, [&] { return receipts(p.b, Kind::FileSent) == 3; }));
+    for (const auto& file : files)
+        CHECK(takeOne(p.a) == file);
+    CHECK(p.b.taken.size() == 1 && p.a.failed_why.empty() && p.b.failed_why.empty());
 }
 
 // B said Empty and hangs up: it keys nothing into A's turn, not even for a redial, and answers A's

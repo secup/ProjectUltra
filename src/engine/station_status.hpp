@@ -23,7 +23,7 @@ struct TransferProgress {
     bool sending = false;
     std::uint32_t done = 0;  // acknowledged without a gap (sending), or held (receiving)
     // None at a receiver whose caller named no size, or one past the field's reach.
-    std::optional<std::uint32_t> total;
+    std::optional<std::uint32_t> total{};
     friend bool operator==(const TransferProgress&, const TransferProgress&) = default;
 };
 

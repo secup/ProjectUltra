@@ -13,6 +13,7 @@
 #include "base/sample_time.hpp"
 #include "link/turns.hpp"
 #include "phy/ofdm.hpp"
+#include "rate/ofdm_controller.hpp"
 #include "rate/ofdm_reducer.hpp"
 #include "rx/ofdm_burst_reader.hpp"
 #include "rx/robust_receiver.hpp"
@@ -161,5 +162,15 @@ double frameBytes(Band band, RungCode rung);
 // (rate.md, The crossing and the connect pick).
 double fullRate(Band band, RungCode rung, SampleTime sender_deaf_after,
                 SampleTime acker_deaf_after);
+
+// The policy a station's OFDM rung commands run on (StationSettings::ofdm_rate). A change re-cuts
+// only unacknowledged bytes, so it loses at most the one member in flight: its cost is one member's
+// share of a full burst, about 1.5 s on every wideband rung and 8.7 s at 500 Hz (two members share
+// a chirp there), the same up, down and after a failed climb. The horizon is 60 s, about three
+// wideband turns. The choice is the largest predicted service with a cost/horizon hysteresis: about
+// 3 % wideband, nearly free of the horizon, and 14 % at 500 Hz. No climb bound: a climb needs a
+// positive mean surplus, as a drop does. A value is replaced by its own measurement only where
+// calls depend on it (rate.md, Evidence required for S5).
+rate::OfdmRatePolicy ofdmRatePolicy(Band band);
 
 }  // namespace ultra::engine

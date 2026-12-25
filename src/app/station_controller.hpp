@@ -1,0 +1,152 @@
+#pragma once
+
+// One operator's station: its settings, its sound card and its StationCore, run from one frontend
+// thread (docs/design/app.md). A window, a host's TCP commands and a command line all drive this.
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "app/call_tracker.hpp"
+#include "app/callers.hpp"
+#include "app/contact_log.hpp"
+#include "app/heard_audio.hpp"
+#include "app/operator_settings.hpp"
+#include "app/outbox.hpp"
+#include "app/radio.hpp"
+#include "app/received_constellation.hpp"
+#include "engine/send_time.hpp"
+#include "engine/station_core.hpp"
+
+namespace ultra::app {
+
+enum class Power : std::uint8_t {
+    Off,
+    On,
+    Stopping,  // hanging up: Off once its last frame has left the card
+};
+
+// The station as of the last update or command.
+struct StationSnapshot {
+    Power power = Power::Off;
+    CallStatus call;
+    bool transmitting = false;
+    double duty = 0.0;            // keyed, over the operator's duty window
+    std::uint64_t underruns = 0;  // transmissions cut short or late: any is this machine's fault
+    std::string fault;            // why the station stopped, unasked; empty: it did not
+    // The radio does not answer its switch and may be transmitting: every frontend says so above
+    // all else. It stands past the station's end, until the radio is released.
+    bool may_transmit = false;
+    std::optional<double> slowest_command_ms;  // of the keying, once one was timed
+    bool recording = false;  // everything heard and played goes to the operator's folder
+    double recording_lost_s =
+        0.0;  // silence stands in its files for what this disk was too slow for
+    bool recording_failed = false;  // the folder took no more: nothing is recorded since
+    std::string capture;            // the devices opened, by name
+    std::string playback;
+};
+
+// How long the next call to a station should take.
+struct Forecast {
+    std::optional<double> snr_db;                // how that station was last heard; none: never
+    std::optional<engine::SendEstimate> time{};  // none: not known, or nothing gets through
+};
+
+class StationController {
+   public:
+    StationController(OperatorSettings settings, Machine machine);
+    ~StationController();  // stops at once
+    StationController(const StationController&) = delete;
+    StationController& operator=(const StationController&) = delete;
+
+    // Every command below: false, and `error` in plain words, when it is refused.
+
+    // New settings, while the station is off.
+    bool configure(const OperatorSettings& settings, std::string& error);
+    const OperatorSettings& settings() const { return settings_; }
+
+    bool start(std::string& error);
+    // Answers no more, hangs up and lets the last frame out; update() turns it off. Behind a call
+    // that must still close that can take minutes: stopAtOnce cuts it.
+    void stop();
+    void stopAtOnce();
+
+    // The operator has seen to a radio the station could not release.
+    void radioIsReleased();
+
+    // Queues a message or a file for `to`: its next call takes it. The station may be off.
+    bool sendText(const std::string& to, const std::string& text, std::string& error);
+    bool sendFile(const std::string& to, const std::string& name, std::vector<std::uint8_t> bytes,
+                  std::string& error);
+    // Takes entries off the log. One still queued is never sent, and goes once the station has let
+    // go of it; one a call under way carries is refused, and all of `ids` with it.
+    bool remove(std::span<const std::uint64_t> ids, std::string& error);
+    // Every queued entry, or `to`'s alone, but for those a call under way carries: a notice says
+    // how many went and how many stayed. Refused when none can go.
+    bool removeQueued(const std::string& to, std::string& error);
+    // Queues what was sent, delivered or not, once more, as a new entry.
+    bool sendAgain(std::uint64_t id, std::string& error) { return outbox_.sendAgain(id, error); }
+    // What waits to be sent, and what a call has a hold on.
+    const Outbox& outbox() const { return outbox_; }
+    // How long the call that takes what waits for `to` should last. The other station is taken to
+    // hear again after its own signal as soon as this one does.
+    Forecast forecast(const std::string& to);
+    // Calls `to`, with what waits for it (Outbox::nextBatch).
+    bool call(const std::string& to, std::string& error);
+    bool hangUp(std::string& error);
+    // What a station that calls gets, from now on.
+    bool setAnswering(session::Answering answering, std::string& error);
+    // What a call gets now: what a frontend shows, never the saved setting.
+    session::Answering answering() const { return settings_.answering; }
+    // The stations that call and wait for the operator (session::Answering::Ask), and the
+    // operator's word on one of them. An accepted one is answered when it calls again.
+    const std::vector<Caller>& callers() const { return callers_.waiting(); }
+    bool acceptCall(const std::string& caller, std::string& error);
+    bool refuseCall(const std::string& caller, std::string& error);
+
+    // Takes what the station did since the last look. Often, and at least twenty times a second to
+    // see a lost card soon; the station itself never waits for it.
+    void update();
+    // The oldest audio the station heard and nobody took: false when there is none. What a frontend
+    // leaves for two seconds is lost to it.
+    bool takeHeard(HeardBlock& block) { return heard_.tryPop(block); }
+    const StationSnapshot& snapshot() const { return snapshot_; }
+    const ContactLog& log() const { return log_; }
+    // What happened since the controller was made, in plain words, oldest first.
+    const std::vector<std::string>& notices() const { return tracker_.notices(); }
+    // The OFDM constellation being received, to draw.
+    const ReceivedConstellation& constellation() const { return constellation_; }
+
+   private:
+    class Station;
+
+    engine::StationCore* core();  // null while the station is off
+    void collect();
+    void turnOff();
+    bool lookAtRadio();
+    void refresh();
+
+    OperatorSettings settings_;
+    Machine machine_;
+    ContactLog log_;
+    CallTracker tracker_{log_};
+    Outbox outbox_{log_, tracker_};
+    Callers callers_;
+    // forecast()'s last answer, and what it was worked out from.
+    struct Worked {
+        Forecast forecast;
+        std::size_t bytes = 0;
+    } worked_;
+    std::uint32_t next_dial_ = 1;  // a number is never used again
+    StationSnapshot snapshot_;
+    ReceivedConstellation constellation_;
+    bool hung_up_ = false;  // Stopping: the core has the commands to end
+    HeardQueue heard_;      // the station's card fills it
+    std::unique_ptr<Station> station_;
+    std::unique_ptr<Radio> radio_;  // after the station it calls: destroyed first
+};
+
+}  // namespace ultra::app

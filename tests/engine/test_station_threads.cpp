@@ -122,7 +122,11 @@ struct End {
     SampleTime file_sent_at = -1;  // the FileSent's time
     SampleTime down_at = -1;       // the last Disconnected's time
 
+    int constellations = 0;  // OFDM members seen
+
     void take(StationCore& core) {
+        MemberPoints points;
+        constellations += core.takeConstellation(points) ? 1 : 0;
         std::array<StationEvent, 16> events{};
         while (const std::size_t n = core.poll(events)) {
             for (const StationEvent& event : std::span(events).first(n)) {
@@ -313,6 +317,8 @@ ULTRA_TEST(aFileCrossesBetweenThreadedStations) {
     CHECK(end_a.acks_answered >= 1);
     // B decoded the Connect, the Disconnect and at least two of the file's frames.
     CHECK(end_b.frames_decoded >= 4);
+    std::printf("B's frontend saw %d constellations\n", end_b.constellations);
+    CHECK(end_b.constellations >= 1 && end_a.constellations == 0);
     // B's call ended on A's Disconnect, not its own link-lost timer: within seconds of the FileSent
     // (the cards run one clock), far inside the 180 s of silence.
     CHECK(end_b.down_at > end_a.file_sent_at &&

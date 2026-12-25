@@ -15,6 +15,7 @@
 #include <thread>
 #include <vector>
 
+#include "audio/newest_slot.hpp"
 #include "audio/playout.hpp"
 #include "audio/recorder.hpp"
 #include "audio/spsc_queue.hpp"
@@ -26,6 +27,7 @@
 #include "engine/data_sender.hpp"
 #include "engine/duty_meter.hpp"
 #include "engine/frontend_events.hpp"
+#include "engine/member_points.hpp"
 #include "engine/receiver_request.hpp"
 #include "engine/render_ahead.hpp"
 #include "engine/station_core.hpp"
@@ -175,6 +177,7 @@ struct StationCore::Impl {
     void traceLateAck(const rx::AckEvent& event, SampleTime at);
     bool command(Command given);  // frontend: queues it and wakes control
     void appendItem(const wire::Callsign& to, link::FileStream file);
+    void dropQueued(const wire::Callsign& to);
     void dial(const wire::Callsign& to, std::uint32_t number, bool keep_open);
     SampleTime airOf(SampleTime stream) const { return stream - settings.keying.input_latency; }
     bool hears(SampleTime stream) const { return !playout.deaf(airOf(stream)); }
@@ -329,6 +332,7 @@ struct StationCore::Impl {
     std::vector<rx::AckEvent> fresh_acks;
     std::vector<rx::AckEvent> stale_acks;  // an ended call's, on the other band
     std::vector<RxItem> step;
+    audio::NewestSlot<MemberPoints> constellation;  // receiver -> frontend
     SampleTime rx_consumed = 0;  // the stream position of the receiver's next sample
 
     // Inline.

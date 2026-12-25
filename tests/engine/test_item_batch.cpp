@@ -182,6 +182,39 @@ ULTRA_TEST(aCrossedCallKeepsTheAnswerersBatchQueuedInOrder) {
     CHECK(!caller.core.takeItem(got));
 }
 
+// What is dropped while a dial is under way is only what that dial has not announced.
+ULTRA_TEST(aDropLeavesTheAnnouncedBatchAndOtherCallsignsAlone) {
+    const auto peer = ofdmSettingsFor("W1AW", 8);
+    const auto twin = callsignOf("N15TJZU");  // the peer's address
+    Station a(ofdmSettingsFor("VE2ABC", 7));
+    Station b(peer);
+    Air air{0, 71, 72};
+    CHECK(a.core.queueItem(peer.callsign, {}, Bytes{1}) && a.core.call(peer.callsign));
+    CHECK(a.core.queueItem(peer.callsign, {}, Bytes{2}) && a.core.dropItems(twin));
+    CHECK(a.core.queueItem(peer.callsign, {}, Bytes{3}) && a.core.dropItems(peer.callsign));
+    CHECK(runUntil(a, b, air, 150.0, [&] { return b.saw(Kind::Disconnected); }) > 0.0);
+    verifyGroup(a, b, {{{}, {1}}}, false);
+    // Nothing is left for the next call but what is queued after the drop.
+    CHECK(a.core.queueItem(peer.callsign, {}, Bytes{4}) && a.core.call(peer.callsign));
+    CHECK(runUntil(a, b, air, 150.0, [&] { return b.count(Kind::Disconnected) == 2; }) > 0.0);
+    Bytes bytes;
+    CHECK(b.core.takeFile(bytes) && bytes == Bytes{4} && !b.core.takeFile(bytes));
+}
+
+// A dial given up in the same control step holds nothing back from the drop, nor counts what is
+// queued after it as its own.
+ULTRA_TEST(aDropBehindAHangUpTakesTheWholeQueue) {
+    const auto peer = ofdmSettingsFor("W1AW", 8);
+    Station a(ofdmSettingsFor("VE2ABC", 7));
+    Station b(peer);
+    Air air{0, 71, 72};
+    CHECK(a.core.queueItem(peer.callsign, {}, Bytes{1}) && a.core.call(peer.callsign));
+    CHECK(a.core.hangUp() && a.core.dropItems(peer.callsign));
+    CHECK(a.core.queueItem(peer.callsign, {}, Bytes{2}) && a.core.call(peer.callsign));
+    CHECK(runUntil(a, b, air, 150.0, [&] { return b.saw(Kind::Disconnected); }) > 0.0);
+    verifyGroup(a, b, {{{}, {2}}}, false);
+}
+
 ULTRA_TEST(aSlowFrontendDrainsAnAcceptedBatchInOrderWithoutASecondTransmission) {
     const auto peer = ofdmSettingsFor("W1AW", 2);
     Station a(ofdmSettingsFor("VE2ABC", 1));

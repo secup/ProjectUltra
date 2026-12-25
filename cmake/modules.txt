@@ -2,7 +2,8 @@
 #   <module>: <modules it may depend on>
 # A dependency may also be a third-party target (thirdparty/CMakeLists.txt, ultra_<name>).
 # CMake links each module to exactly these, and tools/check_standards.py rejects an #include of
-# any other module. A module's directory exists only once it holds code.
+# any other module. A module's directory exists only once it holds code. app includes the types
+# StationCore's interface carries, the sound card, and dsp and phy to show what is heard.
 base:
 dsp: base pocketfft
 fec: base
@@ -17,5 +18,5 @@ link: base wire rx tx miniz
 rate: base phy rx
 session: base sync wire rx tx link rate
 engine: base audio sync phy fec wire tx rx link rate session
-app: base engine
-tools: base audio engine rx sim tx wire
+app: base dsp phy audio wire rx link session engine
+tools: app base audio engine rx sim tx wire

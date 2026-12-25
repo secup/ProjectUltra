@@ -12,6 +12,7 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "fec/codec.hpp"
+#include "phy/constellation.hpp"
 #include "phy/ofdm_evidence.hpp"
 #include "sync/cfo_tracker.hpp"
 #include "sync/chirp.hpp"
@@ -126,6 +127,9 @@ struct RxEvent {
     // declared costs (ReadLedger::delay), in samples of real time. 0, not stated: no costs
     // declared, no read still running, or an OFDM event.
     SampleTime read_delay = 0;
+    // Only an OFDM DATA member's, decoded or failed: the equalised cells the soft bits of its
+    // evidence's attempt came from (phy::OfdmSoftCells), in air order. Empty when it was not read.
+    std::vector<phy::CellStatistic> cells{};
 };
 
 }  // namespace ultra::rx

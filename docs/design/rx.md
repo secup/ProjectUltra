@@ -1148,6 +1148,16 @@ evidence: phy.md's paired table, measured on #155's branch at 93d0f16b914f1e36b6
 residuals and 0 only with the LTS reading of 1600 wideband, 0 and 1 of 600 at 500 Hz. Its
 commands, seeds and paired counts are phy.md's, kept with that result.
 
+### An OFDM member's cells
+
+A DATA member's event carries the equalised cells its evidence was read from (`RxEvent::cells`,
+phy's `CellStatistic`s in air order): the accepted ordinary attempt's, else the named primary's, so
+always those of the EVM and the bit information beside them. A soft re-read or a join that decodes
+keeps the primary's. They are moved out of the reading, never copied, and decide nothing. Against
+the cells sent, on AWGN of known power at 15 to 25 dB a cell, every modulation and both bands: the
+error power is 1.01 to 1.07 of the noise, the noise stated with it 1.01 to 1.10
+(`test_ofdm_member_evidence`).
+
 ### OFDM DATA evidence
 
 S5 requests one [PHY summary](phy.md#ofdm-data-evidence) per DATA member

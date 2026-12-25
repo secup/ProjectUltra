@@ -1,11 +1,7 @@
 #include "sweep_common/options.hpp"
 
-#include <cctype>
-#include <cerrno>
 #include <charconv>
-#include <cmath>
 #include <cstddef>
-#include <cstdlib>
 #include <sstream>
 #include <system_error>
 #include <utility>
@@ -22,19 +18,6 @@ std::optional<Options> parseOptions(std::span<const std::string> args,
         if (!known.contains(key) || !options.emplace(key, args[i + 1]).second) return std::nullopt;
     }
     return options;
-}
-
-// strtod, not from_chars: Apple's libc++ has no floating-point from_chars. The tools never set a
-// locale, so the decimal point is '.'.
-std::optional<double> parseNumber(const std::string& text) {
-    if (text.empty() || std::isspace(static_cast<unsigned char>(text.front())) != 0)
-        return std::nullopt;
-    char* end = nullptr;
-    errno = 0;
-    const double value = std::strtod(text.c_str(), &end);
-    if (errno != 0 || end != text.c_str() + text.size() || !std::isfinite(value))
-        return std::nullopt;
-    return value;
 }
 
 std::optional<std::uint64_t> parseCount(const std::string& text) {

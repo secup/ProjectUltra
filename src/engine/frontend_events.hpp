@@ -46,8 +46,9 @@ class FrontendEvents {
         return kind == Kind::Calling || kind == Kind::Connected || kind == Kind::CallFailed ||
                kind == Kind::Disconnected || kind == Kind::IncomingCall ||
                kind == Kind::IncomingGone || kind == Kind::Yielded ||
-               kind == Kind::PeerIdentified || kind == Kind::ItemsTaken || kind == Kind::FileSent ||
-               kind == Kind::FileReceived || kind == Kind::TransferFailed;
+               kind == Kind::PeerIdentified || kind == Kind::ItemsTaken ||
+               kind == Kind::ItemsDropped || kind == Kind::FileSent || kind == Kind::FileReceived ||
+               kind == Kind::TransferFailed;
     }
 
     // No frame evidence or decoder work is attached to a call or item result.

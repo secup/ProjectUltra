@@ -263,7 +263,9 @@ std::optional<RxEvent> OfdmBurstReader::next(std::span<const dsp::Complex> strea
             .order = anchor_->order};
         channel_snr_db_ = sync::chirpChannelSnrDb(stream, anchor, anchorChirp());
     }
+    std::vector<phy::CellStatistic> cells = std::move(decision_->member_cells.cells);
     auto event = takeDecision(std::move(*decision_));
+    event.cells = std::move(cells);
     decision_.reset();
     if (done()) return event;
     if (line_)

@@ -78,10 +78,11 @@ struct Command {
         AcceptCall,
         RefuseCall,
         SendFile,
-        QueueItem
+        QueueItem,
+        DropItems
     };
     Kind kind = Kind::HangUp;
-    wire::Callsign to{};      // Call, QueueItem, AcceptCall or RefuseCall: the other station
+    wire::Callsign to{};      // Call, QueueItem, DropItems, AcceptCall or RefuseCall: the station
     link::FileStream file{};  // prepared content
     session::Answering answering = session::Answering::Off;  // TakeCalls
     std::uint16_t seq = 0;                                   // AcceptCall or RefuseCall: the call's

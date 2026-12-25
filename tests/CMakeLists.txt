@@ -62,14 +62,18 @@ endfunction()
 # run their OFDM key-downs through the full limiter and band filter, too long for one job in a debug
 # or sanitizer build.
 set(ULTRA_TEST_SHARDS_rx 8)
-# Thirty-two: hosted gcc Debug takes up to 47 times the Mac's Release time, and at sixteen the
-# longest engine shard ran into the 3,900 s timeout below with its tests still passing. Timed test by
-# test (Release, 326 regular tests, 1,022 s) the longest shard is 116 s at sixteen and 80 s at
-# thirty-two.
-set(ULTRA_TEST_SHARDS_engine 32)
+# Sixty-four: hosted Linux and Windows Debug take 1.8 to 2.8 times a Mac's Debug time, and at
+# thirty-two the longest engine shard ran into the 3,900 s timeout below with its tests still
+# passing. Timed test by test (Mac Debug, 19,300 s in all) the longest shard is 1,463 s at
+# thirty-two. At sixty-four it is 1,319 s, and 941 s with the redials of test_two_bands.cpp one
+# test each: a long test shares its shard with whatever falls there, so a long loop of calls is
+# better as a test a call.
+set(ULTRA_TEST_SHARDS_engine 64)
 set(ULTRA_SHARD_TIMEOUT_engine 3900)
 set(ULTRA_TEST_SHARDS_phy 8)
 set(ULTRA_TEST_SHARDS_tx 8)
+# app's run whole calls between two controllers.
+set(ULTRA_TEST_SHARDS_app 4)
 # sync's cut-chirp grids stream every cut of both sweeps through a detector, both geometries.
 set(ULTRA_TEST_SHARDS_sync 4)
 
@@ -107,6 +111,8 @@ set(ULTRA_TEST_SOURCES_rx tx)
 # sync's chirp-gap test reads tx's key-down (its band filter's tails in the gaps) through rx's
 # analytic filter; its LTS search tests add sim's portable noise.
 set(ULTRA_TEST_SOURCES_sync tx rx sim)
+# app's test what its window does, without one.
+set(ULTRA_TEST_SOURCES_app desk)
 
 foreach(module IN LISTS ULTRA_MODULE_ORDER)
   if(TARGET ultra_${module})
@@ -120,6 +126,24 @@ foreach(threaded IN ITEMS phy tx)
     target_link_libraries(test_${threaded} PRIVATE Threads::Threads)
   endif()
 endforeach()
+
+# The window's main states, drawn in memory over simulated stations.
+if(TARGET ultra_window)
+  add_executable(gui_pictures ${CMAKE_CURRENT_SOURCE_DIR}/gui/pictures.cpp
+                              ${CMAKE_CURRENT_SOURCE_DIR}/gui/operator_pictures.cpp)
+  target_include_directories(gui_pictures PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(gui_pictures PRIVATE ultra_window ultra_sim)
+  ultra_apply_standards(gui_pictures)
+  add_test(NAME gui_pictures COMMAND gui_pictures usual)
+  add_test(NAME gui_pictures_least COMMAND gui_pictures least)
+  add_test(NAME gui_pictures_double COMMAND gui_pictures double)
+  # The log's clicks and keys, with neither window nor renderer.
+  add_executable(gui_clicks ${CMAKE_CURRENT_SOURCE_DIR}/gui/clicks.cpp)
+  target_include_directories(gui_clicks PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(gui_clicks PRIVATE ultra_window ultra_sim)
+  ultra_apply_standards(gui_clicks)
+  add_test(NAME gui_clicks COMMAND gui_clicks)
+endif()
 
 # The runner's selection on its own fixture (tests/runner): which tests each mode runs, how often,
 # and that a misspelt --only name, a malformed shard or a wrong isolated list fails.

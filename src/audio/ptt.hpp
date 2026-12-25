@@ -23,9 +23,10 @@ constexpr KeyingMethod keyingMethodOf(PttKind kind) {
 
 struct PttConfig {
     PttKind kind = PttKind::Vox;
-    std::string port;                // serial: as listSerialPorts names it
+    std::string port{};              // serial: as listSerialPorts names it
     std::string host = "127.0.0.1";  // rigctld's
     std::uint16_t tcp_port = 4532;
+    friend bool operator==(const PttConfig&, const PttConfig&) = default;
 };
 
 // Whether `config` and `timing` can key one radio: both VOX, or neither.
