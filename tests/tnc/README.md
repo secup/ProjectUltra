@@ -22,6 +22,8 @@ The idle check splits and joins commands, checks the 4096-byte boundary and requ
 
 To test an abort with a nonempty queue, configure the simulated peer to answer the call but withhold data acknowledgements. Run `python -I -B tests/tnc/loopback.py 18300 --peer 18310 --abort-queued`. After the first byte is counted, the caller must acknowledge ABORT, report zero and emit one DISCONNECTED. Reset both fixtures afterwards. The peer need not observe a normal disconnect.
 
+After the final VERSION the driver checks control replies it has already buffered and both ports for immediately available bytes. It allows telemetry, finishes a partial control line within the host deadline and rejects an extra terminal event or any trailing data. It cannot rule out an event arriving later. A simulator must also exercise redial with delayed events from the first call.
+
 ## Command decisions
 
 The right column is the target contract. A command that needs an unavailable operation must return `WRONG`. Do not replace an operation with an acknowledgement. Invalid arguments and commands in the wrong state also get `WRONG`. The exceptions for compatibility below keep their diagnostics local. The controller owns station state and reports the actual result. Only the host adapter formats lines.

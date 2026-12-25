@@ -80,8 +80,28 @@ class Host:
         if got != expected:
             raise AssertionError("Data port changed or reordered the host bytes")
 
+    def check_command_tail(self):
+        # The last VERSION can share a read with a duplicate terminal event.
+        # Finish any line already started, but never wait for a new one.
+        deadline = time.monotonic() + HOST_SECONDS
+        while True:
+            if not self.pending:
+                self.control.settimeout(0.0)
+                try:
+                    block = self.control.recv(COMMAND_LIMIT)
+                except BlockingIOError:
+                    return
+                if not block:
+                    raise EOFError("TNC closed the host's command port")
+                self.pending.extend(block)
+            remaining(deadline)
+            line = self.line(deadline)
+            if not TELEMETRY.fullmatch(line):
+                raise AssertionError(f"Unexpected trailing command reply {line!r}")
+
     def check_tail(self):
-        # At the closing command fence, even one queued octet is extra.
+        self.check_command_tail()
+        # On the data port even one queued octet is extra.
         self.data.settimeout(0.0)
         try:
             extra = self.data.recv(1)
@@ -149,6 +169,7 @@ def idle(host):
         host.command(request)
     # Leave a different final reply to expose an extra OK from a preceding command.
     host.command(b"VERSION", VERSION)
+    host.check_tail()
 
 
 def connect(caller, callee, bandwidth, ask):
@@ -175,6 +196,7 @@ def cancel(host):
         host.command(ending)
         host.expect(b"DISCONNECTED")
         host.command(b"VERSION", VERSION)
+    host.check_tail()
 
 
 def abort_queued(caller, callee, bandwidth, ask):

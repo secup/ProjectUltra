@@ -91,6 +91,29 @@ class Transcripts(unittest.TestCase):
         duplicate = scripted(b"OK\rOK\rOK\rDISCONNECTED\rDISCONNECTED\r" + VERSION)
         with self.assertRaises(AssertionError):
             loopback.cancel(duplicate)
+        with self.assertRaisesRegex(AssertionError, "Unexpected trailing command"):
+            loopback.cancel(scripted(b"OK\r" + ended * 2 + b"DISCONNECTED\r"))
+
+    def test_command_tail_of_a_queued_abort(self):
+        connected = b"CONNECTED ALPHA BRAVO 500\r"
+        start = b"OK\rOK\rOK\r" + connected + b"BUFFER 1\r"
+        end = b"OK\rBUFFER 0\rDISCONNECTED\rBUFFER 0\r" + VERSION
+
+        def run(tail, split):
+            caller = scripted(start + end + tail, split=split)
+            callee = scripted(b"OK\rOK\rOK\rPENDING\r" + connected)
+            loopback.abort_queued(caller, callee, 500, False)
+
+        # Coalesced with VERSION, split inside the next line, or still on the port.
+        for split in (4096, len(start + end) + 3, 1):
+            with self.subTest(split=split):
+                run(b"IAMALIVE\rPTT OFF\r", split)
+                with self.assertRaisesRegex(AssertionError, "Unexpected trailing command"):
+                    run(b"DISCONNECTED\r", split)
+                with self.assertRaisesRegex(AssertionError, "Unexpected trailing command"):
+                    run(b"IAMALIVE\rBUFFER 0\r", split)
+                with self.assertRaises(EOFError):
+                    run(b"DISCON", split)
 
     def test_queued_abort_reports_reset_and_one_local_end(self):
         connected = b"CONNECTED ALPHA BRAVO 500\r"
