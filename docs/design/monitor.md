@@ -158,12 +158,23 @@ bands, none gave a frame or a call; voice gave two false chirps a band, told as 
 
 ## Cost
 
-Of one M4 core [M]: idle 0.7 % a receiver; on a busy call 3.8 %; ACKs 0.1 %; one push at most
-0.16 s. The mark in the chirp's order cannot be predicted, and `rx` takes one order per expectation,
-so the listener ran two receivers a band. With either order allowed it is one a band: about 4.5 % on
-a call, 7 % on one it cannot read (6.3 % for the call's band, since every member is then tried
-again), 8 % with a second receiver for a direction. The Pi 5 is not measured. Nothing here has a
-deadline: the work runs on its own thread behind a ring, and samples lost to a full ring are shown.
+Of one M4 core, both bands listened to, in periods of 10 ms [M; Good, 18 dB]:
+
+| On the frequency | Mean | Busiest 10 s | Longest push | Furthest behind |
+| --- | --- | --- | --- | --- |
+| Noise | 1.5 % | 1.5 % | 8 ms | 0 |
+| Wideband calls | 5.4 % | 11.3 % | 57 ms | 47 ms |
+| 500 Hz calls | 2.6 % | 4.2 % | 167 ms | 157 ms |
+| Both at once, on top of each other | 6.4 % | 9.4 % | 195 ms | 185 ms |
+| One long call, heard from its start | 4.9 % | 7.3 % | 119 ms | 109 ms |
+| The same, joined late, a stranger's | 9.5 % | 13.1 % | 172 ms | 162 ms |
+| A call whose key is searched for | 8.1 % | 11.2 % | 152 ms | 142 ms |
+
+A member that no key opens is tried to its last iteration, which is what a stranger's call costs. The
+queue holds ten seconds, fifty times the furthest behind. The Pi 5 is not measured. Nothing here has
+a deadline: the work runs on its own thread, and samples lost to a full queue are counted and shown.
+
+One receiver a band: `rx` takes a chirp's mark in either order, since a listener cannot predict it.
 
 ## Shape
 
@@ -172,13 +183,24 @@ deadline: the work runs on its own thread behind a ring, and samples lost to a f
   streams, bounded in count and bytes. No wall clock, no thread, no files, no transmit code.
 - **One code for a recording.** `readRecording` becomes this monitor fed from the file; with
   callsigns given it starts with them remembered. `writeIdent` stays in `engine`.
-- **`app`** adds the thread, UTC, the heard list, the remembered callsigns (`names_file.hpp`, one a
-  line) and saving (`received_files.hpp`, through `safeFileName` and `saveWhole`; a name already
-  taken gets a number). A callsign is learned only from a frame whose CRC is proven. Received
-  content is never opened. What was heard has one wording for every frontend (`monitor_words.hpp`).
+- **`app`** holds the rest, for every frontend alike. A callsign is learned only from a frame whose
+  CRC is proven. Received content is never opened.
+  - `Monitoring` is the switch (`monitoring.hpp`). The station stands aside, refused in a call, and
+    comes back as it was, answering as it did. When the card fails, the station stays off: the
+    operator asked for one that only listens.
+  - `Listener` is the thread. The card's callback copies each period into a queue of ten seconds and
+    never waits. What does not fit is lost and counted, and silence stands for it, so what follows
+    keeps its time.
+  - `HeardList` holds the lines, calls and stations in UTC, bounded. A name that comes late goes to
+    its item. UTC is read off this computer's clock at each look, so the card's drift does not add up.
+  - `NamesFile` is the remembered callsigns, one a line, written when one is learned and at the end. A
+    line that is no callsign is left out and told; the file is then kept under another name before
+    the first save, as is one that cannot be read.
+  - `ReceivedFiles` saves, through `safeFileName` and `saveWhole`; a name already taken gets a number.
+  - `monitor_words.hpp` has the one wording of what was heard.
 - **Saving is off** unless the operator turns it on: nobody at this station asked for these files.
-  Turned on, it is bounded on the disk too, in bytes a UTC day, counted from the program's start; an
-  item past the bound is shown, not saved.
+  Turned on, it is bounded on the disk too, in bytes a UTC day, counted anew when listening starts; an
+  item past the bound is shown, not saved. A file whose name was missed is saved when its call ends.
 - **No keying.** While it monitors there is no `StationCore` and no PTT line, and the card is opened
   for capture alone. Refused in a call. Afterwards the station starts on its settings as they were.
 
@@ -193,5 +215,5 @@ deadline: the work runs on its own thread behind a ring, and samples lost to a f
 2. Built: late joins, holes, turns, remembered callsigns, the callee's key search. Left: the receiver
    per direction, for at most the 3 items in 60 of the table above; the Pi 5's cost.
 3. The recording reader and the command line on it.
-4. `app`. Built: the files and the wording. Left: thread, heard list, sensor, the switch from station
-   to monitor. Then the window.
+4. `app`. Built: thread, heard list, files, wording, the switch from station to monitor. Left: a card
+   opened for capture alone (it plays silence now), the sensor, the settings. Then the window.

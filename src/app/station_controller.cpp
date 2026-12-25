@@ -18,6 +18,9 @@ namespace {
 // Two seconds of the card's periods.
 constexpr std::size_t kHeardBlocks = 200;
 
+constexpr const char* kMayTransmit =
+    "the radio may still be transmitting: unkey it by hand, then confirm it";
+
 }  // namespace
 
 // The card's callback is the station's.
@@ -58,11 +61,14 @@ StationController::StationController(OperatorSettings settings, Machine machine)
 StationController::~StationController() = default;
 
 bool StationController::configure(const OperatorSettings& settings, std::string& error) {
-    if (!planStation(settings, error) || (station_ && !isIdle(error))) return false;
+    if (!planStation(settings, error) ||
+        (station_ && !isIdle("changing the station's settings", error)))
+        return false;
     const bool on = station_ != nullptr;
     // An operator who stopped the station stays unanswering, unless these settings say otherwise.
-    const session::Answering answers =
-        settings.answering == settings_.answering ? answering() : settings.answering;
+    session::Answering answers = aside_ ? aside_->answering : answering();
+    if (settings.answering != settings_.answering) answers = settings.answering;
+    if (aside_) aside_->answering = answers;
     if (on) turnOff();
     settings_ = settings;
     worked_ = {};
@@ -70,11 +76,11 @@ bool StationController::configure(const OperatorSettings& settings, std::string&
 }
 
 // Whether a restart cuts nothing short.
-bool StationController::isIdle(std::string& error) {
+bool StationController::isIdle(const char* before, std::string& error) {
     if (snapshot_.power != Power::On || snapshot_.call.phase != CallPhase::Idle)
-        error = "end the call before changing the station's settings";
+        error = std::string("end the call before ") + before;
     else if (core()->status().ident_owed)
-        error = "send the station ID before changing the station's settings";
+        error = std::string("send the station ID before ") + before;
     else if (!core()->settled())
         error = kStationBusy;
     else
@@ -82,7 +88,29 @@ bool StationController::isIdle(std::string& error) {
     return false;
 }
 
+bool StationController::standAside(std::string& error) {
+    if (aside_) return true;
+    if (station_ && !isIdle("only listening", error)) return false;
+    const Aside was{.on = station_ != nullptr, .answering = answering()};
+    if (was.on) turnOff();
+    if (snapshot_.may_transmit) {
+        error = kMayTransmit;
+        return false;
+    }
+    aside_ = was;
+    return true;
+}
+
+bool StationController::comeBack(std::string& error) {
+    const std::optional<Aside> was = std::exchange(aside_, std::nullopt);
+    return !was || !was->on || open(was->answering, error);
+}
+
 bool StationController::start(std::string& error) {
+    if (aside_) {
+        error = "the station only listens now: stop that first";
+        return false;
+    }
     return open(settings_.answering, error);
 }
 
@@ -92,7 +120,7 @@ bool StationController::open(session::Answering answering, std::string& error) {
         return false;
     }
     if (snapshot_.may_transmit) {
-        error = "the radio may still be transmitting: unkey it by hand, then confirm it";
+        error = kMayTransmit;
         return false;
     }
     std::optional<StationPlan> plan = planStation(settings_, error);

@@ -80,6 +80,14 @@ class StationController {
     void stop();
     void stopAtOnce();
 
+    // Gives the sound card up to one who only listens (Monitoring). Refused while a stop would cut
+    // something short, or the radio may be transmitting. Until comeBack() or stayOff() no station
+    // starts.
+    bool standAside(std::string& error);
+    // The station as it was: if it was on, on again, answering as it did.
+    bool comeBack(std::string& error);
+    void stayOff() { aside_.reset(); }
+
     // The operator's word, and never a frontend's own conclusion: the radio that the station, now
     // off, could not release does not transmit.
     void radioIsReleased();
@@ -147,7 +155,7 @@ class StationController {
 
     engine::StationCore* core();  // null while the station is off
     bool open(session::Answering answering, std::string& error);
-    bool isIdle(std::string& error);
+    bool isIdle(const char* before, std::string& error);
     void collect();
     void take(const engine::StationEvent& event);
     void takeItems();
@@ -172,6 +180,12 @@ class StationController {
     bool keyed_ = false;                                      // as last told
     StationSnapshot snapshot_;
     ReceivedConstellation constellation_;
+    // While it stands aside: how it was.
+    struct Aside {
+        bool on;
+        session::Answering answering;
+    };
+    std::optional<Aside> aside_;
     bool hung_up_ = false;  // Stopping: the core has the commands to end
     HeardQueue heard_;      // the station's card fills it
     std::unique_ptr<Station> station_;
