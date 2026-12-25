@@ -20,6 +20,17 @@ inline constexpr std::string_view kCatLinesHelp =
     "lines: with Low it stays dead. With High, a radio whose menu keys it by RTS or DTR transmits "
     "as soon as the program connects.";
 
+// Which of its inputs a radio keyed by CAT sends. Offered only for RadioModel::chooses_audio.
+enum class RadioAudio : std::uint8_t {
+    Unset,  // Data where the radio can choose, its plain PTT elsewhere
+    Data,   // the USB or rear input
+    Microphone,
+};
+inline constexpr std::string_view kKeyingAudioHelp =
+    "Which input the radio sends when the program keys it. Data is the USB or rear input, where "
+    "the "
+    "modem's sound arrives. With the wrong one the radio sends silence, or the sound of the room.";
+
 struct RadioConfig {
     int model = 0;                   // RadioModel::number
     std::string port{};              // a serial radio's, as audio::listSerialPorts names it
@@ -27,6 +38,7 @@ struct RadioConfig {
     std::string host = "127.0.0.1";  // a network radio's; rigctld's defaults
     std::uint16_t tcp_port = 4532;
     RadioKeying keying = RadioKeying::Cat;
+    RadioAudio audio = RadioAudio::Unset;
     CatLines cat_lines = CatLines::Low;  // a serial radio's
 };
 

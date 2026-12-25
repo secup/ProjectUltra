@@ -16,7 +16,7 @@ Hamlib is missing.
     reading's age, an error in plain words, `alarm`, `warning`), `refresh()`,
     `tune(frequency, mode)`, `readyToCall()`.
 - **`rig/radio_config.hpp`:** the radio as its operator describes it. `RadioKeying`:
-  - `Cat`: the radio's own PTT command;
+  - `Cat`: the radio's own PTT command, on the input `RadioAudio` names where the radio can choose;
   - `Rts`, `Dtr`: a line of the CAT port itself, which one program can open only once;
   - `Elsewhere`: `beside` keys it (a line of another port), or its VOX does. CAT then only asks. A
     VOX station's `PttLine` keys nothing and gives the reads their thread.
@@ -141,8 +141,12 @@ from the detector's verdict on it, 0.28 s and 0.13 s were left.
   transmission shows that.
 - On Windows Hamlib's port settings keep DTR raised: a driver that sets the port up again while it
   is open may raise it for that moment.
-- The radio is keyed with Hamlib's plain PTT. Some radios then take the microphone and not the rear
-  input unless they are in a data mode.
+- The input can be chosen by CAT on the 13 models whose driver has both PTT commands and through a
+  rigctld (`RadioModel::chooses_audio`). There the data input is the default. All others, the FT-891,
+  FT-991 and IC-7300 among them, get the plain PTT: which input they send is their own mode's and
+  menu's, and a data mode is usually what takes the rear or USB input.
+- A rigctld takes the PTT that names an input for any radio. A far end that refuses it gets the plain
+  one, unless the operator chose the input. Whether the radio behind a rigctld can choose is not told.
 - Hamlib ignores SIGPIPE for the whole process once it has opened a network radio.
 
 ## Packaging

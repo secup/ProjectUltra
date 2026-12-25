@@ -143,10 +143,13 @@ std::string FakeRigctld::answerTo(const std::string& line) {
     if (line == "\\get_lock_mode" && knows_lock) return mode_locked ? "1\n" : "0\n";
     if (line.starts_with("q")) return {};
     if (line.starts_with("T")) {
-        const bool key = line.ends_with("1");
+        const int asked = line.back() - '0';
+        const bool key = asked != 0;
         ++key_commands;
+        if (asked > 1 && !knows_inputs) return "RPRT -1\n";
         if (key && refuses_key) return "RPRT -9\n";
         keyed = key;
+        ptt = asked;
         return key && dies_at_key ? std::string() : kDone;
     }
     reads += line == "f" || line == "m" || line == "t";

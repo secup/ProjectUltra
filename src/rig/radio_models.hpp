@@ -26,8 +26,9 @@ struct RadioModel {
     std::string name;
     std::string status;  // how far Hamlib vouches for it: Stable, Beta, Alpha, Untested or Buggy
     RadioPort port = RadioPort::None;
-    std::string unusable{};    // why this program cannot use it, empty when it can
-    bool keys_by_cat = false;  // by a command: a few models key by a line of the port instead
+    std::string unusable{};      // why this program cannot use it, empty when it can
+    bool chooses_audio = false;  // CAT can key it on its data input or its microphone
+    bool keys_by_cat = false;    // by a command: a few models key by a line of the port instead
 };
 
 // Every radio of this Hamlib, by maker and name.

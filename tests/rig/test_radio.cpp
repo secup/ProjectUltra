@@ -118,6 +118,40 @@ ULTRA_TEST(aRigctldIsKeyedAndReadOverOneConnection) {
     CHECK(rigctld.hz == 3'590'000 && rigctld.lsb);
 }
 
+// The data input unless the operator names the microphone; the plain PTT for a far end that knows
+// no other, but never against the operator's word.
+ULTRA_TEST(theRadioIsKeyedOnTheInputChosen) {
+    constexpr int kPlain = 1;
+    constexpr int kMicrophone = 2;
+    constexpr int kData = 3;
+    FakeRigctld rigctld;
+    const auto keyed_as = [&rigctld](RadioAudio audio, bool knows) {
+        rigctld.knows_inputs = knows;
+        RadioConfig config = rigctldAt(rigctld.port());
+        config.audio = audio;
+        const Opened net(config);
+        const bool up = net && net.keying().set(true);
+        const int as = rigctld.ptt;
+        if (net) CHECK(net.keying().set(false) && !rigctld.keyed);
+        return up ? as : 0;
+    };
+    CHECK(keyed_as(RadioAudio::Unset, true) == kData);
+    CHECK(keyed_as(RadioAudio::Data, true) == kData);
+    CHECK(keyed_as(RadioAudio::Microphone, true) == kMicrophone);
+    CHECK(keyed_as(RadioAudio::Unset, false) == kPlain);
+    CHECK(keyed_as(RadioAudio::Data, false) == 0);
+}
+
+ULTRA_TEST(theInputIsChosenOnlyWhereTheRadioCan) {
+    const auto& models = radioModels();
+    CHECK(std::ranges::count_if(models, &RadioModel::chooses_audio) > 5);
+    const Opened dummy({.model = kDummyRadio, .audio = RadioAudio::Data});
+    CHECK(!dummy && dummy.error.find("audio input") != std::string::npos);
+    const Opened lines(
+        {.model = kRigctld, .keying = RadioKeying::Elsewhere, .audio = RadioAudio::Data});
+    CHECK(!lines && lines.error.find("CAT does not key") != std::string::npos);
+}
+
 ULTRA_TEST(aRefusedKeyUpIsReportedAndTheConnectionKept) {
     FakeRigctld rigctld;
     const Opened net(rigctldAt(rigctld.port()));

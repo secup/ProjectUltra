@@ -50,6 +50,7 @@ int takeModel(const rig_model_t model, rig_ptr_t into) {
          .status = textOf(model, RIG_CAPS_STATUS_CPTR),
          .port = portOf(model),
          .unusable = whyUnusable(model),
+         .chooses_audio = rig_get_caps_int(model, RIG_CAPS_PTT_TYPE) == RIG_PTT_RIG_MICDATA,
          .keys_by_cat = keysByCat(model)});
     return 1;  // go on to the next
 }

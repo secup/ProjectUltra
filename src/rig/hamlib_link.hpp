@@ -61,6 +61,7 @@ class HamlibLink {
     HamlibLink(RadioConfig config, const RadioModel& model);
     bool configure(std::chrono::milliseconds answer);
     bool reach();
+    bool sendPtt(int ptt);
     bool settle(int code);
     std::string saidOf(int code) const;
 
@@ -71,6 +72,8 @@ class HamlibLink {
     std::unique_ptr<Handle> rig_;
     std::string error_;
     bool answered_ = false;
+    bool plain_ptt_ =
+        false;  // a rigctld refused the PTT that names an input, and took the plain one
 };
 
 }  // namespace ultra::rig

@@ -55,6 +55,10 @@ std::string faultOf(const RadioConfig& config, const RadioModel* model) {
     if (!model->unusable.empty()) return "the " + name + ": " + model->unusable;
     if (config.keying == RadioKeying::Cat && !model->keys_by_cat)
         return "Hamlib cannot key the " + name + " by CAT: choose RTS, DTR or VOX";
+    if (config.audio != RadioAudio::Unset &&
+        (config.keying != RadioKeying::Cat || !model->chooses_audio))
+        return "the audio input cannot be chosen for the " + name +
+               (config.keying == RadioKeying::Cat ? "" : " when CAT does not key it");
     if (ownsALine(config.keying) && model->port != RadioPort::Serial)
         return "the " + name + " has no serial port to key by";
     if (config.keying == RadioKeying::Rts && holdsRts(*model))
@@ -176,9 +180,22 @@ bool HamlibLink::settle(int code) {
     return code == RIG_OK;
 }
 
+bool HamlibLink::sendPtt(int ptt) {
+    return isOpen() && settle(rig_set_ptt(rig_->rig, RIG_VFO_CURR, static_cast<ptt_t>(ptt)));
+}
+
+// A rigctld takes the PTT that names an input for any radio, and turns it into the plain one where
+// it must. Another program that speaks its language may know the plain one alone.
 bool HamlibLink::key(bool keyed) {
-    return isOpen() &&
-           settle(rig_set_ptt(rig_->rig, RIG_VFO_CURR, keyed ? RIG_PTT_ON : RIG_PTT_OFF));
+    if (!keyed) return sendPtt(RIG_PTT_OFF);
+    if (!model_.chooses_audio || config_.keying != RadioKeying::Cat || plain_ptt_)
+        return sendPtt(RIG_PTT_ON);
+    if (sendPtt(config_.audio == RadioAudio::Microphone ? RIG_PTT_ON_MIC : RIG_PTT_ON_DATA))
+        return true;
+    const bool may_be_plain = config_.audio == RadioAudio::Unset && answered_;
+    if (model_.port != RadioPort::Network || !may_be_plain) return false;
+    plain_ptt_ = sendPtt(RIG_PTT_ON);
+    return plain_ptt_;
 }
 
 std::optional<bool> HamlibLink::transmitting() {
