@@ -101,8 +101,13 @@ int checkWindow() {
     }
     std::cout << "renderer " << shown->renderer << ", " << shown->width << " x " << shown->height
               << " pixels, " << shown->scale << " to a point\n";
+    if (mayStayBlack(shown->renderer)) {
+        std::cout << "window check FAILED: with this renderer the window may stay black, however "
+                     "right the picture it draws\n";
+        return 1;
+    }
     if (isOneColour(*shown)) {
-        std::cout << "window check FAILED: the window is of one colour\n";
+        std::cout << "window check FAILED: the renderer draws one colour\n";
         return 1;
     }
     const std::optional<Frame> expected = sameInMemory(*shown, error);
@@ -115,7 +120,9 @@ int checkWindow() {
               << " % of its areas differ from the same window drawn in memory (" << expected->width
               << " x " << expected->height << ")\n";
     const bool same = differing <= kMostDiffering;
-    std::cout << (same ? "window check passed\n" : "window check FAILED\n");
+    std::cout << (same ? "window check passed: the renderer draws the right picture. Whether the "
+                         "screen shows it, only a look tells\n"
+                       : "window check FAILED: the renderer draws another picture\n");
     return same ? 0 : 1;
 }
 

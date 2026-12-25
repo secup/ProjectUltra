@@ -34,6 +34,12 @@ Frame filled(std::uint32_t colour) {
 
 }  // namespace
 
+ULTRA_TEST(onlyDirect3D9MayStayBlack) {
+    CHECK(mayStayBlack("direct3d"));
+    for (const char* renderer : {"direct3d11", "direct3d12", "opengl", "metal", "software", ""})
+        CHECK(!mayStayBlack(renderer));
+}
+
 ULTRA_TEST(aFrameShowsTheSameAsItself) {
     const Frame frame = windowLike();
     CHECK(!isOneColour(frame));
