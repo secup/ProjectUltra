@@ -6,7 +6,9 @@ The test driver speaks the host protocol to simulated stations. Its reference is
 
 The CTest job `tnc_transcripts` checks the driver offline with scripted byte streams. It opens no ports. A pass checks the reader, framing and assertions. It cannot establish compatibility of a running TNC.
 
-For the TCP tests, start fresh, isolated simulator fixtures with no radio or physical keying. Use an unused command port and the next port for binary data. A command connection can replace the previous host. The pair and cancellation tests request transmissions. Never use an operator's running station. The driver connects only to IPv4 loopback and has no default target.
+The CTest jobs `tnc_live_*` run every example below over TCP against `tnc_pair`, two whole stations of this build on one simulated channel, through `run_pair.py`. `tnc_0` to `tnc_3` test the same session without the driver.
+
+By hand, `tnc_pair` prints its two command ports and runs until its input ends. For any other TNC, start fresh, isolated simulator fixtures with no radio or physical keying. Use an unused command port and the next port for binary data. A command connection can replace the previous host. The pair and cancellation tests request transmissions. Never use an operator's running station. The driver connects only to IPv4 loopback and has no default target.
 
 ```sh
 python -I -B tests/tnc/loopback.py 18300
@@ -22,7 +24,7 @@ Use one idle station for the first two tests, with no answering peer. For the ot
 
 The idle check splits and joins commands, checks the 4096-byte boundary and requires one refusal for a longer line, then a valid reply to the following command. CR ends a command. The input reader ignores LF. Replies end in a single CR. The pair checks the initiator first on both CONNECTED lines, manual or automatic answer order, one host byte, a 4097-byte body containing every octet, short replies in both directions, drain and disconnect. The data port carries no framing or compression markers.
 
-To test an abort with a nonempty queue, configure the simulated peer to answer the call but withhold data acknowledgements. Run `python -I -B tests/tnc/loopback.py 18300 --peer 18310 --abort-queued`. After the first byte is counted, the caller must acknowledge ABORT, report zero and emit one DISCONNECTED. Reset both fixtures afterwards. The peer need not observe a normal disconnect.
+To test an abort with a nonempty queue, configure the simulated peer to answer the call but withhold data acknowledgements. Run `python -I -B tests/tnc/loopback.py 18300 --peer 18310 --abort-queued`. After the first byte is counted, the caller must acknowledge ABORT, report zero and emit one DISCONNECTED. Reset both fixtures afterwards. The peer need not observe a normal disconnect. `tnc_pair` needs no such peer: its host's ABORT comes seconds of air time before the first acknowledgement could.
 
 After the final VERSION the driver checks control replies it has already buffered and both ports for immediately available bytes. It allows telemetry, finishes a partial control line within the host deadline and rejects an extra terminal event or any trailing data. It cannot rule out an event arriving later. A simulator must also exercise redial with delayed events from the first call.
 
@@ -72,4 +74,4 @@ The right column is the target contract. A command that needs an unavailable ope
 
 ## Further integration coverage
 
-Check controller events against the transcript as the corresponding operations become available. An accepted command alone cannot prove a changed band, a working alias, actual keying or the receipt of data by the peer. Test offer withdrawal, owner replacement, redial after abort, crossed calls, stalled readers and acknowledgements lost across turns. Keep unsupported extensions explicit. Test the station's PTT edges and host heartbeat separately from command replies. The driver tolerates telemetry interleaved with replies. It does not prove the timing of telemetry, or that a queue drained only after a peer ACK.
+Check controller events against the transcript as the corresponding operations become available. An accepted command alone cannot prove a changed band, a working alias, actual keying or the receipt of data by the peer. Test offer withdrawal, owner replacement, redial after abort, crossed calls, stalled readers and acknowledgements lost across turns. Keep unsupported extensions explicit. Test the station's PTT edges and host heartbeat separately from command replies. The driver tolerates telemetry interleaved with replies, `BUSY ON` and `BUSY OFF` of a station that listens first included. It does not prove the timing of telemetry, or that a queue drained only after a peer ACK.

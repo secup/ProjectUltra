@@ -17,6 +17,7 @@ ultra_add_modules()
 if(TARGET ultra_app)
   ultra_give_version(ultra_app)
   add_subdirectory(src/app/gui)
+  add_subdirectory(src/app/tnc)
 endif()
 if(WIN32)
   target_link_libraries(ultra_audio PRIVATE ws2_32)  # tcp_client.cpp

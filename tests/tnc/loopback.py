@@ -12,7 +12,7 @@ HOST_SECONDS = 5
 AIR_SECONDS = 300
 COMMAND_LIMIT = 4096
 VERSION = re.compile(rb"VERSION [!-~][ -~]*")
-TELEMETRY = re.compile(rb"IAMALIVE|PTT (?:ON|OFF)|SN -?[0-9]+\.[0-9]|BITRATE \(0\) [0-9]+ BPS")
+TELEMETRY = re.compile(rb"IAMALIVE|(?:PTT|BUSY) (?:ON|OFF)|SN -?[0-9]+\.[0-9]|BITRATE \(0\) [0-9]+ BPS")
 BACKLOG = re.compile(rb"BUFFER ([0-9]+)")
 # Every possible octet, crossing the host's 4096-byte batching boundary.
 BODY = bytes(range(256)) * 16 + b"\r"

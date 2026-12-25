@@ -194,6 +194,39 @@ add_test(NAME standards_self_test
 add_test(NAME packaging
          COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/packaging/test_packaging.py)
 
+# The host's TNC: its parser, session and sockets over simulated stations (tests/tnc).
+if(TARGET ultra_host)
+  add_executable(test_host test_main.cpp tnc/test_commands.cpp tnc/test_lines.cpp
+                           tnc/test_monitor.cpp tnc/test_replies.cpp tnc/test_server.cpp
+                           tnc/test_session_calls.cpp tnc/test_session_endings.cpp)
+  add_executable(tnc_pair tnc/pair_program.cpp)
+  foreach(program IN ITEMS test_host tnc_pair)
+    target_include_directories(${program} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+                                                  ${CMAKE_CURRENT_SOURCE_DIR}/app)
+    target_link_libraries(${program} PRIVATE ultra_host ultra_sim)
+    ultra_apply_standards(${program})
+    ultra_ship_hamlib(${program})
+  endforeach()
+  foreach(shard RANGE 3)
+    add_test(NAME tnc_${shard} COMMAND test_host --shard ${shard}/4)
+  endforeach()
+  # The driver of a real host's transcripts, over TCP to two simulated stations.
+  function(ultra_host_transcript name)
+    add_test(NAME tnc_live_${name}
+             COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/tnc/run_pair.py
+                     $<TARGET_FILE:tnc_pair> ${ARGN})
+    set_tests_properties(tnc_live_${name} PROPERTIES TIMEOUT 600)
+  endfunction()
+  ultra_host_transcript(idle)
+  ultra_host_transcript(cancel --cancel)
+  ultra_host_transcript(wide --with-peer --bandwidth 2300)
+  ultra_host_transcript(wide_label --with-peer --bandwidth 2750)
+  ultra_host_transcript(narrow_ask --with-peer --bandwidth 500 --ask)
+  ultra_host_transcript(abort_queued --with-peer --abort-queued)
+  ultra_host_transcript(listen_after_abort --with-peer --listen-after-abort)
+  ultra_host_transcript(ask_after_abort --with-peer --listen-after-abort --bandwidth 500 --ask)
+endif()
+
 # Check the host transcript reader without a radio, an open port or a running station.
 add_test(NAME tnc_transcripts
          COMMAND ${Python3_EXECUTABLE} -I -B -m unittest discover
