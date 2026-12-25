@@ -58,9 +58,8 @@ std::optional<SampleTime> roomBeforeTheAnswer(Band band, session::Answering answ
 
 }  // namespace
 
-// A station that answers at once hears of a short call too late for a command to fit: the radio is
-// not asked by itself. One whose operator accepts first answers a whole Connect, and it is.
-ULTRA_TEST(onlyACallThatWaitsForItsOperatorLeavesRoomForACommand) {
+// The soonest any station answers leaves room for a read that fails, connecting again included.
+ULTRA_TEST(anIdleStationLeavesItsRadioTimeBeforeItAnswers) {
     for (const Band band : {Band::Wide, Band::Narrow}) {
         const auto at_once = roomBeforeTheAnswer(band, session::Answering::Automatic);
         const auto accepted = roomBeforeTheAnswer(band, session::Answering::Ask);
@@ -70,7 +69,7 @@ ULTRA_TEST(onlyACallThatWaitsForItsOperatorLeavesRoomForACommand) {
                     band == Band::Wide ? "wideband" : "500 Hz",
                     static_cast<long long>(*at_once / kSamplesPerMs),
                     static_cast<long long>(*accepted / kSamplesPerMs));
-        CHECK(*at_once < audio::kLongestCommand && *accepted > 2 * audio::kLongestCommand);
+        CHECK(*at_once > samplesFromMs(900) && *accepted > 2 * audio::kLongestCommand);
     }
 }
 

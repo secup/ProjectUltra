@@ -105,7 +105,7 @@ A key-up waits for a read under way, and paying for that in `command_latency` wo
 turn. So the radio is asked only while the station is idle: no call, no frame on its way in,
 nothing left to send. That is not enough when callers are answered at once. From the last idle
 moment to the answer's key-up, on a station with no delays of its own
-(`onlyACallThatWaitsForItsOperatorLeavesRoomForACommand`):
+(`anIdleStationLeavesItsRadioTimeBeforeItAnswers`):
 
 | Band | Answered at once (short call) | After the operator accepts (Connect) |
 | --- | --- | --- |
