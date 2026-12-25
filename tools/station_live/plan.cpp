@@ -23,13 +23,13 @@ std::optional<Options> optionsOf(const std::vector<std::string>& args, std::stri
                                               "take-calls",
                                               "peak",
                                               "keying",
-                                              "serial-port",
+                                              "keying-port",
                                               "rigctld-host",
                                               "rigctld-port",
                                               "command-latency-ms",
                                               "tx-delay-ms",
                                               "ptt-tail-ms",
-                                              "record",
+                                              "recording-folder",
                                               "keep-open",
                                               "vox-attack-ms",
                                               "vox-hang-ms",
@@ -110,7 +110,7 @@ bool keyingOf(const Options& options, audio::PttConfig& ptt, std::string& error)
         }
         ptt.kind = *named;
     }
-    textOf(options, "serial-port", ptt.port);
+    textOf(options, "keying-port", ptt.port);
     textOf(options, "rigctld-host", ptt.host);
     double port = ptt.tcp_port;
     if (const auto given = options.find("rigctld-port"); given != options.end())
@@ -163,8 +163,8 @@ std::optional<Plan> planOf(const std::vector<std::string>& args, std::string& er
     if (take_calls) settings.answering = session::Answering::Automatic;
     textOf(*options, "capture", settings.capture);
     textOf(*options, "playback", settings.playback);
-    textOf(*options, "record", settings.record_folder);
-    settings.record = options->contains("record");
+    textOf(*options, "recording-folder", settings.recording_folder);
+    settings.recording = options->contains("recording-folder");
     if (!secondsOf(*options, plan.seconds, error) || !numbersOf(*options, settings, error))
         return std::nullopt;
     const std::optional<app::StationPlan> station = app::planStation(settings, error);

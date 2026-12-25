@@ -100,8 +100,8 @@ inline OperatorSettings operatorOf(const std::string& callsign, Band band = Band
 
 inline OperatorSettings recordingTo(const std::filesystem::path& folder) {
     OperatorSettings settings = operatorOf("VE2ABC");
-    settings.record = true;
-    settings.record_folder = pathText(folder);
+    settings.recording = true;
+    settings.recording_folder = pathText(folder);
     return settings;
 }
 

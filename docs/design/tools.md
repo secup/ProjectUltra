@@ -1863,9 +1863,9 @@ It prints the station's events (with each frame's SNR and CFO readings) as they 
 station_live --list
 station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--seconds 120]
              [--take-calls 0|1] [--peak 0.5] [--vox-attack-ms 30] [--vox-hang-ms 500]
-             [--keying vox|rts|dtr|rigctld] [--serial-port NAME] [--rigctld-host 127.0.0.1]
+             [--keying vox|rts|dtr|rigctld] [--keying-port NAME] [--rigctld-host 127.0.0.1]
              [--rigctld-port 4532] [--command-latency-ms M] [--tx-delay-ms 30] [--ptt-tail-ms 20]
-             [--record FOLDER] [--keep-open 0|1]
+             [--recording-folder FOLDER] [--keep-open 0|1]
              [--rx-recovery-ms 20] [--input-latency-ms M] [--output-latency-ms M]
 station_live --self-test
 ```

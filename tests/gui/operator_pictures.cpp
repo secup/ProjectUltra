@@ -120,8 +120,8 @@ void theKeying(Pictures& pictures) {
         SimulatedComputer computer(1);
         OperatorSettings settings = operatorOf("VE2ABC");
         settings.ptt = {.kind = kind, .port = "/dev/cu.usbserial-10"};
-        settings.record = settings.keep_open = kind == audio::PttKind::Rigctld;
-        settings.record_folder = "/data/recordings";
+        settings.recording = settings.keep_open = kind == audio::PttKind::Rigctld;
+        settings.recording_folder = "/data/recordings";
         StationController station(settings, computer.machine());
         Desk desk(station, {});
         View view(desk, twoCards);

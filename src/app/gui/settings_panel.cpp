@@ -48,8 +48,9 @@ void SettingsPanel::fields(const StationSnapshot& now) {
     formOptional("Input latency", draft_.input_latency_ms, "%.0f ms", 30.0, kBuffering);
     formOptional("Output latency", draft_.output_latency_ms, "%.0f ms", 30.0, kBuffering);
     formSwitch("Keep a call open", draft_.keep_open, "Both send in turn until one hangs up");
-    formSwitch("Record", draft_.record, "All heard and played, 700 MB an hour");
-    if (draft_.record) formText("Recording's folder", draft_.record_folder, "A folder's path");
+    formSwitch("Record", draft_.recording, "All heard and played, 700 MB an hour");
+    if (draft_.recording)
+        formText("Recording's folder", draft_.recording_folder, "A folder's path");
     formNumber("Duty measured over", draft_.duty_window_min, "%.0f min");
     formOptional("Radio's duty limit", draft_.duty_limit_pct, "%.0f %%", 50.0, "None");
     formOptional("Longest transmission", draft_.duty_longest_s, "%.0f s", 120.0, "No limit");

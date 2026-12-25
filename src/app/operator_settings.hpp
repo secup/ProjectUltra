@@ -41,10 +41,10 @@ struct OperatorSettings {
     // A call this station places stays up once its items are received, and the turn passes between
     // the stations until one of them hangs up (link.md, Turn hand-over).
     bool keep_open = false;
-    // Writes everything heard and played into files in `record_folder` (audio.md, Recording), some
-    // 700 MB an hour.
-    bool record = false;
-    std::string record_folder;
+    // Writes everything heard and played into files in `recording_folder` (audio.md, Recording),
+    // some 700 MB an hour.
+    bool recording = false;
+    std::string recording_folder;
     // The duty meter's window, and the rig's rating if either part of one is entered: no fraction
     // is 100 %, no longest key-down is the window.
     double duty_window_min = static_cast<double>(engine::kDefaultDutyWindow) / (60.0 * 48000.0);

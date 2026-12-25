@@ -56,8 +56,8 @@ void keyingChecks() {
     expect(vox && vox->station.ptt.kind == audio::PttKind::Vox && !vox->keep_open &&
                !vox->station.station.record_to,
            "VOX, no recording and a call that ends, unless asked for");
-    const auto serial = planOf({"--me", "VE2ABC", "--keying", "rts", "--serial-port", "COM3",
-                                "--keep-open", "1", "--record", "here"},
+    const auto serial = planOf({"--me", "VE2ABC", "--keying", "rts", "--keying-port", "COM3",
+                                "--keep-open", "1", "--recording-folder", "here"},
                                error);
     expect(serial && serial->station.ptt.kind == audio::PttKind::SerialRts &&
                serial->station.ptt.port == "COM3" && serial->keep_open &&

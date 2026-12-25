@@ -129,7 +129,7 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
         return std::nullopt;
     }
     if (!inRange(settings, error) || !canKey(settings.ptt, error)) return std::nullopt;
-    if (settings.record && settings.record_folder.empty()) {
+    if (settings.recording && settings.recording_folder.empty()) {
         error = "no folder is chosen for the recording";
         return std::nullopt;
     }
@@ -147,7 +147,7 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
     station.decode_bound = kDecodeBound;
     station.keying = keyingOf(settings, plan.card);
     setDuty(settings, station);
-    if (settings.record) station.record_to = pathOf(settings.record_folder);
+    if (settings.recording) station.record_to = pathOf(settings.recording_folder);
     // A second over what the protocol and the radio's own timing can add up to.
     plan.longest_key_down = engine::kMaxKeyDownSpanSamples + station.keying.command_latency +
                             station.keying.tx_delay + station.keying.ptt_tail + samplesFromMs(1000);

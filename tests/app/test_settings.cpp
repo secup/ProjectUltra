@@ -74,8 +74,8 @@ ULTRA_TEST(settingsComeBackFromTheirFileAsTheyWere) {
     settings.tx_delay_ms = 15.0;
     settings.ptt_tail_ms = 5.0;
     settings.keep_open = true;
-    settings.record = true;
-    settings.record_folder = "/recordings here";
+    settings.recording = true;
+    settings.recording_folder = "/recordings here";
     std::string error;
     CHECK(saveSettings(settings, file.path(), error));
     CHECK(loadSettings(file.path(), error) == settings);
@@ -124,11 +124,11 @@ ULTRA_TEST(aRecordingNeedsItsFolderAndIsOffByDefault) {
         return plan ? plan->station.record_to.value_or("") : std::filesystem::path("no plan");
     };
     CHECK(folder().empty());
-    settings.record = true;
+    settings.recording = true;
     CHECK(!planStation(settings, error) && error == "no folder is chosen for the recording");
-    settings.record_folder = "recordings";
+    settings.recording_folder = "recordings";
     CHECK(folder() == pathOf("recordings"));
-    settings.record = false;
+    settings.recording = false;
     CHECK(folder().empty());
 }
 

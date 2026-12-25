@@ -156,7 +156,7 @@ No test opens a port: `Machine::open_ptt` is a test's own switch there.
 
 ## Recording and keeping a call open
 
-Both are off until the operator says so. `record` writes all that is heard and played into files in
+Both are off until the operator says so. `recording` writes all that is heard and played into files in
 the folder chosen (audio.md, Recording); without a folder the settings are refused. The state says
 that it runs, how much a slow disk lost, and that it stopped when the folder took no more. The
 station runs on either way.

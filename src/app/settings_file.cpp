@@ -102,7 +102,7 @@ void eachSetting(Settings& s, const Visit& visit) {
     visit("capture", s.capture);
     visit("playback", s.playback);
     visit("keying", s.ptt.kind);
-    visit("serial_port", s.ptt.port);
+    visit("keying_port", s.ptt.port);
     visit("rigctld_host", s.ptt.host);
     visit("rigctld_port", s.ptt.tcp_port);
     visit("command_latency_ms", s.command_latency_ms);
@@ -117,8 +117,8 @@ void eachSetting(Settings& s, const Visit& visit) {
     visit("bandwidth_hz", s.band);
     visit("answering", s.answering);
     visit("keep_open", s.keep_open);
-    visit("record", s.record);
-    visit("record_folder", s.record_folder);
+    visit("recording", s.recording);
+    visit("recording_folder", s.recording_folder);
     visit("duty_window_min", s.duty_window_min);
     visit("duty_limit_pct", s.duty_limit_pct);
     visit("duty_longest_s", s.duty_longest_s);

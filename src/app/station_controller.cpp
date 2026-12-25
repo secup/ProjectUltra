@@ -331,7 +331,7 @@ void StationController::refresh() {
     snapshot_.duty = core.duty();
     snapshot_.underruns = core.underruns();
     snapshot_.recording_failed = core.recordingFailed();
-    snapshot_.recording = settings_.record && !snapshot_.recording_failed;
+    snapshot_.recording = settings_.recording && !snapshot_.recording_failed;
     snapshot_.recording_lost_s = secondsFromSamples(static_cast<SampleTime>(core.recordingLost()));
 }
 
