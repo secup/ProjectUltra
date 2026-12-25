@@ -73,7 +73,18 @@ void theListener(Pictures& pictures) {
     CHECK(!on.station.snapshot().transmitting && on.station.snapshot().frequency);
     pictures.take(view, "57-waits-for-the-frequency");
     desk.callAnyway();
-    CHECK(on.hear(1.0, [&on] { return on.station.snapshot().transmitting; }));
+    const StationSnapshot& now = on.station.snapshot();
+    CHECK(on.hear(1.0, [&now] { return now.transmitting; }));
+    on.air = ListeningStation::Air::Quiet;
+    CHECK(on.hear(30.0, [&now] { return !now.transmitting; }));
+    // Stopped, and another station called at once: the first may still answer.
+    desk.abort();
+    hear(0.5);
+    desk.form.to = "K1ABC";
+    desk.call();
+    hear(2.0);
+    CHECK(now.call_waits.has_value());
+    pictures.take(view, "52-closing-previous-call");
 }
 
 // The same with a radio on CAT: its dial and the wait share the header. Then all that a stop and a

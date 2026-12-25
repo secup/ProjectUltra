@@ -33,6 +33,9 @@ struct RadioConnection {
     bool serves(const RadioPlan& plan) const;
 };
 
+// The fault of a radio that may still be transmitting.
+inline constexpr const char* kNoRelease = "no response to the PTT release command";
+
 class Radio {
    public:
     // Opens the card, that will call `station`, which outlives this; none, and `error`, when

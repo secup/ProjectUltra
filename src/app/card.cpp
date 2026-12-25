@@ -95,12 +95,12 @@ std::optional<std::string> devicesText(std::string& error) {
         return heading;
     };
     const auto cards = [&listed](const char* direction, bool known, const auto& names) {
-        return listed(std::string(direction) + (known ? " (the system's default first)" : ""),
+        return listed(std::string(direction) + (known ? " devices (default first)" : " devices"),
                       names);
     };
-    return cards("capture", devices->capture_default, devices->capture) +
-           cards("playback", devices->playback_default, devices->playback) +
-           listed("serial ports", audio::listSerialPorts());
+    return cards("Input", devices->capture_default, devices->capture) +
+           cards("Output", devices->playback_default, devices->playback) +
+           listed("Serial ports", audio::listSerialPorts());
 }
 
 Machine thisMachine() {

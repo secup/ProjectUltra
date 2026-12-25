@@ -17,6 +17,7 @@
 #include "app/gui/style.hpp"
 #include "app/gui/title.hpp"
 #include "app/gui/transfer_panel.hpp"
+#include "app/radio.hpp"
 #include "app/tuning.hpp"
 #include "app/words.hpp"
 
@@ -73,6 +74,9 @@ constexpr float kReadingsWidth = 29.7F;  // the longest, the slowest mode's, on 
 constexpr float kLogLeast = 7.5F;
 // What the pictures leave under them however far they are dragged down.
 constexpr float kUnderPictures = 18.0F;
+
+// The call and what to send, in full.
+constexpr float kColumn = 27.0F;
 
 constexpr ImVec4 kMonitorBack{0.08F, 0.33F, 0.36F, 1.0F};
 
@@ -136,10 +140,12 @@ void View::body() {
 
 void View::warnings() {
     if (desk_.inMonitor()) drawMonitorWarnings(desk_.monitoring());
-    const std::string& fault = desk_.station().snapshot().fault;
-    if (!fault.empty())
+    const StationSnapshot& now = desk_.station().snapshot();
+    const std::string& fault = now.fault;
+    // The alert over it says that one already.
+    if (!fault.empty() && !(now.may_transmit && fault == kNoRelease))
         strip("fault", "Station stopped. " + sentence(fault), colour::kFaultBack, false);
-    if (desk_.closing() && desk_.station().snapshot().power != Power::Off)
+    if (desk_.closing() && now.power != Power::Off)
         strip("closing", "Closing after the last transmission. Close the window again to stop now.",
               colour::kRefusalBack, false);
     if (const std::string trouble = desk_.radioTrouble();
@@ -187,6 +193,9 @@ void View::heardAudio(SDL_Renderer* renderer) {
     const float gap = style.ItemSpacing.y;
     const float room = ImGui::GetContentRegionAvail().y;
     const float least = em(8.0F);
+    // Off, there is nothing to hear: they leave a low window to the warning and what is under it.
+    const StationSnapshot& now = desk_.station().snapshot();
+    if (now.may_transmit && now.power == Power::Off && room - least - gap < em(kColumn)) return;
     const float most = std::max(least, room - em(kUnderPictures) - 2.0F * gap);
     const float usual = room - logRoom() - em(kReadings) - 2.0F * gap;
     const float height = std::clamp(heard_em_ ? em(*heard_em_) : usual, least, most);
@@ -266,7 +275,8 @@ void View::call() {
             (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2.0F;
         const bool idle =
             now.power == Power::On && now.call.phase == CallPhase::Idle && !now.call.answers;
-        if (now.call.phase == CallPhase::Calling && now.frequency && now.frequency->waiting_s) {
+        if (now.call.phase == CallPhase::Calling && !now.call_waits && now.frequency &&
+            now.frequency->waiting_s) {
             if (ImGui::Button("Call Anyway", {half, 0.0F})) desk_.callAnyway();
             // What it would call over: the operator decides on that.
             ImGui::SetItemTooltip("Calls now, even if the channel is busy.\n%s",
@@ -300,7 +310,7 @@ void View::compose() {
     const float others = 2.0F * ImGui::GetStyle().WindowPadding.y +
                          3.0F * ImGui::GetFrameHeightWithSpacing() +
                          2.0F * ImGui::GetTextLineHeightWithSpacing() + em(0.5F);
-    const float text = std::clamp(ImGui::GetContentRegionAvail().y - others, em(3.0F), em(12.0F));
+    const float text = std::clamp(ImGui::GetContentRegionAvail().y - others, em(2.5F), em(12.0F));
     if (beginPanel("compose", 0.0F)) {
         heading("Send");
         fieldLabel(ImGui::GetIO().ConfigMacOSXBehaviors ? "Message (Cmd+Enter to send)"

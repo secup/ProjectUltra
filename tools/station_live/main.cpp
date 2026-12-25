@@ -84,7 +84,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "station_live: %s\n", error.what());
         return 2;
     } catch (...) {  // the handlers print with fprintf, which throws nothing
-        std::fputs("station_live: an unknown exception\n", stderr);
+        std::fputs("station_live: unknown error\n", stderr);
         return 2;
     }
 }

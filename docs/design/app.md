@@ -239,6 +239,10 @@ how long; it is absent while listening is off.
   a call that waits "Channel Busy, 8 s", the signal then in Call Anyway's tooltip. A signal that fills
   the band has no frequency, and is named by its kind. Clear reads "No Signal Heard", never that the
   channel is free: some signals the sensor cannot hear.
+- **Behind a call that still ends** (`StationSnapshot::call_waits`, session.md, Air time still owed to
+  the previous call) the words are "Closing Previous Call, 38 s", counting down, without seconds
+  while the end is not known. They come before the channel's, and Call Anyway is not offered: no
+  word of the operator's shortens that wait.
 - **`hangUp()`** takes a waiting call back with nothing sent. **`callAnyway()`** lets the one being
   placed go, its retries too, whatever is heard; the next call listens again. In the window it has
   Call's place while the call waits.

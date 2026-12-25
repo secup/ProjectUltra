@@ -1899,7 +1899,7 @@ station_live --me VE2ABC --capture NAME --playback NAME [--call W1AW] [--seconds
   s after a SIGTERM or SIGHUP, and 2.5 s after a closed Windows console.
 - **Limits** are checked in samples as the station will use them: a VOX hang and recovery that
   sum to 2550 ms can round to one sample over.
-- **In CI** (no sound card): `--self-test`, the command line's checks, and `test_station_live`, a
+- **In CI** (no audio device): `--self-test`, the command line's checks, and `test_station_live`, a
   signal during a transmission with a card and a transmit switch of the test's own.
 
 ## cable_station

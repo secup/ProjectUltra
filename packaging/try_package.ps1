@@ -31,11 +31,11 @@ $version = (Get-Content "$package\PARTS.txt" -TotalCount 1) -replace '^ProjectUl
 foreach ($program in Get-ChildItem "$package\*.exe") {
     Test-Program $version $program.Name '--version'
 }
-Test-Program 'playback' 'station_live.exe' '--list'
+Test-Program 'Output devices' 'station_live.exe' '--list'
 Test-Program 'Yaesu FT-891' 'station_live.exe' '--radios'
 Test-Program '' 'station_live.exe' '--self-test'
 Test-Program '' 'ultra_gui.exe' '--self-test'
-Test-Program 'playback' 'ultra_tnc.exe' '--list'
+Test-Program 'Output devices' 'ultra_tnc.exe' '--list'
 if ($Window) { Test-Program '' 'ultra_gui.exe' '--check-window' }
 foreach ($file in 'GUIDE.txt', 'LICENSE.txt', 'licences\LGPL-2.1.txt') {
     if (-not (Get-Content -Raw "$package\$file")) { throw "$file is empty" }

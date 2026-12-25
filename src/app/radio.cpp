@@ -22,7 +22,7 @@ const char* reasonOf(audio::PttFault fault) {
             return "PTT released: transmission too long";
         case audio::PttFault::ReleaseFailed:
         case audio::PttFault::CommandHangs:
-            return "no response to the PTT release command";
+            return kNoRelease;
         case audio::PttFault::None:
             break;
     }

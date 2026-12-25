@@ -324,6 +324,7 @@ RadioConnection StationController::turnOff() {
     snapshot_.call = tracker_.status();
     snapshot_.speed = {};
     snapshot_.frequency.reset();
+    snapshot_.call_waits.reset();
     snapshot_.waits_for_radio = false;
     return connection;
 }
@@ -352,6 +353,12 @@ void StationController::refresh() {
         if (since && !snapshot_.transmitting)
             frequency.waiting_s = secondsFromSamples(core.now() - *since);
         snapshot_.frequency = frequency;
+    }
+    snapshot_.call_waits.reset();
+    if (now.call_waits) {
+        ClosingWait& wait = snapshot_.call_waits.emplace();
+        if (const std::optional<SampleTime>& until = now.call_waits->until)
+            wait.left_s = std::max(secondsFromSamples(*until - core.now()), 0.0);
     }
     snapshot_.call = tracker_.status();
     snapshot_.waits_for_radio = waiting_.has_value();

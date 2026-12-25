@@ -44,11 +44,11 @@ version=$(sed -n '1s/^ProjectUltra \([^,]*\),.*/\1/p' "$package/PARTS.txt")
 for program in "$programs"/ultra_* "$programs"/station_live; do
     try "$version" "$(basename "$program")" --version
 done
-try "playback" station_live --list
+try "Output devices" station_live --list
 try "Yaesu FT-891" station_live --radios
 try "" station_live --self-test
 try "" ultra_gui --self-test
-try "playback" ultra_tnc --list
+try "Output devices" ultra_tnc --list
 if [ "${2:-}" = --window ]; then
     try "" ultra_gui --check-window
 fi
