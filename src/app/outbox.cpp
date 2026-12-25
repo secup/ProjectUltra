@@ -16,14 +16,26 @@ constexpr const char* kBusy = "the station is busy: try again";
 
 }  // namespace
 
+// The core goes by the address on the air, a hash of the callsign.
+std::string Outbox::refusalOf(const std::string& peer) const {
+    const std::optional<wire::Callsign> to = wire::makeCallsign(peer);
+    if (!to) return "\"" + peer + "\" is not a valid callsign";
+    if (!own_ || wire::hashCallsign(*to) != wire::hashCallsign(*own_)) return {};
+    return *to == *own_ ? "that is this station's own callsign"
+                        : "that callsign has this station's own address on the air";
+}
+
+// Whether an entry can be encoded is settled here, once: its content never changes.
 bool Outbox::queue(const wire::Callsign& to, LogEntry entry, std::string& error) {
+    entry.peer = callsignText(to);
+    error = refusalOf(entry.peer);
+    if (!error.empty()) return false;
     const std::optional<link::FileStream> encoded = link::encodeItem(entry.content, entry.bytes);
     if (!encoded) {
         error = "it is too large to send";
         return false;
     }
     entry.stream_bytes = encoded->bytes.size();
-    entry.peer = callsignText(to);
     log_.add(std::move(entry));
     return true;
 }
@@ -34,6 +46,8 @@ bool Outbox::sendAgain(std::uint64_t id, std::string& error) {
         error = "only what was sent, or failed to be, can be sent again";
         return false;
     }
+    error = refusalOf(sent->peer);
+    if (!error.empty()) return false;
     LogEntry again;
     again.peer = sent->peer;
     again.content = sent->content;
@@ -141,7 +155,13 @@ void Outbox::hand(engine::StationCore& core) {
             if (leaving(entry)) waits.insert(entry.peer);
             continue;
         }
+        if (const std::string refused = refusalOf(entry.peer); !refused.empty()) {
+            calls_.notice("not sent to " + entry.peer + ": " + refused);
+            log_.progress(id, Progress::Failed, refused);
+            continue;
+        }
         const std::optional<wire::Callsign> to = wire::makeCallsign(entry.peer);
+        // Refused now, it is for a full command queue: a later look finds room.
         if (!to || !core.queueItem(*to, entry.content, entry.bytes)) return;
         held_[entry.peer].push_back(id);
     }

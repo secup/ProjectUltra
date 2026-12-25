@@ -47,6 +47,10 @@ entry only on the core's word:
 - **A batch** is what one call's stream has room for (`link::BatchRoom`, the engine's own rule), on
   each item's encoded size, which is worked out once, when it is queued.
 - A station turned off takes its core's queue with it; the next one is handed the entries anew.
+- **An entry that can never go** is refused when it is queued, with the reason: for this station
+  itself, too large, or a file whose name cannot be sent. Only the first can come true later, when
+  the operator takes another callsign: the entry then fails, with that reason, and the others go on.
+  A full command queue is no reason: the entry waits for the next look.
 
 Deleting and sending again:
 

@@ -185,6 +185,39 @@ ULTRA_TEST(aFullCommandQueueRemovesNothing) {
     CHECK(station.log().entries().empty());
 }
 
+ULTRA_TEST(nothingIsQueuedForTheStationItself) {
+    SimulatedStations on;
+    std::string error;
+    for (const char* own : {"VE2ABC", "ve2abc"}) {
+        CHECK(!on.a.sendText(own, "hello me", error));
+        CHECK(error == "that is this station's own callsign");
+        CHECK(!on.a.sendFile(own, "log.txt", {1, 2, 3}, error));
+        CHECK(!on.a.call(own, error) && error == "that is this station's own callsign");
+    }
+    CHECK(on.a.log().entries().empty());
+}
+
+// The operator takes another callsign, for which something was queued first of all.
+ULTRA_TEST(whatIsNowForTheStationItselfFailsAndLetsTheRestGo) {
+    SimulatedStations on;
+    std::string error;
+    on.a.stopAtOnce();
+    const std::uint64_t own = queueText(on.a, "N1XYZ", "for the one I become");
+    const std::uint64_t other = queueText(on.a, "W1AW", "for another");
+    OperatorSettings settings = on.a.settings();
+    settings.callsign = "N1XYZ";
+    CHECK(on.a.configure(settings, error) && on.a.start(error));
+    const LogEntry& refused = on.a.log().entry(own);
+    CHECK(refused.progress == Progress::Failed);
+    CHECK(refused.why == "that is this station's own callsign");
+    CHECK(on.a.notices().back().starts_with("not sent to N1XYZ"));
+    callThrough(on, on.a, "W1AW");
+    CHECK(on.a.log().entry(other).progress == Progress::Delivered);
+    CHECK(receivedBy(on.b) == Texts{"for another"});
+    CHECK(!on.a.sendAgain(own, error) && error == "that is this station's own callsign");
+    CHECK(removed(on.a, {own}) && on.a.log().find(own) == nullptr);
+}
+
 ULTRA_TEST(whatWasSentIsSentAgainAsANewEntry) {
     SimulatedStations on;
     std::string error;
