@@ -171,6 +171,12 @@ class Playout {
     // so they reach back far beyond any capture delay.
     bool deaf(SampleTime t) const;
 
+    // Any thread: takes the transmitter off the air at once. From the next period on nothing keys
+    // or plays: the key-down under way ends there, unfinished, and those waiting are skipped. Until
+    // the control thread, every report read, says resume() with the number this returned.
+    std::uint32_t cut() { return cuts_.fetch_add(1, std::memory_order_acq_rel) + 1; }
+    void resume(std::uint32_t cut) { resumed_.store(cut, std::memory_order_release); }
+
     // Audio callback: a key-down is keyed or waiting.
     bool busy() const;
     // Control thread: whether a key-down submitted now could key in the period starting at
@@ -210,8 +216,15 @@ class Playout {
     SampleTime radiatedStart(SampleTime lead_air);
     void startNext(SampleTime now, SampleTime end);
     void playInto(SampleTime now, std::span<float> played);
-    void endAudio(SampleTime next_card);  // the key-down's last sample played was before this
-    void skip(SampleTime frames);         // the active key-down cannot start in time
+    // The key-down's last sample played was before `next_card`; the last one on the air, before
+    // `air_end`.
+    void endAudio(SampleTime next_card, SampleTime air_end);
+    void endAudio(SampleTime next_card) { endAudio(next_card, next_card + timing_.output_latency); }
+    void stopNow(SampleTime now);  // cut(): the key-down under way
+    bool cutting() const {
+        return cuts_.load(std::memory_order_acquire) != resumed_.load(std::memory_order_acquire);
+    }
+    void skip(SampleTime frames);  // the active key-down cannot start in time
     void finish(SampleTime released);
     bool line(SampleTime now, std::span<float> played);  // period()'s work
     void goDeaf(SampleTime from);
@@ -242,6 +255,8 @@ class Playout {
     std::atomic<SampleTime> on_air_start_{-1};
     std::atomic<SampleTime> on_air_end_{-1};
     std::atomic<bool> line_up_{false};
+    std::atomic<std::uint32_t> cuts_{0};
+    std::atomic<std::uint32_t> resumed_{0};    // the last cut the control thread is done with
     std::array<DeafSpan, kDeafSpans> deaf_{};  // a ring; deaf_last_ is the newest
     std::size_t deaf_last_ = 0;
 };

@@ -1070,10 +1070,11 @@ message or file around them. It exists only inside a call kept open.
 A chunk's size sets how often progress moves against what compression loses; to be measured on the
 sample corpus.
 
-**Abort** (design, not built). `abort()` is the operator's stop: the transmitter is released in the
-period that reads it, with what it was sending cut off, and everything queued for the call dropped.
-The station stays up and listens. The peer is told nothing: it finds the call lost by its own
-timer. A closing Ident is not keyed: session.md, An aborted call.
+**Abort.** `abort()` is the operator's stop: the transmitter is released in the card period that
+reads it, whatever it was sending cut off, and nothing keys until every key-down handed over is
+reported (`Playout::cut`, `resume`). The call ends, its unsent data dropped; what is queued for the
+peer and not yet taken stays, as at a hang-up. The station stays up and listens. The peer is told
+nothing and no closing Ident is keyed: session.md, An aborted call.
 
 **The latest start.** A key-down carries `start_by` (audio.md): a grantee's burst whose answer would
 pass the span, a reply past its place, an ACK past the answer envelope. Playout checks it as it

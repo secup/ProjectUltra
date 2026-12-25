@@ -101,6 +101,10 @@ void Playout::startNext(SampleTime now, SampleTime end) {
             active_.store(false, std::memory_order_release);
         }
     }
+    if (cutting() && active_.load(std::memory_order_relaxed) && !keyed_) {
+        skip(now + static_cast<SampleTime>(current_.lead_in) + timing_.output_latency);
+        return;
+    }
     // After a release PTT stays down for at least the period that starts at it: every reported
     // release is a falling edge the radio sees.
     if (!active_.load(std::memory_order_relaxed) || keyed_ ||
@@ -151,16 +155,16 @@ void Playout::playInto(SampleTime now, std::span<float> played) {
     }
 }
 
-void Playout::endAudio(SampleTime next_card) {
+void Playout::endAudio(SampleTime next_card, SampleTime air_end) {
     const auto lead_in = static_cast<SampleTime>(current_.lead_in);
     report_.frame_start = audio_start_ + lead_in + timing_.output_latency;
     report_.scheduled_start = audioStart(timing_, current_.not_before, current_.lead_in,
                                          current_.frames_ready, current_.decided) +
                               lead_in + timing_.output_latency;
     // A fault inside a VOX lead-in sent no frame sample: the frames' span is empty.
-    report_.frame_end = std::max(report_.frame_start, next_card + timing_.output_latency);
+    report_.frame_end = std::max(report_.frame_start, air_end);
     report_.on_air_start = radiated_start_;
-    report_.on_air_end = std::max(report_.on_air_start, next_card + timing_.output_latency);
+    report_.on_air_end = std::max(report_.on_air_start, air_end);
     report_.planned_end = report_.frame_start +
                           static_cast<SampleTime>(current_.audio->capacity() - current_.lead_in);
     publishOnAir(report_.on_air_start, report_.on_air_end);
@@ -169,6 +173,13 @@ void Playout::endAudio(SampleTime next_card) {
     // output_latency late, and only the least a command takes can be counted on.
     ptt_until_ = next_card + timing_.output_latency + timing_.ptt_tail - soonest(timing_);
     audio_ended_ = true;
+}
+
+// What the card still holds plays into a radio that PTT has released; a VOX radio sends it.
+void Playout::stopNow(SampleTime now) {
+    const SampleTime card_end = now + timing_.output_latency;
+    endAudio(now, ptt() ? std::min(card_end, now + timing_.command_latency) : card_end);
+    ptt_until_ = now;
 }
 
 SampleTime Playout::radiatedStart(SampleTime lead_air) {
@@ -254,7 +265,10 @@ bool Playout::line(SampleTime now, std::span<float> played) {
     const auto end = now + static_cast<SampleTime>(played.size());
     startNext(now, end);
     if (!keyed_) return false;
-    playInto(now, played);
+    if (cutting() && !audio_ended_)
+        stopNow(now);
+    else
+        playInto(now, played);
     if (!audio_ended_) return ptt();
     if (!ptt()) {
         // The radio hangs from the last sample it was given, lead-in included.

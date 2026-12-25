@@ -157,36 +157,6 @@ void StationCore::Impl::emit(StationEvent event) {
     events_out.emit(std::move(event));
 }
 
-// The operator's commands, in their order.
-void StationCore::Impl::takeCommands() {
-    Command command;
-    while (commands.tryPop(command)) {
-        switch (command.kind) {
-            case Command::Kind::Call:
-                dial(command.to, command.dial, command.keep_open);
-                break;
-            case Command::Kind::QueueItem:
-                appendItem(command.to, std::move(command.file));
-                break;
-            case Command::Kind::HangUp:
-                hangUpCall(true);
-                break;
-            case Command::Kind::TakeCalls:
-                calls->takeCalls(command.answering);
-                break;
-            case Command::Kind::AcceptCall:
-                calls->acceptCall(command.to, command.seq, command.band);
-                break;
-            case Command::Kind::RefuseCall:
-                calls->refuseCall(command.to, command.seq, command.band);
-                break;
-            case Command::Kind::SendFile:
-                pending_file = std::move(command.file);
-                break;
-        }
-    }
-}
-
 // One control step: key-down reports, commands, the receiver's results in their order (an event
 // before the progress that covers it), then the acceptance from `from` and the jobs due to key by
 // `take_until`.
@@ -293,6 +263,8 @@ bool StationCore::Impl::mayKey(SampleTime take_until) const {
 }
 
 void StationCore::Impl::submitJobs(SampleTime take_until) {
+    if (keyed.empty()) playout.resume(aborted_cut);
+    keyWishedIdent();
     // A job Playout could not key this period stays in session, where a hang-up still revokes it.
     while (mayKey(take_until)) {
         const std::optional<SampleTime> due = calls->nextJobAt();

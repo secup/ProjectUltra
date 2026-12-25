@@ -4,6 +4,7 @@
 #include <cassert>
 #include <utility>
 
+#include "base/sample_time.hpp"
 #include "engine/station_impl.hpp"
 
 namespace ultra::engine {
@@ -15,6 +16,56 @@ bool StationCore::Impl::command(Command given) {
     return queued;
 }
 
+// A wish older than this no longer answers the command: the Ident stays owed.
+constexpr SampleTime kIdentWish = samplesFromMs(60'000);
+
+// The owed Ident a frontend asked for, once no frame is being heard.
+void StationCore::Impl::keyWishedIdent() {
+    if (!ident_wished_until) return;
+    if (step_from > *ident_wished_until || !calls->owesIdent()) {
+        ident_wished_until.reset();
+    } else if (!receiving && !closing) {
+        ident_wished_until.reset();
+        calls->sendOwedIdent();
+    }
+}
+
+// The operator's commands, in their order.
+void StationCore::Impl::takeCommands() {
+    Command command;
+    while (commands.tryPop(command)) {
+        switch (command.kind) {
+            case Command::Kind::Call:
+                dial(command.to, command.dial, command.keep_open);
+                break;
+            case Command::Kind::QueueItem:
+                appendItem(command.to, std::move(command.file));
+                break;
+            case Command::Kind::HangUp:
+                hangUpCall(true);
+                break;
+            case Command::Kind::Abort:
+                abortCall(command.cut);
+                break;
+            case Command::Kind::SendOwedIdent:
+                ident_wished_until = step_from + kIdentWish;
+                break;
+            case Command::Kind::TakeCalls:
+                calls->takeCalls(command.answering);
+                break;
+            case Command::Kind::AcceptCall:
+                calls->acceptCall(command.to, command.seq, command.band);
+                break;
+            case Command::Kind::RefuseCall:
+                calls->refuseCall(command.to, command.seq, command.band);
+                break;
+            case Command::Kind::SendFile:
+                pending_file = std::move(command.file);
+                break;
+        }
+    }
+}
+
 bool StationCore::call(const wire::Callsign& to, std::uint32_t dial, bool keep_open) {
     assert(dial != 0);
     return impl_->command(
@@ -23,6 +74,17 @@ bool StationCore::call(const wire::Callsign& to, std::uint32_t dial, bool keep_o
 
 bool StationCore::hangUp() {
     return impl_->command({.kind = Command::Kind::HangUp});
+}
+
+// Off the air by the card's next period, however far behind the control thread is. The command's
+// place in the queue parts what was asked before it, which goes, from what is asked after it.
+bool StationCore::abort() {
+    if (impl_->commands.size() == impl_->commands.capacity()) return false;
+    return impl_->command({.kind = Command::Kind::Abort, .cut = impl_->playout.cut()});
+}
+
+bool StationCore::sendOwedIdent() {
+    return impl_->command({.kind = Command::Kind::SendOwedIdent});
 }
 
 bool StationCore::takeCalls(session::Answering answering) {
