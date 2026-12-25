@@ -1882,7 +1882,7 @@ station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--sec
 - **Answering is opt-in:** the station answers a call only with `--take-calls 1`.
 - **It listens first** (engine.md, Listening first). `--listen-first 0` turns that off, as two
   stations on a virtual cable need: its digital silence is no audio, and the call would fail.
-- **Latency.** Unset, each latency is the card's buffering (3 periods of 10 ms): an estimate.
+- **Latency.** Unset, the latencies are the app's estimates (app.md, The card's latency).
   The radio's own (its IF filter, its USB codec) is unknown to the station, as on any rig, and
   the protocol's guard absorbs it.
 - **A deaf receiver ends the run.** A lost card period or a dropped sample is terminal (the
@@ -1907,7 +1907,7 @@ which no simulated card shows: real callback times, two starts, devices opened a
 
 ```
 cable_station --me N0AAA --capture "BlackHole 2ch" --playback "BlackHole 16ch"
-              [--snr-db DB|none] [--seed N]
+              [--snr-db DB|none] [--seed N] [--record FOLDER]
 ```
 
 - **A cable or nothing.** Both names must be whole and a BlackHole cable's; anything else exits 2
@@ -1922,6 +1922,8 @@ cable_station --me N0AAA --capture "BlackHole 2ch" --playback "BlackHole 16ch"
   station's level: the cable itself has none. Without it the noise is 60 dB down, far
   under any rung's need: a cable at rest is digital silence, which a station that listens first
   takes for a missing input. `none` leaves it so.
+- **`--record`** writes what the station heard, the added noise included, and what it played, a file
+  for every `start` (audio.md, Recording): a call that went wrong can be read again.
 
 ## cable_calls
 

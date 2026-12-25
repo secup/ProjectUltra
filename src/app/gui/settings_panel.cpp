@@ -3,11 +3,15 @@
 #include <algorithm>
 #include <imgui.h>
 #include <imgui_stdlib.h>
+#include <optional>
+#include <string>
 
 #include "app/gui/choices.hpp"
 #include "app/gui/form.hpp"
 #include "app/gui/style.hpp"
+#include "app/operator_settings.hpp"
 #include "app/words.hpp"
+#include "base/sample_time.hpp"
 
 namespace ultra::app::gui {
 
@@ -77,9 +81,14 @@ void SettingsPanel::sound() {
         endForm();
     }
     if (beginTiming("sound times", sound_times_)) {
-        constexpr const char* kBuffering = "Usually the card's own";
-        formTime("Input latency", draft_.input_latency_ms, 30.0, kBuffering);
-        formTime("Output latency", draft_.output_latency_ms, 30.0, kBuffering);
+        const CardLatency card = assumedLatency({});
+        const auto time = [](const char* text, std::optional<double>& ms, SampleTime assumed) {
+            const double first = static_cast<double>(assumed) / static_cast<double>(kSamplesPerMs);
+            const std::string taken = numberText(first, 0) + " ms if not set";
+            formTime(text, ms, first, taken.c_str());
+        };
+        time("Input latency", draft_.input_latency_ms, card.input);
+        time("Output latency", draft_.output_latency_ms, card.output);
         endForm();
     }
 }

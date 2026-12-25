@@ -46,9 +46,10 @@ ULTRA_TEST(aCallsignAloneMakesAStationThatAnswersNobody) {
     CHECK(plan->station.answering == session::Answering::Off && !plan->station.duty_limit);
     CHECK(plan->station.band == Band::Wide && plan->station.listen_first);
     CHECK(plan->station.keying.vox_hang == samplesFromMs(500));
-    // Unset latencies are the card's own buffering.
-    CHECK(plan->station.keying.input_latency ==
-          static_cast<SampleTime>(plan->card.period_samples) * plan->card.periods);
+    // Unset, the least a card's input can take, and its output's own buffering.
+    const auto period = static_cast<SampleTime>(plan->card.period_samples);
+    CHECK(plan->station.keying.input_latency == period);
+    CHECK(plan->station.keying.output_latency == period * plan->card.periods);
 }
 
 ULTRA_TEST(settingsNoStationMayRunOnAreRefused) {
@@ -215,7 +216,12 @@ ULTRA_TEST(theTemplateHasReadableDefaultsAndNeverReplacesAFile) {
     const std::string text = fileText(file);
     CHECK(text.starts_with("#"));
     CHECK(text.find("\nanswering = off\n") != std::string::npos);
-    CHECK(text.find("\n# input_latency_ms = ") != std::string::npos);
+    // The file names what an unset latency is taken as.
+    const CardLatency assumed = assumedLatency({});
+    for (const auto& [name, latency] :
+         {std::pair{"input", assumed.input}, std::pair{"output", assumed.output}})
+        CHECK(text.find("\n# " + std::string(name) + "_latency_ms = " +
+                        std::to_string(latency / kSamplesPerMs) + "\n") != std::string::npos);
     CHECK(loadSettings(file.path(), error) == OperatorSettings{});
     for (const std::string& bytes : {text, std::string{}, std::string{"sentinel\n"}}) {
         file.write(bytes);
