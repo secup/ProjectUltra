@@ -269,10 +269,8 @@ configuration of the same code; the narrow chirp is 2.2 s (session.md, Open).
 
 ### M7 Session features
 
-Gate: a three-station monitor test; file transfers with 500 ms VOX. Station ID, monitor mode (a
-call's DATA and ACKs are sealed to the callee's full callsign, wire.md: a monitor reads a full call
-from its Connect and ConnectAck, but a short call carries only hashes, so the monitor needs the
-callee's callsign from elsewhere), VOX handling, carrier sense. Manual accept is written
+Gate: a three-station monitor test; file transfers with 500 ms VOX. Station ID, monitor mode
+(designed, not built: [monitor.md](docs/design/monitor.md); Mac), VOX handling, carrier sense. Manual accept is written
 (session.md, The operator accepts; Windows). The periodic Ident inside a long
 contact is written: both stations name themselves at least every ten minutes, with no setting
 (session.md, Inside a long contact; Windows). Turn
