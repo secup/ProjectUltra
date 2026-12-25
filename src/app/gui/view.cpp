@@ -4,6 +4,7 @@
 #include <array>
 #include <imgui.h>
 #include <imgui_stdlib.h>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "app/gui/choices.hpp"
 #include "app/gui/style.hpp"
 #include "app/gui/transfer_panel.hpp"
+#include "app/tuning.hpp"
 #include "app/words.hpp"
 
 namespace ultra::app::gui {
@@ -48,6 +50,17 @@ void reading(const char* name, const std::string& value, const ImVec4* colour = 
     if (colour != nullptr) ImGui::PopStyleColor();
 }
 
+void tuning(const Tuning& off) {
+    reading("Tuning", tuningText(off), off.retune ? &colour::kWaiting : nullptr);
+    ImGui::SetItemTooltip(
+        "How far the other station is from your frequency.\n"
+        "Plus: it is heard above yours. Minus: below.\n"
+        "The modem corrects it at any size shown here.\n"
+        "Past %.0f Hz one of you should still retune, by that much:\n"
+        "at %.0f Hz the modem no longer finds the call.",
+        kRetuneFromHz, sync::kMaxChirpCfoHz);
+}
+
 bool beginPanel(const char* id, float height, float width = 0.0F) {
     return ImGui::BeginChild(id, {width, height},
                              ImGuiChildFlags_AlwaysUseWindowPadding |
@@ -58,9 +71,13 @@ bool beginPanel(const char* id, float height, float width = 0.0F) {
 float logRoom() {
     return em(16.5F);
 }
-// The signal's four readings with one on two lines, or three where the window is short.
-constexpr float kReadings = 10.2F;
-constexpr float kReadingsLeast = 7.0F;
+// The signal's five readings with one on two lines.
+constexpr float kReadings = 11.8F;
+constexpr float kReadingsWidth = 25.5F;  // the longest, the slowest speed's, on one line
+// The log's title and its first entry: it gives way to the readings down to this.
+constexpr float kLogLeast = 7.5F;
+// What the pictures leave under them however far they are dragged down.
+constexpr float kUnderPictures = 18.0F;
 
 // Text on one line, as large as `most` times the usual size and no wider than `room`.
 void fitted(const std::string& text, float most, float room) {
@@ -98,8 +115,8 @@ void View::draw(SDL_Renderer* renderer) {
         ImGui::SameLine();
         ImGui::BeginChild("right", {0.0F, 0.0F}, 0, ImGuiWindowFlags_NoBackground);
         const float room = ImGui::GetContentRegionAvail().y;
-        const float below = std::clamp(room - logRoom() - ImGui::GetStyle().ItemSpacing.y,
-                                       em(kReadingsLeast), em(kReadings));
+        const float below =
+            std::min(room - em(kLogLeast) - ImGui::GetStyle().ItemSpacing.y, em(kReadings));
         if (beginPanel("log", room - below - ImGui::GetStyle().ItemSpacing.y)) log_.draw(desk_);
         ImGui::EndChild();
         signal();
@@ -152,7 +169,7 @@ void View::heardAudio(SDL_Renderer* renderer) {
     const float gap = style.ItemSpacing.y;
     const float room = ImGui::GetContentRegionAvail().y;
     const float least = em(8.0F);
-    const float most = std::max(least, room - em(11.0F + kReadingsLeast) - 2.0F * gap);
+    const float most = std::max(least, room - em(kUnderPictures) - 2.0F * gap);
     const float usual = room - logRoom() - em(kReadings) - 2.0F * gap;
     const float height = std::clamp(heard_em_ ? em(*heard_em_) : usual, least, most);
     ImGui::PushStyleVarY(ImGuiStyleVar_WindowPadding, style.WindowPadding.y / 2.0F);
@@ -266,17 +283,13 @@ void View::compose() {
 void View::signal() {
     const StationSnapshot& now = desk_.station().snapshot();
     if (beginPanel("signal", ImGui::GetContentRegionAvail().y,
-                   ImGui::GetContentRegionAvail().x * 0.56F)) {
+                   std::max(ImGui::GetContentRegionAvail().x * 0.56F, em(kReadingsWidth)))) {
         heading("Signal");
         if (ImGui::BeginTable("readings", 2)) {
             ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed, em(4.0F));
             ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
-            std::string here;
-            if (now.call.snr_db) here = "SNR " + numberText(*now.call.snr_db, 1) + " dB";
-            if (now.call.cfo_hz)
-                here +=
-                    (here.empty() ? "" : ", ") + numberText(*now.call.cfo_hz, 1, true) + " Hz off";
-            if (!here.empty()) reading("Heard", here);
+            if (now.call.snr_db) reading("Heard", "SNR " + numberText(*now.call.snr_db, 1) + " dB");
+            if (const std::optional<Tuning> off = tuningOf(now.call)) tuning(*off);
             if (now.call.rung) reading("Speed", rungText(*now.call.rung));
             const std::string duty = numberText(now.duty * 100.0, 0) + " %";
             reading("Duty", now.call.duty_exceeded ? duty + ", past the radio's limit" : duty,

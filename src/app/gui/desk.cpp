@@ -26,6 +26,7 @@ Desk::Desk(StationController& station, std::filesystem::path settings_file)
 void Desk::update() {
     station_.update();
     spectrum_.listenOn(station_.settings().band);
+    spectrum_.sendAt(station_.settings().tx_level);
     HeardBlock block;
     while (station_.takeHeard(block)) {
         spectrum_.take(block);
