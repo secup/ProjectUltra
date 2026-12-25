@@ -24,7 +24,9 @@ class View {
     void dropped(const std::string& path) { desk_.form.file = path; }
     LogPanel& log() { return log_; }
     HeardPanel& heard() { return heard_; }
-    void openSettings() { settings_.open(desk_.station().settings()); }
+    void openSettings(SettingsPage page = SettingsPage::Station) {
+        settings_.open(desk_.station().settings(), page);
+    }
 
    private:
     void warnings();

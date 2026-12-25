@@ -58,7 +58,7 @@ bool watch(SimulatedStations& on, Desk& desk, double seconds, Done done) {
 
 // Calls the operator is asked about, and the keying of the radio.
 void theOperatorsPart(Pictures& pictures);
-// The settings, one kind of keying after another; the last stays open.
-void theKeying(Pictures& pictures);
+// The settings window's pages; the last stays open.
+void theSettings(Pictures& pictures);
 
 }  // namespace ultra::app::gui

@@ -301,7 +301,7 @@ int run(const Canvas& canvas, const std::filesystem::path& folder) {
     theAir(pictures);
     theDrag(pictures);
     theCalled(on, pictures);  // near the last: it leaves the settings open
-    theKeying(pictures);
+    theSettings(pictures);
     return test::registry().failures == 0 ? 0 : 1;
 }
 

@@ -10,6 +10,7 @@
 
 #include "app/gui/alerts_panel.hpp"
 #include "app/gui/callers_panel.hpp"
+#include "app/gui/choices.hpp"
 #include "app/gui/style.hpp"
 #include "app/gui/transfer_panel.hpp"
 #include "app/words.hpp"
@@ -17,8 +18,6 @@
 namespace ultra::app::gui {
 
 namespace {
-
-constexpr std::array<const char*, 2> kBandNames{"2.8 kHz", "500 Hz"};  // kBands' order
 
 ImVec4 backOf(StationState state) {
     switch (state) {
@@ -193,18 +192,14 @@ void View::controls() {
     ImGui::TextUnformatted(settings.callsign.empty() ? "No callsign" : settings.callsign.c_str());
     ImGui::SameLine(em(9.0F));
     ImGui::BeginDisabled(power != Power::Off);
-    ImGui::SetNextItemWidth(em(7.0F));
-    if (ImGui::BeginCombo("##band", kBandNames.at(indexOf(settings.band)))) {
-        for (const Band band : kBands)
-            if (ImGui::Selectable(kBandNames.at(indexOf(band)), band == settings.band))
-                desk_.setBand(band);
-        ImGui::EndCombo();
-    }
+    Band band = settings.band;
+    if (chooseBand(band, em(7.0F))) desk_.setBand(band);
     ImGui::SameLine(em(17.0F));
     if (ImGui::Button("Settings", {em(8.0F), 0.0F})) openSettings();
     ImGui::EndDisabled();
     ImGui::BeginDisabled(power == Power::Stopping);
-    drawAnswering(desk_, em(16.0F));
+    session::Answering answering = desk_.station().answering();
+    if (chooseAnswering(answering, em(16.0F))) desk_.setAnswering(answering);
     ImGui::SameLine(em(17.0F));
     if (power == Power::Off) {
         if (ImGui::Button("Turn on", {em(8.0F), 0.0F})) desk_.turnOn();

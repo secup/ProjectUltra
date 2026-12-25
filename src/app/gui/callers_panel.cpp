@@ -1,6 +1,5 @@
 #include "app/gui/callers_panel.hpp"
 
-#include <array>
 #include <imgui.h>
 #include <string>
 #include <vector>
@@ -12,8 +11,6 @@ namespace ultra::app::gui {
 
 namespace {
 
-constexpr std::array kChoices{session::Answering::Off, session::Answering::Ask,
-                              session::Answering::Automatic};
 constexpr ImVec4 kCallerBack{0.12F, 0.32F, 0.45F, 1.0F};
 
 // The operator's word on it, once given: the strip is drawn from it before it is carried out.
@@ -45,16 +42,6 @@ Word drawCaller(const Caller& caller) {
 }
 
 }  // namespace
-
-void drawAnswering(Desk& desk, float width) {
-    const session::Answering chosen = desk.station().answering();
-    ImGui::SetNextItemWidth(width);
-    if (!ImGui::BeginCombo("##answering", answeringText(chosen).c_str())) return;
-    for (const session::Answering choice : kChoices)
-        if (ImGui::Selectable(answeringText(choice).c_str(), choice == chosen))
-            desk.setAnswering(choice);
-    ImGui::EndCombo();
-}
 
 void drawCallers(Desk& desk) {
     const std::vector<Caller> waiting = desk.station().callers();  // a word changes the list

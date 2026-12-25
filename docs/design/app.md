@@ -185,6 +185,12 @@ without SDL2 only the window is not built.
 - **`Window`** is SDL2's: it draws at rest every 40 ms and never waits for the display's refresh. A
   hidden window is not drawn, and `update()` still runs. While the station is on, the computer is
   kept from sleeping.
+- **The settings** are on four pages (`SettingsPanel`): Station, Sound, Radio, and Limits and
+  recording. A page shows what an operator must set; the times few ever do are under its Timing bar,
+  each beside its usual value, and show from the start only where one is not that. A page with a
+  value no station may run on has its tab marked and says why, as `planStation` puts it: `faultsIn`
+  asks it for each page alone, the others at their defaults, and what fails only together is the
+  radio's. Save goes to the first such page. No page scrolls at the least window size.
 - **The log's entries** are marked by click, Shift and Ctrl or Cmd, and deleted by button or key. One
   queued entry, or what was sent and is done, goes unasked; several queued, or anything received, is
   asked about once.
