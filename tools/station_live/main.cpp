@@ -1,9 +1,12 @@
-// station_live: one StationCore, Threads, on a real sound card and a VOX-keyed radio - a v2 CONNECT
-// on the air (docs/design/tools.md). It prints the station's events as they come.
+// station_live: one StationCore, Threads, on a real sound card and radio - a v2 CONNECT on the
+// air (docs/design/tools.md). It prints the station's events as they come.
 //
 //   station_live --list
 //   station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--seconds 120]
 //                [--take-calls 0|1] [--peak 0.5] [--vox-attack-ms 30] [--vox-hang-ms 500]
+//                [--keying vox|rts|dtr|rigctld] [--serial-port NAME] [--rigctld-host 127.0.0.1]
+//                [--rigctld-port 4532] [--command-latency-ms M] [--tx-delay-ms 30]
+//                [--ptt-tail-ms 20] [--record FOLDER] [--keep-open 0|1]
 //                [--rx-recovery-ms 20] [--input-latency-ms M] [--output-latency-ms M]
 //   station_live --self-test
 //
@@ -27,6 +30,8 @@
 #include <vector>
 
 #include "app/card.hpp"
+#include "app/radio.hpp"
+#include "audio/ptt.hpp"
 #include "audio/sound_card.hpp"
 #include "base/sample_time.hpp"
 #include "engine/station_core.hpp"
@@ -58,6 +63,9 @@ int list() {
         std::cout << "  " << name << "\n";
     heading("playback", devices->playback_default);
     for (const std::string& name : devices->playback)
+        std::cout << "  " << name << "\n";
+    std::cout << "serial ports:\n";
+    for (const std::string& name : audio::listSerialPorts())
         std::cout << "  " << name << "\n";
     return 0;
 }
@@ -169,22 +177,22 @@ class Station : public audio::CardCallback {
 
 constexpr auto kPoll = std::chrono::milliseconds(50);
 
-// Empty while the station can hear; else why it cannot: the card's fault, or a dropped sample
+// Empty while the station can hear; else why it cannot: the radio's fault, or a dropped sample
 // (which leaves the card running). Terminal: the receiver never hears again.
-std::string deafness(app::Card& card, const engine::StationCore& core) {
-    std::string why = card.fault();
+std::string deafness(app::Radio& radio, const engine::StationCore& core) {
+    std::string why = radio.fault();
     if (why.empty() && core.droppedSamples() != 0)
         why = "dropped samples " + std::to_string(core.droppedSamples());
     return why;
 }
 
 // Runs for `seconds`, or until the station goes deaf, said the moment it does. True if it ran.
-bool runFor(app::Card& card, engine::StationCore& core, Watch& watch, double seconds) {
+bool runFor(app::Radio& radio, engine::StationCore& core, Watch& watch, double seconds) {
     const auto until = Clock::now() + std::chrono::duration<double>(seconds);
     while (Clock::now() < until) {
         std::this_thread::sleep_for(kPoll);
         watch.poll(core);
-        const std::string why = deafness(card, core);
+        const std::string why = deafness(radio, core);
         if (why.empty()) continue;
         std::cerr << "station_live: the receiver stopped (" << why
                   << "): no call can be heard; ending\n";
@@ -196,14 +204,14 @@ bool runFor(app::Card& card, engine::StationCore& core, Watch& watch, double sec
 // Stops answering and hangs up; a call that was up gets its Disconnect on the air. True when the
 // station settled - the hang-up carried out, its Disconnect played out, the radio released -
 // within 20 s; false at once when the card stops running the station's periods.
-bool drain(engine::StationCore& core, Watch& watch, app::Card& card) {
+bool drain(engine::StationCore& core, Watch& watch, app::Radio& radio) {
     (void)core.takeCalls(session::Answering::Off);
     (void)core.hangUp();
     const auto until = Clock::now() + std::chrono::seconds(20);
     while (Clock::now() < until) {
         std::this_thread::sleep_for(kPoll);
         watch.poll(core);
-        if (!card.fault().empty()) return false;
+        if (!radio.fault().empty()) return false;
         if (core.settled()) return true;
     }
     return false;
@@ -211,38 +219,47 @@ bool drain(engine::StationCore& core, Watch& watch, app::Card& card) {
 
 int live(const Plan& plan) {
     const app::Machine machine = app::thisMachine();
-    engine::StationSettings settings = plan.settings;
-    settings.seed = machine.seed();
-    Station station(settings);
+    app::StationPlan opened = plan.station;
+    opened.station.seed = machine.seed();
+    Station station(opened.station);
     std::string error;
-    const std::unique_ptr<app::Card> card = machine.open(plan.card, station, error);
-    if (!card) {
+    const std::unique_ptr<app::Radio> radio = app::Radio::open(machine, opened, station, error);
+    if (!radio) {
         std::cerr << "station_live: " << error << "\n";
         return 1;
     }
-    std::cout << "capture: " << card->captureName() << "\nplayback: " << card->playbackName()
+    std::cout << "capture: " << radio->captureName() << "\nplayback: " << radio->playbackName()
               << "\nlatency in/out (estimates): "
-              << static_cast<double>(plan.settings.keying.input_latency) / 48.0 << " / "
-              << static_cast<double>(plan.settings.keying.output_latency) / 48.0
+              << static_cast<double>(opened.station.keying.input_latency) / 48.0 << " / "
+              << static_cast<double>(opened.station.keying.output_latency) / 48.0
               << " ms\nanswering calls: "
-              << (plan.settings.answering == session::Answering::Automatic ? "yes" : "no") << "\n";
+              << (opened.station.answering == session::Answering::Automatic ? "yes" : "no") << "\n";
     station.core.start();
-    if (!card->start(error)) {
+    if (!radio->start(error)) {
         std::cerr << "station_live: " << error << "\n";
         return 1;
     }
-    if (plan.call) (void)station.core.call(*plan.call);
+    if (plan.call) (void)station.core.call(*plan.call, 1, plan.keep_open);
     Watch watch;
-    const bool ran = runFor(*card, station.core, watch, plan.seconds);
+    const bool ran = runFor(*radio, station.core, watch, plan.seconds);
     // A dropped sample leaves the card running: the drain still sends our Disconnect. A card that
     // stopped running the station's periods can put nothing more on the air.
-    const bool quiet = card->fault().empty() && drain(station.core, watch, *card);
-    card->stop();
+    const bool quiet = radio->fault().empty() && drain(station.core, watch, *radio);
+    radio->stop();
     station.core.stop();
-    const std::string why = deafness(*card, station.core);  // up to the stop
+    const std::string why = deafness(*radio, station.core);  // up to the stop
+    if (radio->mayTransmit())
+        std::cerr << "station_live: UNKEY THE RADIO BY HAND: it does not answer the command that "
+                     "releases it\n";
+    if (const std::optional<double> slowest = radio->slowestCommandMs())
+        std::cout << "slowest keying command: " << *slowest << " ms\n";
+    if (station.core.recordingFailed() || station.core.recordingLost() != 0)
+        std::cout << "the recording is not whole: " << station.core.recordingLost()
+                  << " samples missing"
+                  << (station.core.recordingFailed() ? ", and it stopped early" : "") << "\n";
     std::cout << (quiet ? "ended cleanly" : "ended with a transmission cut off or unconfirmed")
               << "; " << (why.empty() ? "the receiver heard throughout" : why) << "\n";
-    return ran && quiet && why.empty() ? 0 : 1;
+    return ran && quiet && why.empty() && !radio->mayTransmit() ? 0 : 1;
 }
 
 }  // namespace

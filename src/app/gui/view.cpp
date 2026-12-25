@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/gui/alerts_panel.hpp"
 #include "app/gui/callers_panel.hpp"
 #include "app/gui/style.hpp"
 #include "app/gui/transfer_panel.hpp"
@@ -85,6 +86,7 @@ void View::draw(SDL_Renderer* renderer) {
                                         ImGuiWindowFlags_NoSavedSettings |
                                         ImGuiWindowFlags_NoBringToFrontOnFocus;
     if (ImGui::Begin("station", nullptr, kFlags)) {
+        drawAlerts(desk_);
         warnings();
         header();
         drawCallers(desk_);
@@ -114,7 +116,7 @@ void View::warnings() {
     const std::string& fault = desk_.station().snapshot().fault;
     if (!fault.empty())
         strip("fault", sentence("the station stopped: " + fault), colour::kFaultBack, false);
-    if (desk_.closing())
+    if (desk_.closing() && desk_.station().snapshot().power != Power::Off)
         strip("closing",
               "Closing once the station's last transmission is out. Close the window again to "
               "stop at once.",
@@ -288,6 +290,7 @@ void View::signal() {
             if (now.underruns != 0)
                 reading("Cut", std::to_string(now.underruns) + " transmissions", &colour::kBad);
             if (now.power != Power::Off) reading("Sound", soundText(now));
+            if (now.recording) reading("Files", recordingText(now));
             ImGui::EndTable();
         }
     }

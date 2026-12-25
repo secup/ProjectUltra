@@ -72,7 +72,9 @@ class Desk {
     // The operator closed the window: the station stops first, and closing again stops it at once.
     void close();
     bool closing() const { return closing_; }
-    bool closed() const { return closing_ && station_.snapshot().power == Power::Off; }
+    // Not while the radio may be transmitting: the operator must see that first.
+    bool closed() const;
+    void radioIsReleased() { station_.radioIsReleased(); }
 
     // The station, and what it heard since.
     void update();

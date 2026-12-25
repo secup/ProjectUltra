@@ -12,11 +12,11 @@
 
 #include "app/call_tracker.hpp"
 #include "app/callers.hpp"
-#include "app/card.hpp"
 #include "app/contact_log.hpp"
 #include "app/heard_audio.hpp"
 #include "app/operator_settings.hpp"
 #include "app/outbox.hpp"
+#include "app/radio.hpp"
 #include "app/received_constellation.hpp"
 #include "engine/send_time.hpp"
 #include "engine/station_core.hpp"
@@ -37,7 +37,15 @@ struct StationSnapshot {
     double duty = 0.0;            // keyed, over the operator's duty window
     std::uint64_t underruns = 0;  // transmissions cut short or late: any is this machine's fault
     std::string fault;            // why the station stopped, unasked; empty: it did not
-    std::string capture;          // the devices opened, by name
+    // The radio does not answer its switch and may be transmitting: every frontend says so above
+    // all else. It stands past the station's end, until the radio is released.
+    bool may_transmit = false;
+    std::optional<double> slowest_command_ms;  // of the keying, once one was timed
+    bool recording = false;  // everything heard and played goes to the operator's folder
+    double recording_lost_s =
+        0.0;  // silence stands in its files for what this disk was too slow for
+    bool recording_failed = false;  // the folder took no more: nothing is recorded since
+    std::string capture;            // the devices opened, by name
     std::string playback;
 };
 
@@ -65,6 +73,9 @@ class StationController {
     // that must still close that can take minutes: stopAtOnce cuts it.
     void stop();
     void stopAtOnce();
+
+    // The operator has seen to a radio the station could not release.
+    void radioIsReleased();
 
     // Queues a message or a file for `to`: its next call takes it. The station may be off.
     bool sendText(const std::string& to, const std::string& text, std::string& error);
@@ -113,6 +124,7 @@ class StationController {
     engine::StationCore* core();  // null while the station is off
     void collect();
     void turnOff();
+    bool lookAtRadio();
     void refresh();
 
     OperatorSettings settings_;
@@ -132,7 +144,7 @@ class StationController {
     bool hung_up_ = false;  // Stopping: the core has the commands to end
     HeardQueue heard_;      // the station's card fills it
     std::unique_ptr<Station> station_;
-    std::unique_ptr<Card> card_;  // after the station it calls: destroyed first
+    std::unique_ptr<Radio> radio_;  // after the station it calls: destroyed first
 };
 
 }  // namespace ultra::app

@@ -24,9 +24,10 @@ one library, so a change here reaches all of them. It holds no modem logic and n
   (`StationController::outbox()`).
 - **`app/received_constellation.hpp`:** `ReceivedConstellation`, the OFDM constellation being
   received, ready to draw (`StationController::constellation()`).
+- **`app/radio.hpp`:** `Radio`, the card and the switch that keys the radio, opened and closed as one.
 - **`app/card.hpp`:** `Card`, a sound card that runs or says why it does not (lost, moved, stalled,
-  a bad period), and `Machine`, what a station needs of its computer: its cards, its threading, a
-  seed. `thisMachine()` is the real one; a test gives the simulator's.
+  a bad period), and `Machine`, what a station needs of its computer: its cards, its transmit switch, its
+  threading, a seed. `thisMachine()` is the real one; a test gives the simulator's.
 
 ## Threads
 
@@ -132,6 +133,38 @@ caller is not shown again while it goes on calling.
 A settings file written before a station could ask says `take_calls = yes` or `no`: read as
 Automatic and Off, and saved in the new form.
 
+## Keying
+
+The radio is keyed by its VOX, a serial port's RTS or DTR, or a running rigctld (audio.md, PTT): one
+setting, from which the station's timing follows. `Radio` holds the card and the `PttLine` that
+follows its PTT, for the window, the host interface and `station_live` alike, and lets the switch go
+before the card stops.
+
+- **A radio that does not answer its release** may be transmitting: `may_transmit` stands and every
+  frontend says "Unkey the radio by hand" above all else. The station ends its call but does not turn
+  off by itself, since its line goes on trying. Stopped at once, it waits up to three seconds for a
+  release, and a warning still true stands after the station is off, until the operator says the
+  radio is released or the next start releases it. The window does not close on its own over it.
+- **Any other fault** of the switch turns the station off, as a card's does, with the reason: the
+  radio was released.
+- **How long a command takes** is assumed until measured: `slowest_command_ms` is the longest so far,
+  shown by the settings beside the value the operator can set.
+- **A key-down** longer than the protocol's longest and the radio's own timing, by a second, is cut:
+  something is wrong with the station.
+
+No test opens a port: `Machine::open_ptt` is a test's own switch there.
+
+## Recording and keeping a call open
+
+Both are off until the operator says so. `record` writes all that is heard and played into files in
+the folder chosen (audio.md, Recording); without a folder the settings are refused. The state says
+that it runs, how much a slow disk lost, and that it stopped when the folder took no more. The
+station runs on either way.
+
+`keep_open` goes with each call this station places: the call stays up once its items are received,
+and what either station queues then goes at its next turn (link.md, Turn hand-over). The station that
+calls decides; one that is called takes part in either case.
+
 ## Stopping
 
 `stop()` answers no more, hangs up and turns the station off once `StationCore::settled()`, so the
@@ -216,12 +249,14 @@ On the frontend's thread, an Apple M4, Release, 25 frames a second, without the 
 | the whole window, a 64QAM file coming in | 5.1 | 10.3 |
 | the whole window, nobody calling | 2.5 | |
 
-A constellation's member costs 0.25 to 1.2 ms besides, once, when it comes. The most is 1 % of a core; with
-the computer slowed on an empty battery everything took three to four times as long, 5 % at the most.
+A constellation's member costs 0.25 to 1.2 ms besides, once, when it comes. The most is 1 % of a
+core; with the computer slowed on an empty battery everything took three to four times as long, 5 %
+at the most.
 
 ## Open
 
-- The operator's PTT (CAT, RTS/DTR): `audio` has none yet, so a station keys by VOX.
+- A test of the radio's switch: its button has its place in the settings, and does nothing yet.
+- `station_live` cannot ask its operator about a caller: it answers all or none.
 
 ## Tests
 
@@ -231,7 +266,9 @@ refused for another call, a hang-up mid-transfer, what is deleted during a call,
 a lost card, refused commands, a file whose receiver raises the speed, the constellation a file
 comes on; the settings' refusals and their file. `thisMachine()` opens real devices and is not run in
 a test.
-`test_outbox`: a core that answers late, spoken for by the test. `test_spectrum`: a carrier's bin and leakage, a chirp followed, one picture from -40 to +10 dB of
+`test_keying`: a switch of the test's own, that fails and hangs. `test_recording`: a folder written
+to, and one that cannot be. `test_outbox`: a core that answers late, spoken for by the test.
+`test_spectrum`: a carrier's bin and leakage, a chirp followed, one picture from -40 to +10 dB of
 gain, noise calmed while a weak carrier and a weak chirp stay. `test_heard_audio`: a full queue,
 clipping, silence.
 `test_constellation_image`: a dot where it belongs at any size, no trace of the

@@ -52,6 +52,17 @@ ULTRA_TEST(aStationsHeadlineIsWhatItDoesNow) {
     CHECK(headlineOf(unnamed, kAnswers).text == "In contact with a station not known by name");
 }
 
+ULTRA_TEST(aRecordingSaysWhatItLacks) {
+    StationSnapshot snapshot;
+    CHECK(recordingText(snapshot).empty());
+    snapshot.recording = true;
+    CHECK(recordingText(snapshot) == "Recording");
+    snapshot.recording_lost_s = 1.25;
+    CHECK(recordingText(snapshot).starts_with("Recording, 1."));
+    snapshot.recording_failed = true;
+    CHECK(recordingText(snapshot).starts_with("Recording stopped"));
+}
+
 ULTRA_TEST(aRungReadsAsItsWaveformAndRate) {
     CHECK(rungText(RungCode{1}) == "Robust spread spectrum, rate 3/14");
     CHECK(rungText(RungCode{9}) == "OFDM 16QAM, rate 2/3");

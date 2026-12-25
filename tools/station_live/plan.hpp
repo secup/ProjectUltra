@@ -8,17 +8,17 @@
 #include <string>
 #include <vector>
 
-#include "audio/sound_card.hpp"
-#include "engine/station_core.hpp"
+#include "app/operator_settings.hpp"
+#include "wire/station.hpp"
 
 namespace ultra::live {
 
 struct Plan {
     bool list = false;
     bool self_test = false;
-    engine::StationSettings settings;  // Threads, VOX
+    app::StationPlan station;
     std::optional<wire::Callsign> call;
-    audio::SoundCardConfig card;
+    bool keep_open = false;
     double seconds = 120.0;
 };
 

@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "app/card.hpp"
 #include "app/files.hpp"
@@ -17,11 +18,18 @@
 #include "app/gui/view.hpp"
 #include "app/gui/window.hpp"
 #include "app/station_controller.hpp"
+#include "audio/ptt.hpp"
 #include "audio/sound_card.hpp"
 
 namespace ultra::app::gui {
 
 namespace {
+
+std::optional<Devices> devicesHere(std::string& error) {
+    std::optional<audio::CardDevices> cards = audio::listCardDevices(error);
+    if (!cards) return std::nullopt;
+    return Devices{.cards = std::move(*cards), .ports = audio::listSerialPorts()};
+}
 
 int run() {
     const std::filesystem::path folder = settingsFolder();
@@ -36,7 +44,7 @@ int run() {
         std::cerr << "ultra_gui: " << error << "\n";
         return 1;
     }
-    View view(desk, audio::listCardDevices);
+    View view(desk, devicesHere);
     while (!desk.closed()) {
         if (window->listen(view)) desk.close();
         desk.update();
@@ -64,7 +72,7 @@ int selfTest() {
         std::cerr << "ultra_gui: " << error << "\n";
         return 1;
     }
-    View view(desk, [](std::string&) { return std::optional(audio::CardDevices{}); });
+    View view(desk, [](std::string&) { return std::optional(Devices{}); });
     desk.turnOn();
     const bool refused = desk.refusal() == "there is no sound card";
     constexpr int kFrames = 5;

@@ -6,6 +6,7 @@
 #include <string>
 #include <system_error>
 
+#include "app/files.hpp"
 #include "app/operator_settings.hpp"
 #include "app/settings_file.hpp"
 #include "base/parse_number.hpp"
@@ -67,6 +68,14 @@ ULTRA_TEST(settingsComeBackFromTheirFileAsTheyWere) {
     settings.band = Band::Narrow;
     settings.answering = session::Answering::Ask;
     settings.duty_limit_pct = 50.0;
+    settings.ptt = {
+        .kind = audio::PttKind::SerialDtr, .port = "/dev/radio", .host = "shack", .tcp_port = 4533};
+    settings.command_latency_ms = 35.0;
+    settings.tx_delay_ms = 15.0;
+    settings.ptt_tail_ms = 5.0;
+    settings.keep_open = true;
+    settings.record = true;
+    settings.record_folder = "/recordings here";
     std::string error;
     CHECK(saveSettings(settings, file.path(), error));
     CHECK(loadSettings(file.path(), error) == settings);
@@ -95,13 +104,32 @@ ULTRA_TEST(aSettingsFileWithAnythingUnreadableIsRefusedWhole) {
     CHECK(!loadSettings(file.path(), error) && !error.empty());  // no such file
     for (const char* text :
          {"callsign VE2ABC\n", "colour = red\n", "tx_level = loud\n", "take_calls = maybe\n",
-          "answering = maybe\n", "answering = ask\ntake_calls = yes\n", "bandwidth_hz = 300\n",
-          "vox_hang_ms = 5s\n", "tx_level = 0.5\ntx_level = 0.6\n"}) {
+          "answering = maybe\n", "keying = cat\n", "rigctld_port = 70000\n",
+          "answering = ask\ntake_calls = yes\n", "bandwidth_hz = 300\n", "vox_hang_ms = 5s\n",
+          "tx_level = 0.5\ntx_level = 0.6\n"}) {
         file.write(text);
         CHECK(!loadSettings(file.path(), error) && error.find("line ") != std::string::npos);
     }
     file.write("\n  callsign=VE2ABC \r\n");
     CHECK(loadSettings(file.path(), error) == plain());
+}
+
+ULTRA_TEST(aRecordingNeedsItsFolderAndIsOffByDefault) {
+    std::string error;
+    OperatorSettings settings = plain();
+    // Empty when the station does not record.
+    const auto folder = [&] {
+        const std::optional<StationPlan> plan = planStation(settings, error);
+        CHECK(plan);
+        return plan ? plan->station.record_to.value_or("") : std::filesystem::path("no plan");
+    };
+    CHECK(folder().empty());
+    settings.record = true;
+    CHECK(!planStation(settings, error) && error == "no folder is chosen for the recording");
+    settings.record_folder = "recordings";
+    CHECK(folder() == pathOf("recordings"));
+    settings.record = false;
+    CHECK(folder().empty());
 }
 
 ULTRA_TEST(anOldSettingsFileStillSaysWhetherToAnswer) {

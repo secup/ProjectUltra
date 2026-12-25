@@ -34,6 +34,10 @@ Headline headlineOf(const StationSnapshot& snapshot, session::Answering answerin
 
 // The operator's choice: "Answer calls".
 std::string answeringText(session::Answering answering);
+// What of the recording the operator should know: it runs, it has gaps, it stopped; else empty.
+std::string recordingText(const StationSnapshot& snapshot);
+// What keys the radio: "Serial port, RTS".
+std::string keyingText(audio::PttKind kind);
 // How a caller is heard and how long there is to accept it.
 std::string callerText(const Caller& caller);
 // "OFDM 16QAM, rate 2/3".

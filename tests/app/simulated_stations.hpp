@@ -5,14 +5,19 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "app/files.hpp"
 #include "app/station_controller.hpp"
 #include "base/sample_time.hpp"
 #include "base/splitmix64.hpp"
@@ -28,7 +33,8 @@ class SimulatedComputer final : public sim::CardClient {
     explicit SimulatedComputer(std::uint64_t seed) : seed_(seed) {}
 
     bool period(std::span<const float> heard, std::span<float> played) override {
-        if (station_ != nullptr) return station_->period(heard, played);
+        ++periods_;
+        if (station_ != nullptr) return follow(station_->period(heard, played));
         std::ranges::fill(played, 0.0F);
         return false;
     }
@@ -58,6 +64,10 @@ class SimulatedComputer final : public sim::CardClient {
             return true;
         }
         void stop() override { computer_.station_ = nullptr; }
+        std::uint64_t pttEdges() const override { return computer_.edges_; }
+        std::uint64_t periods() const override { return computer_.periods_; }
+        // Simulated time stands still between two looks, however long they take.
+        SampleTime stallBound() const override { return samplesFromSeconds(600.0); }
         std::string fault() override { return computer_.fault; }
         std::string captureName() const override { return "simulated input"; }
         std::string playbackName() const override { return "simulated output"; }
@@ -67,7 +77,14 @@ class SimulatedComputer final : public sim::CardClient {
         audio::CardCallback& opened_for_;
     };
 
+    bool follow(bool ptt) {
+        if (ptt != (edges_ % 2 == 1)) ++edges_;
+        return ptt;
+    }
+
     audio::CardCallback* station_ = nullptr;
+    std::atomic<std::uint64_t> edges_{0};
+    std::atomic<std::uint64_t> periods_{0};
     std::uint64_t seed_;
 };
 
@@ -79,6 +96,24 @@ inline OperatorSettings operatorOf(const std::string& callsign, Band band = Band
     settings.input_latency_ms = 20.0;  // the simulated card's two periods
     settings.output_latency_ms = 0.0;
     return settings;
+}
+
+inline OperatorSettings recordingTo(const std::filesystem::path& folder) {
+    OperatorSettings settings = operatorOf("VE2ABC");
+    settings.record = true;
+    settings.record_folder = pathText(folder);
+    return settings;
+}
+
+// A second of the station's card, its recorder's thread given time to write.
+inline void aSecond(SimulatedComputer& computer, StationController& station) {
+    const std::vector<float> quiet(480, 0.0F);
+    std::vector<float> played(480);
+    for (int k = 0; k < 100; ++k) {
+        computer.period(quiet, played);
+        station.update();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
 }
 
 // Bytes compression cannot shorten.

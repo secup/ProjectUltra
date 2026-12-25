@@ -1856,19 +1856,23 @@ AWGN chirp was found, down to -16 dB, and no row had a wrong acceptance.
 
 ## station_live
 
-One `StationCore`, Threads, on a real sound card and a VOX-keyed radio: a v2 CONNECT on the air.
+One `StationCore`, Threads, on a real sound card and radio: a v2 CONNECT on the air.
 It prints the station's events (with each frame's SNR and CFO readings) as they come.
 
 ```
 station_live --list
 station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--seconds 120]
              [--take-calls 0|1] [--peak 0.5] [--vox-attack-ms 30] [--vox-hang-ms 500]
+             [--keying vox|rts|dtr|rigctld] [--serial-port NAME] [--rigctld-host 127.0.0.1]
+             [--rigctld-port 4532] [--command-latency-ms M] [--tx-delay-ms 30] [--ptt-tail-ms 20]
+             [--record FOLDER] [--keep-open 0|1]
              [--rx-recovery-ms 20] [--input-latency-ms M] [--output-latency-ms M]
 station_live --self-test
 ```
 
 - **The app's own settings and card** (app.md): `app::planStation` judges every value and
-  `app::Card` watches the card, as for every frontend.
+  `app::Radio` holds the card and the transmit switch, as for every frontend. A radio that does not
+  answer its release is said on stderr, and the run exits 1.
 - **Checked before any device opens.** An unknown, repeated or valueless option, a number that
   does not parse whole or lies outside its range, a VOX hang plus recovery past the wire's
   2550 ms, or latencies that would answer later than the protocol's envelope

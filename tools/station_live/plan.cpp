@@ -1,5 +1,6 @@
 #include "station_live/plan.hpp"
 
+#include <cmath>
 #include <set>
 
 #include "app/operator_settings.hpp"
@@ -21,6 +22,15 @@ std::optional<Options> optionsOf(const std::vector<std::string>& args, std::stri
                                               "seconds",
                                               "take-calls",
                                               "peak",
+                                              "keying",
+                                              "serial-port",
+                                              "rigctld-host",
+                                              "rigctld-port",
+                                              "command-latency-ms",
+                                              "tx-delay-ms",
+                                              "ptt-tail-ms",
+                                              "record",
+                                              "keep-open",
                                               "vox-attack-ms",
                                               "vox-hang-ms",
                                               "rx-recovery-ms",
@@ -64,7 +74,10 @@ bool numbersOf(const Options& options, app::OperatorSettings& settings, std::str
         value = parsed;
         return true;
     };
-    return read("peak", settings.tx_level) && read("vox-attack-ms", settings.vox_attack_ms) &&
+    return read("peak", settings.tx_level) &&
+           read("command-latency-ms", settings.command_latency_ms) &&
+           read("tx-delay-ms", settings.tx_delay_ms) && read("ptt-tail-ms", settings.ptt_tail_ms) &&
+           read("vox-attack-ms", settings.vox_attack_ms) &&
            read("vox-hang-ms", settings.vox_hang_ms) &&
            read("rx-recovery-ms", settings.rx_recovery_ms) &&
            read("input-latency-ms", settings.input_latency_ms) &&
@@ -72,6 +85,42 @@ bool numbersOf(const Options& options, app::OperatorSettings& settings, std::str
            read("duty-window-min", settings.duty_window_min) &&
            read("duty-limit-pct", settings.duty_limit_pct) &&
            read("duty-longest-s", settings.duty_longest_s);
+}
+
+// An opt-in: on only with an explicit 1.
+bool switchOf(const Options& options, const char* key, bool& on, std::string& error) {
+    const auto found = options.find(key);
+    if (found == options.end()) return true;
+    on = found->second == "1";
+    if (on || found->second == "0") return true;
+    error = std::string("--") + key + " must be 0 or 1";
+    return false;
+}
+
+void textOf(const Options& options, const char* key, std::string& text) {
+    if (const auto found = options.find(key); found != options.end()) text = found->second;
+}
+
+bool keyingOf(const Options& options, audio::PttConfig& ptt, std::string& error) {
+    if (const auto kind = options.find("keying"); kind != options.end()) {
+        const std::optional<audio::PttKind> named = app::keyingNamed(kind->second);
+        if (!named) {
+            error = "--keying must be vox, rts, dtr or rigctld";
+            return false;
+        }
+        ptt.kind = *named;
+    }
+    textOf(options, "serial-port", ptt.port);
+    textOf(options, "rigctld-host", ptt.host);
+    double port = ptt.tcp_port;
+    if (const auto given = options.find("rigctld-port"); given != options.end())
+        port = parseNumber(given->second).value_or(0.0);
+    if (port < 1.0 || port > 65535.0 || port != std::floor(port)) {
+        error = "--rigctld-port must be a whole number from 1 to 65535";
+        return false;
+    }
+    ptt.tcp_port = static_cast<std::uint16_t>(port);
+    return true;
 }
 
 // How long the run lasts, a second to a day.
@@ -97,7 +146,7 @@ std::optional<Plan> planOf(const std::vector<std::string>& args, std::string& er
     plan.self_test = options->contains("self-test");
     if (plan.list || plan.self_test) return plan;
     app::OperatorSettings settings;
-    if (const auto me = options->find("me"); me != options->end()) settings.callsign = me->second;
+    textOf(*options, "me", settings.callsign);
     if (const auto call = options->find("call"); call != options->end()) {
         plan.call = wire::makeCallsign(call->second);
         if (!plan.call) {
@@ -105,23 +154,22 @@ std::optional<Plan> planOf(const std::vector<std::string>& args, std::string& er
             return std::nullopt;
         }
     }
-    // Answering is opt-in: only an explicit 1 lets the station key up on a stranger's call.
-    const auto take = options->find("take-calls");
-    if (take != options->end() && take->second != "0" && take->second != "1") {
-        error = "--take-calls must be 0 or 1";
+    // Only an explicit 1 lets the station key up on a stranger's call.
+    bool take_calls = false;
+    if (!switchOf(*options, "take-calls", take_calls, error) ||
+        !switchOf(*options, "keep-open", plan.keep_open, error) ||
+        !keyingOf(*options, settings.ptt, error))
         return std::nullopt;
-    }
-    if (take != options->end() && take->second == "1")
-        settings.answering = session::Answering::Automatic;
-    if (const auto c = options->find("capture"); c != options->end()) settings.capture = c->second;
-    if (const auto p = options->find("playback"); p != options->end())
-        settings.playback = p->second;
+    if (take_calls) settings.answering = session::Answering::Automatic;
+    textOf(*options, "capture", settings.capture);
+    textOf(*options, "playback", settings.playback);
+    textOf(*options, "record", settings.record_folder);
+    settings.record = options->contains("record");
     if (!secondsOf(*options, plan.seconds, error) || !numbersOf(*options, settings, error))
         return std::nullopt;
     const std::optional<app::StationPlan> station = app::planStation(settings, error);
     if (!station) return std::nullopt;
-    plan.settings = station->station;
-    plan.card = station->card;
+    plan.station = *station;
     return plan;
 }
 

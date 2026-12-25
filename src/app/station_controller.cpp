@@ -77,26 +77,26 @@ bool StationController::start(std::string& error) {
     plan->station.threading = machine_.threading;
     plan->station.seed = machine_.seed();
     station_ = std::make_unique<Station>(*plan, heard_);
-    card_ = machine_.open(plan->card, *station_, error);
-    bool runs = card_ != nullptr;
+    radio_ = Radio::open(machine_, *plan, *station_, error);
+    bool runs = radio_ != nullptr;
     if (runs) {
         try {
             station_->core.start();
-            runs = card_->start(error);
+            runs = radio_->start(error);
         } catch (const std::system_error& refused) {
             error = std::string("the system refused the station its threads: ") + refused.what();
             runs = false;
         }
     }
     if (!runs) {
-        card_.reset();
+        radio_.reset();
         station_.reset();
         return false;
     }
     snapshot_ = {};
     snapshot_.power = Power::On;
-    snapshot_.capture = card_->captureName();
-    snapshot_.playback = card_->playbackName();
+    snapshot_.capture = radio_->captureName();
+    snapshot_.playback = radio_->playbackName();
     hung_up_ = false;
     outbox_.hand(station_->core);
     refresh();
@@ -250,11 +250,7 @@ bool StationController::refuseCall(const std::string& caller, std::string& error
 void StationController::update() {
     if (!station_) return;
     collect();
-    snapshot_.fault = card_->fault();
-    if (!snapshot_.fault.empty()) {
-        turnOff();
-        return;
-    }
+    if (!lookAtRadio()) return;
     // The receiver never hears again, but the card still runs: the other station gets its
     // Disconnect.
     if (station_->core.droppedSamples() != 0) {
@@ -264,13 +260,32 @@ void StationController::update() {
     if (snapshot_.power == Power::Stopping) {
         hung_up_ = hung_up_ ||
                    (station_->core.takeCalls(session::Answering::Off) && station_->core.hangUp());
-        if (hung_up_ && station_->core.settled()) {
+        if (hung_up_ && station_->core.settled() && !snapshot_.may_transmit) {
             turnOff();
             return;
         }
     }
     if (snapshot_.power == Power::On) outbox_.hand(station_->core);
     refresh();
+}
+
+// False when its fault ended the station. A radio that does not answer its release keeps the
+// station: its line goes on trying, which nothing else would.
+bool StationController::lookAtRadio() {
+    snapshot_.slowest_command_ms = radio_->slowestCommandMs();
+    snapshot_.may_transmit = radio_->mayTransmit();
+    if (snapshot_.may_transmit) {
+        snapshot_.power = Power::Stopping;
+        return true;
+    }
+    snapshot_.fault = radio_->fault();
+    if (snapshot_.fault.empty()) return true;
+    turnOff();
+    return false;
+}
+
+void StationController::radioIsReleased() {
+    if (!station_) snapshot_.may_transmit = false;
 }
 
 void StationController::collect() {
@@ -297,15 +312,17 @@ void StationController::collect() {
 }
 
 void StationController::turnOff() {
-    card_->stop();
+    radio_->stop();
+    snapshot_.may_transmit = radio_->mayTransmit();
     station_->core.stop();
     collect();
     // A fault between the last look and the stop still counts.
-    if (snapshot_.fault.empty()) snapshot_.fault = card_->fault();
+    if (snapshot_.fault.empty()) snapshot_.fault = radio_->fault();
     snapshot_.power = Power::Off;
     refresh();
     snapshot_.transmitting = false;
-    card_.reset();
+    snapshot_.recording = false;
+    radio_.reset();
     station_.reset();
     outbox_.stationGone();
     callers_.clear();
@@ -320,6 +337,9 @@ void StationController::refresh() {
     snapshot_.transmitting = core.transmitting();
     snapshot_.duty = core.duty();
     snapshot_.underruns = core.underruns();
+    snapshot_.recording_failed = core.recordingFailed();
+    snapshot_.recording = settings_.record && !snapshot_.recording_failed;
+    snapshot_.recording_lost_s = secondsFromSamples(static_cast<SampleTime>(core.recordingLost()));
 }
 
 }  // namespace ultra::app

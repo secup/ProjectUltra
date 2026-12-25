@@ -27,9 +27,7 @@ class WatchedCard final : public Card {
     bool start(std::string& error) override {
         if (!card_->start(error)) return false;
         started_ = Clock::now();
-        watchdog_.emplace(
-            kStartAllowance,
-            audio::cardStallBound(period_samples_, card_->bufferedSamples(), kPollSamples));
+        watchdog_.emplace(kStartAllowance, stallBound());
         return true;
     }
 
@@ -53,6 +51,11 @@ class WatchedCard final : public Card {
         return {};
     }
 
+    std::uint64_t pttEdges() const override { return card_->pttEdges(); }
+    std::uint64_t periods() const override { return card_->periodsDelivered(); }
+    SampleTime stallBound() const override {
+        return audio::cardStallBound(period_samples_, card_->bufferedSamples(), kPollSamples);
+    }
     std::string captureName() const override { return card_->captureName(); }
     std::string playbackName() const override { return card_->playbackName(); }
 
@@ -83,6 +86,7 @@ Machine thisMachine() {
             if (!card) return nullptr;
             return std::make_unique<WatchedCard>(std::move(card), config.period_samples);
         },
+        .open_ptt = audio::openPtt,
         .seed = [] { return static_cast<std::uint64_t>(Clock::now().time_since_epoch().count()); }};
 }
 

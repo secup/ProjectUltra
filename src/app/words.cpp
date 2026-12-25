@@ -81,6 +81,28 @@ std::string answeringText(session::Answering answering) {
     return "?";
 }
 
+std::string recordingText(const StationSnapshot& snapshot) {
+    if (snapshot.recording_failed) return "Recording stopped: its folder takes no more";
+    if (!snapshot.recording) return {};
+    if (snapshot.recording_lost_s <= 0.0) return "Recording";
+    return "Recording, " + numberText(snapshot.recording_lost_s, 1) +
+           " s missing: the disk is slow";
+}
+
+std::string keyingText(audio::PttKind kind) {
+    switch (kind) {
+        case audio::PttKind::Vox:
+            return "Its VOX";
+        case audio::PttKind::SerialRts:
+            return "Serial port, RTS";
+        case audio::PttKind::SerialDtr:
+            return "Serial port, DTR";
+        case audio::PttKind::Rigctld:
+            return "rigctld (Hamlib)";
+    }
+    return "?";
+}
+
 std::string callerText(const Caller& caller) {
     std::string text;
     if (caller.snr_db) text = "SNR " + numberText(*caller.snr_db, 0) + " dB, ";

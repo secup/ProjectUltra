@@ -7,6 +7,7 @@
 #include <fstream>
 #include <map>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include "app/files.hpp"
@@ -54,6 +55,16 @@ bool read(const std::string& text, session::Answering& value) {
     value = found->answering;
     return true;
 }
+bool read(const std::string& text, audio::PttKind& value) {
+    const std::optional<audio::PttKind> kind = keyingNamed(text);
+    value = kind.value_or(value);
+    return kind.has_value();
+}
+bool read(const std::string& text, std::uint16_t& value) {
+    const char* const end = text.data() + text.size();
+    const auto result = std::from_chars(text.data(), end, value);
+    return result.ec == std::errc{} && result.ptr == end;
+}
 bool read(const std::string& text, Band& value) {
     value = text == "500" ? Band::Narrow : Band::Wide;
     return text == "500" || text == "2800";
@@ -74,6 +85,12 @@ std::optional<std::string> written(bool value) {
 std::optional<std::string> written(session::Answering value) {
     return std::ranges::find(kAnswering, value, &AnsweringName::answering)->name;
 }
+std::optional<std::string> written(audio::PttKind value) {
+    return keyingName(value);
+}
+std::optional<std::string> written(std::uint16_t value) {
+    return std::to_string(value);
+}
 std::optional<std::string> written(Band value) {
     return value == Band::Narrow ? "500" : "2800";
 }
@@ -84,6 +101,13 @@ void eachSetting(Settings& s, const Visit& visit) {
     visit("callsign", s.callsign);
     visit("capture", s.capture);
     visit("playback", s.playback);
+    visit("keying", s.ptt.kind);
+    visit("serial_port", s.ptt.port);
+    visit("rigctld_host", s.ptt.host);
+    visit("rigctld_port", s.ptt.tcp_port);
+    visit("command_latency_ms", s.command_latency_ms);
+    visit("tx_delay_ms", s.tx_delay_ms);
+    visit("ptt_tail_ms", s.ptt_tail_ms);
     visit("vox_attack_ms", s.vox_attack_ms);
     visit("vox_hang_ms", s.vox_hang_ms);
     visit("rx_recovery_ms", s.rx_recovery_ms);
@@ -93,6 +117,8 @@ void eachSetting(Settings& s, const Visit& visit) {
     visit("bandwidth_hz", s.band);
     visit("answering", s.answering);
     visit("keep_open", s.keep_open);
+    visit("record", s.record);
+    visit("record_folder", s.record_folder);
     visit("duty_window_min", s.duty_window_min);
     visit("duty_limit_pct", s.duty_limit_pct);
     visit("duty_longest_s", s.duty_longest_s);

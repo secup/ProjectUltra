@@ -29,23 +29,46 @@ bool refused(const std::vector<std::string>& args) {
 void dutyChecks() {
     std::string error;
     const auto plain = planOf({"--me", "VE2ABC"}, error);
-    expect(plain && !plain->settings.duty_limit &&
-               plain->settings.duty_window == engine::kDefaultDutyWindow,
+    expect(plain && !plain->station.station.duty_limit &&
+               plain->station.station.duty_window == engine::kDefaultDutyWindow,
            "no duty limit by default, a five-minute meter");
     const auto rated =
         planOf({"--me", "VE2ABC", "--duty-limit-pct", "50", "--duty-window-min", "10"}, error);
-    expect(rated && rated->settings.duty_limit && rated->settings.duty_limit->fraction == 0.5 &&
-               rated->settings.duty_window == SampleTime{600} * 48000 &&
-               rated->settings.duty_limit->longest == rated->settings.duty_window,
+    expect(rated && rated->station.station.duty_limit &&
+               rated->station.station.duty_limit->fraction == 0.5 &&
+               rated->station.station.duty_window == SampleTime{600} * 48000 &&
+               rated->station.station.duty_limit->longest == rated->station.station.duty_window,
            "a 50 % limit over ten minutes, its longest key-down the window");
     const auto longest = planOf({"--me", "VE2ABC", "--duty-longest-s", "30"}, error);
-    expect(longest && longest->settings.duty_limit &&
-               longest->settings.duty_limit->fraction == 1.0 &&
-               longest->settings.duty_limit->longest == SampleTime{30} * 48000,
+    expect(longest && longest->station.station.duty_limit &&
+               longest->station.station.duty_limit->fraction == 1.0 &&
+               longest->station.station.duty_limit->longest == SampleTime{30} * 48000,
            "a longest key-down alone, at 100 %");
     expect(refused({"--me", "VE2ABC", "--duty-limit-pct", "0"}), "a duty limit of 0 %");
     expect(refused({"--me", "VE2ABC", "--duty-limit-pct", "150"}), "a duty limit above 100 %");
     expect(refused({"--me", "VE2ABC", "--duty-window-min", "0.5"}), "a window under a minute");
+}
+
+// Checked with no port opened.
+void keyingChecks() {
+    std::string error;
+    const auto vox = planOf({"--me", "VE2ABC"}, error);
+    expect(vox && vox->station.ptt.kind == audio::PttKind::Vox && !vox->keep_open &&
+               !vox->station.station.record_to,
+           "VOX, no recording and a call that ends, unless asked for");
+    const auto serial = planOf({"--me", "VE2ABC", "--keying", "rts", "--serial-port", "COM3",
+                                "--keep-open", "1", "--record", "here"},
+                               error);
+    expect(serial && serial->station.ptt.kind == audio::PttKind::SerialRts &&
+               serial->station.ptt.port == "COM3" && serial->keep_open &&
+               serial->station.station.record_to &&
+               serial->station.station.keying.method == audio::KeyingMethod::Ptt,
+           "a serial line, a call kept open and a recording");
+    expect(refused({"--me", "VE2ABC", "--keying", "dtr"}), "a serial line with no port");
+    expect(refused({"--me", "VE2ABC", "--keying", "cat"}), "an unknown keying");
+    expect(refused({"--me", "VE2ABC", "--keying", "rigctld", "--rigctld-port", "0"}),
+           "rigctld's port 0");
+    expect(refused({"--me", "VE2ABC", "--rigctld-port", "45.5"}), "a port that is not whole");
 }
 
 }  // namespace
@@ -54,10 +77,10 @@ int selfTest() {
     failures = 0;
     std::string error;
     const auto quiet = planOf({"--me", "VE2ABC"}, error);
-    expect(quiet && quiet->settings.answering == session::Answering::Off,
+    expect(quiet && quiet->station.station.answering == session::Answering::Off,
            "answering is off unless asked for");
     const auto answering = planOf({"--me", "VE2ABC", "--take-calls", "1"}, error);
-    expect(answering && answering->settings.answering == session::Answering::Automatic,
+    expect(answering && answering->station.station.answering == session::Answering::Automatic,
            "--take-calls 1 answers");
     expect(refused({"--me", "VE2ABC", "--take-call", "0"}), "a misspelt option");
     expect(refused({"--me", "VE2ABC", "--playbak", "USB"}), "an unknown output option");
@@ -81,6 +104,7 @@ int selfTest() {
     expect(refused({"--me", "VE2ABC", "--input-latency-ms", "900", "--output-latency-ms", "900"}),
            "latencies past the answer envelope");
     expect(refused({"--me", "VE2ABC", "--peak", "1.5"}), "a peak above full scale");
+    keyingChecks();
     dutyChecks();
     std::cout << (failures == 0 ? "self-test passed\n" : "self-test FAILED\n");
     return failures;

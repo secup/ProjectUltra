@@ -181,11 +181,18 @@ std::string Desk::questionBefore(const std::vector<std::uint64_t>& ids) const {
     return question;
 }
 
+bool Desk::closed() const {
+    const StationSnapshot& now = station_.snapshot();
+    return closing_ && now.power == Power::Off && !now.may_transmit;
+}
+
 void Desk::close() {
-    if (std::exchange(closing_, true))
+    if (std::exchange(closing_, true)) {
+        if (station_.snapshot().power == Power::Off) station_.radioIsReleased();
         station_.stopAtOnce();
-    else
+    } else {
         station_.stop();
+    }
 }
 
 }  // namespace ultra::app::gui
