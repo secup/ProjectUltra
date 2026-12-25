@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
+#include <span>
 
 #include "dsp/kaiser.hpp"
 #include "engine/data_geometry.hpp"
@@ -21,14 +23,16 @@ static_assert(kFloorLines * kSpectrumLineSamples > engine::kMaxBurstSamples);
 constexpr std::size_t kPauseShare = 100;
 constexpr double kFloorSmoothingS = 1.0;
 constexpr double kAverageS = 0.3;
-constexpr double kLowestRatio = 1e-3;  // of the floor: a filter's stopband
+constexpr double kLowestDb = -30.0;      // over the floor: a filter's stopband
+constexpr double kLowestSentDb = -90.0;  // the window's leakage
 
 double stepOf(double time_constant_s) {
     return 1.0 - std::exp(-1.0 / (kSpectrumLinesPerSecond * time_constant_s));
 }
 
-float levelOf(double ratio) {
-    return static_cast<float>(dbFromPowerRatio(std::max(ratio, kLowestRatio)));
+float levelOf(double ratio, Sound sound) {
+    const double lowest = sound == Sound::Sent ? kLowestSentDb : kLowestDb;
+    return static_cast<float>(dbFromPowerRatio(std::max(ratio, powerRatioFromDb(lowest))));
 }
 
 std::vector<float> windowOf() {
@@ -54,7 +58,14 @@ AudioSpan carriedSpan(Band band) {
 
 Spectrum::Spectrum(Band band)
     : window_(windowOf()), speckle_(window_), work_(kSpectrumFft), band_(band), lines_(kKept) {
-    average_.fill(levelOf(0.0));
+    received_.levels.fill(levelOf(0.0, Sound::Received));
+    sendAt(1.0);
+}
+
+void Spectrum::sendAt(double peak) {
+    // A carrier's transform is half its amplitude times the window's sum.
+    const double sum = std::accumulate(window_.begin(), window_.end(), 0.0);
+    sent_reference_ = std::pow(peak * sum / 2.0, 2.0);
 }
 
 void Spectrum::listenOn(Band band) {
@@ -67,8 +78,8 @@ void Spectrum::listenOn(Band band) {
 void Spectrum::forgetInput() {
     medians_.clear();
     raw_.clear();
-    mean_.fill(0.0);
-    average_.fill(levelOf(0.0));
+    received_.mean.fill(0.0);
+    received_.levels.fill(levelOf(0.0, Sound::Received));
 }
 
 void Spectrum::take(const HeardBlock& block) {
@@ -76,15 +87,15 @@ void Spectrum::take(const HeardBlock& block) {
     if (block.after != After::TheLastBlock) {
         pending_.clear();
         recent_.clear();
-        deaf_until_ = 0;
+        sounds_.clear();
         hops_ = 0;
     }
     pending_.insert(pending_.end(), block.audio().begin(), block.audio().end());
-    if (block.deaf) deaf_until_ = pending_.size();
+    sounds_.resize(pending_.size(), block.sound);
     while (pending_.size() >= kSpectrumWindow) {
         transform();
         pending_.erase(pending_.begin(), pending_.begin() + kSpectrumHop);
-        deaf_until_ -= std::min(deaf_until_, kSpectrumHop);
+        sounds_.erase(sounds_.begin(), sounds_.begin() + kSpectrumHop);
         if (++hops_ == kSpectrumHopsPerLine) makeRaw();
     }
 }
@@ -96,14 +107,30 @@ double Spectrum::nextLine() const {
            static_cast<double>(kSpectrumLineSamples);
 }
 
+// Whose sound the next transform shows. Received only where nothing else is near. Sent from the
+// first of the station's own sound to its last, with a pause shorter than the window: the window's
+// middle has some on both sides.
+Sound Spectrum::windowSound() const {
+    if (std::ranges::all_of(sounds_, [](Sound one) { return one == Sound::Received; }))
+        return Sound::Received;
+    const auto sends = [](std::span<const Sound> sounds) {
+        return std::ranges::find(sounds, Sound::Sent) != sounds.end();
+    };
+    constexpr std::size_t kHalf = kSpectrumWindow / 2;
+    const std::span sounds(sounds_);
+    return sends(sounds.first(kHalf)) && sends(sounds.subspan(kHalf, kHalf)) ? Sound::Sent
+                                                                             : Sound::NotHeard;
+}
+
 void Spectrum::transform() {
-    if (deaf_until_ != 0) {
-        recent_.clear();
-        return;
-    }
+    const Sound sound = windowSound();
+    if (sound != recent_sound_) recent_.clear();
+    recent_sound_ = sound;
+    if (sound == Sound::NotHeard) return;
     std::ranges::fill(work_, dsp::Complex{});
+    // The other's samples are silence: no transform is of both.
     for (std::size_t n = 0; n < kSpectrumWindow; ++n)
-        work_[n] = pending_[n] * window_[n];
+        if (sounds_[n] == sound) work_[n] = pending_[n] * window_[n];
     fft_.forward(work_);
     if (recent_.size() == kSpectrumAveraged) recent_.pop_front();
     SpectrumPowers& power = recent_.emplace_back();
@@ -115,15 +142,16 @@ void Spectrum::makeRaw() {
     hops_ = 0;
     if (raw_.size() == 2 * SpeckleFilter::kLines + 1) raw_.pop_front();
     Raw& raw = raw_.emplace_back();
-    raw.deaf = recent_.empty();
-    if (!raw.deaf) {
+    raw.sound = recent_sound_;
+    if (raw.sound != Sound::NotHeard) {
         for (const SpectrumPowers& one : recent_)
             for (std::size_t k = 0; k < kSpectrumBins; ++k)
                 raw.power.at(k) += one.at(k) / static_cast<double>(recent_.size());
-        trackFloor(raw.power);
-        const double floor = std::pow(10.0, floor_db_ / 10.0);
+        if (raw.sound == Sound::Received) trackFloor(raw.power);
+        const double reference =
+            raw.sound == Sound::Sent ? sent_reference_ : std::pow(10.0, floor_db_ / 10.0);
         for (double& power : raw.power)
-            power /= floor;
+            power /= reference;
     }
     if (raw_.size() > SpeckleFilter::kLines) makeLine();
 }
@@ -131,22 +159,30 @@ void Spectrum::makeRaw() {
 // The line SpeckleFilter::kLines before the newest.
 void Spectrum::makeLine() {
     const std::size_t own = raw_.size() - 1 - SpeckleFilter::kLines;
+    const bool goes_on = newest() == raw_[own].sound;
     SpectrumLine& line = lines_.at(count_++ % kKept);
-    line.deaf = raw_[own].deaf;
-    if (line.deaf) return;
+    line.sound = raw_[own].sound;
+    if (line.sound == Sound::NotHeard) return;
     SpeckleFilter::Around around{};
     for (std::size_t n = 0; n < raw_.size(); ++n)
-        if (!raw_[n].deaf) around.at(n + SpeckleFilter::kLines - own) = &raw_[n].power;
+        if (raw_[n].sound == line.sound)
+            around.at(n + SpeckleFilter::kLines - own) = &raw_[n].power;
     const SpectrumPowers power = speckle_.calmed(around);
-    const double step = stepOf(kAverageS);
-    for (std::size_t k = 0; k < kSpectrumBins; ++k) {
-        line.levels.at(k) = levelOf(power.at(k));
-        mean_.at(k) += step * (power.at(k) - mean_.at(k));
-    }
+    for (std::size_t k = 0; k < kSpectrumBins; ++k)
+        line.levels.at(k) = levelOf(power.at(k), line.sound);
+    // A transmission is not averaged with the one before it.
+    const bool afresh = line.sound == Sound::Sent && !goes_on;
+    average(line.sound, power, afresh ? 1.0 : stepOf(kAverageS));
+}
+
+void Spectrum::average(Sound sound, const SpectrumPowers& power, double step) {
+    auto& [mean, levels] = sound == Sound::Sent ? sent_ : received_;
+    for (std::size_t k = 0; k < kSpectrumBins; ++k)
+        mean.at(k) += step * (power.at(k) - mean.at(k));
     for (std::size_t k = 0; k < kSpectrumBins; ++k) {
         const double beside =
-            mean_.at(k == 0 ? 1 : k - 1) + mean_.at(std::min(k + 1, kSpectrumBins - 1));
-        average_.at(k) = levelOf((2.0 * mean_.at(k) + beside) / 4.0);
+            mean.at(k == 0 ? 1 : k - 1) + mean.at(std::min(k + 1, kSpectrumBins - 1));
+        levels.at(k) = levelOf((2.0 * mean.at(k) + beside) / 4.0, sound);
     }
 }
 

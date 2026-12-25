@@ -12,12 +12,10 @@
 #include <imgui.h>
 #include <iostream>
 #include <memory>
-#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include "app/gui/desk.hpp"
@@ -27,48 +25,11 @@
 #include "app/simulated_stations.hpp"
 #include "app/words.hpp"
 #include "check.hpp"
+#include "gui/picture_taker.hpp"
 
 namespace ultra::app::gui {
 
 namespace {
-
-std::optional<audio::CardDevices> twoCards(std::string& /*error*/) {
-    return audio::CardDevices{.capture = {"Built-in microphone", "USB Audio CODEC"},
-                              .playback = {"Built-in speakers", "USB Audio CODEC"},
-                              .capture_default = true,
-                              .playback_default = true};
-}
-
-class Pictures {
-   public:
-    Pictures(Window& window, std::filesystem::path folder)
-        : window_(window), folder_(std::move(folder)) {}
-
-    void settle(View& view) {
-        constexpr int kSettle = 4;  // a new panel finds its size over its first frames
-        for (int k = 0; k < kSettle; ++k) {
-            static_cast<void>(window_.listen(view));
-            window_.draw(view);
-        }
-    }
-    void take(View& view, const std::string& name) {
-        settle(view);
-        if (!folder_.empty()) CHECK(window_.savePicture(folder_ / (name + ".bmp")));
-    }
-
-   private:
-    Window& window_;
-    std::filesystem::path folder_;
-};
-
-// Runs the air until `done`, `desk` looking on as a window's would.
-template <typename Done>
-bool watch(SimulatedStations& on, Desk& desk, double seconds, Done done) {
-    return on.runUntil(seconds, [&] {
-        desk.update();
-        return done();
-    });
-}
 
 StationState stateOf(const StationController& station) {
     return headlineOf(station.snapshot(), station.settings().take_calls).state;
@@ -186,6 +147,58 @@ void theReceiver(Band band, Pictures& pictures, const std::string& name) {
     pictures.take(view, name);
     view.heard().show(false);
     pictures.take(view, name + "-hidden");
+}
+
+bool newestIs(const Desk& desk, Sound sound, std::uint64_t lines) {
+    const Spectrum& spectrum = desk.spectrum();
+    if (spectrum.count() < lines) return false;
+    for (std::uint64_t ago = 1; ago <= lines; ++ago)
+        if (spectrum.line(spectrum.count() - ago).sound != sound) return false;
+    return true;
+}
+
+// A station in the middle of a file's burst, and the other just after its acknowledgement.
+void theSender(Band band, Pictures& pictures, const std::string& name) {
+    SimulatedStations on(band);
+    Desk desk(on.a, {});
+    Desk other(on.b, {});
+    View view(desk, twoCards);
+    View others(other, twoCards);
+    std::string error;
+    CHECK(on.a.sendFile("W1AW", "log.txt", incompressible(band == Band::Wide ? 24'000 : 6'000),
+                        error));
+    CHECK(on.a.call("W1AW", error));
+    const auto both = [&](auto done) {
+        return watch(on, desk, 120.0, [&] {
+            other.update();
+            return done();
+        });
+    };
+    // The second burst of data, two seconds in.
+    CHECK(both([&] { return on.b.constellation().latest() != nullptr; }));
+    CHECK(both([&] { return newestIs(desk, Sound::Received, 1); }));
+    CHECK(both([&] { return newestIs(desk, Sound::Sent, 40); }));
+    pictures.take(view, name + "-sending");
+    CHECK(both([&] { return newestIs(other, Sound::Sent, 2); }));
+    CHECK(both([&] { return newestIs(other, Sound::Received, 6); }));
+    pictures.take(others, name + "-after-its-answer");
+}
+
+// A message at the slowest speed, seen by the station that calls and by the one that is called.
+void theRobustCall(Pictures& pictures) {
+    SimulatedStations on(Band::Wide, {.snr_db = -5.0});
+    Desk desk(on.a, {});
+    Desk other(on.b, {});
+    View view(desk, twoCards);
+    View others(other, twoCards);
+    std::string error;
+    CHECK(on.a.sendText("W1AW", "Good evening.", error) && on.a.call("W1AW", error));
+    CHECK(watch(on, desk, 300.0, [&] {
+        other.update();
+        return on.a.log().entry(0).progress == Progress::Delivered;
+    }));
+    pictures.take(view, "42-robust-caller");
+    pictures.take(others, "43-robust-called");
 }
 
 // What the called station shows once `wanted` holds of the newest OFDM member, others before it.
@@ -335,6 +348,9 @@ int run(const Canvas& canvas, const std::filesystem::path& folder) {
     theCaller(on, pictures);
     theReceiver(Band::Wide, pictures, "10-receiving");
     theReceiver(Band::Narrow, pictures, "11-receiving-500-hz");
+    theSender(Band::Wide, pictures, "40-wide");
+    theSender(Band::Narrow, pictures, "41-500-hz");
+    theRobustCall(pictures);
     theConstellations(pictures);
     theAir(pictures);
     theDrag(pictures);

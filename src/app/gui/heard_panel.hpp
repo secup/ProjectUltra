@@ -1,7 +1,7 @@
 #pragma once
 
-// What the station hears: the input's level, the waterfall and, beside it, the constellation
-// (docs/design/app.md, The waterfall and The constellation).
+// What the station hears and sends: the input's level, the waterfall and, beside it, the
+// constellation (docs/design/app.md, The waterfall and The constellation).
 
 #include "app/gui/constellation_panel.hpp"
 #include "app/gui/desk.hpp"

@@ -130,9 +130,11 @@ A picture for the operator to tune the radio and judge the band by. Nothing in t
 it, or on anything computed for it.
 
 - **The way there.** The card's callback copies each period into a queue (`HeardTap`, `SpscQueue`)
-  and never waits: when nobody has taken audio for two seconds, more is dropped, and the next block
-  says so (`After::Loss`). The first block of a card just opened says that too (`After::NewInput`):
-  the floor, the average and the level start afresh, since it may be another input. The station's own work is the same whether anybody looks
+  and never waits: what the card delivered or, while the station sends, what it was given, never
+  both, so the queue has one size, 200 blocks of 1.9 kB. When nobody has taken audio for two
+  seconds, more is dropped, and the next block says so (`After::Loss`). The first block of a card
+  just opened says that too (`After::NewInput`): the floor, the average and the level start afresh,
+  since it may be another input. The station's own work is the same whether anybody looks
   (`aStationNobodyLooksAtDoesTheSame`). `StationController::takeHeard()` is any frontend's.
 - **`Spectrum`** runs on the frontend's thread. A transform sees 85 ms through a Kaiser window
   whose leakage 35 Hz away is under -60 dB, every 17 ms, and is padded to twice its length: bins
@@ -154,10 +156,23 @@ it, or on anything computed for it.
   radio turned up in mid-session shows a bright picture until the old floor is 30 s past.
 - **The band** is marked at the outer edges of its first and last OFDM carriers (`carriedSpan`, from
   `phy::ofdmOf`).
-- **The station's own transmission**, and the time its radio takes to hear again (`deafAfter`), is a
-  plain dark red, and counts for neither the floor nor the level.
+- **The station's own transmission** is shown while it lasts, from the sound it gives the card: not
+  what leaves the antenna, which the radio's drive, ALC and filter change and this cannot see.
+  `HeardTap` alone says whose a block is (`Sound`): sent, received, or neither while the radio
+  transmits silence or does not hear yet (`deafAfter`), a plain dark red. A transform takes one's
+  samples and silence for the other's, so no line is of both; at a turn at most one line is neither.
+  A pause shorter than the window (85 ms) within a transmission is shown as part of it.
+- **Its levels** are against a carrier at the operator's transmit level, so the picture is the same at
+  any: OFDM that fills the wide band lies some 25 dB under it. They count for neither the floor, the
+  average nor the received peak: the lines received before and after are the same to the bit whether
+  it is shown or not (`whatIsSentLeavesTheReceivedPictureAlone`).
+- **Its colours** (`sentColourOf`) go from dark red to light orange, lighter at each step like the
+  received ones. The closest two of the two maps are the darkest, 20 apart in CIELAB, and 14 and more
+  to a simulated reader without red, green or blue cones. A paler orange came within 1 of the
+  received yellow for the first two.
 - **`InputLevel`** is the one absolute reading: the peak against the card's full scale, a warning
-  for two seconds once a sample reaches it, and one after a second of exact zeros.
+  for two seconds once a sample reaches it, and one after a second of exact zeros. What is sent has a
+  peak of its own, shown while it is ("Sending, peak -6 dB of full scale").
 - **The pixels** (`paintRow`, `WaterfallPanel`): the texture has one pixel for each of the
   display's, a row painted once from the levels between two lines and two bins, before they become
   colours. The picture moves a pixel at a time with the audio, one line behind it, at 12 pixels a
@@ -180,7 +195,9 @@ On the frontend's thread, an Apple M4, Release, 25 frames a second, without the 
 | the whole window, nobody calling | 2.6 | |
 
 A constellation's member costs 0.25 to 1.2 ms besides, once, when it comes. The most is 1.3 % of a
-core; with the computer slowed on an empty battery everything took three to four times as long.
+core. What is sent goes the same way through the spectrum as what is received, so it costs the same;
+not measured apart. With the computer slowed on an empty battery everything took three to four times
+as long.
 
 ## Open
 
@@ -200,7 +217,8 @@ comes on; the settings' refusals and their file. `thisMachine()` opens real devi
 a test.
 `test_spectrum`: a carrier's bin and leakage, a chirp followed, one picture from -40 to +10 dB of
 gain, noise calmed while a weak carrier and a weak chirp stay. `test_heard_audio`: a full queue,
-clipping, silence.
+clipping, silence. `test_sent_audio`: a sent chirp and a real OFDM burst where they belong, no line
+of both, and the received picture untouched.
 `test_constellation_image`: a dot where it belongs at any size, no trace of the
 cells, a ring as light wherever it falls.
 `gui_pictures` draws the window's main states in memory over two simulated stations, among them each

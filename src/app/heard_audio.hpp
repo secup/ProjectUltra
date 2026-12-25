@@ -1,7 +1,8 @@
 #pragma once
 
-// What the station heard, for a frontend to show: a copy of the card's audio in a queue the card's
-// thread fills and never waits on. A frontend that falls behind misses audio; the station does not.
+// What the station heard and what it sent, for a frontend to show: a copy of the card's audio in a
+// queue the card's thread fills and never waits on. A frontend that falls behind misses audio; the
+// station does not.
 
 #include <algorithm>
 #include <array>
@@ -21,10 +22,17 @@ enum class After : std::uint8_t {
     NewInput,  // the card was opened since: maybe another one, at another level
 };
 
+// Whose a block's audio is.
+enum class Sound : std::uint8_t {
+    Received,
+    Sent,      // the station's own, as it gave it to the card
+    NotHeard,  // the card's, while the radio transmitted or did not hear yet: nobody's
+};
+
 struct HeardBlock {
     std::array<float, 480> samples{};  // full scale is 1
     std::size_t count = 0;             // of them, in use
-    bool deaf = false;                 // this station transmitted, or its radio did not hear yet
+    Sound sound = Sound::Received;
     After after = After::TheLastBlock;
 
     std::span<const float> audio() const { return std::span(samples).first(count); }
@@ -39,16 +47,23 @@ class HeardTap {
     // the radio could not hear.
     HeardTap(HeardQueue& queue, SampleTime deaf_after) : queue_(queue), deaf_after_(deaf_after) {}
 
-    void period(std::span<const float> heard, bool transmitting) {
+    // One of the card's periods: what it delivered and, as long, what it was given.
+    void period(std::span<const float> heard, std::span<const float> played, bool transmitting) {
         if (transmitting) deaf_left_ = deaf_after_;
         while (!heard.empty()) {
             HeardBlock block;
             block.count = std::min(heard.size(), block.samples.size());
-            std::ranges::copy(heard.first(block.count), block.samples.begin());
-            block.deaf = transmitting || deaf_left_ > 0;
+            const std::span<const float> own = played.first(block.count);
+            if (transmitting || deaf_left_ > 0)
+                block.sound = std::ranges::any_of(own, [](float sample) { return sample != 0.0F; })
+                                  ? Sound::Sent
+                                  : Sound::NotHeard;
+            std::ranges::copy(block.sound == Sound::Sent ? own : heard.first(block.count),
+                              block.samples.begin());
             block.after = after_;
             if (!transmitting) deaf_left_ -= static_cast<SampleTime>(block.count);
             heard = heard.subspan(block.count);
+            played = played.subspan(block.count);
             if (queue_.pushSome(std::span(&block, 1)) != 0)
                 after_ = After::TheLastBlock;
             else if (after_ != After::NewInput)  // which the next one still tells

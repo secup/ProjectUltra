@@ -18,11 +18,10 @@ namespace {
 constexpr float kMostOfWidth = 0.4F;
 constexpr float kLeastSide = 8.0F;  // in text heights
 
-void drawLevel(const InputLevel& level) {
+// A bar for the peak; the words go after it.
+void drawBar(const std::optional<double>& peak, const ImVec4& colour) {
     constexpr double kLowestDb = -60.0;
-    const std::optional<double> peak = level.peakDb();
     const double part = std::clamp(1.0 - peak.value_or(kLowestDb) / kLowestDb, 0.0, 1.0);
-    const ImVec4& colour = level.clipping() ? colour::kBad : colour::kGood;
     ImGui::PushStyleColor(ImGuiCol_PlotHistogram, colour);
     const float line = ImGui::GetCursorPosY();
     const float height = em(0.75F);
@@ -32,14 +31,29 @@ void drawLevel(const InputLevel& level) {
     ImGui::SameLine();
     ImGui::SetCursorPosY(line);
     ImGui::AlignTextToFramePadding();
+}
+
+std::string peakText(double peak_db) {
+    return "peak " + numberText(peak_db, 0) + " dB of full scale";
+}
+
+void drawLevel(const InputLevel& level) {
+    const std::optional<double> peak = level.peakDb();
+    drawBar(peak, level.clipping() ? colour::kBad : colour::kGood);
     if (level.clipping())
         ImGui::TextColored(colour::kBad, "Too loud: turn down the radio's audio output");
     else if (level.silent())
         ImGui::TextColored(colour::kWaiting, "No sound at all: check the cable and the sound card");
     else if (peak)
-        ImGui::TextUnformatted(("Peak " + numberText(*peak, 0) + " dB of full scale").c_str());
+        ImGui::TextUnformatted(("Received, " + peakText(*peak)).c_str());
     else
         ImGui::NewLine();
+}
+
+void drawSentLevel(const InputLevel& level) {
+    const std::optional<double> peak = level.sentPeakDb();
+    drawBar(peak, colour::kSent);
+    ImGui::TextUnformatted(("Sending, " + peakText(peak.value_or(0.0))).c_str());
 }
 
 // What the constellation shows, over it and up to `right`. The level's words come first: it is
@@ -59,13 +73,15 @@ void caption(const ReceivedConstellation& received, float from, float right) {
 void HeardPanel::title(const Desk& desk) {
     const float right = rightEdge();
     ImGui::AlignTextToFramePadding();
-    heading("Received audio");
+    heading("Audio");
     ImGui::SameLine(em(10.0F));
     ImGui::AlignTextToFramePadding();
     if (desk.station().snapshot().power == Power::Off)
         quietText("The station is off.");
-    else if (desk.spectrum().deaf())
-        quietText("Transmitting: the radio hears nothing.");
+    else if (desk.spectrum().newest() == Sound::Sent)
+        drawSentLevel(desk.level());
+    else if (desk.spectrum().newest() == Sound::NotHeard)
+        quietText("The radio does not hear now.");
     else
         drawLevel(desk.level());
     ImGui::SameLine();

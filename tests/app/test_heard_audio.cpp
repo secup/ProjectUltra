@@ -31,7 +31,7 @@ void takeAll(StationController& station, Outcome& outcome) {
     while (station.takeHeard(block)) {
         CHECK(block.after == (outcome.taken == 0 ? After::NewInput : After::TheLastBlock));
         ++outcome.taken;
-        outcome.transmitted = outcome.transmitted || block.deaf;
+        outcome.transmitted = outcome.transmitted || block.sound == Sound::Sent;
     }
 }
 
@@ -56,14 +56,16 @@ Outcome callOutcome(bool look) {
 ULTRA_TEST(aFullQueueDropsAudioAndSaysSo) {
     HeardQueue queue(3);
     HeardTap tap(queue, 0);
+    const std::vector<float> silence(700);
     for (int k = 0; k < 5; ++k)
-        tap.period(std::vector<float>(480, static_cast<float>(k)), false);
+        tap.period(std::vector<float>(480, static_cast<float>(k)), silence, false);
     HeardBlock block;
     for (int k = 0; k < 3; ++k)
         CHECK(queue.tryPop(block) && block.samples.front() == static_cast<float>(k) &&
               block.after == (k == 0 ? After::NewInput : After::TheLastBlock));
     CHECK(!queue.tryPop(block));
-    tap.period(std::vector<float>(700, 9.0F), false);  // a longer period goes in two blocks
+    tap.period(std::vector<float>(700, 9.0F), silence,
+               false);  // a longer period goes in two blocks
     CHECK(queue.tryPop(block) && block.after == After::Loss && block.count == 480);
     CHECK(queue.tryPop(block) && block.after == After::TheLastBlock && block.count == 220);
 }
@@ -73,24 +75,36 @@ ULTRA_TEST(aFullQueueDropsAudioAndSaysSo) {
 ULTRA_TEST(aNewInputIsToldOfThoughItsFirstAudioIsLost) {
     HeardQueue queue(1);
     const std::vector<float> period(480);
-    HeardTap(queue, 0).period(period, false);
+    HeardTap(queue, 0).period(period, period, false);
     HeardTap second(queue, 0);
-    second.period(period, false);
+    second.period(period, period, false);
     HeardBlock block;
     CHECK(queue.tryPop(block) && !queue.tryPop(block));
-    second.period(period, false);
+    second.period(period, period, false);
     CHECK(queue.tryPop(block) && block.after == After::NewInput);
 }
 
-ULTRA_TEST(theAudioIsDeafUntilTheRadioHearsAgain) {
+// What the station plays is shown as its own; the pauses in it, and the time until the radio hears
+// again, as nobody's.
+ULTRA_TEST(theAudioIsTheStationsOwnUntilTheRadioHearsAgain) {
     HeardQueue queue(10);
     HeardTap tap(queue, 960);
-    const std::vector<float> period(480, 0.1F);
-    for (const bool transmitting : {false, true, false, false, false})
-        tap.period(period, transmitting);
+    const std::vector<float> heard(480, 0.1F);
+    const std::vector<float> sound(480, -0.5F);
+    const std::vector<float> silence(480);
+    tap.period(heard, silence, false);
+    tap.period(heard, silence, true);  // keyed, and waiting for the relay
+    tap.period(heard, sound, true);
+    tap.period(heard, sound, false);  // a VOX key-down's last period
+    for (int k = 0; k < 2; ++k)
+        tap.period(heard, silence, false);
     HeardBlock block;
-    for (const bool deaf : {false, true, true, true, false})
-        CHECK(queue.tryPop(block) && block.deaf == deaf);
+    for (const Sound expected : {Sound::Received, Sound::NotHeard, Sound::Sent, Sound::Sent,
+                                 Sound::NotHeard, Sound::Received}) {
+        CHECK(queue.tryPop(block) && block.sound == expected);
+        if (expected != Sound::NotHeard)
+            CHECK(std::ranges::equal(block.audio(), expected == Sound::Sent ? sound : heard));
+    }
 }
 
 // The same call twice, once with nobody taking the audio.
@@ -117,8 +131,11 @@ ULTRA_TEST(theLevelReportsClippingAndSilence) {
     addTone(audio, 1000.0, 1.5);
     for (float& sample : audio)
         sample = std::clamp(sample, -1.0F, 32767.0F / 32768.0F);
-    hear(level, audio, true);  // while the station transmits: not the radio's doing
+    hear(level, audio, Sound::Sent);  // not the radio's doing
+    hear(level, audio, Sound::NotHeard);
     CHECK(!level.clipping());
+    CHECK_NEAR(level.peakDb().value_or(0.0), -6.02, 0.05);
+    CHECK_NEAR(level.sentPeakDb().value_or(-99.0), 0.0, 0.01);
     hear(level, audio);
     CHECK(level.clipping());
 

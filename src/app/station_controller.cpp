@@ -53,7 +53,7 @@ class StationController::Station final : public audio::CardCallback {
         : core(plan.station), tap_(heard, deafAfter(plan)) {}
     bool period(std::span<const float> heard, std::span<float> played) override {
         const bool keyed = core.period(heard, played);
-        tap_.period(heard, core.transmitting());
+        tap_.period(heard, played, core.transmitting());
         return keyed;
     }
     engine::StationCore core;
