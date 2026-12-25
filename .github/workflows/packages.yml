@@ -49,6 +49,8 @@ jobs:
         run: vcpkg install sdl2:x64-windows-static
       - name: Package
         if: runner.os != 'Windows'
+        env:
+          MAKEFLAGS: -k  # one run shows every file that does not compile, as MSBuild's does
         run: python3 packaging/package.py --libraries "$RUNNER_TEMP/libraries" --jobs 4
       - name: Package (Windows)
         if: runner.os == 'Windows'
