@@ -70,7 +70,9 @@ class RadioDesk {
     // PttLine's thread: the command to send now, if any; answer() must follow it.
     std::optional<RadioStep> next(Clock::time_point now);
     void answer(const RadioStep& step, const RadioAnswer& got, Clock::time_point now);
-    // The same thread: a key command's outcome, and the line's end.
+    // The same thread: a command to key or release the radio goes out, by CAT or beside it.
+    void keying();
+    // A key command's outcome, and the line's end.
     void keyed(const KeyOutcome& got);
     void closed();
 
@@ -104,7 +106,7 @@ class RadioDesk {
     int looks_owed_ = 0;         // and whether it transmits is asked, pause or not
     bool looking_ = false;       // the step out is one of these
     int on_air_ = 0;             // readings in a row of a released radio that transmits
-    int receives_ = 0;           // and of one that does not, since its last opening or release
+    int receives_ = 0;  // and of one that does not, since it was last opened, keyed or released
     RadioState known_;
     std::optional<Clock::time_point> read_at_;  // the frequency's last reading
     Clock::time_point asked_at_{};              // when the step under way went out

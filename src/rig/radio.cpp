@@ -99,6 +99,7 @@ class RadioSwitch : public audio::PttSwitch {
     RadioSwitch& operator=(const RadioSwitch&) = delete;
 
     bool set(bool keyed) override {
+        radio_->desk_->keying();
         if (!keys_) return !beside_ || beside_->set(keyed);
         const std::scoped_lock lock(radio_->link_mutex_);
         HamlibLink& link = *radio_->link_;

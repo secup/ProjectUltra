@@ -21,22 +21,24 @@ class FakeRigctld {
 
     std::uint16_t port() const { return port_; }
 
-    std::atomic<bool> silent{false};       // takes connections and commands, answers nothing
-    std::atomic<bool> dies_at_key{false};  // closes the connection when it is told to key
-    std::atomic<bool> refuses_key{false};  // answers the key-up with an error
-    std::atomic<bool> mode_locked{false};  // says so, as rigctld does
-    std::atomic<bool> knows_lock{true};    // or has no such command
-    std::atomic<bool> knows_inputs{true};  // or only the plain PTT
-    std::atomic<int> ptt{0};               // the last PTT taken, by rigctld's number
-    std::atomic<bool> tells_mode{true};    // or cannot read it
-    std::atomic<int> delay_ms{0};          // before every answer
-    std::atomic<bool> stuck{false};        // it transmits, whatever it is told
-    std::atomic<bool> keyed{false};        // the radio, as last told
-    std::atomic<bool> muted{false};        // it takes the key command, and transmits nothing
-    std::atomic<bool> hangs_keyed{false};  // asked while keyed whether it transmits, no answer
+    std::atomic<bool> silent{false};         // takes connections and commands, answers nothing
+    std::atomic<bool> dies_at_key{false};    // closes the connection when it is told to key
+    std::atomic<bool> refuses_key{false};    // answers the key-up with an error
+    std::atomic<bool> mode_locked{false};    // says so, as rigctld does
+    std::atomic<bool> knows_lock{true};      // or has no such command
+    std::atomic<bool> knows_inputs{true};    // or only the plain PTT
+    std::atomic<int> ptt{0};                 // the last PTT taken, by rigctld's number
+    std::atomic<bool> tells_mode{true};      // or cannot read it
+    std::atomic<int> delay_ms{0};            // before every answer
+    std::atomic<bool> stuck{false};          // it transmits, whatever it is told
+    std::atomic<bool> sticks_at_key{false};  // so from its next key-up on
+    std::atomic<bool> keyed{false};          // the radio, as last told
+    std::atomic<bool> muted{false};          // it takes the key command, and transmits nothing
+    std::atomic<bool> hangs_keyed{false};    // asked while keyed whether it transmits, no answer
     std::atomic<int> openings{0};  // by Hamlib, which asks for the radio's state once in each
     std::atomic<int> key_commands{0};
-    std::atomic<int> reads{0};  // of PTT, frequency and mode
+    std::atomic<int> reads{0};      // of PTT, frequency and mode
+    std::atomic<int> ptt_reads{0};  // of PTT alone
     std::atomic<std::int64_t> hz{7'074'000};
     std::atomic<bool> lsb{false};
 

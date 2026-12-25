@@ -327,6 +327,28 @@ ULTRA_TEST(aRadioThatTransmitsThoughReleasedRaisesTheAlarm) {
     CHECK(net.radio().state().alarm == kStuckOnAir);
 }
 
+// What it said before it was keyed says nothing of after.
+ULTRA_TEST(aRadioReceivesOnceItSaysSoTwiceAfterItsRelease) {
+    for (const RadioKeying keying : {RadioKeying::Cat, RadioKeying::Elsewhere}) {
+        FakeRigctld rigctld;
+        const Opened net(rigctldAt(rigctld.port(), keying));
+        CHECK(net && net.radio().state().receives);
+        if (!net) return;
+        const auto look = [&net] {
+            CHECK(net.radio().refresh());
+            finishWish(net);
+            return net.radio().state().receives;
+        };
+        CHECK(net.keying().set(true) && !net.radio().state().receives);
+        CHECK(net.keying().set(false) && !net.radio().state().receives);
+        CHECK(!look() && look());
+        rigctld.stuck = true;
+        CHECK(!look());
+        rigctld.stuck = false;
+        CHECK(!look() && look());
+    }
+}
+
 // Beside VOX, or a key line on another port, CAT only asks, and its loss is not the keying's.
 ULTRA_TEST(aRadioKeyedElsewhereIsOnlyRead) {
     auto rigctld = std::make_unique<FakeRigctld>();
