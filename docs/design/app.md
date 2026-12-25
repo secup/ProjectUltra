@@ -10,7 +10,10 @@ one library, so a change here reaches all of them. It holds no modem logic and n
 - **`app/operator_settings.hpp`:** `OperatorSettings`, in an operator's units (callsign, sound card
   names, VOX times, transmit level, band, how calls are answered, the duty rating).
   `planStation` turns them into the engine's settings and the card's, or refuses them in plain
-  words. The window and `station_live` use the same check. It covers only what the station uses.
+  words. The window and `station_live` use the same check. The optional `fields` output names
+  the settings behind the first refusal, including every active term in a joint timing limit.
+  These names match the settings file even when the operator entered a value in the window.
+  On success the list is empty.
 - **`app/settings_file.hpp`** reads one `name = value` per line. Blank lines and lines starting
   with `#` after whitespace are ignored. A value can contain `#` and `=`. An unknown or repeated
   name or an unreadable value fails the file. `SettingsSource` keeps the original line for each
@@ -144,6 +147,11 @@ The radio is keyed by its VOX, a serial port's RTS or DTR, or a running rigctld 
 setting, from which the station's timing follows. `Radio` holds the card and the `PttLine` that
 follows its PTT, for the window, the host interface and `station_live` alike, and lets the switch go
 before the card stops.
+
+Only the selected keying method sets the timing. A station on VOX keeps the command latency,
+switching time and tail in the file without checking their ranges or converting them to samples.
+Command keying treats VOX attack and hang the same way. Changing methods checks the values
+that come into use. Every value must still parse when the file is read.
 
 - **A radio that does not answer its release** may be transmitting: `may_transmit` stands and every
   frontend says "Unkey the radio by hand" above all else. The station ends its call but does not turn

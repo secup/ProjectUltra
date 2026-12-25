@@ -6,6 +6,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "audio/ptt.hpp"
 #include "audio/sound_card.hpp"
@@ -77,8 +78,10 @@ std::optional<audio::PttKind> keyingNamed(const std::string& name);
 double firstCommandMs(audio::PttKind kind);
 
 // The station and card of `settings`, checked before any device opens; none, and `error` in plain
-// words, when a value is out of range or no station may run on them.
+// words, when a value is out of range or no station may run on them. The optional list holds
+// the names behind the first fault even for values entered in the window. Empty on success.
 std::optional<StationPlan> planStation(const OperatorSettings& settings, std::string& error,
-                                       const SettingsSource& source = {});
+                                       const SettingsSource& source = {},
+                                       std::vector<std::string>* fields = nullptr);
 
 }  // namespace ultra::app

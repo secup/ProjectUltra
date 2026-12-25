@@ -242,7 +242,10 @@ ULTRA_TEST(aTimingRefusalNamesBothFileLinesButNeverAnOverride) {
     auto settings = loadSettings(file.path(), error, &source);
     CHECK(settings);
     if (!settings) return;
-    CHECK(!planStation(*settings, error, source));
+    std::vector<std::string> fields;
+    CHECK(!planStation(*settings, error, source, &fields));
+    CHECK((fields ==
+           std::vector<std::string>{"input_latency_ms", "output_latency_ms", "vox_attack_ms"}));
     CHECK(error.find("line 2: input_latency_ms") != std::string::npos);
     CHECK(error.find("line 3: output_latency_ms") != std::string::npos);
     settings->input_latency_ms = 800;
