@@ -13,9 +13,10 @@
 //   station_live --self-test
 //
 // The command line is checked before any device opens (plan.hpp); the station answers calls only
-// with --take-calls 1. Unset, each latency is the card's buffering, an estimate: the radio's own
-// (its IF filter, its USB codec) is unknown to the station, as on any rig, and the protocol's
-// guard absorbs it. At the end it stops answering, hangs up, and waits for the Disconnect.
+// with --take-calls 1. Unset, the latencies are the app's estimates (app/operator_settings.hpp):
+// the radio's own (its IF filter, its USB codec) is unknown to the station, as on any rig, and the
+// protocol's guard absorbs it. At the end it stops answering, hangs up, and waits for the
+// Disconnect.
 
 #include <chrono>
 #include <cmath>

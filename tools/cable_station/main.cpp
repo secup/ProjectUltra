@@ -31,12 +31,12 @@ struct Plan {
 
 std::optional<Plan> planOf(std::span<const std::string> args, std::string& error) {
     const std::optional<sweep::Options> options =
-        sweep::parseOptions(args, {"me", "capture", "playback", "snr-db", "seed"});
+        sweep::parseOptions(args, {"me", "capture", "playback", "snr-db", "seed", "record"});
     if (!options || !options->contains("me") || !options->contains("capture") ||
         !options->contains("playback")) {
         error =
             "usage: cable_station --me CALL --capture CABLE --playback CABLE [--snr-db DB] "
-            "[--seed N]";
+            "[--seed N] [--record FOLDER]";
         return std::nullopt;
     }
     Plan plan;
@@ -44,6 +44,10 @@ std::optional<Plan> planOf(std::span<const std::string> args, std::string& error
     plan.settings.capture = options->at("capture");
     plan.settings.playback = options->at("playback");
     plan.settings.answering = session::Answering::Automatic;
+    if (options->contains("record")) {
+        plan.settings.recording = true;
+        plan.settings.recording_folder = options->at("record");
+    }
     const auto seed = sweep::parseOption<std::uint64_t>(*options, "seed", 1, sweep::parseCount);
     if (!seed) {
         error = "--seed is no whole number";
