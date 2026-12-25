@@ -1,9 +1,13 @@
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
+#include <utility>
 #include <vector>
 
 #include "check.hpp"
+#include "engine/receiver_gate.hpp"
 #include "engine/station_core.hpp"
 #include "link/callsign_item.hpp"
 #include "link/item_metadata.hpp"
@@ -89,6 +93,28 @@ ULTRA_TEST(aFileAndTwoMessagesShareOneCallAndHaveSeparateReceipts) {
         {{}, {'K', '?'}}, {{Type::File, "forecast.txt"}, Bytes(4096, 'A')}, {{}, {}}};
     deliverGroup(group, true, RungCode{5});
     deliverGroup(group, false, RungCode{5});
+}
+
+// What a stopped station still had to tell comes when the frontend looks again, whole.
+ULTRA_TEST(aStoppedStationStillTellsWhatHappened) {
+    auto settings = ofdmSettingsFor("W1AW", 8);
+    settings.threading = Threading::Threads;
+    StationCore core(settings);
+    core.start();
+    core.stop();
+    constexpr std::uint32_t kMany = 10'000;  // past the event queue
+    for (std::uint32_t i = 0; i < kMany; ++i) {
+        StationEvent event{};
+        event.kind = Kind::FileReceived;
+        event.item_end = i;
+        ReceiverGate::emit(core, std::move(event));
+    }
+    std::array<StationEvent, 64> got{};
+    std::uint32_t next = 0;
+    for (std::size_t n = core.poll(got); n != 0; n = core.poll(got))
+        for (const StationEvent& event : std::span(got).first(n))
+            CHECK(event.item_end == next++);
+    CHECK(next == kMany);
 }
 
 ULTRA_TEST(aFirstReceiptCanArriveBeforeTheRestOfTheBatchOnRobust) {
@@ -226,7 +252,8 @@ ULTRA_TEST(aSlowFrontendDrainsAnAcceptedBatchInOrderWithoutASecondTransmission) 
     CHECK(a.core.call(peer.callsign));
     CHECK(runUntil(a, b, air, 180.0, [&] { return b.saw(Kind::Disconnected); }) > 0.0);
     CHECK(a.items.size() == kCount && a.answered == 1);
-    CHECK(b.items.size() == 4);  // frontend queue is full
+    // Every one is told ahead of the call's end, with none taken yet: the sender holds its receipt.
+    CHECK(b.items.size() == kCount && b.events.back() == Kind::Disconnected);
     for (std::uint8_t i = 0; i < kCount; ++i) {
         ReceivedItem item;
         CHECK(b.core.takeItem(item) && item.content.bytes == Bytes{i});

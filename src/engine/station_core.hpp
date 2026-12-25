@@ -280,7 +280,8 @@ class StationCore {
 
     // Frontend, one thread: moves the events since the last poll into `events`; returns how many.
     // Control retries call and item results on later steps if the frontend falls behind.
-    // Monitoring events can be lost when the queue fills.
+    // Monitoring events can be lost when the queue fills. After stop() it goes on giving what is
+    // left, as takeItem does: poll until it returns 0.
     std::size_t poll(std::span<StationEvent> events);
 
     // The call trace (StationSettings::trace_capacity), frontend thread: moves the records since

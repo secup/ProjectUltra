@@ -935,9 +935,9 @@ when that prefix reaches the entire encoded stream, including any callsign item.
 uses the actual length even if the announced size was capped. An ACK naming an earlier epoch
 can finish the batch while the sender still has re-cut copies queued. It sends no further burst.
 At the receiver the entire burst must pass before any new item
-is released. `FileReceived` accompanies each insertion into the frontend queue. If that queue
-fills, control keeps the remaining accepted items in order. An ACK confirms acceptance even
-when the frontend has yet to read the content. Match the two events by call seq and `item_end`,
+is released. Each `FileReceived` comes with its item within reach, ahead of its call's end. Items
+nobody has taken wait in order, without a limit and past `stop()`: their ACK confirmed them to the
+sender. Match the two events by call seq and `item_end`,
 the exclusive stream offset. `takeItem` returns the content, metadata, offset, seq,
 the peer and the callsign it proved, which holds after the call has ended.
 `takeFile` consumes the same oldest item and returns only its bytes.

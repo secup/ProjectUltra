@@ -201,7 +201,6 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
         abandonDial(from);
         call_anyway = false;
     }
-    flushFiles(from);
     emitCallEvents(from);
     tellIdentSettled(from);
     publishStatus();
@@ -368,6 +367,8 @@ bool StationCore::settled() const {
 }
 
 std::size_t StationCore::poll(std::span<StationEvent> events) {
+    // Nothing else retries once control has stopped.
+    if (impl_->stopping.load(std::memory_order_acquire)) impl_->events_out.flush();
     return impl_->events_out.poll(events);
 }
 

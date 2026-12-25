@@ -69,9 +69,9 @@ ULTRA_TEST(aFileCrossesANoisyChannel) {
     }
 }
 
-ULTRA_TEST(aReceivedFileWaitsForRoomInTheTakeQueue) {
+ULTRA_TEST(receivedFilesWaitForAFrontendThatTakesNone) {
     // Five transfers to one station whose frontend takes nothing. Every file the sender saw
-    // acknowledged is kept: FileReceived only once takeFile() has it to give.
+    // acknowledged is kept, and told at once.
     Station a(settingsFor("VE2ABC", 3));
     Station b(settingsFor("W1AW", 4));
     Air air{0, 31, 32};
@@ -85,14 +85,11 @@ ULTRA_TEST(aReceivedFileWaitsForRoomInTheTakeQueue) {
                          b.count(StationEventKind::Disconnected) == k;
               }) > 0.0);
         CHECK(a.count(StationEventKind::FileSent) == k);
+        CHECK(b.count(StationEventKind::FileReceived) == k);
     }
-    CHECK(b.count(StationEventKind::FileReceived) == 4);  // the queue holds four
     std::vector<std::uint8_t> received;
-    for (std::size_t k = 0; k < 4; ++k)
-        CHECK(b.core.takeFile(received) && received == files[k]);
-    (void)runUntil(a, b, air, 1.0, [] { return false; });
-    CHECK(b.count(StationEventKind::FileReceived) == 5);
-    CHECK(b.core.takeFile(received) && received == files[4]);
+    for (const std::vector<std::uint8_t>& file : files)
+        CHECK(b.core.takeFile(received) && received == file);
     CHECK(!b.core.takeFile(received));
 }
 
