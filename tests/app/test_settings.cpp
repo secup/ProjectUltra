@@ -62,8 +62,13 @@ ULTRA_TEST(settingsNoStationMayRunOnAreRefused) {
     CHECK(refused([](OperatorSettings& s) { s.vox_attack_ms = -20.0; }));
     CHECK(refused([](OperatorSettings& s) { s.input_latency_ms = std::nan(""); }));
     CHECK(refused([](OperatorSettings& s) { s.duty_limit_pct = 0.0; }));
-    CHECK(refused([](OperatorSettings& s) { s.vox_hang_ms = 2540.0; }));  // 2,560 ms deaf
-    CHECK(!refused([](OperatorSettings& s) { s.vox_hang_ms = 2530.0; }));
+    // 2,560 and 2,550 ms deaf: the hang, 20 ms of recovery, and of an output latency nobody set 30.
+    CHECK(refused([](OperatorSettings& s) { s.vox_hang_ms = 2510.0; }));
+    CHECK(!refused([](OperatorSettings& s) { s.vox_hang_ms = 2500.0; }));
+    CHECK(!refused([](OperatorSettings& s) {
+        s.vox_hang_ms = 2530.0;
+        s.output_latency_ms = 30.0;
+    }));
     CHECK(refused([](OperatorSettings& s) { s.input_latency_ms = s.output_latency_ms = 900.0; }));
 }
 
