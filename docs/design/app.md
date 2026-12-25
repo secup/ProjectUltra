@@ -145,9 +145,9 @@ frontend draws. It names no modulation: the ideal points and the view come from 
   (`HeardPanel`); Hide hides both. It takes at most two fifths of the width. Where fewer than eight
   text heights are left for it, 128 pixels at the usual size, the points of a dense constellation
   run together: the waterfall then has the whole width, as in the smallest window until its edge is
-  dragged down. Without a member the same square is dark, with no rings and no axes, and says "Not
-  OFDM" in small letters. It says so of what is heard only: while the station sends, or its radio
-  does not hear yet, the last member fades and leaves the square dark and empty.
+  dragged down. Without a member the same square is dark, with no rings and no axes, and says why in
+  small letters (`noMemberText`): "Nothing received now" in a call whose speed is OFDM, while the
+  station sends too; else "Not OFDM" of what is heard, and nothing while the radio does not hear.
 - **Its pixels** (`ConstellationImage`) are the display's own. Every received point is a round dot of
   its own, 1.7 pixels across at the usual text size and larger with it, placed to a fraction of a
   pixel; nothing is blurred, and nothing depends on the noise. The dots' light adds up, and L of it

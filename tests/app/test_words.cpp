@@ -114,6 +114,16 @@ ULTRA_TEST(aMemberTellsHowItWasReceived) {
     CHECK(memberText(member) == "16QAM, error -18 dB, decoded");
 }
 
+ULTRA_TEST(anEmptyConstellationSaysWhy) {
+    CHECK(noMemberText({}, true) == "Not OFDM" && noMemberText({}, false).empty());
+    CallStatus call;
+    call.rung = RungCode{1};
+    CHECK(noMemberText(call, true) == "Not OFDM" && noMemberText(call, false).empty());
+    call.rung = RungCode{9};
+    CHECK(noMemberText(call, true) == "Nothing\nreceived now");
+    CHECK(noMemberText(call, false) == "Nothing\nreceived now");
+}
+
 ULTRA_TEST(theSoundCardsAreNamedOnceOrEachOnItsLine) {
     StationSnapshot on = stationThat(Power::On, CallPhase::Idle);
     on.capture = on.playback = "USB Audio CODEC";

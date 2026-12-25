@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstddef>
 #include <imgui.h>
+#include <sstream>
+#include <string>
 
 #include "app/gui/style.hpp"
 
@@ -14,14 +16,17 @@ namespace {
 // 1.7 pixels across at the usual size: the smallest that is round and well seen.
 constexpr float kDotRadius = 0.053F;
 
-void drawNone(ImDrawList& list, const ImVec2& corner, float side) {
-    constexpr const char* kNone = "Not OFDM";
+// `none`'s lines, each centred.
+void drawNone(ImDrawList& list, const std::string& none, const ImVec2& corner, float side) {
+    ImFont& font = *ImGui::GetFont();
     const float height = em(0.85F);
-    const ImVec2 size = ImGui::GetFont()->CalcTextSizeA(height, side, 0.0F, kNone);
-    list.AddText(ImGui::GetFont(), height,
-                 {std::round(corner.x + (side - size.x) / 2.0F),
-                  std::round(corner.y + (side - size.y) / 2.0F)},
-                 ImGui::GetColorU32(colour::kQuiet), kNone);
+    float y = corner.y + (side - font.CalcTextSizeA(height, side, 0.0F, none.c_str()).y) / 2.0F;
+    std::istringstream lines(none);
+    for (std::string line; std::getline(lines, line); y += height) {
+        const float width = font.CalcTextSizeA(height, side, 0.0F, line.c_str()).x;
+        list.AddText(&font, height, {std::round(corner.x + (side - width) / 2.0F), std::round(y)},
+                     ImGui::GetColorU32(colour::kQuiet), line.c_str());
+    }
 }
 
 void drawAxes(ImDrawList& list, const ImVec2& corner, float side) {
@@ -45,8 +50,8 @@ void markIdeal(ConstellationImage& image, const ReceivedConstellation& received,
 
 }  // namespace
 
-void ConstellationPanel::draw(const ReceivedConstellation& received, bool hears, float side,
-                              SDL_Renderer* renderer) {
+void ConstellationPanel::draw(const ReceivedConstellation& received, const std::string& none,
+                              float side, SDL_Renderer* renderer) {
     const ImVec2 per_point = ImGui::GetIO().DisplayFramebufferScale;
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const ImVec2 corner{wholePixels(at.x, per_point.x), wholePixels(at.y, per_point.y)};
@@ -55,7 +60,7 @@ void ConstellationPanel::draw(const ReceivedConstellation& received, bool hears,
     ImDrawList& list = *ImGui::GetWindowDrawList();
     list.AddRectFilled(corner, end, colour::kPictureBack);
     if (received.latest() == nullptr) {
-        if (hears) drawNone(list, corner, side);
+        drawNone(list, none, corner, side);
         return;
     }
     const int pixels = static_cast<int>(std::lround(side * per_point.x));
