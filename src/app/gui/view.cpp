@@ -232,7 +232,7 @@ void View::controls() {
     const OperatorSettings& settings = desk_.station().settings();
     const StationSnapshot& now = desk_.station().snapshot();
     const Power power = now.power;
-    const bool idle = power == Power::On && now.call.phase == CallPhase::Idle;
+    const bool idle = power == Power::On && now.call.phase == CallPhase::Idle && !now.call.answers;
     ImGui::BeginGroup();
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(settings.callsign.empty() ? "No callsign" : settings.callsign.c_str());
