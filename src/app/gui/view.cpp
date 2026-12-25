@@ -81,22 +81,25 @@ constexpr float kLogLeast = 7.5F;
 // What the pictures leave under them however far they are dragged down.
 constexpr float kUnderPictures = 18.0F;
 
-// Text on one line, as large as `most` times the usual size and no wider than `room`.
-void fitted(const std::string& text, float most, float room) {
+// Text as large as `most` times the usual size, on no more than `lines` lines of `room`.
+void fitted(const std::string& text, float most, float room, int lines) {
     const float usual = ImGui::GetStyle().FontSizeBase;
-    const auto wide = [&text](float size) {
+    const auto fits = [&](float size) {
         ImGui::PushFont(nullptr, size);
-        const float width = ImGui::CalcTextSize(text.c_str()).x;
+        const ImVec2 taken = ImGui::CalcTextSize(text.c_str(), nullptr, false, room);
+        const float height = (static_cast<float>(lines) + 0.5F) * ImGui::GetFontSize();
         ImGui::PopFont();
-        return width;
+        return taken.x <= room && taken.y <= height;
     };
     // Letters are a whole number of pixels wide: a little smaller may be no narrower.
     constexpr float kLeast = 0.5F;
     float size = usual * most;
-    while (size > usual * kLeast && wide(size) > room)
+    while (size > usual * kLeast && !fits(size))
         size -= 0.5F;
     ImGui::PushFont(nullptr, size);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + room);
     ImGui::TextUnformatted(text.c_str());
+    ImGui::PopTextWrapPos();
     ImGui::PopFont();
 }
 
@@ -169,8 +172,8 @@ void View::header() {
         const float dial_at = controls_at - (dial ? em(kDialWidth) : 0.0F);
         ImGui::BeginGroup();
         const float room = dial_at - ImGui::GetCursorPosX() - em(1.0F);
-        fitted(headline.text, 1.9F, room);
-        fitted(headline.detail, 1.0F, room);
+        fitted(headline.text, 1.9F, room, 1);
+        fitted(headline.detail, 1.0F, room, 2);
         ImGui::EndGroup();
         if (dial) {
             ImGui::SameLine(dial_at);
@@ -224,12 +227,14 @@ void View::heardEdge(float height) {
 
 void View::controls() {
     const OperatorSettings& settings = desk_.station().settings();
-    const Power power = desk_.station().snapshot().power;
+    const StationSnapshot& now = desk_.station().snapshot();
+    const Power power = now.power;
+    const bool idle = power == Power::On && now.call.phase == CallPhase::Idle;
     ImGui::BeginGroup();
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(settings.callsign.empty() ? "No callsign" : settings.callsign.c_str());
     ImGui::SameLine(em(9.0F));
-    ImGui::BeginDisabled(power != Power::Off);
+    ImGui::BeginDisabled(power != Power::Off && !idle);
     Band band = settings.band;
     if (chooseBand(band, em(7.0F))) desk_.setBand(band);
     ImGui::SameLine(em(17.0F));

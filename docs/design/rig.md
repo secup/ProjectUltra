@@ -24,7 +24,7 @@ Hamlib is missing.
   by, and whether CAT can key it. Ports come from `audio::listSerialPorts`.
 - **`rig/radio_settings.hpp`:** the same as text, for a settings page, a file or a command line.
   `radioConfigOf` reads the settings below, `radioNamed` one radio, `radioTitle` writes it.
-- **`rig/radio_use.hpp`:** `radioUse(station, answering)`, the one rule for when the radio may be
+- **`rig/radio_use.hpp`:** `radioUse(station)`, the one rule for when the radio may be
   asked. The frontend passes it as `use`.
 
 A rigctld is Hamlib's network radio, `kRigctld`, at `host` and `tcp_port`: the same path.

@@ -130,7 +130,7 @@ void SettingsPanel::pages(const PageFaults& faults, Desk& desk) {
 }
 
 void SettingsPanel::buttons(const PageFaults& faults, Desk& desk) {
-    ImGui::BeginDisabled(desk.station().snapshot().power != Power::Off);  // a test runs on them
+    ImGui::BeginDisabled(desk.station().snapshot().power == Power::Testing);
     const bool save = ImGui::Button("Save", {em(7.0F), 0.0F});
     ImGui::EndDisabled();
     if (save) {

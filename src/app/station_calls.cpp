@@ -71,18 +71,18 @@ StationController::Placing StationController::place(const wire::Callsign& peer,
 // Once the radio's last command is done, which the call would wait for as it keys.
 void StationController::placeWaiting() {
     if (!waiting_ || snapshot_.power != Power::On) return;
-    const std::string name = callsignText(waiting_->peer);
+    const Waiting call = *waiting_;
     std::string why;
     if (core()->status().call != session::CallState::Idle) {
         why = "another station's call came first";
-    } else if (Clock::now() >= waiting_->until) {
+    } else if (Clock::now() >= call.until) {
         why = "the radio did not finish its last command in time";
     } else {
-        const Placing placing = place(waiting_->peer, waiting_->number, why);
+        const Placing placing = place(call.peer, call.number, why);
         if (placing == Placing::Placed) waiting_.reset();
         if (placing != Placing::Refused) return;
     }
-    refusal_ = name + " was not called: " + why;
+    refusal_ = callsignText(call.peer) + " was not called: " + why;
     dropWaiting(CallEnd::NotPlaced, why);
 }
 

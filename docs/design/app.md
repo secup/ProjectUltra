@@ -266,9 +266,18 @@ station On, or Off again with the reason in `takeRefusal()`. Stopped meanwhile, 
 A radio on CAT is in the snapshot as `rig::RadioState` has it, for every frontend. A silent one is
 shown with its error and its last frequency, and the station goes on: what cannot be keyed ends it.
 
-- **A call waits for the radio's last command** (`rig::Radio::readyToCall`), some tenths of a second
-  as a rule. It is Calling meanwhile, with `waits_for_radio`, and can be hung up. After three seconds,
-  or when another station's call comes first, it is given up and `takeRefusal()` says why.
+- **A call waits for the radio first, and for the frequency after it.** A station that listens first
+  asks where the radio stands as the operator calls, since the knob may have been turned; then, some
+  tenths of a second as a rule, the radio is ready (`rig::Radio::readyToCall`). The call is Calling
+  meanwhile, with `waits_for_radio`, and can be hung up or stopped. After three seconds, on an alarm,
+  or when another station's call comes first, it is given up: `takeRefusal()` says why, and the
+  events tell of its one end (`CallEnd::NotPlaced`). Every dial passes the same gate (`place`), at
+  once or after its wait.
+- **While a call waits for the frequency the radio is not asked**: a read may hold a key-up that
+  comes at any moment. A knob turned then is not seen before the call is over.
+- **New settings leave the radio's connection open** where they name the same radio and port
+  (`RadioConnection`): opening a port may pulse its lines, and so key the radio. Another radio is
+  reached as at a start, and the first one is let go before that.
 - **`tuneRadio`** sets the frequency, the mode or both, with the station on and no call up.
 - **`testRadio`** keys the radio for a moment with no sound, the station off, once the operator has
   said that it may (`RadioTest`). It is the station's own path, a `Radio` whose card plays nothing:
@@ -282,6 +291,8 @@ shown with its error and its last frequency, and the station goes on: what canno
   amber, with the usual reasons: its USB SEND menu, its mode, transmit inhibit. Of a radio that
   cannot be asked, and of a line of the CAT port, whose state might pass for the radio's, the
   operator is told to watch the radio.
+- **After its release it is asked until it is sure** (`RadioState::receives`, or its alarm): one good
+  answer may be of the moment before. A radio that stays unsure is `Unsure`, and to be watched.
 
 Only the selected keying method sets the timing. A station on VOX keeps the command latency,
 switching time and tail in the file without checking their ranges or converting them to samples.
