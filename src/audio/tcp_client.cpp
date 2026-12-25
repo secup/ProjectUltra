@@ -3,17 +3,7 @@
 #include <array>
 #include <utility>
 
-#if defined(_WIN32)
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#include <cerrno>
-#include <fcntl.h>
-#include <netdb.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
-#endif
+#include "audio/os_socket.hpp"
 
 namespace ultra::audio {
 
@@ -21,52 +11,7 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-#if defined(_WIN32)
-using Handle = SOCKET;
-constexpr Handle kNoHandle = INVALID_SOCKET;
-void closeHandle(Handle handle) {
-    closesocket(handle);
-}
-bool unblock(Handle handle) {
-    u_long on = 1;
-    return ioctlsocket(handle, FIONBIO, &on) == 0;
-}
-bool wouldBlock() {
-    return WSAGetLastError() == WSAEWOULDBLOCK;
-}
-int waitOn(pollfd& on, int ms) {
-    return WSAPoll(&on, 1, ms);
-}
-// Winsock runs while any of these lives.
-struct Network {
-    Network() { up = WSAStartup(MAKEWORD(2, 2), &data) == 0; }
-    ~Network() {
-        if (up) WSACleanup();
-    }
-    Network(const Network&) = delete;
-    Network& operator=(const Network&) = delete;
-    WSADATA data{};
-    bool up = false;
-};
-#else
-using Handle = int;
-constexpr Handle kNoHandle = -1;
-void closeHandle(Handle handle) {
-    (void)::close(handle);
-}
-bool unblock(Handle handle) {
-    return fcntl(handle, F_SETFL, O_NONBLOCK) == 0;
-}
-bool wouldBlock() {
-    return errno == EINPROGRESS;
-}
-int waitOn(pollfd& on, int ms) {
-    return ::poll(&on, 1, ms);
-}
-struct Network {
-    bool up = true;
-};
-#endif
+using namespace os;
 
 // Waits until `handle` is connected or refused, no later than `until`.
 bool settled(Handle handle, Clock::time_point until) {
@@ -75,13 +20,13 @@ bool settled(Handle handle, Clock::time_point until) {
     pollfd on{};
     on.fd = handle;
     on.events = POLLOUT;
-    return left > 0 && waitOn(on, static_cast<int>(left)) == 1 && (on.revents & POLLOUT) != 0;
+    return left > 0 && waitOn({&on, 1}, static_cast<int>(left)) == 1 && (on.revents & POLLOUT) != 0;
 }
 
 bool connected(Handle handle, const addrinfo& to, Clock::time_point until) {
     if (!unblock(handle)) return false;
     if (::connect(handle, to.ai_addr, static_cast<socklen_t>(to.ai_addrlen)) == 0) return true;
-    if (!wouldBlock() || !settled(handle, until)) return false;
+    if (!connecting() || !settled(handle, until)) return false;
     int failed = 0;
     socklen_t size = sizeof(failed);
     return getsockopt(handle, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&failed), &size) == 0 &&
@@ -91,14 +36,8 @@ bool connected(Handle handle, const addrinfo& to, Clock::time_point until) {
 }  // namespace
 
 struct TcpClient::Socket {
-    Socket() = default;
-    ~Socket() {
-        if (handle != kNoHandle) closeHandle(handle);
-    }
-    Socket(const Socket&) = delete;
-    Socket& operator=(const Socket&) = delete;
-    Network network;
-    Handle handle = kNoHandle;
+    os::Network network;
+    os::Socket connection;
 };
 
 struct TcpClient::Addresses {
@@ -137,7 +76,7 @@ std::unique_ptr<TcpClient> TcpClient::connect(const Addresses& to, std::chrono::
         const Handle handle = ::socket(at->ai_family, at->ai_socktype, at->ai_protocol);
         if (handle == kNoHandle) continue;
         if (connected(handle, *at, until)) {
-            socket->handle = handle;
+            socket->connection = os::Socket(handle);
             return std::unique_ptr<TcpClient>(new TcpClient(std::move(socket)));
         }
         closeHandle(handle);
@@ -153,7 +92,7 @@ std::string TcpClient::address() const {
     sockaddr_storage peer{};
     socklen_t size = sizeof(peer);
     std::array<char, NI_MAXHOST> host{};
-    if (getpeername(socket_->handle, reinterpret_cast<sockaddr*>(&peer), &size) != 0 ||
+    if (getpeername(socket_->connection.handle(), reinterpret_cast<sockaddr*>(&peer), &size) != 0 ||
         getnameinfo(reinterpret_cast<const sockaddr*>(&peer), size, host.data(),
                     static_cast<socklen_t>(host.size()), nullptr, 0, NI_NUMERICHOST) != 0)
         return {};
