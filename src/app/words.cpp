@@ -120,6 +120,11 @@ std::string channelText(const rx::ChannelReading& reading) {
 
 std::string waitingText(const StationSnapshot& snapshot) {
     if (snapshot.waits_for_radio) return "Waiting for Radio";
+    if (snapshot.call_waits) {
+        const std::optional<double>& left = snapshot.call_waits->left_s;
+        return "Closing Previous Call" +
+               (left ? ", " + numberText(std::ceil(*left), 0) + " s" : "");
+    }
     if (!snapshot.frequency || !snapshot.frequency->waiting_s) return {};
     const std::string what = snapshot.call.phase == CallPhase::Idle ? "Station ID Pending: " : "";
     if (snapshot.frequency->reading.use != rx::ChannelUse::Busy) return what + kCheckingChannel;
@@ -268,7 +273,7 @@ std::string durationText(double seconds) {
 }
 
 std::string forecastText(const std::string& peer, const Forecast& forecast) {
-    if (!forecast.snr_db) return "Transfer time unknown: " + peer + " not heard yet";
+    if (!forecast.snr_db) return "Transfer time unknown";
     if (!forecast.time) return "Signal from " + peer + " too weak for data";
     return "Transfer time: " + durationText(forecast.time->setup_s + forecast.time->data_s);
 }

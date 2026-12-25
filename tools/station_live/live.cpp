@@ -95,7 +95,7 @@ struct Watch {
         const long duty = std::lround(core.duty() * 100.0);
         if (duty == duty_shown) return;
         duty_shown = duty;
-        std::cout << static_cast<double>(core.now()) / 48000.0 << " s  duty " << duty << " %\n"
+        std::cout << static_cast<double>(core.now()) / 48000.0 << " s  TX duty " << duty << " %\n"
                   << std::flush;
     }
 
@@ -109,19 +109,20 @@ struct Watch {
                       << " Hz";
         }
         if (event.call_failure == session::CallFailure::FrequencyBusy)
-            std::cout << ": the frequency stayed in use";
-        if (event.call_failure == session::CallFailure::NoAudio)
-            std::cout << ": no audio comes in, so the frequency cannot be judged";
+            std::cout << ": channel busy";
+        if (event.call_failure == session::CallFailure::NoAudio) std::cout << ": no audio input";
         if (event.kind == Kind::TransferFailed)
             std::cout << " (" << sweep::endName(event.transfer_end) << ")";
         if (event.kind == Kind::DecodeWork)
             std::cout << ": " << event.work.reads << " reads, " << event.work.rereads << " rereads";
         if (event.kind == Kind::DutyExceeded || event.kind == Kind::DutyCleared)
-            std::cout << ": duty " << std::lround(event.duty * 100.0) << " % over the window";
+            std::cout << ": TX duty " << std::lround(event.duty * 100.0) << " %";
         if (event.kind == Kind::IdentSettled)
-            std::cout << (event.ident_owed ? ": the callsign is still owed" : ": none is owed");
+            std::cout << (event.ident_owed ? ": station ID pending"
+                                           : ": station ID sent or not due");
         if (event.kind == Kind::KeyDownTooLong)
-            std::cout << ": " << static_cast<double>(event.key_down) / 48000.0 << " s on the air";
+            std::cout << ": transmission of " << static_cast<double>(event.key_down) / 48000.0
+                      << " s";
         std::cout << "\n" << std::flush;
         connected =
             event.kind == Kind::Connected || (connected && event.kind != Kind::Disconnected);
@@ -145,7 +146,7 @@ constexpr auto kPoll = std::chrono::milliseconds(50);
 std::string deafness(app::Radio& radio, const engine::StationCore& core) {
     std::string why = radio.fault();
     if (why.empty() && core.droppedSamples() != 0)
-        why = "dropped samples " + std::to_string(core.droppedSamples());
+        why = std::to_string(core.droppedSamples()) + " samples dropped";
     return why;
 }
 
@@ -159,8 +160,7 @@ bool runFor(app::Radio& radio, engine::StationCore& core, Watch& watch, double s
         (void)radio.followDial(core);  // not taken: at the next look
         const std::string why = deafness(radio, core);
         if (why.empty()) continue;
-        std::cerr << "station_live: the receiver stopped (" << why
-                  << "): no call can be heard; ending\n";
+        std::cerr << "station_live: receiver stopped: " << why << "\n";
         return false;
     }
     return true;
@@ -199,24 +199,24 @@ int live(const Plan& plan, const app::Machine& machine) {
         std::cerr << "station_live: " << error << "\n";
         return 1;
     }
-    std::cout << "capture: " << radio->captureName() << "\nplayback: " << radio->playbackName()
-              << "\nlatency in/out (estimates): "
+    std::cout << "Input: " << radio->captureName() << "\nOutput: " << radio->playbackName()
+              << "\nLatency, input / output: "
               << static_cast<double>(opened.station.keying.input_latency) / 48.0 << " / "
               << static_cast<double>(opened.station.keying.output_latency) / 48.0
-              << " ms\nanswering calls: "
-              << (opened.station.answering == session::Answering::Automatic ? "yes" : "no") << "\n";
+              << " ms\nAuto-Answer: "
+              << (opened.station.answering == session::Answering::Automatic ? "on" : "off")
+              << "\nChannel check: " << (opened.station.listen_first ? "on" : "off") << "\n";
     station.core.start();
     if (!radio->start(error)) {
         std::cerr << "station_live: " << error << "\n";
         return 1;
     }
-    if (!plan.station.station.listen_first) std::cout << "Listening before a call is off.\n";
     if (plan.call && app::stopAsked() == app::Stop::No)
         (void)station.core.call(*plan.call, 1, plan.keep_open);
     Watch watch;
     const bool ran = runFor(*radio, station.core, watch, plan.seconds);
     if (app::stopAsked() != app::Stop::No)
-        std::cout << "stopping, Ctrl+C again to end at once\n" << std::flush;
+        std::cout << "Stopping. Press Ctrl+C again to stop now.\n" << std::flush;
     // A dropped sample leaves the card running: the drain still sends our Disconnect. A card that
     // stopped running the station's periods can put nothing more on the air.
     const bool quiet = radio->fault().empty() && drain(station.core, watch, *radio);
@@ -224,16 +224,15 @@ int live(const Plan& plan, const app::Machine& machine) {
     station.core.stop();
     const std::string why = deafness(*radio, station.core);  // up to the stop
     if (radio->mayTransmit())
-        std::cerr << "station_live: UNKEY THE RADIO BY HAND: it does not answer the command that "
-                     "releases it\n";
+        std::cerr << "station_live: RADIO MAY BE TRANSMITTING. UNKEY IT MANUALLY: "
+                  << app::kNoRelease << "\n";
     if (const std::optional<double> slowest = radio->slowestCommandMs())
-        std::cout << "slowest keying command: " << *slowest << " ms\n";
+        std::cout << "Slowest PTT command: " << *slowest << " ms\n";
     if (station.core.recordingFailed() || station.core.recordingLost() != 0)
-        std::cout << "the recording is not whole: " << station.core.recordingLost()
-                  << " samples missing"
-                  << (station.core.recordingFailed() ? ", and it stopped early" : "") << "\n";
-    std::cout << (quiet ? "ended cleanly" : "ended with a transmission cut off or unconfirmed")
-              << "; " << (why.empty() ? "the receiver heard throughout" : why) << "\n";
+        std::cout << "Recording incomplete: " << station.core.recordingLost() << " samples lost"
+                  << (station.core.recordingFailed() ? ", stopped early" : "") << "\n";
+    std::cout << (quiet ? "Stopped." : "Stopped: last transmission cut off or not confirmed.")
+              << (why.empty() ? "" : " Receiver fault: " + why + ".") << "\n";
     app::stopDone();
     return ran && quiet && why.empty() && !radio->mayTransmit() ? 0 : 1;
 }

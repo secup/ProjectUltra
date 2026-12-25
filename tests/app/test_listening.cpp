@@ -84,6 +84,27 @@ ULTRA_TEST(aWaitingCallIsTakenBackWithNothingSent) {
     CHECK(on.station.notices().back() == "call to W1AW cancelled");
 }
 
+// The stopped call's station may still answer it: the next call says how long it waits for that.
+ULTRA_TEST(aCallAfterAStopCountsDownToItsStart) {
+    ListeningStation on;
+    const StationSnapshot& now = on.station.snapshot();
+    CHECK(on.station.call("W1AW", on.error));
+    CHECK(on.hear(1.0, [&now] { return now.transmitting; }));
+    CHECK(on.hear(30.0, [&now] { return !now.transmitting; }));
+    CHECK(on.station.abort(on.error) && !on.hear(0.5, [] { return false; }));
+    CHECK(on.station.call("K1ABC", on.error));
+    CHECK(on.hear(1.0, [&now] { return now.call_waits && now.call_waits->left_s; }));
+    const auto left = [&now] {
+        return now.call_waits ? now.call_waits->left_s.value_or(0.0) : 0.0;
+    };
+    const double before = left();
+    CHECK(before > 10.0 && headlineOf(now).text == "Calling K1ABC");
+    CHECK(headlineOf(now).detail.starts_with("Closing Previous Call, "));
+    CHECK(!on.hear(5.0, [] { return false; }));
+    CHECK(left() > before - 5.1 && left() < before - 4.9);
+    CHECK(on.hear(before, [&now] { return now.transmitting; }) && !now.call_waits);
+}
+
 ULTRA_TEST(aCallWithNoSoundComingInSaysSo) {
     ListeningStation on;
     const EventFeed::Reader told = on.station.events();

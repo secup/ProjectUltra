@@ -42,7 +42,8 @@ std::string signalText(const rx::HeardSignal& signal);
 std::string channelText(const rx::ChannelReading& reading);
 // Before that verdict.
 inline constexpr const char* kCheckingChannel = "Checking Channel";
-// What a call or the station ID waits for: "Channel Busy, 8 s"; empty when nothing waits.
+// What a call or the station ID waits for: "Channel Busy, 8 s" since then, or
+// "Closing Previous Call, 38 s" still to go; empty when nothing waits.
 std::string waitingText(const StationSnapshot& snapshot);
 
 // Which channels of the audio input are heard (OperatorSettings::input_channel): "Left (channel

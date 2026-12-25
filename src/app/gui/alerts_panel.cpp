@@ -4,6 +4,7 @@
 #include <string>
 
 #include "app/gui/style.hpp"
+#include "app/radio.hpp"
 #include "app/words.hpp"
 
 namespace ultra::app::gui {
@@ -20,10 +21,13 @@ std::string whyOf(const StationSnapshot& now) {
     const std::string then =
         off ? " Confirm once the radio is in receive." : " Release is being retried.";
     return (now.alarm == rig::kStuckOnAir ? "PTT released, but the radio still reports TX."
-                                          : "No response to the PTT release command.") +
+                                          : sentence(kNoRelease)) +
            then;
 }
 
+// The confirm button stands beside the heading in the least window too.
+constexpr float kHeadingScale = 1.75F;
+constexpr float kConfirmWidth = 15.0F;
 constexpr ImVec4 kUnkeyBack{0.85F, 0.10F, 0.08F, 1.0F};
 
 // An open dialog dims the window behind it, but not this: drawn once more over all, from `from` to
@@ -33,7 +37,7 @@ void drawOverDialogs(const char* text, const ImVec2& from, const ImVec2& to) {
     const ImGuiStyle& style = ImGui::GetStyle();
     ImDrawList* const over = ImGui::GetForegroundDrawList();
     over->AddRectFilled(from, to, ImGui::GetColorU32(kUnkeyBack), style.ChildRounding);
-    ImGui::PushFont(nullptr, style.FontSizeBase * 1.9F);
+    ImGui::PushFont(nullptr, style.FontSizeBase * kHeadingScale);
     over->AddText({from.x + style.WindowPadding.x, from.y + style.WindowPadding.y},
                   ImGui::GetColorU32(ImGuiCol_Text), text);
     ImGui::PopFont();
@@ -43,15 +47,23 @@ void drawKeyedRadio(Desk& desk, const StationSnapshot& now) {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, kUnkeyBack);
     if (ImGui::BeginChild("keyed", {0.0F, 0.0F},
                           ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY)) {
-        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.9F);
+        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * kHeadingScale);
         ImGui::TextUnformatted(headingOf(now));
         ImGui::PopFont();
+        const float heading_width = ImGui::GetItemRectSize().x;
         const bool off = now.power == Power::Off;
+        const float button_at = rightEdge() - em(kConfirmWidth);
+        if (off) {
+            // Beside the heading, or under one that leaves no room.
+            if (heading_width + em(1.0F) < button_at) ImGui::SameLine(button_at);
+            if (ImGui::Button("Confirm: Not Transmitting", {em(kConfirmWidth), 0.0F}))
+                desk.radioIsReleased();
+        }
+        std::string why = whyOf(now);
+        if (off && desk.closing()) why += " The window then closes.";
         ImGui::PushTextWrapPos(0.0F);
-        ImGui::TextUnformatted(whyOf(now).c_str());
-        if (off && desk.closing()) ImGui::TextUnformatted("The window closes after confirmation.");
+        ImGui::TextUnformatted(why.c_str());
         ImGui::PopTextWrapPos();
-        if (off && ImGui::Button("Confirm: Not Transmitting")) desk.radioIsReleased();
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();

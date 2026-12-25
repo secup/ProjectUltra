@@ -146,7 +146,7 @@ ULTRA_TEST(theDeskSaysHowLongTheNextCallTakes) {
     desk.form.to = "W1AW";
     desk.form.text = "hello";
     desk.queueText();
-    CHECK(desk.timeForCall() == "Transfer time unknown: W1AW not heard yet");
+    CHECK(desk.timeForCall() == "Transfer time unknown");
     desk.call();
     CHECK(on.runUntilIdle(300.0) && desk.timeForCall().empty());
     CHECK(on.a.sendFile("W1AW", "log.bin", incompressible(12'000), error));

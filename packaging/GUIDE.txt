@@ -1,7 +1,7 @@
 PROJECTULTRA: OPERATOR'S GUIDE
 
 ProjectUltra sends messages and files between two HF stations through an SSB
-radio and a sound card. This is an early version: test it into a dummy load
+radio and an audio device. This is an early version: test it into a dummy load
 before you use it on the air. You need a licence for the band you transmit on.
 
 
@@ -31,7 +31,8 @@ PARTS.txt says which system this package needs.
 
 2. FIRST SETTINGS
 
-Press Settings. It has five pages. Save keeps them all.
+Press Set Up Station at the first start, later Settings. It has six pages. Save
+keeps them all.
 
 Station
   Callsign                 as the other station will see it.
@@ -55,7 +56,7 @@ Audio
   TX Level                 leave it for now. See part 4.
   Advanced                 leave Input Latency and Output Latency unset. The
                            program then assumes usual values, and a contact has
-                           room for sound devices that are slower.
+                           room for audio devices that are slower.
 
 Radio
   How the radio is keyed. See part 3.
@@ -75,6 +76,9 @@ Monitor
                            folder you name, up to the Daily Limit. It never
                            opens them, and keeps no messages. Off is right for
                            now.
+
+TNC
+  For other programs that use your station. See part 9.
 
 On the radio: SSB data mode on the upper sideband (USB-D, DATA-U or alike), on
 40 and 80 m too. Speech processor off, noise reduction off, noise blanker off,
@@ -201,6 +205,8 @@ doubt, ask by voice or Morse whether it is in use.
 The program listens too. Before a call it wants 3 seconds with nothing heard, 5
 seconds at 500 Hz. Otherwise it says "Channel Busy" with the time waited, and
 calls once it is quiet. Disconnect takes a waiting call back.
+A call soon after Stop TX or Disconnect may first show "Closing Previous Call":
+the last station may still answer. It goes out by itself, in under a minute.
   - It hears most voices, Morse, carriers, teletype and other stations of this
     program.
   - IT CAN MISS A SIGNAL: a weak or fading one, a voice in its pauses, and
@@ -214,7 +220,7 @@ calls once it is quiet. Disconnect takes a waiting call back.
 
   - Write a message or choose a file, press Send or Send File, enter the other
     callsign, and press Call. In a contact it goes at your next turn. The window
-    shows how long it should take, once that station was heard.
+    shows the transfer time once that station was heard.
   - A call from another station is not answered unless you say so. With
     Auto-Answer your radio transmits when nobody is there: stay in control of
     it.
@@ -238,7 +244,7 @@ calls once it is quiet. Disconnect takes a waiting call back.
       stays until the radio answers, or until you turn the station off and press
       "Confirm: Not Transmitting".
   "Station stopped."
-      The sound card or the keying failed, with the reason. The radio was
+      The audio device or the PTT failed, with the reason. The radio was
       released. Correct the cause and press Turn On.
   "Input overload"
       The sound from the radio overloads the input. Weak signals are lost.
@@ -247,7 +253,7 @@ calls once it is quiet. Disconnect takes a waiting call back.
       microphone permission that was refused (macOS).
   "Call to ... failed: no audio input"
       The call was given up because the input stayed silent for 10 seconds. It
-      is the cable or the sound device, not the other station.
+      is the cable or the audio device, not the other station.
   "Channel Check Off"
       Calls go out whoever is on the frequency. Turn it on again in Settings.
   "over the limit"
@@ -285,7 +291,7 @@ You need a USB sound card and a cable from its output to its input. Nothing is
 transmitted. Do not use the computer's own loudspeakers or microphone.
 
    1. Unpack the zip and start ultra_gui.exe. Windows may warn; see part 1.
-      See: the window opens, with Settings in front of it.
+      See: the window opens. Press Set Up Station.
    2. In Windows' sound settings: the USB card is not the default device, its
       output is at about half, and its input's "enhancements" are off.
    3. Settings, Station: your callsign, Check Channel Before Calling on.
@@ -302,14 +308,14 @@ transmitted. Do not use the computer's own loudspeakers or microphone.
       address line and press Enter. Type
         station_live --self-test
         station_live --list
-      See: "self-test passed", and the USB card under capture and playback.
+      See: "self-test passed", and the USB card under Input devices and Output
+      devices.
    6. Start the second station there. Write it on one line, with the card's two
       names exactly as the list has them:
         station_live --me N1CALL --take-calls 1 --seconds 3600
           --capture "INPUT NAME" --playback "OUTPUT NAME"
-      See: "answering calls: yes". It runs for an hour. Ctrl+C ends
-      it in good order, which can take a minute; press it again to go off the
-      air at once.
+      See: "Auto-Answer: on". It runs for an hour. Ctrl+C ends it in good
+      order, which can take a minute; press it again to go off the air at once.
    7. In the window: write a short message, press Send, enter N1CALL and press
       Call.
       See: TRANSMITTING, then "Connected to N1CALL" after some 10 to 20
@@ -491,25 +497,25 @@ same folder; on macOS in ProjectUltra.app/Contents/MacOS, started from Terminal.
      window, start ultra_tnc once: it writes that file and says where. Fill it
      in with any text editor. ultra_tnc --list shows the names of your audio
      devices and ports.
-  2. CLOSE THE WINDOW. The window and the TNC cannot both have the
-     radio and the sound device at the same time.
-  3. Start ultra_tnc. It says which ports it listens on. If a setting is wrong it
-     says which line of the file, and does not start.
-  4. In the other program choose a VARA HF modem at address 127.0.0.1, port 8300.
-     Data uses the next port, 8301. Do not let that program start a modem or key
-     the radio by itself: ultra_tnc keys it, as the window does.
+  2. CLOSE THE WINDOW. The window and the TNC cannot both have the radio and the
+     audio device at the same time.
+  3. Start ultra_tnc. It says which ports it listens on. If a setting is wrong
+     it says which line of the file, and does not start.
+  4. In the other program choose a VARA HF modem at address 127.0.0.1, port
+     8300. Data uses the next port, 8301. Do not let that program start a modem
+     or key the radio by itself: ultra_tnc keys it, as the window does.
 
   Its own settings are in the window under Settings, TNC, and in the file:
 
-  host_port = 8300           change it if another program has that port.
-  host_address = 127.0.0.1   only programs on this computer can connect. All of
-                             them can: there is no password. Web pages are
-                             refused. With another address, anyone who reaches
-                             it can transmit with your radio.
+  host_port = 8300           Port: change it if another program has that port.
+  host_address = 127.0.0.1   Address: only programs on this computer can
+                             connect. All of them can: there is no password.
+                             Web pages are refused. With another address, anyone
+                             who reaches it can transmit with your radio.
   ident_after_abort = on     Send ID After Abort: the Station ID still goes out
                              after the other program stops a contact at once.
-  received_folder =          where files sent to you go. The folder must exist.
-                             Empty: they are lost.
+  received_folder =          Received Folder: where files sent to you go. It
+                             must exist. Empty: they are lost.
 
   The callsign and bandwidth that the other program gives count until ultra_tnc
   ends. Nobody is answered before that program says so. If it is closed or
@@ -525,7 +531,7 @@ station_live runs one station without the window. It is in the same folder; on
 macOS in ProjectUltra.app/Contents/MacOS, started from Terminal.
 
   station_live --version     the version: name it when you report a problem
-  station_live --list        your sound devices and serial ports
+  station_live --list        your audio devices and serial ports
   station_live --radios      the radios Hamlib knows, with their numbers
   station_live --self-test   a check that needs no radio
 

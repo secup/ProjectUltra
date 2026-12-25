@@ -61,6 +61,11 @@ ULTRA_TEST(theFrequencyIsNeverCalledFree) {
     CHECK(waitingText(calling) == "Channel Busy, 8 s");
     calling.frequency = {.reading = clear, .waiting_s = 9.0};
     CHECK(headlineOf(calling).detail == "Checking Channel");
+    // The last call's end comes first, however busy the channel.
+    calling.call_waits = ClosingWait{};
+    CHECK(waitingText(calling) == "Closing Previous Call");
+    calling.call_waits->left_s = 37.2;
+    CHECK(headlineOf(calling).detail == "Closing Previous Call, 38 s");
     // In no call it is the ID that waits, and a signal may have no frequency of its own.
     busy.signal =
         rx::HeardSignal{.kind = rx::ChannelSignal::Ofdm, .frequency_hz = {}, .over_noise_db = {}};

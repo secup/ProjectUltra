@@ -60,12 +60,18 @@ struct Frequency {
     std::optional<double> waiting_s{};  // how long a call, or in none the ID, has waited
 };
 
+// A call held back while the last one still ends (engine::CallWait).
+struct ClosingWait {
+    std::optional<double> left_s{};  // none: not known yet
+};
+
 // The station as of the last update or command.
 struct StationSnapshot {
     Power power = Power::Off;
     CallStatus call;
     Speed speed;                         // in a call only
     std::optional<Frequency> frequency;  // of a station on that listens before it calls
+    std::optional<ClosingWait> call_waits;
     bool transmitting = false;
     double duty = 0.0;            // keyed, over the operator's duty window
     std::uint64_t underruns = 0;  // transmissions cut short or late: any is this machine's fault
