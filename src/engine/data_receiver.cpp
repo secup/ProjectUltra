@@ -79,7 +79,11 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
       data_key_(setup.dataKey(setup.peer, me)),
       ack_key_(setup.ackKey(me, setup.peer)),
       timing_{.my_deaf_after = setup.deaf_after, .peer_deaf_after = setup.peer_deaf_after},
-      file_(setup.callsign_item ? setup.peer : wire::kNoStation, setup.payload_bytes),
+      // Only the call's first turn announces its stream.
+      file_(setup.turn != 0
+                ? link::FileAssembler::openEnded()
+                : link::FileAssembler(setup.callsign_item ? setup.peer : wire::kNoStation,
+                                      setup.payload_bytes)),
       // The sender's burst in this station's samples (heardChirpToEnd, engine.md).
       commander_(setup.first_rung,
                  [this](RungCode rung) {
