@@ -1,7 +1,9 @@
 // station_live: one StationCore, Threads, on a real sound card and radio - a v2 CONNECT on the
 // air (docs/design/tools.md). It prints the station's events as they come.
 //
-//   station_live --list
+//   station_live --version
+//   station_live --list        the sound cards and serial ports, none opened
+//   station_live --radios      the radios Hamlib knows, by number and name
 //   station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--seconds 120]
 //                [--take-calls 0|1] [--peak 0.5] [--vox-attack-ms 30] [--vox-hang-ms 500]
 //                [--keying vox|rts|dtr|rigctld] [--keying-port NAME] [--rigctld-host 127.0.0.1]
@@ -31,10 +33,13 @@
 
 #include "app/card.hpp"
 #include "app/radio.hpp"
+#include "app/version.hpp"
 #include "audio/ptt.hpp"
 #include "audio/sound_card.hpp"
 #include "base/sample_time.hpp"
 #include "engine/station_core.hpp"
+#include "rig/radio_models.hpp"
+#include "rig/radio_settings.hpp"
 #include "station_live/plan.hpp"
 #include "sweep_common/end_name.hpp"
 
@@ -67,6 +72,13 @@ int list() {
     std::cout << "serial ports:\n";
     for (const std::string& name : audio::listSerialPorts())
         std::cout << "  " << name << "\n";
+    return 0;
+}
+
+int radios() {
+    for (const rig::RadioModel& model : rig::radioModels())
+        std::cout << model.number << "  " << rig::radioTitle(model) << "  (" << model.status
+                  << ")\n";
     return 0;
 }
 
@@ -276,6 +288,11 @@ int main(int argc, char** argv) {
             return 2;
         }
         if (plan->self_test) return ultra::live::selfTest() == 0 ? 0 : 1;
+        if (plan->version) {
+            std::cout << "station_live " << ultra::app::version() << "\n";
+            return 0;
+        }
+        if (plan->radios) return ultra::live::radios();
         if (plan->list) return ultra::live::list();
         return ultra::live::live(*plan);
     } catch (const std::exception& error) {  // a failed allocation

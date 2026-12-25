@@ -30,6 +30,7 @@ widths.
 | `tests/<module>/` | That module's tests, one executable per module (`tests/check.hpp` is the harness) |
 | `tools/` | The standards checker and measurement tools |
 | `thirdparty/` | PocketFFT, miniaudio, Dear ImGui, [miniz](thirdparty/miniz/) and Hamlib for Windows, each under its own licence |
+| `packaging/` | The package an operator downloads, for each system ([how](packaging/README.md)) |
 | `docs/SPEC.md` | The specification |
 | `docs/design/<module>.md` | One design note per module |
 | `docs/decisions.md` | One line per decision, with its measurement |
@@ -310,6 +311,11 @@ written ([engine.md](docs/design/engine.md#the-expected-time); Windows); a front
 warning on a large file at a low SNR. The TNC's stream (unknown size, typed text)
 goes in compressed chunks, after a short wait to batch keystrokes (Windows).
 
+- Packages with everything included ([packaging](packaging/README.md)): the macOS one is built and
+  tried. Left: the first run of the packages workflow (Windows, Linux, Raspberry Pi and the pinned
+  libraries are untried), a try on an operator's own computer, the host interface's program, CAT in
+  the operator's guide once the window has it, a licence for v2 itself, which it still lacks, and an
+  icon.
 - Built: the library every frontend shares (docs/design/app.md): the operator's settings and their
   file, the station's controller, the contact log. Left on it: PTT by CAT or RTS/DTR, an incoming
   caller's name, transfer progress and the expected time.

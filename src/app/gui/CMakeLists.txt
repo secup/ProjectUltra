@@ -19,6 +19,7 @@ ultra_apply_standards(ultra_window)
 add_executable(ultra_gui main.cpp)
 target_link_libraries(ultra_gui PRIVATE ultra_window)
 ultra_apply_standards(ultra_gui)
+ultra_operator_program(ultra_gui)
 if(MSVC)  # a window, with no console behind it, entered at main all the same
   target_link_options(ultra_gui PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
 endif()

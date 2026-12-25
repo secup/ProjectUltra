@@ -14,7 +14,7 @@ namespace {
 using sweep::Options;
 
 std::optional<Options> optionsOf(const std::vector<std::string>& args, std::string& error) {
-    static const std::set<std::string> flags{"list", "self-test"};
+    static const std::set<std::string> flags{"version", "list", "radios", "self-test"};
     static const std::set<std::string> valued{"me",
                                               "call",
                                               "capture",
@@ -142,9 +142,11 @@ std::optional<Plan> planOf(const std::vector<std::string>& args, std::string& er
     const std::optional<Options> options = optionsOf(args, error);
     if (!options) return std::nullopt;
     Plan plan;
+    plan.version = options->contains("version");
     plan.list = options->contains("list");
+    plan.radios = options->contains("radios");
     plan.self_test = options->contains("self-test");
-    if (plan.list || plan.self_test) return plan;
+    if (plan.version || plan.list || plan.radios || plan.self_test) return plan;
     app::OperatorSettings settings;
     textOf(*options, "me", settings.callsign);
     if (const auto call = options->find("call"); call != options->end()) {

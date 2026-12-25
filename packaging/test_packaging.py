@@ -1,0 +1,47 @@
+"""The packages' own checks, on Hamlib's Windows files from thirdparty: on any system."""
+
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+import parts
+import windows
+from system import Fault
+
+
+class Packaging(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.package = Path(folder.name)
+        with zipfile.ZipFile(parts.HAMLIB_ZIP) as file:
+            for name in file.namelist():
+                if name.endswith((".dll", "/rigctl.exe")):
+                    (self.package / Path(name).name).write_bytes(file.read(name))
+
+    def test_a_whole_package_misses_nothing(self):
+        self.assertIn("libhamlib-4.dll", windows.imports(self.package / "rigctl.exe"))
+        self.assertEqual(windows.missing_libraries(self.package), [])
+
+    def test_a_library_left_out_is_named_with_who_loads_it(self):
+        (self.package / "libusb-1.0.dll").unlink()
+        self.assertIn("libhamlib-4.dll loads libusb-1.0.dll",
+                      windows.missing_libraries(self.package))
+
+    def test_visual_studios_runtime_is_not_windows_own(self):
+        for name in ("VCRUNTIME140.dll", "MSVCP140.dll", "VCRUNTIME140_1.dll", "SDL2.dll"):
+            self.assertIsNone(windows.PLAIN.fullmatch(name))
+
+    def test_every_library_has_its_licence_and_an_unknown_one_is_refused(self):
+        bundled = [path.name for path in self.package.glob("*.dll")]
+        parts.write(self.package, "1.0", "windows", bundled, "Windows")
+        for part in map(parts.part_of, bundled):
+            for text in part.texts:
+                self.assertGreater((self.package / "licences" / text).stat().st_size, 500)
+        with self.assertRaises(Fault):
+            parts.part_of("libunknown.dll")
+
+
+if __name__ == "__main__":
+    unittest.main()

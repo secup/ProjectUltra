@@ -170,3 +170,5 @@ add_test(NAME standards
                  --root ${CMAKE_SOURCE_DIR})
 add_test(NAME standards_self_test
          COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_standards.py --self-test)
+add_test(NAME packaging
+         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/packaging/test_packaging.py)

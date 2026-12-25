@@ -6,16 +6,26 @@ on:
   push:
     branches: [v2]
   workflow_dispatch:
+    inputs:
+      packages:
+        description: Build and try the operator's packages instead of the tests
+        type: boolean
+        default: false
 
 # One group per branch, the newest run only (SPEC, Pull requests): a batch's squashed merges land
 # minutes apart, and a run per commit left four 3-hour runs sharing the hosted runners. A newer
 # push cancels the older run; the batch's last commit, whose tree is the gated one, is checked.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}${{ inputs.packages && '-packages' || '' }}
   cancel-in-progress: true
 
 jobs:
+  packages:
+    if: ${{ inputs.packages }}
+    uses: ./.github/workflows/packages.yml
+
   test:
+    if: ${{ !inputs.packages }}
     name: test (${{ matrix.os }}, ${{ matrix.build }}${{ matrix.part && format(', part {0} of 2', matrix.part) || '' }})
     strategy:
       fail-fast: false
@@ -60,6 +70,7 @@ jobs:
           ${{ matrix.part && format('-I "{0},,2"', matrix.part) || '' }}
 
   sanitize:
+    if: ${{ !inputs.packages }}
     name: sanitize (${{ matrix.kind }})
     strategy:
       fail-fast: false
@@ -90,6 +101,7 @@ jobs:
         run: ctest --test-dir build --output-on-failure --parallel 4
 
   lint:
+    if: ${{ !inputs.packages }}
     runs-on: ubuntu-24.04
     env:
       CC: clang
