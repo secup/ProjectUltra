@@ -18,6 +18,10 @@ namespace ultra::rig {
 
 namespace {
 
+// Hamlib's RIG_EACCESS: another program has the port. Hamlib 4.5.5 has no such name, and never says
+// it: a port in use is RIG_EIO there. The codes keep their numbers from one version to the next.
+constexpr int kPortInUse = 22;
+
 bool confSet(RIG* rig, const char* name, const std::string& value) {
     const auto token = rig_token_lookup(rig, name);
     return token != RIG_CONF_END && rig_set_conf(rig, token, value.c_str()) == RIG_OK;
@@ -157,7 +161,7 @@ std::string HamlibLink::saidOf(int code) const {
             return where + " does not answer";
         case RIG_EIO:
             return "no connection to " + where;
-        case RIG_EACCESS:
+        case kPortInUse:
             return path_ + " is in use by another program";
         case RIG_ERJCTED:
             return "the radio refused the command";

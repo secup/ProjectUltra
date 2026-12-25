@@ -16,8 +16,7 @@ enum class RadioPort : std::uint8_t {
     Other,    // Hamlib's own name for a USB or other device, in RadioConfig::port
 };
 
-// Hamlib's numbers for its dummy radio and for a running rigctld.
-inline constexpr int kDummyRadio = 1;
+// Hamlib's number for a running rigctld.
 inline constexpr int kRigctld = 2;
 
 struct RadioModel {
