@@ -9,11 +9,18 @@
 
 #include "app/key_edges.hpp"
 #include "audio/playout.hpp"
+#include "engine/data_geometry.hpp"
 #include "link/item_metadata.hpp"
 
 namespace ultra::app {
 
 namespace {
+
+// From the end of the station's own signal until it hears again.
+SampleTime deafAfter(const StationPlan& plan) {
+    return audio::deafAfterBound(plan.station.keying,
+                                 static_cast<SampleTime>(plan.card.period_samples));
+}
 
 // Two seconds of the card's periods.
 constexpr std::size_t kHeardBlocks = 200;
@@ -74,7 +81,9 @@ bool StationController::isIdle(std::string& error) {
     if (snapshot_.power != Power::On || snapshot_.call.phase != CallPhase::Idle)
         error = "end the call before changing the station's settings";
     else if (core()->status().ident_owed)
-        error = "send the station ID before changing the station's settings";
+        error =
+            "the station ID is not sent yet: send it, or turn the station off, before changing its "
+            "settings";
     else if (!core()->settled())
         error = kStationBusy;
     else
@@ -100,6 +109,7 @@ bool StationController::open(session::Answering answering, std::string& error) {
     plan->station.threading = machine_.threading;
     plan->station.seed = machine_.seed();
     plan->station.answering = answering;
+    deaf_after_ = deafAfter(*plan);
     station_ = std::make_unique<Station>(*plan, heard_);
     radio_ = Radio::open(machine_, *plan, *station_, error);
     bool runs = radio_ != nullptr;
@@ -192,8 +202,7 @@ Forecast StationController::forecast(const std::string& to) {
     std::string ignored;
     const std::optional<StationPlan> plan = planStation(settings_, ignored);
     if (!snr_db || !plan) return worked_.forecast;
-    const SampleTime deaf_after = audio::deafAfterBound(
-        plan->station.keying, static_cast<SampleTime>(plan->card.period_samples));
+    const SampleTime deaf_after = deafAfter(*plan);
     worked_.forecast.time =
         engine::expectedSend(settings_.band, *snr_db, bytes,
                              {.my_deaf_after = deaf_after, .peer_deaf_after = deaf_after});
@@ -294,7 +303,9 @@ void StationController::turnOff() {
     station_->core.stop();
     collect();
     if (std::exchange(keyed_, false)) feed_.tell({.kind = EventKind::Unkeyed});
-    if (snapshot_.ident_owed) tracker_.notice("the station was turned off without sending its ID");
+    if (snapshot_.ident_owed)
+        tracker_.notice(
+            "turned off without sending the station ID: say it by voice if you still can");
     // A fault between the last look and the stop still counts.
     if (snapshot_.fault.empty()) snapshot_.fault = radio_->fault();
     snapshot_.power = Power::Off;
@@ -309,6 +320,18 @@ void StationController::turnOff() {
     tracker_.stationGone();
     constellation_.clear();
     snapshot_.call = tracker_.status();
+    snapshot_.speed = {};
+}
+
+void StationController::measure(SampleTime now) {
+    const CallStatus& call = snapshot_.call;
+    if (call.phase == CallPhase::Idle) transfer_speed_.clear();
+    transfer_speed_.look(call.transfer, now);
+    snapshot_.speed.measured_bps = transfer_speed_.bitsPerSecond();
+    snapshot_.speed.rung_bps.reset();
+    if (call.rung)
+        snapshot_.speed.rung_bps =
+            8.0 * engine::fullRate(settings_.band, *call.rung, deaf_after_, deaf_after_);
 }
 
 void StationController::refresh() {
@@ -317,6 +340,7 @@ void StationController::refresh() {
     answering_ = now.answering;
     snapshot_.ident_owed = now.ident_owed;
     snapshot_.call = tracker_.status();
+    measure(core.now());
     snapshot_.transmitting = core.transmitting();
     snapshot_.duty = core.duty();
     snapshot_.underruns = core.underruns();

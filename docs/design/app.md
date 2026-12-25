@@ -170,6 +170,18 @@ the direction. A sender's stays at 0 until the other station's first receipt, an
 for one: a bar there would show a guess. A receiver has no whole to compare with when the turn
 announced no size, and no bar.
 
+Three numbers for a host interface, each with its source:
+
+- **SNR:** `CallStatus::snr_db`, the last decoded frame's, in dB over the noise in 3 kHz. It is how
+  this station hears the other, never how that one hears it.
+- **`Speed::rung_bps`:** what the call's present rung carries with nothing lost, turnarounds
+  counted. It moves with the rung, before anything is received.
+- **`Speed::measured_bps`:** what was received whole, over the time since the transfer first showed.
+  It moves at each receipt, and stands between two transfers of a call.
+
+Both speeds count bits of the encoded stream, compressed: a text moves faster than they say. Outside
+a call there is neither.
+
 `forecast(to)` is how long the next call to a station should take with what waits for it
 (`engine::expectedSend`), at the SNR that station was last heard at, in a call or calling. Never
 heard, the time is not known, and the words say so. It reads the sizes the items were encoded to when
@@ -195,6 +207,11 @@ the setting stands; `setAnswering(settings().answering)` puts it back.
 the new settings, sound card and all, and answers as it did, also when its operator had stopped it.
 It is refused during a call, while anything is still going out, and while the station owes its ID,
 which it would forget.
+
+An operator who will not transmit any more, with the antenna gone or on a wrong frequency, is never
+held by an owed ID: `stop()` turns the station off without sending it, also when it was asked for
+and still waits, and new settings are then free. The refusal names that way out, and a notice says
+that the ID was not sent.
 
 A station has one callsign. Answering under a second one is not possible yet: the engine and the
 session take one (`StationSettings::callsign`), whose key checks every frame to this station, which

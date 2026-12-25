@@ -19,6 +19,7 @@
 #include "app/outbox.hpp"
 #include "app/radio.hpp"
 #include "app/received_constellation.hpp"
+#include "app/transfer_speed.hpp"
 #include "engine/send_time.hpp"
 #include "engine/station_core.hpp"
 
@@ -30,10 +31,21 @@ enum class Power : std::uint8_t {
     Stopping,  // hanging up: Off once its last frame has left the card
 };
 
+// A call's speed, in bits a second of the encoded stream: compressed content and its headers.
+struct Speed {
+    // What the call's rung (CallStatus::rung) carries with nothing lost, both turnarounds counted
+    // (engine::fullRate). The other station is taken to hear again as soon as this one.
+    std::optional<double> rung_bps;
+    // What was received whole, over the time it took (TransferSpeed); the last transfer's between
+    // two.
+    std::optional<double> measured_bps;
+};
+
 // The station as of the last update or command.
 struct StationSnapshot {
     Power power = Power::Off;
     CallStatus call;
+    Speed speed;  // in a call only
     bool transmitting = false;
     double duty = 0.0;            // keyed, over the operator's duty window
     std::uint64_t underruns = 0;  // transmissions cut short or late: any is this machine's fault
@@ -152,6 +164,7 @@ class StationController {
     void take(const engine::StationEvent& event);
     void takeItems();
     void tellKeying(SampleTime latest);
+    void measure(SampleTime now);
     void turnOff();
     bool lookAtRadio();
     void refresh();
@@ -159,6 +172,8 @@ class StationController {
     OperatorSettings settings_;
     Machine machine_;
     ContactLog log_;
+    SampleTime deaf_after_ = 0;  // after its own signal, while the station is on
+    TransferSpeed transfer_speed_;
     EventFeed feed_;
     CallTracker tracker_{log_, feed_};
     Outbox outbox_{log_, tracker_};

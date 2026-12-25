@@ -68,10 +68,32 @@ ULTRA_TEST(theIdOwedAfterAStopGoesOnTheOperatorsWord) {
     CHECK(!on.runUntil(60.0, [&on] { return on.a.snapshot().transmitting; }));
     // Other settings would forget it.
     CHECK(!on.a.configure(on.a.settings(), mid.error));
-    CHECK(mid.error == "send the station ID before changing the station's settings");
+    CHECK(mid.error ==
+          "the station ID is not sent yet: send it, or turn the station off, before changing its "
+          "settings");
     CHECK(on.a.sendOwedIdent(mid.error));
     CHECK(on.runUntil(60.0, [&on] { return on.a.snapshot().transmitting; }));
     CHECK(on.runUntil(60.0, [&on] { return !on.a.snapshot().ident_owed; }));
+}
+
+// An operator who will not transmit any more: off is the way out, and nothing is sent on it.
+ULTRA_TEST(aStationThatOwesItsIdTurnsOffWithoutSendingIt) {
+    for (const bool asked : {false, true}) {
+        MidFile mid;
+        SimulatedStations& on = mid.on;
+        CHECK(on.a.abort(mid.error));
+        CHECK(on.runUntil(5.0, [&on] { return on.a.snapshot().ident_owed; }));
+        if (asked) CHECK(on.a.sendOwedIdent(mid.error));
+        const EventFeed::Reader told = on.a.events();
+        on.a.stop();
+        CHECK(on.runUntil(2.0, [&on] { return on.a.snapshot().power == Power::Off; }));
+        CHECK(std::ranges::count(*told, EventKind::Keyed, &Event::kind) == 0);
+        CHECK(!on.a.snapshot().ident_owed);
+        OperatorSettings narrow = on.a.settings();
+        narrow.band = Band::Narrow;
+        CHECK(on.a.configure(narrow, mid.error) && on.a.start(mid.error));
+        CHECK(!on.a.snapshot().ident_owed);
+    }
 }
 
 // The core takes no more commands: the stop does not wait for one.
