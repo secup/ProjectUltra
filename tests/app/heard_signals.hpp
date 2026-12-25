@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "app/heard_audio.hpp"
+#include "base/sample_time.hpp"
 #include "base/units.hpp"
 #include "sim/random.hpp"
 

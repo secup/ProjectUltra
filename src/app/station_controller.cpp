@@ -18,14 +18,6 @@ constexpr const char* kBusy = "the station is busy: try again";
 // Two seconds of the card's periods.
 constexpr std::size_t kHeardBlocks = 200;
 
-// From the last sample of its own signal the station gives the card to the first its radio hears.
-SampleTime deafAfter(const StationPlan& plan) {
-    const audio::KeyingTiming& keying = plan.station.keying;
-    return keying.output_latency +
-           audio::deafAfterBound(keying, static_cast<SampleTime>(plan.card.period_samples)) +
-           keying.input_latency;
-}
-
 std::optional<wire::Callsign> stationNamed(const std::string& text, std::string& error) {
     const std::optional<wire::Callsign> callsign = wire::makeCallsign(text);
     if (!callsign) error = "\"" + text + "\" is not a valid callsign";
@@ -37,12 +29,13 @@ std::optional<wire::Callsign> stationNamed(const std::string& text, std::string&
 // The card's callback is the station's.
 class StationController::Station final : public audio::CardCallback {
    public:
-    Station(const StationPlan& plan, HeardQueue& heard)
-        : core(plan.station), tap_(heard, deafAfter(plan)) {}
+    Station(const StationPlan& plan, HeardQueue& heard) : core(plan.station), tap_(heard) {}
     bool period(std::span<const float> heard, std::span<float> played) override {
-        const bool keyed = core.period(heard, played);
-        tap_.period(heard, core.transmitting());
-        return keyed;
+        const SampleTime first = core.now();
+        tap_.period(heard, [this, first](std::size_t i) {
+            return core.hears(first + static_cast<SampleTime>(i));
+        });
+        return core.period(heard, played);
     }
     engine::StationCore core;
 

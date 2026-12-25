@@ -9,7 +9,6 @@
 #include <span>
 
 #include "audio/spsc_queue.hpp"
-#include "base/sample_time.hpp"
 
 namespace ultra::app {
 
@@ -27,28 +26,24 @@ using HeardQueue = audio::SpscQueue<HeardBlock>;
 // The card's thread's end of the queue.
 class HeardTap {
    public:
-    // `deaf_after`: how long after its own transmission's last sample the card may still carry what
-    // the radio could not hear.
-    HeardTap(HeardQueue& queue, SampleTime deaf_after) : queue_(queue), deaf_after_(deaf_after) {}
+    explicit HeardTap(HeardQueue& queue) : queue_(queue) {}
 
-    void period(std::span<const float> heard, bool transmitting) {
-        if (transmitting) deaf_left_ = deaf_after_;
-        while (!heard.empty()) {
-            HeardBlock block;
-            block.count = std::min(heard.size(), block.samples.size());
-            std::ranges::copy(heard.first(block.count), block.samples.begin());
-            block.deaf = transmitting || deaf_left_ > 0;
-            block.gap = gap_;
-            if (!transmitting) deaf_left_ -= static_cast<SampleTime>(block.count);
-            heard = heard.subspan(block.count);
+    // `hears(i)`: whether the radio could hear when it gave the card heard[i]. A block is all of
+    // one kind.
+    template <typename Hears>
+    void period(std::span<const float> heard, const Hears& hears) {
+        std::size_t next = 0;
+        while (next < heard.size()) {
+            HeardBlock block{.deaf = !hears(next), .gap = gap_};
+            const std::size_t most = std::min(heard.size() - next, block.samples.size());
+            while (block.count < most && hears(next) != block.deaf)
+                block.samples.at(block.count++) = heard[next++];
             gap_ = queue_.pushSome(std::span(&block, 1)) == 0;
         }
     }
 
    private:
     HeardQueue& queue_;
-    SampleTime deaf_after_;
-    SampleTime deaf_left_ = 0;
     bool gap_ = true;  // nothing goes before a station's first audio
 };
 

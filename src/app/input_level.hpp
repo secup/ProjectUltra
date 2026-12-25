@@ -6,6 +6,7 @@
 #include <optional>
 
 #include "app/heard_audio.hpp"
+#include "base/sample_time.hpp"
 
 namespace ultra::app {
 

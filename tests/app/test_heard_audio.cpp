@@ -54,29 +54,36 @@ Outcome callOutcome(bool look) {
 }  // namespace
 
 ULTRA_TEST(aFullQueueDropsAudioAndSaysSo) {
+    const auto hears = [](std::size_t) { return true; };
     HeardQueue queue(3);
-    HeardTap tap(queue, 0);
+    HeardTap tap(queue);
     for (int k = 0; k < 5; ++k)
-        tap.period(std::vector<float>(480, static_cast<float>(k)), false);
+        tap.period(std::vector<float>(480, static_cast<float>(k)), hears);
     HeardBlock block;
     for (int k = 0; k < 3; ++k)
         CHECK(queue.tryPop(block) && block.samples.front() == static_cast<float>(k) &&
               block.gap == (k == 0));
     CHECK(!queue.tryPop(block));
-    tap.period(std::vector<float>(700, 9.0F), false);  // a longer period goes in two blocks
+    tap.period(std::vector<float>(700, 9.0F), hears);  // a longer period goes in two blocks
     CHECK(queue.tryPop(block) && block.gap && block.count == 480);
     CHECK(queue.tryPop(block) && !block.gap && block.count == 220);
 }
 
-ULTRA_TEST(theAudioIsDeafUntilTheRadioHearsAgain) {
+ULTRA_TEST(aBlockEndsWhereTheRadioStopsOrStartsHearing) {
     HeardQueue queue(10);
-    HeardTap tap(queue, 960);
-    const std::vector<float> period(480, 0.1F);
-    for (const bool transmitting : {false, true, false, false, false})
-        tap.period(period, transmitting);
+    HeardTap tap(queue);
+    std::vector<float> period(480);
+    for (std::size_t i = 0; i < period.size(); ++i)
+        period[i] = static_cast<float>(i);
+    tap.period(period, [](std::size_t i) { return i < 100 || i >= 350; });
     HeardBlock block;
-    for (const bool deaf : {false, true, true, true, false})
-        CHECK(queue.tryPop(block) && block.deaf == deaf);
+    std::size_t first = 0;
+    for (const std::size_t end : {100U, 350U, 480U}) {
+        CHECK(queue.tryPop(block) && block.deaf == (end == 350) && block.count == end - first);
+        CHECK(block.samples.front() == static_cast<float>(first));
+        first = end;
+    }
+    CHECK(!queue.tryPop(block));
 }
 
 // The same call twice, once with nobody taking the audio.

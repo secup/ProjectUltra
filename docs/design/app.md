@@ -224,8 +224,8 @@ it, or on anything computed for it.
   radio turned up in mid-session shows a bright picture until the old floor is 30 s past.
 - **The band** is marked at the outer edges of its first and last OFDM carriers (`carriedSpan`, from
   `phy::ofdmOf`).
-- **The station's own transmission**, and the time its radio takes to hear again (`deafAfter`), is a
-  plain dark red, and counts for neither the floor nor the level.
+- **The station's own transmission**, and the time its radio takes to hear again (`StationCore::hears`), is
+  a plain dark red, and counts for neither the floor nor the level.
 - **`InputLevel`** is the one absolute reading: the peak against the card's full scale, a warning
   for two seconds once a sample reaches it, and one after a second of exact zeros.
 - **The pixels** (`paintRow`, `WaterfallPanel`): the texture has one pixel for each of the
