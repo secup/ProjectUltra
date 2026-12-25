@@ -83,4 +83,20 @@ ULTRA_TEST(whatIsOnTheAirIsSaid) {
     CHECK(airText(air) == "receiving");
 }
 
+ULTRA_TEST(aFrameSentAgainIsSaidSo) {
+    const monitor::Heard heard{
+        .at = 0,
+        .band = Band::Wide,
+        .proven = true,
+        .snr_db = 20.0,
+        .cfo_hz = 0.0,
+        .what = monitor::DataHeard{
+            .header = {.seq = 13, .offset = 0, .from_origin = 0, .move_epoch = 0},
+            .turn = 0,
+            .bytes = 854,
+            .rung = RungCode{5},
+            .again = true}};
+    CHECK(whatText(heard) == "frame 13 again, 854 bytes");
+}
+
 }  // namespace ultra::app

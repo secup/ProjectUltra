@@ -36,6 +36,8 @@ struct DataHeard {
     std::size_t bytes;
     // None for one received before its key was known, and opened by it now.
     std::optional<RungCode> rung;
+    // It brought no new byte: a resend of what was read, or the copy that fills a short tail.
+    bool again;
 };
 // A frame or member that was not read; `rung` where it was a burst's DATA.
 struct Unread {
@@ -125,7 +127,10 @@ struct CallRecord {
     std::optional<wire::Callsign> callee_sign{};
     SampleTime first;
     SampleTime last;
-    std::size_t frames_read = 0;  // DATA, copies included
+    // DATA frames that brought bytes not read before, so each frame once, however often it was
+    // sent.
+    std::size_t frames_read = 0;
+    // Members of its bursts not read; a copy or a resend may have brought their bytes since.
     std::size_t frames_missed = 0;
     std::size_t acks = 0;
     std::vector<StreamRecord> streams{};  // one a turn that sent anything heard

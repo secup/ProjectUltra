@@ -75,20 +75,31 @@ void Ear::noteSender(wire::StationHash sender, SampleTime start) {
     sender_ = sender;
 }
 
-// The window the burst's own sender searches (engine::DataSender), except that an unknown
-// deaf-after leaves every one a station may announce.
-void Ear::expectAck(const HeardBurst& burst, std::vector<std::uint32_t> keys, double cfo_hz) {
+Ear::AnswerWindows Ear::answerWindows(const HeardBurst& burst) const {
     link::ReplyWindow window = link::replyWindow(burst.end, burst.deaf_after.value_or(0));
     if (!burst.deaf_after)
         window.latest = link::replyWindow(burst.end, session::kMaxDeafAfter).latest;
-    std::optional<rx::AckStarts> late;
+    AnswerWindows windows{.first = window, .late = std::nullopt};
     const std::size_t full = engine::streamWindow(band_, burst.rung, burst.payload.value_or(0));
     if (isOfdm(*rungOfCode(burst.rung)) && !burst.opens_call && burst.members < full) {
         const SampleTime by = engine::dataBurstSamples(band_, burst.rung, full) -
                               engine::dataBurstSamples(band_, burst.rung, burst.members);
-        late = syncStarts({.earliest = window.earliest + by, .latest = window.latest + by});
+        windows.late = {.earliest = window.earliest + by, .latest = window.latest + by};
     }
-    const rx::AckStarts first = syncStarts(window);
+    return windows;
+}
+
+AirSpan Ear::answerSlot(const HeardBurst& burst) const {
+    const link::ReplyWindow window = answerWindows(burst).first;
+    return {.start = window.earliest,
+            .end = window.latest + tx::ackShapeFor(band_, burst.rung).rendered_samples};
+}
+
+void Ear::expectAck(const HeardBurst& burst, std::vector<std::uint32_t> keys, double cfo_hz) {
+    const AnswerWindows windows = answerWindows(burst);
+    std::optional<rx::AckStarts> late;
+    if (windows.late) late = syncStarts(*windows.late);
+    const rx::AckStarts first = syncStarts(windows.first);
     acks_.expect(
         {.from = first.from,
          .to = first.to,

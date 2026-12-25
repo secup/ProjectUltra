@@ -50,7 +50,10 @@ class CallBook {
 struct Placed {
     std::vector<link::FoundItem> items;
     std::vector<link::DescribedItem> described;
+    bool again;  // every byte of it was held before
 };
+// Something of the call was heard at `at`. One given up for lost goes on.
+void noteEvidence(CallRecord& record, SampleTime at);
 // Places a DATA payload, opened under `key`, in its turn's stream; what it completed.
 Placed place(Call& call, const PathKey& key, const wire::DataFrame& frame);
 

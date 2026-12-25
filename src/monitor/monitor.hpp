@@ -18,10 +18,12 @@
 #include "monitor/block_judge.hpp"
 #include "monitor/call_book.hpp"
 #include "monitor/ear.hpp"
+#include "monitor/explained.hpp"
 #include "monitor/heard.hpp"
 #include "monitor/key_ring.hpp"
 #include "monitor/key_search.hpp"
 #include "monitor/newest_points.hpp"
+#include "monitor/sender_cfos.hpp"
 
 namespace ultra::monitor {
 
@@ -66,10 +68,6 @@ class Monitor {
         UnopenedBlocks unopened;
         Burst burst;
     };
-    struct SenderCfo {
-        wire::StationHash station;
-        double cfo_hz;
-    };
 
     void push(std::span<const float> audio, bool received, std::vector<Heard>& heard);
     void step(std::span<const float> audio, bool received, std::vector<Heard>& heard);
@@ -86,6 +84,9 @@ class Monitor {
     void takeData(Side& side, const rx::RxEvent& event, std::vector<Heard>& heard);
     void takeUnread(Side& side, const rx::RxEvent& event, std::vector<Heard>& heard);
     void takeAck(Side& side, const rx::AckEvent& event, std::vector<Heard>& heard);
+    // The side's burst as `event`, one of its frames, places it.
+    HeardBurst heardBurst(const Side& side, const rx::RxEvent& event) const;
+    void explain(const Side& side, const rx::RxEvent& first);
     void endBurst(Side& side, const rx::RxEvent& last);
     // A DATA block sealed under `key`, heard as `base` says; read late where `rung` is none.
     void deliver(PathKey key, std::span<const std::uint8_t> info, std::optional<RungCode> rung,
@@ -93,12 +94,9 @@ class Monitor {
     // The blocks set aside that a key now held opens.
     void openLate(Side& side, std::vector<Heard>& heard);
     void end(Call& call, CallEnd how, Heard base, std::vector<Heard>& heard);
-    static void noteEvidence(CallRecord& record, SampleTime at);
     void noteNames(CallRecord& record, const wire::ControlFrame& frame,
                    const std::optional<PathKey>& held);
     void nameCallee(CallRecord& record, const PathKey& key) const;
-    void noteCfo(wire::StationHash station, double cfo_hz);
-    std::optional<double> cfoOf(wire::StationHash station) const;
 
     KeyRing keys_;
     SeqSearch seqs_;
@@ -106,7 +104,8 @@ class Monitor {
     CallBook book_;
     std::array<Side, kBands.size()> sides_;
     AirWatch air_;
-    std::vector<SenderCfo> cfos_;  // the latest heard last
+    Explained explained_;
+    SenderCfos cfos_;
     SampleTime now_ = 0;
     std::vector<rx::RxEvent> frames_;
     std::vector<rx::AckEvent> acks_;

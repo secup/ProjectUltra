@@ -193,7 +193,8 @@ One receiver a band: `rx` takes a chirp's mark in either order, since a listener
   - `Listener` is the thread. The card's callback copies each period into a queue of ten seconds and
     never waits. What does not fit is lost and counted, and silence stands for it, so what follows
     keeps its time.
-  - `HeardList` holds the lines, calls and stations in UTC, bounded. A name that comes late goes to
+  - `HeardList` holds the lines, calls and stations in UTC, bounded. The lines stand by their time on
+    the air: a frame is decided on seconds after others that began later. A name that comes late goes to
     its item. UTC is read off this computer's clock at each look, so the card's drift does not add up.
   - `NamesFile` is the remembered callsigns, one a line, written when one is learned and at the end. A
     line that is no callsign is left out and told; the file is then kept under another name before
@@ -209,6 +210,18 @@ One receiver a band: `rx` takes a chirp's mark in either order, since a listener
 ## Needed elsewhere
 
 - `engine`: `readRecording` moved. `audio`: capture without playback.
+- **What is not a transmission.** A tone ACK looks like a weak chirp to the detector often enough to
+  fill a list (sync.md), up to half a second before the ACK and 33 dB or more under it, and nothing in the
+  sweep tells the two apart. `Explained` holds the air that was read: frames, bursts to their
+  computed end, and the ACK behind each burst, by its own span where it was read, else by the slot it
+  must lie in. A chirp with no frame behind it that starts there, or lies there by half, is not told.
+  Over 45 clean calls a band at 20 dB, 0.8 h wideband and 0.7 h at 500 Hz, it took 30 and 39 such
+  lines away and left none [M]. No level is asked, so a weak station outside a call's transmissions is told as before. One whose
+  chirp starts in the slot of an ACK that was not read is not: some three seconds, six where the
+  call's opening was missed.
+- **A frame sent again** brings no new byte: a resend of one that was read, or the copy that fills a
+  short tail. It is told as "frame 13 again", and `frames_read` counts each frame once.
+  `frames_missed` counts the members of its bursts that were not read, whatever came later.
 - **What cannot be read.** `AirWatch` holds the frequency's sensor
   ([rx.md](rx.md#is-the-frequency-in-use)) against what the receivers read. A signal that went on
   for 5 s with no frame under way is told as "on the air for 15 s, not readable: 1200 Hz, 20 dB over

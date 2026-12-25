@@ -93,6 +93,11 @@ std::optional<std::size_t> totalOf(const PathKey& key) {
 
 }  // namespace
 
+void noteEvidence(CallRecord& record, SampleTime at) {
+    record.last = std::max(record.last, at);
+    if (record.end == CallEnd::Lost) record.end.reset();
+}
+
 Placed place(Call& call, const PathKey& key, const wire::DataFrame& frame) {
     CallRecord& record = call.record;
     const auto known = std::ranges::find_if(record.streams, [&](const StreamRecord& s) {
@@ -106,7 +111,8 @@ Placed place(Call& call, const PathKey& key, const wire::DataFrame& frame) {
     StreamRecord& told = record.streams[index];
     link::ItemSearch& stream = call.streams[index];
     stream.add(frame.header.offset, frame.payload);
-    Placed placed{.items = stream.take(), .described = stream.takeDescribed()};
+    const bool again = !frame.payload.empty() && stream.heldBytes() == told.held;
+    Placed placed{.items = stream.take(), .described = stream.takeDescribed(), .again = again};
     told.held = stream.heldBytes();
     told.holes = stream.holes();
     if (!told.total) told.total = totalOf(key);
