@@ -172,8 +172,11 @@ void View::header() {
         const float dial_at = controls_at - (dial ? em(kDialWidth) : 0.0F);
         ImGui::BeginGroup();
         const float room = dial_at - ImGui::GetCursorPosX() - em(1.0F);
+        // Close under its title, or two lines of the detail would not fit the header.
+        ImGui::PushStyleVarY(ImGuiStyleVar_ItemSpacing, style.ItemSpacing.y / 4.0F);
         fitted(headline.text, 1.9F, room, 1);
         fitted(headline.detail, 1.0F, room, 2);
+        ImGui::PopStyleVar();
         ImGui::EndGroup();
         if (dial) {
             ImGui::SameLine(dial_at);
