@@ -74,7 +74,9 @@ ULTRA_TEST(ofManySavesOfANewFileOneWins) {
         });
     for (std::thread& saver : savers)
         saver.join();
-    CHECK(std::ranges::count(saved, Saved::Yes) == 1);
+    const auto winners = std::ranges::count(saved, Saved::Yes);
+    CHECK(winners == 1);
+    if (winners != 1) return;
     const auto winner = std::ranges::find(saved, Saved::Yes) - saved.begin();
     const std::vector<std::uint8_t>& won = contents.at(static_cast<std::size_t>(winner));
     CHECK(contentOf(file.path()) == std::string(won.begin(), won.end()));
@@ -83,7 +85,7 @@ ULTRA_TEST(ofManySavesOfANewFileOneWins) {
 #if !defined(_WIN32)
 // A disk that takes no more, as a limit on a file's size: the old file stays, and nothing partial.
 ULTRA_TEST(aSaveTheDiskCannotHoldLeavesTheFolderAsItWas) {
-    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "ultra_full_disk";
+    const std::filesystem::path folder = scratchFolder() / "ultra_full_disk";
     std::filesystem::create_directory(folder);
     const ScratchFile old("ultra_full_disk/old.bin");
     const ScratchFile fresh("ultra_full_disk/new.bin");

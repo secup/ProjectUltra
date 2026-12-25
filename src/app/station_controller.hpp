@@ -38,7 +38,8 @@ struct StationSnapshot {
     std::uint64_t underruns = 0;  // transmissions cut short or late: any is this machine's fault
     std::string fault;            // why the station stopped, unasked; empty: it did not
     // The radio does not answer its switch and may be transmitting: every frontend says so above
-    // all else. It stands past the station's end, until the radio is released.
+    // all else. It stands past the station's end: then only the operator's word ends it
+    // (radioIsReleased), and no station starts before that.
     bool may_transmit = false;
     std::optional<double> slowest_command_ms;  // of the keying, once one was timed
     bool recording = false;  // everything heard and played goes to the operator's folder
@@ -74,7 +75,8 @@ class StationController {
     void stop();
     void stopAtOnce();
 
-    // The operator has seen to a radio the station could not release.
+    // The operator's word, and never a frontend's own conclusion: the radio that the station, now
+    // off, could not release does not transmit.
     void radioIsReleased();
 
     // Queues a message or a file for `to`: its next call takes it. The station may be off.

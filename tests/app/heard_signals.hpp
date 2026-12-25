@@ -40,15 +40,16 @@ inline void addTone(std::span<float> audio, double hz, double amplitude) {
     addSweep(audio, hz, hz, amplitude);
 }
 
-// Gives `taker` the audio as the card's thread would; `gap`, as if some was lost before it.
+// Gives `taker` the audio as the card's thread would; `after`: what it comes after.
 template <typename Taker>
-void hear(Taker& taker, std::span<const float> audio, bool deaf = false, bool gap = false) {
+void hear(Taker& taker, std::span<const float> audio, Sound sound = Sound::Received,
+          After after = After::TheLastBlock) {
     while (!audio.empty()) {
-        HeardBlock block{.deaf = deaf, .gap = gap};
+        HeardBlock block{.sound = sound, .after = after};
         block.count = std::min(audio.size(), block.samples.size());
         std::ranges::copy(audio.first(block.count), block.samples.begin());
         audio = audio.subspan(block.count);
-        gap = false;
+        after = After::TheLastBlock;
         taker.take(block);
     }
 }

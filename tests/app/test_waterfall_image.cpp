@@ -20,15 +20,14 @@ double lightnessOf(const Rgba& colour) {
 }  // namespace
 
 ULTRA_TEST(waterfallColoursGrowLighterWithTheLevel) {
-    double before = lightnessOf(levelColour(kDarkestDb));
-    for (int step = 1; step <= 36; ++step) {
-        const float part = static_cast<float>(step) / 36.0F;
-        const double lightness = lightnessOf(levelColour(std::lerp(kDarkestDb, kLightestDb, part)));
-        CHECK(lightness > before);
-        before = lightness;
-    }
+    for (const auto colour : {colourOf, sentColourOf})
+        for (int step = 1; step <= 36; ++step)
+            CHECK(lightnessOf(colour(static_cast<float>(step) / 36.0F)) >
+                  lightnessOf(colour(static_cast<float>(step - 1) / 36.0F)));
     CHECK(levelColour(-50.0F) == levelColour(kDarkestDb));
     CHECK(levelColour(90.0F) == levelColour(kLightestDb));
+    CHECK(sentLevelColour(kDarkestSentDb) == sentColourOf(0.0F));
+    CHECK(sentLevelColour(kLightestSentDb) == sentColourOf(1.0F));
 }
 
 // A carrier's row at one and at two pixels a point: lightest where the carrier is, and no steps.
@@ -54,10 +53,10 @@ ULTRA_TEST(waterfallRowIsSmoothAtAnyWidth) {
     }
 }
 
-ULTRA_TEST(waterfallRowShowsOwnTransmissionAndWhatIsNotThere) {
+ULTRA_TEST(waterfallRowShowsWhatWasNotHeardAndWhatIsNotThere) {
     Spectrum spectrum(Band::Wide);
     hear(spectrum, noiseOf(1.0, 0.01));
-    hear(spectrum, noiseOf(1.0, 0.01, 2), true);
+    hear(spectrum, noiseOf(1.0, 0.01, 2), Sound::NotHeard);
     std::vector<Rgba> row(300);
     paintRow(spectrum, static_cast<double>(spectrum.count()) - 1.5, row);
     CHECK(std::ranges::count(row, kDeafColour) == 300);

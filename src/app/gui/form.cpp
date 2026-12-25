@@ -4,8 +4,26 @@
 #include <imgui_stdlib.h>
 
 #include "app/gui/style.hpp"
+#include "app/words.hpp"
 
 namespace ultra::app::gui {
+
+bool beginForm(const char* id) {
+    if (!ImGui::BeginTable(id, 2)) return false;
+    ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed, em(12.0F));
+    ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
+    return true;
+}
+
+void endForm() {
+    ImGui::EndTable();
+}
+
+bool beginTiming(const char* id, bool& open) {
+    ImGui::SetNextItemOpen(open);
+    open = ImGui::CollapsingHeader("Timing");
+    return open && beginForm(id);
+}
 
 void formLabel(const char* text) {
     ImGui::TableNextRow();
@@ -53,6 +71,22 @@ void formNumber(const char* text, double& value, const char* format) {
     ImGui::SetNextItemWidth(em(8.0F));
     ImGui::InputDouble("##value", &value, 0.0, 0.0, format);
     ImGui::PopID();
+}
+
+void formTime(const char* text, double& ms, double usual_ms) {
+    formNumber(text, ms, "%.0f ms");
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    quietText("Usually " + numberText(usual_ms, 0) + " ms");
+}
+
+void formTime(const char* text, std::optional<double>& ms, double first, const char* usual) {
+    const bool noted = !ms;  // in the field's place already
+    formOptional(text, ms, "%.0f ms", first, usual);
+    if (noted) return;
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    quietText(usual);
 }
 
 void formOptional(const char* text, std::optional<double>& value, const char* format, double first,

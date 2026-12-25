@@ -130,7 +130,8 @@ endforeach()
 # The window's main states, drawn in memory over simulated stations.
 if(TARGET ultra_window)
   add_executable(gui_pictures ${CMAKE_CURRENT_SOURCE_DIR}/gui/pictures.cpp
-                              ${CMAKE_CURRENT_SOURCE_DIR}/gui/operator_pictures.cpp)
+                              ${CMAKE_CURRENT_SOURCE_DIR}/gui/operator_pictures.cpp
+                              ${CMAKE_CURRENT_SOURCE_DIR}/gui/settings_pictures.cpp)
   target_include_directories(gui_pictures PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(gui_pictures PRIVATE ultra_window ultra_sim)
   ultra_apply_standards(gui_pictures)

@@ -1,7 +1,7 @@
 #pragma once
 
-// The heard audio as a waterfall's lines: a picture for the operator, that nothing decides on
-// (docs/design/app.md, The waterfall).
+// The audio heard and sent as a waterfall's lines: a picture for the operator, that nothing decides
+// on (docs/design/app.md, The waterfall).
 
 #include <array>
 #include <cstddef>
@@ -17,12 +17,13 @@
 
 namespace ultra::app {
 
-// In dB over the noise floor.
+// In dB: over the noise floor where received, against a carrier at the transmission's peak where
+// sent.
 using SpectrumLevels = std::array<float, kSpectrumBins>;
 
 struct SpectrumLine {
     SpectrumLevels levels{};
-    bool deaf = false;  // the station's own transmission reaches into it: it has no levels
+    Sound sound = Sound::NotHeard;  // and then it has no levels
 };
 
 // The audio a band's OFDM carriers fill.
@@ -40,44 +41,58 @@ class Spectrum {
 
     // The band the station listens on. Its noise is the floor every level is over.
     void listenOn(Band band);
+    // The transmission's peak as a fraction of full scale, which sent levels are against.
+    void sendAt(double peak);
     void take(const HeardBlock& block);
 
     // Lines made so far, each 0.15 s after its audio: it is calmed by those around it
     // (speckle.hpp). The last kKept of them can be read, line `n` for n < count().
     std::uint64_t count() const { return count_; }
     const SpectrumLine& line(std::uint64_t n) const { return lines_.at(n % kKept); }
-    // Whether the newest line is the station's own transmission.
-    bool deaf() const { return count_ != 0 && line(count_ - 1).deaf; }
+    // Whose sound the newest line is; Received before any.
+    Sound newest() const { return count_ == 0 ? Sound::Received : line(count_ - 1).sound; }
     // How much of the next line's audio is in, 0 to 1: what lets a picture move between lines.
     double nextLine() const;
-    // The last moments' levels, averaged.
-    const SpectrumLevels& average() const { return average_; }
+    // The last moments' levels, averaged: of what the station sends while it does, or else of what
+    // it receives.
+    const SpectrumLevels& average() const {
+        return (newest() == Sound::Sent ? sent_ : received_).levels;
+    }
 
    private:
-    // A line over the floor, before it is calmed.
+    // A line against its reference, before it is calmed.
     struct Raw {
         SpectrumPowers power{};
-        bool deaf = false;
+        Sound sound = Sound::NotHeard;
+    };
+    struct Average {
+        SpectrumPowers mean{};
+        SpectrumLevels levels{};
     };
 
+    void forgetInput();
+    Sound windowSound() const;
     void transform();
     void makeRaw();
     void makeLine();
+    void average(Sound sound, const SpectrumPowers& power, double step);
     void trackFloor(const SpectrumPowers& power);
 
     dsp::Fft fft_{kSpectrumFft};
     std::vector<float> window_;
     SpeckleFilter speckle_;
     std::vector<float> pending_;  // the next transform's samples, and those after it
-    std::size_t deaf_until_ = 0;  // how far into pending_ this station's transmission reaches
+    std::vector<Sound> sounds_;   // whose each of them is
     std::vector<dsp::Complex> work_;
-    std::deque<SpectrumPowers> recent_;  // the transforms a line averages
-    std::size_t hops_ = 0;               // transforms since the last line
+    std::deque<SpectrumPowers> recent_;  // the transforms a line averages, all of one sound
+    Sound recent_sound_ = Sound::NotHeard;
+    std::size_t hops_ = 0;  // transforms since the last line
     Band band_;
     std::deque<double> medians_;  // each line's median power in the band, in dB
     double floor_db_ = 0.0;
-    SpectrumPowers mean_{};  // over the floor
-    SpectrumLevels average_{};
+    double sent_reference_ = 0.0;  // the power of a carrier at the transmission's peak
+    Average received_;
+    Average sent_;
     std::deque<Raw> raw_;  // the lines around the next
     std::vector<SpectrumLine> lines_;
     std::uint64_t count_ = 0;
