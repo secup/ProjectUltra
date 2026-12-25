@@ -369,6 +369,8 @@ the burst sender's report is in air time, rx's stream in capture positions (inpu
 ```
 w         = turns.sent(report.frame_end)
 from, to  = tx::ackSyncOfAudioStart(w.earliest) + I, tx::ackSyncOfAudioStart(w.latest) + I
+from      = min(from, tx::ackSyncOfAudioStart(where this station hears again) + I)   (a peer quicker
+            than its settings say answers early; the word's key says whose it is)
 shape     = tx::ackShapeFor(the call's band, the burst's rung)   (window.code = shape.code)
 ack_end   = event.start - I + shape.sync_to_end
 missed    = turns.missed(shape.rendered_samples)

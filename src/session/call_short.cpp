@@ -271,7 +271,7 @@ void CallControl::shortSent(const TakenJob& taken, const Sent& sent) {
     }
     if (kind == ControlJob::CallSignature && short_ == ShortStep::Calling) {
         callee_ident_until_ = closing;
-        answer_window_ = AnswerWindow{sent.frame_end + announced, deadline, peer_};
+        answer_window_ = AnswerWindow{sent.frame_end, deadline, peer_};
         deadline_ = deadline;
     }
     if (kind == ControlJob::AnswerSignature && short_ == ShortStep::Answering)

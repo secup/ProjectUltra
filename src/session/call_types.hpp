@@ -90,7 +90,9 @@ struct HeardFirstBurst {
 };
 
 // Where a short caller expects the answer signature: its chirp starting in [from, to], from the
-// callee (the receiver pins its hash).
+// callee (the receiver pins its hash). From its own frame's end, not the announced deaf-after past
+// it: a callee whose sound path is quicker than its settings say answers early, and the signature
+// says whose it is.
 struct AnswerWindow {
     SampleTime from;
     SampleTime to;

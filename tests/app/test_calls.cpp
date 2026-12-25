@@ -148,22 +148,27 @@ ULTRA_TEST(whatIsDeletedDuringACallKeptOpenIsNeverSentAndTheRestOnce) {
     CHECK(receivedBy(on.a) == Texts({"one", "three", "four"}) && delivered(on.b));
 }
 
-// No program can read a card's latency. Unset, the station must not count on more than there is, or
-// it answers before the other one listens.
-ULTRA_TEST(aCallNeedsNoLatencySetWhereTheCardsAreQuick) {
+namespace {
+
+// Two stations with no latency set, `periods` card periods (10 ms) from one program to the other:
+// one text delivered within `limit` periods.
+void callsAcross(std::size_t periods, Band band, int limit) {
     constexpr std::size_t kPeriod = 480;
-    constexpr std::size_t kOneWay = 5 * kPeriod;  // from one program to the other: 50 ms
+    const std::size_t one_way = periods * kPeriod;
     struct Side {
         SimulatedComputer computer;
         StationController station;
         std::vector<float> heard = std::vector<float>(kPeriod);
         std::vector<float> played = std::vector<float>(kPeriod);
-        std::deque<float> cable = std::deque<float>(kOneWay, 0.0F);  // out of this one
+        std::deque<float> cable;  // out of this one
 
-        Side(const char* callsign, std::uint64_t seed)
-            : computer(seed), station(settingsOf(callsign), computer.machine()) {}
-        static OperatorSettings settingsOf(const char* callsign) {
+        Side(const char* callsign, std::uint64_t seed, std::size_t samples, Band band)
+            : computer(seed),
+              station(settingsOf(callsign, band), computer.machine()),
+              cable(samples, 0.0F) {}
+        static OperatorSettings settingsOf(const char* callsign, Band band) {
             OperatorSettings settings = operatorOf(callsign);
+            settings.band = band;
             settings.input_latency_ms.reset();
             settings.output_latency_ms.reset();
             return settings;
@@ -176,18 +181,41 @@ ULTRA_TEST(aCallNeedsNoLatencySetWhereTheCardsAreQuick) {
             station.update();
         }
     };
-    Side a("VE2ABC", 1);
-    Side b("W1AW", 1001);
+    Side a("VE2ABC", 1, one_way, band);
+    Side b("W1AW", 1001, one_way, band);
     std::string error;
     CHECK(a.station.start(error) && b.station.start(error));
     queueText(a.station, "W1AW", "quick");
     CHECK(a.station.call("W1AW", error));
-    // A short call takes some 10 s; one whose answer was refused goes on for 20 more.
-    for (int k = 0; k < 1500 && !delivered(a.station); ++k) {
+    for (int k = 0; k < limit && !delivered(a.station); ++k) {
         a.period(b.cable);
         b.period(a.cable);
     }
     CHECK(delivered(a.station) && receivedBy(b.station) == Texts{"quick"});
+}
+
+}  // namespace
+
+// No program can read a card's latency. Unset, a call goes through at once from the quickest cards
+// there can be to slow ones: a short call takes some 10 s, one whose answer was refused 20 more.
+ULTRA_TEST(aCallNeedsNoLatencySetOnTheQuickestCards) {
+    callsAcross(1, Band::Wide, 1500);
+}
+
+ULTRA_TEST(aCallNeedsNoLatencySetOnQuickCards) {
+    callsAcross(3, Band::Wide, 1500);
+}
+
+ULTRA_TEST(aCallNeedsNoLatencySetOnSlowCards) {
+    callsAcross(15, Band::Wide, 1500);
+}
+
+ULTRA_TEST(aNarrowCallNeedsNoLatencySetOnTheQuickestCards) {
+    callsAcross(1, Band::Narrow, 3000);
+}
+
+ULTRA_TEST(aNarrowCallNeedsNoLatencySetOnSlowCards) {
+    callsAcross(15, Band::Narrow, 3000);
 }
 
 }  // namespace ultra::app

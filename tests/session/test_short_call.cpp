@@ -152,6 +152,28 @@ ULTRA_TEST(anUnansweredShortCallFallsBackToTheFullConnect) {
     CHECK(next && window && next->start > window->to);
 }
 
+// The callee's sound path is quicker than its settings say: its answer comes before the deaf-after
+// this station announced has passed, and counts.
+ULTRA_TEST(anAnswerBeforeItsPlaceIsTaken) {
+    Station a = shortStation("VE2ABC", 1);
+    Station b = shortStation("W1AW", 2);
+    b.control.takeCalls(Answering::Automatic);
+    a.control.call(callsignOf("W1AW"));
+    const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
+    CHECK(hearSignatureAt(b.control, signatureOf(call, wire::SignatureKind::Call, b.hash, kFrame3),
+                          kNoReading));
+    const OnAir answer = b.transmit(call.end, wire::kNoStation).value_or(OnAir{});
+    std::optional<HeardSignature> early =
+        signatureOf(answer, wire::SignatureKind::Answer, b.hash, kFrame4);
+    CHECK(early && early->start > call.end + 1);
+    if (!early) return;
+    early->start = call.end + 1;
+    CHECK(hearSignatureAt(a.control, early, kNoReading));
+    CHECK(!a.control.answerWindow());
+    const std::optional<OnAir> next = nextFrame(a, call.end, b.hash);
+    CHECK(next && next->decoded && std::holds_alternative<wire::ShortConnect>(next->frame.body));
+}
+
 ULTRA_TEST(aRepeatedSignatureKeepsTheDialledSizeForFrameThree) {
     CallSettings settings = settingsFor("VE2ABC", 1);
     settings.short_attempts = 2;
