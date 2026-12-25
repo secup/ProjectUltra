@@ -26,6 +26,10 @@ constexpr SampleTime kLongestPoll = kLinkLostSamples / 3;
 
 }  // namespace
 
+SampleTime pollAfter(SampleTime idle) {
+    return std::clamp(idle, kShortestPoll, kLongestPoll);
+}
+
 // Items for the call's peer, once it has proven the callsign they are queued under.
 bool StationCore::Impl::itemsForPeer() const {
     const auto& peer = calls->peerCallsign();
@@ -93,8 +97,7 @@ void StationCore::Impl::holdTurn(SampleTime from) {
         hangUpCall(false);
         return;
     }
-    if (turns.maySendNext() && !poll_at)
-        poll_at = from + std::clamp(from - content_at, kShortestPoll, kLongestPoll);
+    if (turns.maySendNext() && !poll_at) poll_at = from + pollAfter(from - content_at);
     if ((poll_at && from < *poll_at) || !turns.mayGrant(turn_decided)) return;
     const SampleTime next = std::max(from, calls->peerFreeAt());
     if (from < calls->namingOver() || calls->namesBeforeGrant(next, kLongestPoll)) return;

@@ -50,12 +50,22 @@ void StatusKeeper::noteHeard(std::span<const float> samples) {
     if (peak > peak_.load(std::memory_order_relaxed)) peak_.store(peak, std::memory_order_relaxed);
 }
 
+std::optional<CallWait> StationCore::Impl::callWait() const {
+    if (calls->state() != session::CallState::Calling || !calls->callUnsent()) return std::nullopt;
+    if (calls->disconnectQueued()) return CallWait{.why = CallWait::Why::CallClosing};
+    // What is still on the air may yet move the bound: its report does.
+    const std::optional<SampleTime> due = calls->nextJobAt();
+    if (!due || *due <= step_from + period_size) return std::nullopt;
+    return CallWait{.why = CallWait::Why::PeerMayAnswer, .until = due};
+}
+
 void StationCore::Impl::publishStatus() {
     StationStatus next{};
     next.call = calls->state();
     next.receiving = receiving;
     next.answering = calls->answering();
     if (sense) next.frequency = FrequencyStatus{watch.reading(), watch.waitingSince()};
+    next.call_waits = callWait();
     next.ident_owed = !closing && calls->owesIdent();
     if (next.call != session::CallState::Idle) {
         next.peer = calls->peer();

@@ -6,7 +6,10 @@
 
 #include "link/turn_timing.hpp"
 #include "session/call_control.hpp"
+#include "sync/chirp.hpp"
 #include "tx/control_tx.hpp"
+#include "tx/signature_tx.hpp"
+#include "wire/signature.hpp"
 
 namespace ultra::session {
 
@@ -85,6 +88,24 @@ void CallControl::leaveReplyTurn() {
     holdJobsUntil(callee_ident_until_);
 }
 
+// Not before its chirp was whole. From there on even a few symbols may do: a callee knows most bits
+// of a signature to it.
+bool mayHaveBeenRead(const TakenJob& taken, const Sent& sent) {
+    if (sent.whole) return true;
+    SampleTime frame = 0;
+    if (taken.kind == ControlJob::CallSignature)
+        frame = tx::signatureSamples(taken.band, wire::SignatureKind::Call);
+    else if (taken.kind == ControlJob::AnswerSignature)
+        frame = tx::signatureSamples(taken.band, wire::SignatureKind::Answer);
+    else if (taken.kind == ControlJob::Connect)
+        frame = CallControl::longFrameSamples(taken.band);
+    else
+        return true;
+    const SampleTime chirp =
+        2 * sync::sweepSpacingSamples(sync::chirpOf(taken.band, sync::ChirpLength::Full));
+    return frame - (sent.planned_end - sent.frame_end) > chirp;
+}
+
 bool CallControl::airFreeBy(SampleTime due, bool names_me) const {
     const bool committed = std::ranges::any_of(jobs_, [names_me](const QueuedJob& q) {
         return q.teardown && (!names_me || q.kind != ControlJob::Ident);
@@ -93,13 +114,6 @@ bool CallControl::airFreeBy(SampleTime due, bool names_me) const {
         return job.exchange != exchange_ || state_ == CallState::Idle;
     });
     return !committed && !on_air && airFreeAt() <= due;
-}
-
-// The Ident awaited after a Disconnect is that peer's alone, and its Connect carries its callsign
-// in the Ident's place (queue): the wait ends where the Connect's answer may start.
-// Its callsign, not its address: two stations can share one.
-void CallControl::endReturnIdentWait(const wire::Callsign& caller, SampleTime due) {
-    if (return_ident_.from == caller) return_ident_.until = std::min(return_ident_.until, due);
 }
 
 // A crossed caller may still owe a different short callee time to identify.

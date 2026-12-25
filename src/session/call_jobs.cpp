@@ -268,7 +268,36 @@ void CallControl::answerWithDisconnect(SampleTime not_before, const TurnKeeper& 
     left->clear_at = turns.grantsOver(longFrameSamples(left->job.band));
 }
 
+void CallControl::onDisconnect(const Heard& heard) {
+    const wire::ControlFrame& frame = heard.frame;
+    if (state_ == CallState::Idle || frame.from != peer_ || frame.seq != seq_) return;
+    // It takes no turn it was granted, a Grant still on the air included.
+    holds_.grantOver();
+    for (TakenJob& job : taken_)
+        job.grant.reset();
+    endExchange();
+    emit(CallEventKind::Disconnected);
+    state_ = CallState::Idle;
+    // The closer's Ident follows its Disconnect on the same key-down: this station's waits until
+    // the closer hears again after it.
+    holdJobsUntil(peerFreeAfter(disconnectKeyDownEnd(heard.band, heard.start + heard.samples)));
+    identifyAtEnd(0, kNoLatest, true);
+}
+
+bool CallControl::disconnectQueued() const {
+    return std::ranges::find(jobs_, ControlJob::Disconnect, &QueuedJob::kind) != jobs_.end();
+}
+
+void CallControl::sendDisconnectEarly(SampleTime not_before) {
+    const auto held = std::ranges::find(jobs_, ControlJob::Disconnect, &QueuedJob::kind);
+    if (held == jobs_.end()) return;
+    QueuedJob now = *held;
+    now.job.not_before = not_before;
+    jobs_.push_front(std::move(now));
+}
+
 void CallControl::dropDisconnect(bool peer_ended, SampleTime start_by) {
+    if (peer_ended) holds_.grantOver();
     const auto left = std::ranges::find(jobs_, ControlJob::Disconnect, &QueuedJob::kind);
     if (left == jobs_.end()) return;
     closing_ident_ = identBehind(*left, !peer_ended);

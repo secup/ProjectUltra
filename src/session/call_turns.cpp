@@ -90,7 +90,7 @@ void CallControl::turnSent(const TakenJob& taken, const Sent& sent) {
     if (!taken.grant) return;  // an Empty
     const SampleTime end = std::max(sent.frame_end, sent.planned_end);
     if (taken.exchange != exchange_)
-        holdJobsUntil(link::grantFence(end, *taken.grant));
+        holds_.holdForGrant(link::grantFence(end, *taken.grant));
     else
         turns_.grantSent(end, *taken.grant);
 }

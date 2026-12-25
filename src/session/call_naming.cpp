@@ -15,9 +15,11 @@ namespace ultra::session {
 // accepted Ident is the peer heard, like any of its control frames: the latest frame start the
 // engine's link-lost timer reads (engine.md, Activity is not progress).
 void CallControl::onIdent(const Heard& heard) {
+    const auto& proof = std::get<wire::Ident>(heard.frame.body);
+    // The one an ended call still waited for: the air is free from there on.
+    holds_.identHeard(proof.station, heard.start + heard.samples);
     const bool in_call = state_ == CallState::Answered || state_ == CallState::Connected;
     if (!in_call || heard.frame.from != peer_ || heard.frame.seq != seq_) return;
-    const auto& proof = std::get<wire::Ident>(heard.frame.body);
     if (peer_callsign_ && proof.station != *peer_callsign_) return;
     if (proof.peer && *proof.peer != settings_.me) return;
     // A public name constrains a required callsign item. Only the item releases provisional DATA.

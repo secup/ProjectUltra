@@ -122,7 +122,7 @@ void CallControl::hangUp(CallClose close) {
     const bool closes =
         connected && (close.ending == CallClose::Ending::Receiving || turns_.turn() == 0 ||
                       turns_.holds() || turns_.mayDecline(peer_free_at_));
-    peerBusyUntil(turns_.fence().value_or(0));
+    holds_.holdForGrant(turns_.fence().value_or(0));
     const TurnKeeper turns = turns_;
     leaveReplyTurn();
     endExchange();
@@ -188,7 +188,7 @@ void CallControl::onConnect(const Heard& heard) {
     const auto& request = std::get<wire::Connect>(frame.body);
     const SampleTime due =
         link::replyNotBefore(heard.start + heard.samples, samplesFromMs(request.deaf_after_ms));
-    endReturnIdentWait(request.caller, due);
+    holds_.calledBy(request.caller, due);
     // Its callsign decides where it is known: another station can share the address.
     const bool from_peer =
         frame.from == peer_ && peer_callsign_.value_or(request.caller) == request.caller;
@@ -294,18 +294,6 @@ void CallControl::onConnectAck(const Heard& heard) {
     emit(CallEventKind::Connected);
 }
 
-void CallControl::onDisconnect(const Heard& heard) {
-    const wire::ControlFrame& frame = heard.frame;
-    if (state_ == CallState::Idle || frame.from != peer_ || frame.seq != seq_) return;
-    endExchange();
-    emit(CallEventKind::Disconnected);
-    state_ = CallState::Idle;
-    // The closer's Ident follows its Disconnect on the same key-down: this station's waits until
-    // the closer hears again after it.
-    holdJobsUntil(peerFreeAfter(disconnectKeyDownEnd(heard.band, heard.start + heard.samples)));
-    identifyAtEnd(0, kNoLatest, true);
-}
-
 void CallControl::sent(const Sent& sent) {
     if (taken_.empty()) return;
     const TakenJob taken = taken_.front();
@@ -324,7 +312,8 @@ void CallControl::sent(const Sent& sent) {
     // cut short is not retried (a fault that persists would loop): the next end owes it.
     // The peer's own Ident may follow either: a redial waits until that is over.
     if (taken.kind == ControlJob::Disconnect || taken.answerable)
-        return_ident_ = {taken.peer, missedAnswerOver(taken.band, replyLatest(sent, announced_))};
+        holds_.awaitIdent(taken.peer, missedAnswerOver(taken.band, replyLatest(sent, announced_)),
+                          peer_deaf_after_);
     if (taken.kind == ControlJob::Disconnect) {
         if (!sent.whole) identifyAtEnd(sent.hears_again);
         return;
@@ -337,7 +326,7 @@ void CallControl::sent(const Sent& sent) {
     if (taken.kind == ControlJob::Ident && taken.exchange == exchange_)
         naming_.askEnds(namingAnswerOver(replyLatest(sent, announced_)));
     if (taken.exchange != exchange_) {
-        if (taken.kind == ControlJob::Connect && !taken.answered)
+        if (taken.kind == ControlJob::Connect && !taken.answered && mayHaveBeenRead(taken, sent))
             holdJobsUntil(missedAnswerOver(taken.band, replyLatest(sent, announced_)));
         if (state_ == CallState::Idle && taken.kind != ControlJob::Ident) identifyAtEnd(0);
         return;
@@ -357,6 +346,7 @@ void CallControl::sent(const Sent& sent) {
 
 void CallControl::advance(SampleTime decided_through) {
     expireWaiting(decided_through);
+    holds_.advance(decided_through);
     if (short_ != ShortStep::None && short_ != ShortStep::Accepting) {
         // After a first burst either answer may come: the tone ACK's window must have closed too.
         const bool ack_open = askingAfterBurst() && burst_answer_;

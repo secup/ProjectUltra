@@ -265,7 +265,7 @@ void CallControl::shortSent(const TakenJob& taken, const Sent& sent) {
                   kMaxDeafAfter, std::nullopt)  // its offer, if any, is unknown
             : 0;
     if (taken.exchange != exchange_) {
-        if (signature || kind == ControlJob::ShortConnect)
+        if ((signature || kind == ControlJob::ShortConnect) && mayHaveBeenRead(taken, sent))
             holdJobsUntil(std::max(closing, missedAnswerOver(taken.band, deadline)));
         return;
     }

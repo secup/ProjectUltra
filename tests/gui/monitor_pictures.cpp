@@ -203,7 +203,14 @@ void theOthersCall(Pictures& pictures) {
     };
     CHECK(until(60.0, idle));
     CHECK(air.b.sendFile("VE2ABC", "antenna.jpg", incompressible(14'000), error));
+    // Its short call goes unanswered, so a full one follows: only that names both to a third
+    // station before the data.
+    CHECK(air.a.setAnswering(session::Answering::Off, error));
     CHECK(air.b.call("VE2ABC", error));
+    // On the air for the last call's closing callsign, the short call and the full one.
+    for (const bool on_air : {true, false, true, false, true})
+        CHECK(until(60.0, [&] { return air.b.snapshot().transmitting == on_air; }));
+    CHECK(air.a.setAnswering(session::Answering::Automatic, error));
     // Its first burst is announced, and no member of it is read yet.
     CHECK(until(200.0, [&] { return desk.callStatus().rung.has_value(); }));
     CHECK(desk.constellation().latest() == nullptr);

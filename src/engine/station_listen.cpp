@@ -35,6 +35,12 @@ void StationCore::Impl::noteChannel(const RxItem& progress) {
     watch.note(current ? progress.channel : rx::ChannelReading{}, progress.receiving);
 }
 
+// Whether what no station waits for may key: a station that does not listen first keeps off a frame
+// it hears.
+bool StationCore::Impl::nobodyHeard() {
+    return sense ? watch.free(session::AirUse::Opens, step_from) : !receiving;
+}
+
 // Whether session's next job may key now. One that may not stays session's, except: a call that
 // waited its longest, or that receives nothing, fails, and a lone Ident goes back to being owed, so
 // that a call to this station finds nothing in its answer's way; it is asked for like the

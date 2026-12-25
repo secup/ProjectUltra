@@ -33,8 +33,10 @@ void StationCore::Impl::reportControl(const session::ControlJobInfo& info,
     emit(event);
     if (info.kind == session::ControlJob::ShortConnect) reportAsk(report);
     // The peer counts its link-lost time from a Grant it heard.
-    if (info.kind == session::ControlJob::TurnOver)
+    if (info.kind == session::ControlJob::TurnOver) {
         last_evidence = std::max(last_evidence, report.frame_end);
+        if (whoseTurn().state() == session::TurnState::Waiting) empty_end = report.frame_end;
+    }
 }
 
 // The key-downs Playout reported: each to its owner (session or the data sender), then FrameSent. A

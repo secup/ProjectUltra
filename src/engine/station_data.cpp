@@ -119,7 +119,11 @@ void StationCore::Impl::installSetups(SampleTime from, rx::FirstBurstId first) {
         data_dial = calls->dialNumber();
         data_turn = setup->turn;
         data_seq = setup->seq;
-        if (data_turn == 0) content_at = from;
+        // The answerer's setup stands from its answer's start, the caller's from the end.
+        if (data_turn == 0)
+            content_at = from + (setup->role == session::DataRole::Receiver
+                                     ? session::CallControl::longFrameSamples(data_band)
+                                     : 0);
         file_received = false;
         file_unidentified.reset();
         data_heard = false;
@@ -233,7 +237,9 @@ void StationCore::Impl::hangUpCall(bool operator_command) {
         !turns.holds() && !turns.mayDecline(std::max(step_from, calls->peerFreeAt()));
     const bool receives = data_rx && (operator_command || data_rx->mustClose());
     const bool granted = data_tx && turns.turn() != 0 && !link_lost;
-    if (own_call && mid_turn && (receives || granted)) {
+    // A turn just given away: the peer's word on it comes long before the grant's span ends.
+    const bool gave = data_rx && operator_command && turns.state() == session::TurnState::Granting;
+    if (own_call && (gave || (mid_turn && (receives || granted)))) {
         enterClosing();
         return;
     }

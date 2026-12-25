@@ -90,8 +90,9 @@ std::vector<fec::CodeSpec> controlCodes(std::optional<wire::ControlCode> short_c
 }
 
 rx::Expectation callExpectation(const AcceptanceRequest& request, const ReadingStation& station) {
-    const session::ControlCheck control(request.kind, station.me, request.peer, request.short_code,
-                                        request.keys);
+    session::ControlCheck control(request.kind, station.me, request.peer, request.short_code,
+                                  request.keys);
+    control.awaitIdent(request.ident_from);
     const session::SignatureCheck signatures(station.me, request.signature_calls,
                                              request.answer_from);
     rx::Expectation expectation{.accepts = control, .known = {}, .read_budget = station.budget};

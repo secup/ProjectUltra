@@ -28,7 +28,7 @@ void StationCore::Impl::keyWishedIdent(SampleTime take_until) {
         ident_wished_until.reset();
     } else if (!closing && mayKey(take_until) &&
                keysNow(std::max(calls->airFreeAt(), turn_held_until), take_until) &&
-               (sense ? watch.free(session::AirUse::Opens, step_from) : !receiving)) {
+               nobodyHeard()) {
         ident_wished_until.reset();
         calls->sendOwedIdent();
     }

@@ -231,7 +231,9 @@ void StationCore::Impl::identifyPrefix(DataOutcome& outcome, SampleTime at) {
 
 // The call's evidence, and whose turn it is: a burst read, or one an answer is due to.
 void StationCore::Impl::noteBurst(const DataOutcome& outcome, SampleTime air) {
-    if (outcome.evidence || outcome.ack) calls->turns().burstHeard();
+    if (outcome.evidence || outcome.ack) turnHeard();
+    // As the peer, which counts from the answer it hears, whatever that claims.
+    if (outcome.ack) content_at = std::max(content_at, outcome.ack->not_before);
     if (!outcome.evidence) return;
     noteEvidence(air);
     data_heard = true;

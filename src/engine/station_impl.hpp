@@ -64,6 +64,7 @@ struct StationCore::Impl {
     // The duty meter (station_duty.cpp): a key-down's audio on the air, then the reading at `now`.
     void meterKeyDown(const audio::KeyDownReport& report);
     void readDuty(SampleTime now);
+    std::optional<CallWait> callWait() const;
     void publishStatus();  // the frontend's snapshot, at the end of each control step
     void deliver(const rx::RxEvent& event, SampleTime at);
     void followAcceptance(SampleTime from);
@@ -131,8 +132,11 @@ struct StationCore::Impl {
     void enterClosing();
     void closingAnswered(const rx::AckEvent& event, std::uint32_t turn, SampleTime at);
     void endClosing();
+    session::TurnKeeper& whoseTurn() { return closing ? closing_turns : calls->turns(); }
+    void turnHeard();
+    void closeEarly(SampleTime take_until);
     bool closingHeard(const session::Heard& heard);
-    bool closingGranted(const wire::ControlFrame& frame, SampleTime end);
+    bool closingTurnWord(const wire::ControlFrame& frame, SampleTime end);
     bool deliverSignature(const rx::RxEvent& event,
                           const std::optional<wire::Signature>& signature);
     bool closingHolds(SampleTime decided_through);
@@ -182,6 +186,7 @@ struct StationCore::Impl {
     void traceSpan(const KeyedJob& job, const audio::KeyDownReport& report);
     void traceLateAck(const rx::AckEvent& event, SampleTime at);
     bool command(Command given);  // frontend: queues it and wakes control
+    bool nobodyHeard();
     void appendItem(const wire::Callsign& to, link::FileStream file);
     void dropQueued(const wire::Callsign& to);
     void dial(const wire::Callsign& to, std::uint32_t number, bool keep_open);
@@ -284,15 +289,17 @@ struct StationCore::Impl {
     std::atomic<SampleTime> frequency_from{0};  // the frontend's last change of frequency
     bool call_anyway = false;                   // the operator's word on the call being placed
     std::uint32_t aborted_cut = 0;              // the last abort carried out (Playout::cut)
-    // This station hung up where only the peer may start: session's call is over and its Disconnect
-    // held (station_close.cpp). A receiver stays, answering the call's bursts with Close; a sender
-    // in the peer's grant stays for its last burst's answer.
+    // This station hung up where only the peer may start (station_close.cpp): session's call is
+    // over, its side of the transfer stays for the peer's word, and its Disconnect is held.
     bool closing = false;
     std::uint16_t closing_seq = 0;  // the closing call's seq: its Disconnect's
     session::TurnKeeper closing_turns{session::DataRole::Receiver};  // whose turn it was
     std::optional<wire::Callsign> closing_peer;  // its peer's callsign, if known
     link::PeerTiming closing_timing{};
-    SampleTime closing_until = 0;  // the peer surely gave up (air time; fixed at the hang-up)
+    SampleTime closing_until = 0;        // the peer surely gave up (air time; fixed at the hang-up)
+    bool closing_between_polls = false;  // the turn's holder listens until its next Grant,
+    std::optional<SampleTime> closed_early;          // and got the Disconnect then
+    SampleTime empty_end = 0;                        // this station's latest Empty's, on the air
     std::optional<session::AwaitedAsk> closing_ask;  // the closing call still answers this frame 3
     // Recent control frames heard from a peer, what a data setup's CFO and a Short chirp this
     // station named are read at.
@@ -383,6 +390,8 @@ std::optional<SampleTime> shortCallReportLag(const StationSettings& settings, Ba
 // decision: rx::frameDecisionLag over the control and short-call frames and a full window of each
 // robust rung, on the worse band the station listens on. An OFDM read has no tail past its frame.
 SampleTime answeredFrameLag(const StationSettings& settings);
+// The turn's holder grants an idle peer the turn again after this, no content sent for `idle`.
+SampleTime pollAfter(SampleTime idle);
 std::vector<rx::RobustShape> controlShapes();
 std::vector<rx::RobustShape> shortCallShapes();
 // Only a control decode on the call waveform can reach closing or session state.
