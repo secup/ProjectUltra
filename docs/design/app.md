@@ -189,7 +189,8 @@ Three numbers for a host interface, each with its source:
 - **`Speed::rung_bps`:** what the call's present rung carries with nothing lost, turnarounds
   counted. It moves with the rung, before anything is received.
 - **`Speed::measured_bps`:** what was received whole, over the time since the transfer first showed.
-  It moves at each receipt, and stands between two transfers of a call.
+  It moves at each receipt, and stands between two transfers of a call; another call
+  (`CallStatus::number`) starts from nothing, however long nobody looked.
 
 Both speeds count bits of the encoded stream, compressed: a text moves faster than they say. Outside
 a call there is neither.

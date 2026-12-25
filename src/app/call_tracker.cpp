@@ -86,12 +86,15 @@ bool CallTracker::carries(std::uint64_t id) const {
 void CallTracker::showCall() {
     const Dial* const placed = calling();
     status_.phase = CallPhase::Idle;
+    status_.number = 0;
     status_.peer.clear();
     if (up_) {
         status_.phase = CallPhase::Connected;
+        status_.number = up_->number;
         status_.peer = up_->name;
     } else if (placed != nullptr) {
         status_.phase = CallPhase::Calling;
+        status_.number = placed->number;
         status_.peer = placed->name;
     } else {
         status_.rung.reset();

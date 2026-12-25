@@ -326,8 +326,7 @@ void StationController::turnOff() {
 
 void StationController::measure(SampleTime now) {
     const CallStatus& call = snapshot_.call;
-    if (call.phase == CallPhase::Idle) transfer_speed_.clear();
-    transfer_speed_.look(call.transfer, now);
+    transfer_speed_.look(call.number, call.transfer, now);
     snapshot_.speed.measured_bps = transfer_speed_.bitsPerSecond();
     snapshot_.speed.rung_bps.reset();
     if (call.rung)

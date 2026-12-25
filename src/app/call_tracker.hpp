@@ -22,7 +22,8 @@ enum class CallPhase : std::uint8_t { Idle, Calling, Connected };
 
 struct CallStatus {
     CallPhase phase = CallPhase::Idle;
-    std::string peer;  // the call's other station; empty until its callsign is proven
+    std::uint32_t number = 0;  // the call's, as in its events; 0: no call
+    std::string peer;          // the call's other station; empty until its callsign is proven
     // The last decoded frame's: its channel SNR (dB in 3 kHz) and how far up it was heard, that
     // of this call's alone (tuning.hpp says what it means to the operator).
     std::optional<double> snr_db;
