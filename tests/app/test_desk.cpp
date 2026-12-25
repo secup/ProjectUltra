@@ -86,7 +86,7 @@ ULTRA_TEST(anotherInputIsMeasuredAfresh) {
     hear_noise(3.0, 0.5);
     CHECK(desk.level().clipping());
     CHECK_NEAR(middle_level(), 0.0, 3.0);
-    desk.stopAtOnce();
+    station.stopAtOnce();
     desk.turnOn();
     const std::uint64_t before = desk.spectrum().count();
     hear_noise(1.0, 0.0005);

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "app/contact_log.hpp"
+#include "app/event_feed.hpp"
 #include "base/rung.hpp"
 #include "engine/station_core.hpp"
 #include "wire/station.hpp"
@@ -34,19 +35,24 @@ struct CallStatus {
 
 class CallTracker {
    public:
-    explicit CallTracker(ContactLog& log) : log_(log) {}
+    CallTracker(ContactLog& log, EventFeed& feed) : log_(log), feed_(feed) {}
 
-    // The operator dialled `to` under `number`, never used before; its request announces the queued
+    // A call's, never given before.
+    std::uint32_t newNumber() { return next_number_++; }
+
+    // The operator dialled `to` under `number` (newNumber); its request announces the queued
     // entries `batch`. The engine may hold the call back until the air is free: it is Calling from
     // here.
     void dialled(std::uint32_t number, const wire::Callsign& to, std::vector<std::uint64_t> batch);
-    // The operator hung up. A dial the engine has not begun no longer shows; its end is still to
-    // come, as any other's.
-    void hungUp();
+    // The operator ended every call, `how`: HungUp or Aborted. A dial the engine has not begun no
+    // longer shows; its end is still to come, as any other's.
+    void hungUp(CallEnd how);
     // Every event but those of the core's queue (Outbox).
     void take(const engine::StationEvent& event);
     // A call's sender took these entries (ItemsTaken): each has one outcome from here.
     void taken(const engine::StationEvent& event, std::vector<std::uint64_t> entries);
+    // The other station's name, if the engine shows it: before the events, which then name it too.
+    void meet(const engine::StationStatus& now);
     // What the engine shows between events. It may be a step older or newer than they are.
     void look(const engine::StationStatus& now);
     void received(engine::ReceivedItem item);
@@ -72,16 +78,19 @@ class CallTracker {
         std::string name;
         std::vector<std::uint64_t> announced;  // until its sender takes them
         bool begun = false;                    // the engine keyed its first request
-        bool hung_up = false;
+        CallEnd left = CallEnd::None;          // how the operator ended it, if they did
     };
     // The call that is up, `dial` 0 when it came in.
     struct Up {
         std::uint32_t dial = 0;
+        std::uint32_t number = 0;  // the dial's, or its own
         wire::StationHash peer;
         std::string name;
+        CallEnd left = CallEnd::None;
     };
     // What one turn of a call sends: its entries, the first `delivered` received whole.
     struct Batch {
+        std::uint32_t call = 0;  // its number
         std::uint32_t dial = 0;
         std::uint16_t seq = 0;
         std::uint16_t turn = 0;
@@ -91,6 +100,9 @@ class CallTracker {
 
     const Dial* dial(std::uint32_t number) const;
     const Dial* calling() const;
+    std::uint32_t numberOf(const engine::StationEvent& event) const;
+    void tellEnd(const engine::StationEvent& event);
+    void progress(std::uint64_t id, std::uint32_t call, Progress now, const std::string& why = {});
     std::vector<Batch>::iterator batchOf(const engine::StationEvent& event);
     void observe(const engine::StationEvent& event);
     void connected(const engine::StationEvent& event);
@@ -103,11 +115,16 @@ class CallTracker {
     void showTransfer(const engine::StationStatus& now);
 
     ContactLog& log_;
+    EventFeed& feed_;
+    std::uint32_t next_number_ = 1;
     CallStatus status_;
     std::vector<std::string> notices_;
     std::vector<Dial> dials_;  // oldest first
     std::optional<Up> up_;
-    std::vector<Batch> batches_;                  // without an outcome yet, oldest first
+    std::vector<Batch> batches_;  // without an outcome yet, oldest first
+    // The last transfer that failed: its call and why.
+    std::uint32_t failed_call_ = 0;
+    std::string failed_why_;
     std::map<std::uint32_t, std::string> names_;  // callsigns dialled or proven, by their hash
     std::map<std::uint32_t, double> snr_db_;      // by the same
 };

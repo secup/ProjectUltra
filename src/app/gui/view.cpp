@@ -251,7 +251,12 @@ void View::call() {
         ImGui::PushStyleColor(ImGuiCol_Button, {0.48F, 0.16F, 0.15F, 1.0F});
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, {0.62F, 0.20F, 0.18F, 1.0F});
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, {0.72F, 0.24F, 0.21F, 1.0F});
-        if (ImGui::Button("Stop at once", {-1.0F, 0.0F})) desk_.stopAtOnce();
+        if (ImGui::Button("Stop at once", {-1.0F, 0.0F})) desk_.abort();
+        ImGui::SetItemTooltip("%s",
+                              now.power == Power::Stopping
+                                  ? "Turns the station off now, whatever it is sending."
+                                  : "Off the air at once, in the middle of whatever is sent.\n"
+                                    "The station stays on and answers no calls until you say so.");
         ImGui::PopStyleColor(3);
         ImGui::EndDisabled();
     }

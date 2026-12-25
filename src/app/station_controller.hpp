@@ -13,6 +13,7 @@
 #include "app/call_tracker.hpp"
 #include "app/callers.hpp"
 #include "app/contact_log.hpp"
+#include "app/event_feed.hpp"
 #include "app/heard_audio.hpp"
 #include "app/operator_settings.hpp"
 #include "app/outbox.hpp"
@@ -36,7 +37,10 @@ struct StationSnapshot {
     bool transmitting = false;
     double duty = 0.0;            // keyed, over the operator's duty window
     std::uint64_t underruns = 0;  // transmissions cut short or late: any is this machine's fault
-    std::string fault;            // why the station stopped, unasked; empty: it did not
+    // The station transmitted without its callsign, and nothing will send it by itself: the
+    // operator sends it (sendOwedIdent) or says it by voice.
+    bool ident_owed = false;
+    std::string fault;  // why the station stopped, unasked; empty: it did not
     // The radio does not answer its switch and may be transmitting: every frontend says so above
     // all else. It stands past the station's end: then only the operator's word ends it
     // (radioIsReleased), and no station starts before that.
@@ -65,7 +69,8 @@ class StationController {
 
     // Every command below: false, and `error` in plain words, when it is refused.
 
-    // New settings, while the station is off.
+    // New settings. A station that is on restarts on them if it is idle, and goes on answering as
+    // it did; one that cannot is left off, with `error`.
     bool configure(const OperatorSettings& settings, std::string& error);
     const OperatorSettings& settings() const { return settings_; }
 
@@ -99,19 +104,34 @@ class StationController {
     // Calls `to`, with what waits for it (Outbox::nextBatch).
     bool call(const std::string& to, std::string& error);
     bool hangUp(std::string& error);
+    // The operator's stop: off the air by the card's next period, in the middle of whatever is
+    // sent. The call ends without a word to the other station. The station stays on and answers
+    // nobody until setAnswering. One that is already stopping, or takes no word any more, is turned
+    // off instead: whatever happens, this ends the transmission.
+    bool abort(std::string& error);
+    // Sends the callsign the station owes (StationSnapshot::ident_owed) once nobody is heard; not
+    // within a minute, it stays owed.
+    bool sendOwedIdent(std::string& error);
     // What a station that calls gets, from now on.
     bool setAnswering(session::Answering answering, std::string& error);
-    // What a call gets now: what a frontend shows, never the saved setting.
-    session::Answering answering() const { return settings_.answering; }
+    // What a call gets now: what a frontend shows. After abort() that is Off, and the setting
+    // stands: setAnswering(settings().answering) puts it back.
+    session::Answering answering() const { return station_ ? answering_ : settings_.answering; }
     // The stations that call and wait for the operator (session::Answering::Ask), and the
     // operator's word on one of them. An accepted one is answered when it calls again.
     const std::vector<Caller>& callers() const { return callers_.waiting(); }
     bool acceptCall(const std::string& caller, std::string& error);
     bool refuseCall(const std::string& caller, std::string& error);
+    // For that call alone (EventKind::Offered): refused once the caller has given it up or dialled
+    // anew.
+    bool acceptCall(const Offer& offer, std::string& error);
+    bool refuseCall(const Offer& offer, std::string& error);
 
     // Takes what the station did since the last look. Often, and at least twenty times a second to
     // see a lost card soon; the station itself never waits for it.
     void update();
+    // Everything the station does from here on, in order, each event once.
+    EventFeed::Reader events() { return feed_.open(); }
     // The oldest audio the station heard and nobody took: false when there is none. What a frontend
     // leaves for two seconds is lost to it.
     bool takeHeard(HeardBlock& block) { return heard_.tryPop(block); }
@@ -126,7 +146,12 @@ class StationController {
     class Station;
 
     engine::StationCore* core();  // null while the station is off
+    bool open(session::Answering answering, std::string& error);
+    bool isIdle(std::string& error);
     void collect();
+    void take(const engine::StationEvent& event);
+    void takeItems();
+    void tellKeying(SampleTime latest);
     void turnOff();
     bool lookAtRadio();
     void refresh();
@@ -134,15 +159,17 @@ class StationController {
     OperatorSettings settings_;
     Machine machine_;
     ContactLog log_;
-    CallTracker tracker_{log_};
+    EventFeed feed_;
+    CallTracker tracker_{log_, feed_};
     Outbox outbox_{log_, tracker_};
-    Callers callers_;
+    Callers callers_{feed_};
     // forecast()'s last answer, and what it was worked out from.
     struct Worked {
         Forecast forecast;
         std::size_t bytes = 0;
     } worked_;
-    std::uint32_t next_dial_ = 1;  // a number is never used again
+    session::Answering answering_ = session::Answering::Off;  // while the station is on
+    bool keyed_ = false;                                      // as last told
     StationSnapshot snapshot_;
     ReceivedConstellation constellation_;
     bool hung_up_ = false;  // Stopping: the core has the commands to end

@@ -157,6 +157,16 @@ ULTRA_TEST(aLostCardTurnsTheStationOffAndSaysWhy) {
         on.runUntil(300.0, [&on] { return on.a.log().entry(0).progress == Progress::Delivered; }));
 }
 
+// The card has delivered nothing yet.
+ULTRA_TEST(aStationJustTurnedOnSaysHowItAnswers) {
+    SimulatedComputer computer(1);
+    StationController station(operatorOf("VE2ABC"), computer.machine());
+    std::string error;
+    CHECK(station.start(error));
+    station.update();
+    CHECK(station.answering() == session::Answering::Automatic);
+}
+
 ULTRA_TEST(aRefusedCommandSaysWhyAndChangesNothing) {
     SimulatedComputer computer(1);
     StationController station(operatorOf("VE2ABC"), computer.machine());
@@ -181,9 +191,9 @@ ULTRA_TEST(aRefusedCommandSaysWhyAndChangesNothing) {
     changed.capture.clear();
     CHECK(station.configure(changed, error) && station.start(error));
     CHECK(refused(station.start(error)));
-    CHECK(refused(station.configure(changed, error)));
     CHECK(refused(station.call("VE2ABC", error)));  // itself
     CHECK(station.call("W1AW", error) && refused(station.call("K1ABC", error)));
+    CHECK(refused(station.configure(changed, error)));  // a call is up
     CHECK(station.hangUp(error) && station.snapshot().call.phase == CallPhase::Idle);
 }
 

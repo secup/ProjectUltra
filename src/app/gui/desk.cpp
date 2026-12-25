@@ -58,9 +58,14 @@ void Desk::turnOff() {
     station_.stop();
 }
 
-void Desk::stopAtOnce() {
-    dismiss();
-    station_.stopAtOnce();
+void Desk::abort() {
+    std::string error;
+    took(station_.abort(error), error);
+}
+
+void Desk::sendOwedIdent() {
+    std::string error;
+    took(station_.sendOwedIdent(error), error);
 }
 
 void Desk::call() {

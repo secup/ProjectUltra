@@ -21,6 +21,9 @@
 
 namespace ultra::app {
 
+// Why a command is refused when the core has no room for it.
+inline constexpr const char* kStationBusy = "the station is busy: try again";
+
 class Outbox {
    public:
     using Ids = std::vector<std::uint64_t>;

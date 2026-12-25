@@ -310,7 +310,11 @@ void StationCore::Impl::receiveStep(std::span<const float> samples, SampleTime a
 }
 
 StationCore::StationCore(const StationSettings& settings)
-    : impl_(std::make_unique<Impl>(settings)) {}
+    : impl_(std::make_unique<Impl>(settings)) {
+    StationStatus first{};
+    first.answering = settings.answering;  // which holds before control's first step
+    impl_->shown.publish(first);
+}
 
 StationCore::~StationCore() {
     stop();

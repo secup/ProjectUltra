@@ -18,6 +18,12 @@ bool isFinished(const LogEntry& entry) {
     return entry.progress == Progress::Delivered || entry.progress == Progress::Failed;
 }
 
+std::optional<wire::Callsign> stationNamed(const std::string& text, std::string& error) {
+    const std::optional<wire::Callsign> callsign = wire::makeCallsign(text);
+    if (!callsign) error = "\"" + text + "\" is not a valid callsign";
+    return callsign;
+}
+
 std::uint64_t ContactLog::add(LogEntry entry) {
     entry.id = next_id_++;
     entry.at = std::chrono::system_clock::now();

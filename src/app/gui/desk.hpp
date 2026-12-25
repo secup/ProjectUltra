@@ -37,7 +37,8 @@ class Desk {
 
     void turnOn();
     void turnOff();  // after its last transmission
-    void stopAtOnce();
+    void abort();    // off the air at once
+    void sendOwedIdent();
     void call();
     void hangUp();
     void setAnswering(session::Answering answering);

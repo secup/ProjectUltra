@@ -77,7 +77,8 @@ ULTRA_TEST(aStationTurnedOffHasNobodyWaiting) {
 
 // Its next call has another seq: the operator's word was for the one that ended.
 ULTRA_TEST(anAcceptHoldsForItsOwnCallAlone) {
-    Callers callers;
+    EventFeed feed;
+    Callers callers(feed);
     engine::StationEvent event{};
     event.kind = engine::StationEventKind::IncomingCall;
     event.seq = 5;

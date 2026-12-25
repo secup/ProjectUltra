@@ -30,6 +30,23 @@ void theAsked(Pictures& pictures) {
     CHECK(watch(on, desk, 120.0, [&on] { return !on.b.log().entries().empty(); }));
 }
 
+// Stopped in the middle of a file: on the air no more, its ID owed, answering nobody.
+void theStopped(Pictures& pictures) {
+    SimulatedStations on;
+    Desk desk(on.a, {});
+    View view(desk, twoCards);
+    std::string error;
+    desk.form.to = "W1AW";
+    CHECK(on.a.sendFile("W1AW", "long.bin", incompressible(20'000), error));
+    desk.call();
+    CHECK(watch(on, desk, 100.0, [&on] {
+        return on.a.snapshot().call.phase == CallPhase::Connected && on.a.snapshot().transmitting;
+    }));
+    desk.abort();
+    CHECK(watch(on, desk, 5.0, [&on] { return on.a.snapshot().ident_owed; }));
+    pictures.take(view, "55-stopped");
+}
+
 // A transmit switch that keys and then answers nothing.
 class StuckSwitch final : public audio::PttSwitch {
    public:
@@ -110,6 +127,7 @@ void theRecording(Pictures& pictures) {
 
 void theOperatorsPart(Pictures& pictures) {
     theAsked(pictures);
+    theStopped(pictures);
     theStuckRadio(pictures);
     theRecording(pictures);
 }

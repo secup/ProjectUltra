@@ -10,12 +10,6 @@
 
 namespace ultra::app {
 
-namespace {
-
-constexpr const char* kBusy = "the station is busy: try again";
-
-}  // namespace
-
 bool Outbox::queue(const wire::Callsign& to, LogEntry entry, std::string& error) {
     const std::optional<link::FileStream> encoded = link::encodeItem(entry.content, entry.bytes);
     if (!encoded) {
@@ -59,7 +53,7 @@ bool Outbox::remove(std::span<const std::uint64_t> ids, engine::StationCore* cor
     for (const std::string& peer : peers) {
         const std::optional<wire::Callsign> to = wire::makeCallsign(peer);
         if (!to || core == nullptr || !core->dropItems(*to)) {
-            error = kBusy;
+            error = kStationBusy;
             return false;
         }
         drops_.push_back({.peer = peer, .covers = held_[peer].size()});

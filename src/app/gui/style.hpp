@@ -32,7 +32,11 @@ float rightEdge();
 void quietText(const std::string& text);  // wrapped
 // A panel's title.
 void heading(const char* text);
-// A strip across the window with a message on it; true when it was dismissed, if it may be.
+// A strip across the window, or `width` of it, with a message on it, and a button, unless that is
+// null; true when it was pressed.
+bool stripWith(const char* button, const char* id, const std::string& text, const ImVec4& back,
+               float width = 0.0F);
+// One whose button, if it may be dismissed, does that.
 bool strip(const char* id, const std::string& text, const ImVec4& back, bool dismissable);
 // A label over the full-width field drawn next.
 void fieldLabel(const char* text);

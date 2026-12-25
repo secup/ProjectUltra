@@ -16,8 +16,10 @@ one library, so a change here reaches all of them. It holds no modem logic and n
   `planStation` refuses it.
 - **`app/station_controller.hpp`:** `StationController` owns the settings, the sound card and the
   `StationCore`. Commands: `configure`, `start`, `stop`, `stopAtOnce`, `sendText`, `sendFile`,
-  `call`, `hangUp`, `setAnswering`, `acceptCall`, `refuseCall`. `update()` takes what the station
+  `call`, `hangUp`, `abort`, `sendOwedIdent`, `setAnswering`, `acceptCall`, `refuseCall`. `update()` takes what the station
   did; `snapshot()`, `callers()`, `log()` and `notices()` show it.
+- **`app/event_feed.hpp`:** `EventFeed`, what the station did as one stream, in order
+  (`StationController::events()`).
 - **`app/contact_log.hpp`:** every message and file, sent or received, and what became of it:
   queued, sending, delivered, or failed and why.
 - **`app/outbox.hpp`:** `Outbox`, what waits to be sent and what of it a call has a hold on
@@ -74,6 +76,31 @@ placed has a number of this side's own, never used twice, and every event names 
 - A failed entry may still have arrived: only the receipt was lost.
 - **Names.** A caller's callsign comes from the engine once it is proven, with the item received or
   the station's status. Until then the state names nobody, and "connected to" is not said.
+
+## Events
+
+`events()` opens a reader of its own; it gets everything the station does from then on, each event
+once, in the order it happened. A frontend that must pass each change on, as a host interface does,
+reads this; one that draws the state anew reads the snapshot. It is never polled out of a state, so a
+frontend that looks away for a minute reads the same story as one that looks all the time.
+
+- **A call** has a number, whoever placed it. Its first word is `Calling`, or `Connected` when it
+  came in, and it has exactly one `Ended`, with the reason. A call that came in and was never
+  confirmed was never told of.
+- **`Connected`** says whether this station placed the call. The callsign of one that came in may
+  not be known yet: `Named` follows once it is.
+- **Items.** `Turn` starts this station's batch, and `Item` gives each entry's way: Sending, then
+  Delivered or Failed. A failure can follow the end of its call. `Received` comes before that end.
+- **An offer** is a caller, its call's seq and its band. It ends in one `OfferGone`, or in its
+  caller's `Connected`. `acceptCall` and `refuseCall` take the offer itself, so that a late word
+  never answers a later call.
+- **`Keyed` and `Unkeyed`** come from the card's own thread (`KeyEdges`), which notes each edge with
+  its time; the frontend's thread puts it in its place among the engine's events. They are the
+  station's own transmission, not the radio's: whether that followed is `may_transmit`. Keyed by VOX,
+  the sound's start and end stand for them, without the VOX's hang.
+- **Not told, because the engine does not say it:** why a call ended when nothing was under way
+  (`Over`: the other station hung up, it was lost, or all was done), and when the other station
+  takes its turn.
 
 ## The constellation
 
@@ -151,6 +178,20 @@ caller is answered at its next call, and stays listed until then. The operator's
 engine with the call's seq and band, so it never answers a later call of the same station. A refused
 caller is not shown again while it goes on calling.
 
+`answering()` is what a call gets now, from the engine's own state. After an abort that is Off while
+the setting stands; `setAnswering(settings().answering)` puts it back.
+
+## New settings
+
+`configure` works on a station that is on, if it is idle: the station is closed and opened again on
+the new settings, sound card and all, and answers as it did, also when its operator had stopped it.
+It is refused during a call, while anything is still going out, and while the station owes its ID,
+which it would forget.
+
+A station has one callsign. Answering under a second one is not possible yet: the engine and the
+session take one (`StationSettings::callsign`), whose key checks every frame to this station, which
+its answers carry, and which it gives as its ID.
+
 A settings file written before a station could ask says `take_calls = yes` or `no`: read as
 Automatic and Off, and saved in the new form.
 
@@ -189,6 +230,18 @@ and what either station queues then goes at its next turn (link.md, Turn hand-ov
 calls decides; one that is called takes part in either case.
 
 ## Stopping
+
+`abort()` is the operator's stop, the window's red button: off the air by the card's next period, in
+the middle of whatever is sent (engine.md, Abort). The call ends without a word to the other
+station. The station stays on and listens, answers nobody, and may owe its ID: the window says both,
+each with a button (`setAnswering`, `sendOwedIdent`). Whatever happens, it ends the transmission:
+
+- **The control thread is behind:** the card's own thread cuts the transmission and does not wait.
+- **The command queue is full:** the station is turned off.
+- **The radio does not follow:** nothing more is played into it, its release is tried on, and
+  `may_transmit` says so above all else.
+- **The station is stopping already:** it is turned off now.
+
 
 `stop()` answers no more, hangs up and turns the station off once `StationCore::settled()`, so the
 last frame leaves the card. A closing call can hold that for minutes (link.md, Close), so there is no
