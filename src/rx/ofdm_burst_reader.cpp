@@ -71,7 +71,7 @@ OfdmBurstReader::OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder,
       pool_(decoder_->pool),
       layout_(&decoder_->chirpless),
       prior_(origin.prior),
-      order_(decoder_->expected.order),
+      order_(decoder_->expected.order.value_or(sync::ChirpOrder::UpDown)),
       start_(
           static_cast<double>(origin.first) - static_cast<double>(filter_delay) -
           (origin.member_zero ? clock.ratio * static_cast<double>(layout_->memberStart(0)) : 0.0)),

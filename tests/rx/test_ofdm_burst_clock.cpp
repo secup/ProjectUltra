@@ -159,8 +159,11 @@ ULTRA_TEST(clockSignificanceSelectsTheWindowAtUnitRatio) {
     const auto decoder = prepareOfdmBurst(expected, sync::kWideChirp);
     CHECK(decoder != nullptr);
     if (!decoder) return;
-    const sync::ChirpDetection anchor{
-        .start = 0, .start_fraction = 0.0, .cfo_hz = 0.0, .strength = 1.0, .order = expected.order};
+    const sync::ChirpDetection anchor{.start = 0,
+                                      .start_fraction = 0.0,
+                                      .cfo_hz = 0.0,
+                                      .strength = 1.0,
+                                      .order = sync::ChirpOrder::UpDown};
     sync::ClockTracker tracker;
     const auto check = [&](std::size_t advance) {
         CHECK(tracker.ratio() == 1.0);

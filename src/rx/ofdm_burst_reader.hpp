@@ -61,7 +61,8 @@ struct OfdmBurstExpectation {
     std::size_t window;     // W for this geometry, including repeated slots
     wire::StationHash from;
     wire::StationHash to;
-    sync::ChirpOrder order;
+    // The chirp that heads it; none: either (a listener cannot predict the sender's mark).
+    std::optional<sync::ChirpOrder> order;
     // DATA under the call key, at any announced OFDM rung. Empty under first_contact.
     Acceptance accepts;
     const DataReducer* reducer = nullptr;  // alive until the last pending reader is gone

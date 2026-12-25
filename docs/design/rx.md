@@ -129,6 +129,8 @@ robust receiver; OFDM members (M4) join the same steps.
     the chirp of the frame that opened it). A burst whose chirp starts before `from` never teaches
     the new model, wherever it is when the call comes: still being read (a window's empty last
     place), or found later (Codex found an old burst's line committed after the reset).
+  - `restartClock(from)`: that model alone starts again; the paths' evidence, the acceptance and the
+    held receptions stay. A listener between two stations calls it when the sender changes.
 - `rx/member_timing.hpp` (M3): `measureFrame(analytic, reference, {first, stride, cfo_hz,
   reach})`, a decoded frame's place against its own bits modulated again: `FrameTiming {at,
   lag}`, its sender sample `at` heard `lag` samples after where it was read.
@@ -1709,6 +1711,8 @@ an earlier burst's of the same caller.
 
 The descriptor is read with none of its bits known. A lost one opens no member: the burst closes
 with one `DescriptorLost` event, whose `burst_end` is the descriptor's own end, not the sender's.
+With no chirp order named, a burst under either order is read: a listener cannot predict the sender's
+mark. A station in a call always names one.
 Such an expectation has no reply window, since a new caller sends a chirp, and never a second
 acceptance (`isPreparable`).
 

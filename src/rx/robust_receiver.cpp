@@ -72,11 +72,15 @@ RobustReceiver::RobustReceiver(Band band, std::span<const RobustShape> shapes, A
 }
 
 void RobustReceiver::newSession(SampleTime from, FirstBurstId first) {
-    clock_ = {};
+    restartClock(from);
     pools_.newCall(first);
-    session_from_ = from;
     Expectation in_force = acceptanceAt(from).expected;  // a copy: setExpectation replaces it
     setExpectation(std::move(in_force), from);
+}
+
+void RobustReceiver::restartClock(SampleTime from) {
+    clock_ = {};
+    session_from_ = from;
 }
 
 SampleTime RobustReceiver::decisionLag() const {

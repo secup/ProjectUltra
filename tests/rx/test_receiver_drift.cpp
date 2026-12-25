@@ -116,9 +116,12 @@ TwoPeers twoPeers() {
     return peers;
 }
 
-// The whole air under a window of four, the new session started (and its expectation set) once
-// the old burst's third member is reported.
-Said acrossSessions(const TwoPeers& peers) {
+// What tells the receiver that the peer is another: a new session, or a listener's restarted clock.
+enum class Told : std::uint8_t { NewSession, RestartedClock };
+
+// The whole air under a window of four, the receiver told (and its expectation set) once the old
+// burst's third member is reported.
+Said acrossSessions(const TwoPeers& peers, Told told) {
     std::vector<std::vector<std::uint8_t>> all = peers.old_sent.infos;
     all.insert(all.end(), peers.fresh_sent.infos.begin(), peers.fresh_sent.infos.end());
     RobustReceiver receiver(Band::Wide, std::span(&kMember, 1), test::sentBlocks(all));
@@ -134,7 +137,10 @@ Said acrossSessions(const TwoPeers& peers) {
             if (event.evidence.start >= peers.from) continue;
             said.old_decoded += event.kind == RxEventKind::FrameDecoded ? 1 : 0;
             if (event.member != 2 || said.reset) continue;
-            receiver.newSession(peers.from);
+            if (told == Told::NewSession)
+                receiver.newSession(peers.from);
+            else
+                receiver.restartClock(peers.from);
             receiver.setExpectation(threeOf(peers.fresh_sent, 3), peers.from);
             said.reset = true;
         }
@@ -242,17 +248,20 @@ ULTRA_TEST(aBurstsEventsCarryTheRatioItsChirpWasFoundUnder) {
 // bursts through a card 200 ppm fast: the receiver says of them what a fresh one says of the same
 // audio (kinds, indices, bytes, and its ratio after each burst within 1e-7: the detector's state
 // before them is all that differs). Fails when the old line feeds the new model (one line at -200
-// ppm and three at +200 never pass the t test).
+// ppm and three at +200 never pass the t test). A restarted clock alone does the same.
 ULTRA_TEST(aBurstPendingAcrossANewSessionTeachesItNothing) {
     const TwoPeers peers = twoPeers();
-    const Said joined = acrossSessions(peers);
     const Said alone = freshly(peers);
-    CHECK(joined.reset && joined.old_decoded == 3);
-    CHECK(alone.events.size() == 9 && sameEvents(joined.events, alone.events));
-    CHECK(alone.ratios.size() == 3 && joined.ratios.size() == 3);
-    for (std::size_t b = 0; b < std::min(alone.ratios.size(), joined.ratios.size()); ++b)
-        CHECK(std::abs(joined.ratios[b] - alone.ratios[b]) < 1e-7);
+    CHECK(alone.events.size() == 9 && alone.ratios.size() == 3);
     CHECK(!alone.ratios.empty() && std::abs(alone.ratios.back() - (1.0 + 200e-6)) < 3e-6);
+    for (const Told told : {Told::NewSession, Told::RestartedClock}) {
+        const Said joined = acrossSessions(peers, told);
+        CHECK(joined.reset && joined.old_decoded == 3);
+        CHECK(sameEvents(joined.events, alone.events));
+        CHECK(joined.ratios.size() == 3);
+        for (std::size_t b = 0; b < std::min(alone.ratios.size(), joined.ratios.size()); ++b)
+            CHECK(std::abs(joined.ratios[b] - alone.ratios[b]) < 1e-7);
+    }
 }
 
 // On ITU Good the paths' mean delay wanders within a burst like a slope, but not alike from burst

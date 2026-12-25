@@ -54,6 +54,19 @@ ULTRA_TEST(aNewCallersBurstOpensByItsDescriptor) {
     }
 }
 
+// A listener cannot predict the sender's mark: with no order named, either one heads the burst.
+ULTRA_TEST(aBurstOpensUnderEitherChirpOrder) {
+    for (const auto order : {sync::ChirpOrder::UpDown, sync::ChirpOrder::DownUp}) {
+        const auto sent = render(phy::kWideOfdm, order, 3, {.rung = RungCode{4}});
+        int opened = 0;
+        auto expected = expectAnyone(0, &opened);
+        if (expected.ofdm_burst) expected.ofdm_burst->order.reset();
+        const auto events = receive(hear(sent).audio, expected, 1024);
+        checkOpened(sent, events);
+        CHECK(!events.empty() && events.front().evidence.chirp_order == order);
+    }
+}
+
 // A twin of the callee, or a lost descriptor: no key, so no member is read, and the burst closes.
 ULTRA_TEST(aNewCallersLostDescriptorOpensNoMember) {
     auto sent = render(phy::kWideOfdm, kOrder, 3);
