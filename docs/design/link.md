@@ -1151,8 +1151,11 @@ each item whose bytes are whole, wherever it lies. At a known boundary (the stre
 item's end) the header there is believed, and one still incomplete ends the search, so nothing
 inside a file is taken for an item. Behind a hole every byte is tried as a header until its length
 fits what is held and the content's CRC-32C passes; an empty item is taken only at a boundary, since
-eight zero bytes are one. A stream stored inside a file whose beginning was missed cannot be told
-from items of the call. `FileAssembler` and `ItemSearch` share one parser (`item_record.hpp`).
+eight zero bytes are one. A file that itself holds a recorded stream can so give an inner item when
+it is entered behind a hole. Each byte is tried once: a head whose record is not whole waits for the
+frame that reaches its end. An item whose preceding record was not read is given at once, marked
+undescribed: holding a message back until its call ends would cost a listener more than a missing
+name. If its metadata comes later, as a repeat, the name and type are given then. `FileAssembler` and `ItemSearch` share one parser (`item_record.hpp`).
 
 ### The first rung (M5)
 

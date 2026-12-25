@@ -38,6 +38,11 @@ std::optional<ItemHead> readItemHead(std::span<const std::uint8_t> bytes);
 // Whether a whole record's checksum is its content's.
 bool recordChecks(std::span<const std::uint8_t> record, const ItemHead& head);
 
+// The size of a whole record's content once opened; none past a stream's reach, or one no encoder
+// gives for this much compressed content.
+std::optional<std::size_t> originalBytes(std::span<const std::uint8_t> record,
+                                         const ItemHead& head);
+
 // The original bytes of a whole content record that checks; none past `room` bytes, or where the
 // compressed content does not expand to exactly what it announces.
 std::optional<std::vector<std::uint8_t>> openRecord(std::span<const std::uint8_t> record,

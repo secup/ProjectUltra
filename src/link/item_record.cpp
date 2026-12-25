@@ -43,17 +43,23 @@ bool recordChecks(std::span<const std::uint8_t> record, const ItemHead& head) {
     return item::crcMatches(record, record.subspan(head.header));
 }
 
+std::optional<std::size_t> originalBytes(std::span<const std::uint8_t> record,
+                                         const ItemHead& head) {
+    const std::size_t stored = record.size() - head.header;
+    if (!head.compressed()) return stored <= kMaxFileBytes ? std::optional(stored) : std::nullopt;
+    const std::size_t original = item::readBigEndian(record.subspan(kFileHeaderBytes));
+    const bool gains = original > stored + kOriginalBytes;
+    const bool expands = original <= static_cast<std::uint64_t>(stored) * kMaxExpansion;
+    return gains && expands && original <= kMaxFileBytes ? std::optional(original) : std::nullopt;
+}
+
 std::optional<std::vector<std::uint8_t>> openRecord(std::span<const std::uint8_t> record,
                                                     const ItemHead& head, std::size_t room) {
     const auto content = record.subspan(head.header);
-    const std::size_t original =
-        head.compressed() ? item::readBigEndian(record.subspan(kFileHeaderBytes)) : content.size();
-    if (original > kMaxFileBytes || original > room) return std::nullopt;
+    const std::optional<std::size_t> original = originalBytes(record, head);
+    if (!original || *original > room) return std::nullopt;
     if (!head.compressed()) return std::vector<std::uint8_t>(content.begin(), content.end());
-    if (original <= content.size() + kOriginalBytes ||
-        original > static_cast<std::uint64_t>(content.size()) * kMaxExpansion)
-        return std::nullopt;
-    std::vector<std::uint8_t> bytes(original);
+    std::vector<std::uint8_t> bytes(*original);
     if (!inflateExact(content, bytes)) return std::nullopt;
     return bytes;
 }

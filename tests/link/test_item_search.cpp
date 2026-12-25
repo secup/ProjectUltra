@@ -3,10 +3,14 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <numeric>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "base/splitmix64.hpp"
 #include "check.hpp"
 #include "link/callsign_item.hpp"
 #include "link/file_fixture.hpp"
@@ -71,18 +75,18 @@ ItemSearch searchOf() {
 ULTRA_TEST(aStreamHeardWholeGivesEveryItemOnce) {
     const Sent s = sent();
     ItemSearch search = searchOf();
-    std::vector<DeliveredItem> items;
+    std::vector<FoundItem> items;
     for (std::size_t at = 0; at < s.stream.size(); at += 50) {
         search.add(
             static_cast<std::uint32_t>(at),
             std::span(s.stream).subspan(at, std::min<std::size_t>(50, s.stream.size() - at)));
-        for (DeliveredItem& item : search.take())
+        for (FoundItem& item : search.take())
             items.push_back(std::move(item));
     }
     CHECK(items.size() == 3);
     for (std::size_t i = 0; i < std::min(items.size(), s.items.size()); ++i)
-        CHECK(items[i].bytes == s.items[i]);
-    CHECK(!items.empty() && items.front().metadata.name == "notes.bin");
+        CHECK(items[i].item.bytes == s.items[i]);
+    CHECK(!items.empty() && items.front().item.metadata.name == "notes.bin");
     CHECK(search.sender() == caller());
     CHECK(search.heldBytes() == s.stream.size() && search.holes() == 0);
 }
@@ -95,14 +99,15 @@ ULTRA_TEST(itemsBehindAHoleAreFound) {
     ItemSearch search = searchOf();
     hear(search, s, 0, hole);
     hear(search, s, hole + 50, s.stream.size());
-    std::vector<DeliveredItem> items = search.take();
+    std::vector<FoundItem> items = search.take();
     CHECK(items.size() == 2 && search.holes() == 1);
-    CHECK(items.size() == 2 && items[0].bytes == s.items[1] && items[1].bytes == s.items[2]);
+    CHECK(items.size() == 2 && items[0].item.bytes == s.items[1] &&
+          items[1].item.bytes == s.items[2]);
     CHECK(search.take().empty());
     hear(search, s, hole, hole + 50);
     items = search.take();
-    CHECK(items.size() == 1 && items.front().bytes == s.items[0]);
-    CHECK(items.size() == 1 && items.front().metadata.name == "notes.bin");
+    CHECK(items.size() == 1 && items.front().item.bytes == s.items[0]);
+    CHECK(items.size() == 1 && items.front().item.metadata.name == "notes.bin");
     CHECK(search.holes() == 0);
 }
 
@@ -112,14 +117,14 @@ ULTRA_TEST(aLateListenerGetsTheItemsThatFollow) {
     for (std::size_t from = 1; from < s.stream.size(); from += 7) {
         ItemSearch search = searchOf();
         search.add(static_cast<std::uint32_t>(from), std::span(s.stream).subspan(from));
-        const std::vector<DeliveredItem> items = search.take();
+        const std::vector<FoundItem> items = search.take();
         // Item 0 is whole without its name's record too.
         const std::size_t content = s.starts[1] - (kFileHeaderBytes + s.items[0].size());
         const std::size_t whole = (from <= content ? 1U : 0U) + (from <= s.starts[1] ? 1U : 0U) +
                                   (from <= s.starts[2] ? 1U : 0U);
         CHECK(items.size() == whole);
         for (std::size_t i = 0; i < std::min(items.size(), whole); ++i)
-            CHECK(items[i].bytes == s.items[3 - whole + i]);
+            CHECK(items[i].item.bytes == s.items[3 - whole + i]);
     }
 }
 
@@ -136,10 +141,74 @@ ULTRA_TEST(aFilesOwnBytesAreNoItems) {
     search.add(0, std::span(stream).first(700));
     CHECK(search.take().empty());
     search.add(700, std::span(stream).subspan(700));
-    const std::vector<DeliveredItem> items = search.take();
-    CHECK(items.size() == 1 && items.front().bytes == file);
+    const std::vector<FoundItem> items = search.take();
+    CHECK(items.size() == 1 && items.front().item.bytes == file);
 
     ItemSearch zeros(wire::kNoStation);
     zeros.add(1000, std::vector<std::uint8_t>(500, 0));
     CHECK(zeros.take().empty());
+}
+
+// A name missed at first and repeated later is given afterwards, for the item it belongs to; one
+// whose stream's start was read has it from the outset.
+ULTRA_TEST(aNameHeardLateIsGivenAfterwards) {
+    const Sent s = sent();
+    const std::size_t content = s.starts[1] - (kFileHeaderBytes + s.items[0].size());
+    ItemSearch search = searchOf();
+    hear(search, s, content, s.stream.size());
+    std::vector<FoundItem> items = search.take();
+    CHECK(items.size() == 3 && !items[0].described && items[1].described && items[2].described);
+    if (items.size() != 3) return;
+    CHECK(items[0].item.metadata.name.empty() && search.takeDescribed().empty());
+    hear(search, s, 0, content);
+    CHECK(search.take().empty());
+    const std::vector<DescribedItem> late = search.takeDescribed();
+    CHECK(late.size() == 1 && late.front().end == items[0].item.end);
+    CHECK(late.size() == 1 && late.front().metadata.name == "notes.bin");
+    CHECK(search.sender() == caller() && search.takeDescribed().empty());
+}
+
+// Whatever order the frames come in, each item is given once and no other is.
+ULTRA_TEST(theOrderHeardDoesNotMatter) {
+    const Sent s = sent();
+    constexpr std::size_t kPiece = 37;
+    const std::size_t pieces = (s.stream.size() + kPiece - 1) / kPiece;
+    for (std::uint64_t seed = 1; seed <= 200; ++seed) {
+        std::vector<std::size_t> order(pieces);
+        std::iota(order.begin(), order.end(), std::size_t{0});
+        std::uint64_t state = seed;
+        for (std::size_t i = pieces; i > 1; --i)
+            std::swap(order[i - 1], order[splitmix64Next(state) % i]);
+        ItemSearch search = searchOf();
+        std::vector<std::vector<std::uint8_t>> given;
+        for (const std::size_t piece : order) {
+            hear(search, s, piece * kPiece, std::min((piece + 1) * kPiece, s.stream.size()));
+            for (FoundItem& found : search.take())
+                given.push_back(std::move(found.item.bytes));
+        }
+        std::ranges::sort(given);
+        std::vector<std::vector<std::uint8_t>> wanted = s.items;
+        std::ranges::sort(wanted);
+        CHECK(given == wanted && search.holes() == 0);
+    }
+}
+
+// A megabyte of noise entered behind its first frame, a frame at a time. One byte in 256 looks like
+// the head of a raw item, one in 32 of those ends within the file, after a third of it on average:
+// 43 MB checked over the whole stream, where a search begun again at every frame would check that
+// thousands of times.
+ULTRA_TEST(aLongFileBehindAHoleIsCheckedOnce) {
+    constexpr std::size_t kFile = 1'000'000;
+    constexpr std::size_t kFrame = 400;
+    const std::vector<std::uint8_t> stream = encodedFile(noiseFile(kFile)).bytes;
+    ItemSearch search(wire::kNoStation);
+    for (std::size_t at = kFrame; at < stream.size(); at += kFrame) {
+        search.add(static_cast<std::uint32_t>(at),
+                   std::span(stream).subspan(at, std::min(kFrame, stream.size() - at)));
+        CHECK(search.take().empty());
+    }
+    std::printf("%.1f MB checked\n", static_cast<double>(search.checkedBytes()) / 1e6);
+    CHECK(search.checkedBytes() < 100 * kFile);
+    search.add(0, std::span(stream).first(kFrame));
+    CHECK(search.take().size() == 1);
 }
