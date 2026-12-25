@@ -11,6 +11,7 @@ class Station:
     def __init__(self, program, call, capture, playback, options=()):
         self.call = call
         self.told = []  # (time, the computer's load, line)
+        self.held = 0  # bytes of the contents it sent and received, which its log keeps
         self._come = threading.Condition()
         self.process = subprocess.Popen(
             [program, "--me", call, "--capture", capture, "--playback", playback, *options],
@@ -22,6 +23,8 @@ class Station:
         for line in self.process.stdout:
             with self._come:
                 self.told.append((time.monotonic(), os.getloadavg()[0], line.rstrip("\n")))
+                if line.startswith("received "):
+                    self.held += len(line.split()[-1]) // 2
                 self._come.notify_all()
         with self._come:
             self._come.notify_all()
@@ -29,6 +32,10 @@ class Station:
     def do(self, command):
         self.process.stdin.write(command + "\n")
         self.process.stdin.flush()
+
+    def send(self, to, name, content):
+        self.held += len(content)
+        self.do(f"file {to} {name} {content.hex()}")
 
     def mark(self):
         return len(self.told)

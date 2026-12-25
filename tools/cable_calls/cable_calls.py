@@ -38,7 +38,6 @@ class Run:
         self.options = options
         self.random = random.Random(options.seed)
         self.stations = [None, None]
-        self.held = [0, 0]  # the contents each process keeps in its log
         self.readings = [[], []]  # (seconds, bytes) of the process that runs now
         self.warm = False  # both bands were used once: what a station sets up once is set up
         self.grown = []  # (call, Growth, last bytes, share of a processor), a process each
@@ -53,7 +52,7 @@ class Run:
         noise = [] if self.options.snr_db is None else [
             "--snr-db", str(self.options.snr_db), "--seed", str(self.random.getrandbits(32))]
         self.stations[k] = Station(self.options.station, CALLS[k], CABLES[k], CABLES[1 - k], noise)
-        self.held[k], self.readings[k], self.gaps[k] = 0, [], 0.0
+        self.readings[k], self.gaps[k] = [], 0.0
         self.born[k] = time.monotonic()
 
     def close(self, k):
@@ -71,7 +70,7 @@ class Run:
         code = station.end()
         if code != 0:
             self.fault(f"{station.call}'s process ended with {code}")
-        self.log += [(at, station.call, line) for at, _, line in station.told]
+        self.log += [(at, load, station.call, line) for at, load, line in station.told]
         self.stations[k] = None
 
     def fault(self, words):
@@ -102,7 +101,7 @@ class Run:
                 self.fault(f"{station.call} goes on transmitting after its call")
         for k, station in enumerate(self.stations):
             if self.warm:
-                self.readings[k].append((time.monotonic(), station.usage()[0] - self.held[k]))
+                self.readings[k].append((time.monotonic(), station.usage()[0] - station.held))
             self.read_clock(k)
 
     def read_clock(self, k):
@@ -113,12 +112,12 @@ class Run:
         station.wait("clock .*", START_S, mark)
         words = next(line for line in station.since(mark) if line.startswith("clock ")).split()
         told = {name: float(value) for name, value in zip(words[1::2], words[2::2])}
-        lost_ms = 1000.0 * (told["elapsed_s"] - told["heard_s"])
+        lost_ms = told["behind_ms"]
         load = os.getloadavg()[0]
         if told["longest_gap_ms"] > max(self.gaps[k], verdict.LONG_GAP_MS):
             print(f"  {station.call}'s card called {told['longest_gap_ms']:.1f} ms after its last "
                   f"call (load {load:.1f})", flush=True)
-        if lost_ms > LATE_MS + LATE_SHARE * 1000.0 * told["elapsed_s"]:
+        if lost_ms > LATE_MS + LATE_SHARE * 1000.0 * told["heard_s"]:
             self.fault(f"{station.call}'s card is {lost_ms:.0f} ms behind the clock")
         self.gaps[k] = max(self.gaps[k], told["longest_gap_ms"])
 
@@ -134,11 +133,9 @@ class Run:
         marks = a.mark(), b.mark()
         content = self.random.randbytes(self.size_for(band, kind))
         self.calls += 1
-        self.held[sender] += len(content)
-        self.held[1 - sender] += len(content)
         name = f"{self.calls}.bin"
         begun = time.monotonic()
-        a.do(f"file {b.call} {name} {content.hex()}")
+        a.send(b.call, name, content)
         a.do(f"call {b.call}")
         connected = b.wait("call connected", CALL_S, marks[1])
         stopped = ""
@@ -156,7 +153,7 @@ class Run:
         if connected:
             self.connect_s[band, kind].append(connected - begun)
         self.bytes += len(content) if not stopped else 0
-        return marks, a, b, verdict.Sent(
+        return sender, (a, b), marks, verdict.Sent(
             line=f"received {a.call} {name} {content.hex()}", by_sender=[],
             by_receiver=[], stopped=stopped)
 
@@ -175,10 +172,18 @@ class Run:
         return side
 
     def judge(self, called):
-        marks, a, b, sent = called
-        sent.by_sender, sent.by_receiver = a.since(marks[0]), b.since(marks[1])
+        sender, stations, marks, sent = called
+        sent.by_sender, sent.by_receiver = (
+            self.told_by(k, station, mark)
+            for k, station, mark in zip((sender, 1 - sender), stations, marks))
         for words in verdict.faults_of(sent):
             self.fault(words)
+
+    def told_by(self, k, station, mark):
+        """What `station` told since `mark`, and then its successor: a caller that tries again finds
+        a process started in time, and the item goes to that one."""
+        lines = station.since(mark)
+        return lines if self.stations[k] is station else lines + self.stations[k].since(0)
 
     def deck(self):
         """The calls of some ten minutes: (band, kinds in order). A "new" one comes long after the
@@ -252,8 +257,8 @@ def main():
     run.tell(time.monotonic() - begun)
     if run.options.log:
         with open(run.options.log, "w", encoding="utf-8") as file:
-            for at, call, line in sorted(run.log):
-                file.write(f"{at - begun:.3f} {call} {line}\n")
+            for at, load, call, line in sorted(run.log):
+                file.write(f"{at - begun:.3f} load {load:.1f} {call} {line}\n")
     return 1 if run.faults else 0
 
 

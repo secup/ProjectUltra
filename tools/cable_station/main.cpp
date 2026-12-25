@@ -2,7 +2,6 @@
 // (docs/design/tools.md). The window's own controller drives it. It opens a virtual cable or
 // nothing: no speaker, no microphone and no radio.
 
-#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <iostream>
@@ -25,17 +24,10 @@ namespace ultra::cable {
 
 namespace {
 
-// The driver whose devices are cables between programs, and reach no loudspeaker or microphone.
-constexpr std::string_view kCable = "BlackHole ";
-
 struct Plan {
     app::OperatorSettings settings;
     std::optional<InputNoise> noise;
 };
-
-bool isCable(const std::string& wanted, const std::vector<std::string>& names) {
-    return wanted.starts_with(kCable) && std::ranges::count(names, wanted) == 1;
-}
 
 std::optional<Plan> planOf(std::span<const std::string> args, std::string& error) {
     const std::optional<sweep::Options> options =
@@ -67,13 +59,8 @@ std::optional<Plan> planOf(std::span<const std::string> args, std::string& error
         plan.noise = InputNoise{.sigma = sim::noiseSigmaForSnr(*snr_db, plan.settings.tx_level),
                                 .seed = *seed};
     }
-    const std::optional<audio::CardDevices> devices = audio::listCardDevices(error);
-    if (!devices) return std::nullopt;
-    if (!isCable(plan.settings.capture, devices->capture) ||
-        !isCable(plan.settings.playback, devices->playback)) {
-        error = "only a virtual cable's whole name will do, and each only once on this computer";
+    if (!namesCables({.capture = plan.settings.capture, .playback = plan.settings.playback}, error))
         return std::nullopt;
-    }
     return plan;
 }
 

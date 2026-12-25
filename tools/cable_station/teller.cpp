@@ -96,11 +96,11 @@ void Teller::items() {
 }
 
 void Teller::clock() const {
-    // A look between the two may find them a period apart.
-    const double heard_s = secondsFromSamples(static_cast<SampleTime>(timing_.samples.load()));
-    std::cout << "clock heard_s " << heard_s << " elapsed_s " << timing_.elapsed_s
-              << " longest_gap_ms " << timing_.longest_gap_ms << " longest_station_ms "
-              << timing_.longest_station_ms << " loudest " << timing_.loudest << "\n"
+    std::cout << "clock heard_s "
+              << secondsFromSamples(static_cast<SampleTime>(timing_.samples.load()))
+              << " behind_ms " << timing_.behind_ms << " longest_gap_ms " << timing_.longest_gap_ms
+              << " longest_station_ms " << timing_.longest_station_ms << " loudest "
+              << timing_.loudest << "\n"
               << std::flush;
 }
 

@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "app/card.hpp"
@@ -20,10 +21,12 @@ namespace ultra::cable {
 
 // One opening of the card, from its first period on. Written by the card's thread, read by any.
 struct CardTiming {
-    std::atomic<std::uint64_t> samples{0};        // heard before the newest period
+    std::atomic<std::uint64_t> samples{0};  // heard before the newest period
+    // At the newest period's start, the computer's clock since the first one's less the samples
+    // heard between the two.
+    std::atomic<double> behind_ms{0.0};
     std::atomic<double> longest_gap_ms{0.0};      // between the starts of two periods
     std::atomic<double> longest_station_ms{0.0};  // the station's own work in one
-    std::atomic<double> elapsed_s{0.0};           // the first period's start to the newest's
     std::atomic<double> loudest{0.0};             // the input's largest sample, before the noise
 };
 
@@ -35,7 +38,8 @@ struct InputNoise {
 
 class Probe final : public audio::CardCallback {
    public:
-    Probe(audio::CardCallback& station, CardTiming& timing, const std::optional<InputNoise>& noise);
+    Probe(audio::CardCallback& station, CardTiming& timing, const std::optional<InputNoise>& noise,
+          std::size_t period_samples);
     bool period(std::span<const float> heard, std::span<float> played) override;
 
    private:
@@ -45,12 +49,18 @@ class Probe final : public audio::CardCallback {
     CardTiming& timing_;
     double sigma_ = 0.0;
     std::optional<sim::Random> random_;  // with noise only
-    std::vector<float> noisy_;
+    std::vector<float> noisy_;           // one period, sized before the card starts
+    std::uint64_t samples_ = 0;          // heard so far
     std::optional<Clock::time_point> first_;
     Clock::time_point last_;
 };
 
-// app::thisMachine() with a Probe in every card it opens; each opening starts `timing` afresh.
+// Whether `config` names two virtual cables by their whole names, each there once now; else
+// `error`. A cable reaches no loudspeaker, no microphone and no radio.
+bool namesCables(const audio::SoundCardConfig& config, std::string& error);
+
+// app::thisMachine() with a Probe in every card it opens; each opening starts `timing` afresh. It
+// opens nothing that namesCables refuses at that moment.
 app::Machine probedMachine(CardTiming& timing, std::optional<InputNoise> noise);
 
 }  // namespace ultra::cable
