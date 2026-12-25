@@ -31,6 +31,7 @@ std::optional<Options> optionsOf(const std::vector<std::string>& args, std::stri
                                               "ptt-tail-ms",
                                               "recording-folder",
                                               "keep-open",
+                                              "listen-first",
                                               "vox-attack-ms",
                                               "vox-hang-ms",
                                               "rx-recovery-ms",
@@ -158,6 +159,7 @@ std::optional<Plan> planOf(const std::vector<std::string>& args, std::string& er
     bool take_calls = false;
     if (!switchOf(*options, "take-calls", take_calls, error) ||
         !switchOf(*options, "keep-open", plan.keep_open, error) ||
+        !switchOf(*options, "listen-first", settings.listen_first, error) ||
         !keyingOf(*options, settings.ptt, error))
         return std::nullopt;
     if (take_calls) settings.answering = session::Answering::Automatic;

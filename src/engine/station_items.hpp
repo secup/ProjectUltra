@@ -16,6 +16,7 @@
 #include "link/file_stream.hpp"
 #include "link/queued_content.hpp"
 #include "rx/ack_receiver.hpp"
+#include "rx/channel_sense.hpp"
 #include "rx/decode_work.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
@@ -44,6 +45,7 @@ struct RxItem {
     // was under way behind it.
     rx::DecodeWork work{};
     bool receiving = false;
+    rx::ChannelReading channel{};  // and the sensor's reading at its end
 };
 
 // A key-down handed to Playout, in order: whose report it is. A data or ACK key-down of another
@@ -73,6 +75,7 @@ struct Command {
         Call,
         HangUp,
         Abort,
+        CallAnyway,
         SendOwedIdent,
         TakeCalls,
         AcceptCall,

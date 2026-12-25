@@ -673,7 +673,17 @@ deadline can need at most one long frame to read. The short-call detector's `max
 fits within that read. The remaining decision and output costs fit the answer envelope and
 the maximum deaf-after already allowed after that frame exceeds the envelope. A stalled
 receiver can advance its decision cursor arbitrarily late. These timing rules cannot bound
-such a stall or detect an unrelated transmission. Carrier sense remains to be implemented.
+such a stall or detect an unrelated transmission; the channel sensor does the latter (next).
+
+**Listening before transmitting.** Before it keys what no other station waits for, a call's first
+Connect or signature, each one sent again, or a lone Ident, a station that listens first asks whether
+the frequency is in use: engine.md, Listening first. Session marks each job with its `AirUse`
+(`Expected`, `Opens`, `Repeats`), and its deadlines count from the frame's report, so a wait costs an
+attempt nothing. Never asked: an answer, an ACK, a DATA burst, a turn, a Disconnect with its Ident,
+and an Ident in a place the peer keeps free for it (behind the peer's Disconnect, at the end of a
+short call this station answered, by a grantee's `start_by`): the peer's own signal is what would be
+heard, and the place would be lost. Not keying over a peer's frame still on the air inside a call
+(Retries, above) is a separate question, for the receiver, which knows its peer's frames.
 
 Why the closer's Ident rides its Disconnect: the Disconnect is sent once and never acknowledged,
 so the two frames cost one transmission, and the station that heard it identifies alone after it;

@@ -59,7 +59,9 @@ class StationController::Station final : public audio::CardCallback {
 };
 
 StationController::StationController(OperatorSettings settings, Machine machine)
-    : settings_(std::move(settings)), machine_(std::move(machine)), heard_(kHeardBlocks) {}
+    : settings_(std::move(settings)), machine_(std::move(machine)), heard_(kHeardBlocks) {
+    outbox_.setOwn(settings_.callsign);
+}
 
 // The card goes first and stops calling the station (the members' order).
 StationController::~StationController() = default;
@@ -72,6 +74,7 @@ bool StationController::configure(const OperatorSettings& settings, std::string&
         settings.answering == settings_.answering ? answering() : settings.answering;
     if (on) turnOff();
     settings_ = settings;
+    outbox_.setOwn(settings_.callsign);
     worked_ = {};
     return !on || open(answers, error);
 }

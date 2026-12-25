@@ -1,7 +1,7 @@
 # The window over the shared app layer (docs/design/app.md, The window).
 
 # What it does, without one: always built, so it is tested wherever app is.
-add_library(ultra_desk STATIC colour_map.cpp constellation_image.cpp desk.cpp settings_faults.cpp
+add_library(ultra_desk STATIC colour_map.cpp constellation_image.cpp desk.cpp frame.cpp settings_faults.cpp
                               waterfall_image.cpp)
 target_link_libraries(ultra_desk PUBLIC ultra_app)
 ultra_apply_standards(ultra_desk)
@@ -11,7 +11,7 @@ if(NOT TARGET ultra_imgui)
   return()
 endif()
 
-add_library(ultra_window STATIC alerts_panel.cpp callers_panel.cpp choices.cpp constellation_panel.cpp form.cpp
+add_library(ultra_window STATIC alerts_panel.cpp callers_panel.cpp checks.cpp choices.cpp constellation_panel.cpp form.cpp
                                  heard_panel.cpp keying_fields.cpp log_panel.cpp settings_panel.cpp
                                  style.cpp texture.cpp transfer_panel.cpp view.cpp waterfall_panel.cpp window.cpp)
 target_link_libraries(ultra_window PUBLIC ultra_desk ultra_imgui)
@@ -24,3 +24,6 @@ if(MSVC)  # a window, with no console behind it, entered at main all the same
   target_link_options(ultra_gui PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
 endif()
 add_test(NAME ultra_gui_self_test COMMAND ultra_gui --self-test)
+# The check of the window on the screen, where there is none.
+add_test(NAME ultra_gui_check_window COMMAND ultra_gui --check-window)
+set_tests_properties(ultra_gui_check_window PROPERTIES ENVIRONMENT SDL_VIDEODRIVER=dummy)

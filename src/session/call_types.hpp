@@ -15,6 +15,7 @@
 #include "wire/ack_word.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/data_frame.hpp"
+#include "wire/reply_timing.hpp"
 #include "wire/signature.hpp"
 #include "wire/station.hpp"
 
@@ -137,6 +138,13 @@ struct IncomingCall {
     SampleTime next_call_at;
 };
 
+// Why a CallFailed gave up without a full series of attempts.
+enum class CallFailure : std::uint8_t {
+    None,           // it did not: no answer, or a call that could not be placed
+    FrequencyBusy,  // the frequency stayed in use
+    NoAudio,        // nothing was received to judge it by: digital silence
+};
+
 struct CallEvent {
     CallEventKind kind;
     wire::StationHash peer;
@@ -148,6 +156,7 @@ struct CallEvent {
     bool by_burst = false;  // the caller's first burst opened it (session.md, A first burst)
     std::optional<IncomingCall> incoming = std::nullopt;  // IncomingCall's and IncomingGone's
     std::uint32_t dial = 0;  // the number call() was given; 0 for a call that came in
+    CallFailure failure = CallFailure::None;  // CallFailed's
 };
 
 // The control frames session keys, one job each.
@@ -184,10 +193,15 @@ struct CallClose {
 // The next job to take (monitoring, sweeps): its kind, the station it goes to (the call's when it
 // was queued; an answer signature's is none), and the short code a ShortConnect or
 // ShortConnectAck goes at (empty for every other frame: a signature's code is its kind's).
+// What a key-down is to the frequency (engine.md, Listening first): in a place another station
+// keeps for it; a call's first, or an Ident no station waits for; or a call's again, unanswered.
+enum class AirUse : std::uint8_t { Expected, Opens, Repeats };
+
 struct ControlJobInfo {
     ControlJob kind;
     wire::StationHash to;
     std::optional<wire::ControlCode> code;
+    AirUse use = AirUse::Expected;
 };
 
 // Which end of a transfer this station is. The caller sends the call's first; the roles swap with

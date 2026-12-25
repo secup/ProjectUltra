@@ -18,17 +18,16 @@ bool StationCore::Impl::command(Command given) {
     return queued;
 }
 
-// A wish older than this no longer answers the command: the Ident stays owed.
-constexpr SampleTime kIdentWish = samplesFromMs(60'000);
-
-// The owed Ident a frontend asked for, once it can key at once and no frame is being heard: until
-// then it stays a wish, which runs out and which a stop takes back.
+// The owed Ident a frontend asked for, or one the frequency was in use for, once it can key at once
+// and nothing is heard (a frame, where the station does not listen first): until then it stays a
+// wish, which runs out and which a stop takes back.
 void StationCore::Impl::keyWishedIdent(SampleTime take_until) {
     if (!ident_wished_until) return;
     if (step_from > *ident_wished_until || !calls->owesIdent()) {
         ident_wished_until.reset();
-    } else if (!receiving && !closing && mayKey(take_until) &&
-               keysNow(std::max(calls->airFreeAt(), turn_held_until), take_until)) {
+    } else if (!closing && mayKey(take_until) &&
+               keysNow(std::max(calls->airFreeAt(), turn_held_until), take_until) &&
+               (sense ? watch.free(session::AirUse::Opens, step_from) : !receiving)) {
         ident_wished_until.reset();
         calls->sendOwedIdent();
     }
@@ -53,6 +52,9 @@ void StationCore::Impl::takeCommands() {
                 break;
             case Command::Kind::Abort:
                 abortCall(command.cut);
+                break;
+            case Command::Kind::CallAnyway:
+                call_anyway = calls->state() == session::CallState::Calling;
                 break;
             case Command::Kind::SendOwedIdent:
                 ident_wished_until = step_from + kIdentWish;

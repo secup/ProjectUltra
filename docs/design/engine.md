@@ -1119,6 +1119,34 @@ keys, so a control thread that stalled between its decision and the card puts no
 Such a key-down is no frame sent and owes no callsign. Nothing else is handed to Playout before the
 last key-down's report is read: a redial may have to wait for what that one was.
 
+## Listening first
+
+With `StationSettings::listen_first` a station keys nothing over others that they
+do not wait for. The engine's default is off, for a simulated air has no others and its silence is
+digital; a frontend sets it, and shows it while it is off.
+
+- The receiving side feeds `rx::ChannelSense` (rx.md, Is the frequency in use), on the band this
+  station calls on, every sample with whether the radio could hear it. Its reading reaches control
+  with the receiver's progress. `FrequencyWatch` decides, in each step such a key-down is due.
+- **A call's first key-down and a lone Ident** (`AirUse::Opens`) need `Clear` for 3 s, longer than a
+  voice pauses. A station that has been running has listened already, so on a free frequency nobody
+  waits. **A call's again** (`Repeats`) needs `Clear` alone: the sensor's verdict after this station's
+  own signal comes inside the reply wait. The whole series of an unanswered call keys at the same
+  moments as without listening (test_station_listen). A frame under way (`receiving`) holds back
+  both: the receiver hears below what the sensor does.
+- **Behind a signal** the station also draws 0 to 7 slots of 0.8 s, still listening, from its seed and
+  address: else all that waited for one signal's end would key together. Another signal starts the
+  wait again.
+- **Its end.** A call has no bound of its own; `longest_wait` sets one, over all its waits. The call
+  then fails with `CallFailure::FrequencyBusy`. After 10 s without any verdict it fails with
+  `NoAudio`, bound or not: nothing is received, so the sound card or the radio is set wrong. A lone
+  Ident goes back to being owed and is asked for again in every step for a minute, like the
+  operator's (`sendOwedIdent`); so it is in no answer's way when a call comes. Then it stays owed.
+- **The operator.** `callAnyway()` keys the call being placed and its retries whatever is heard;
+  `hangUp()` and `abort()` take a waiting call back, nothing keyed. `StationStatus::frequency` has the
+  reading, with what is heard and where, and since when a key-down waits. `Clear` is to be shown as
+  "nothing heard": some signals the sensor cannot hear (rx.md, Limits).
+
 ## Duty
 
 The transmitter's duty is the operator's (session.md, Duty): the station shows it and, only where

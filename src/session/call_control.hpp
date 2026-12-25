@@ -62,6 +62,9 @@ class CallControl {
         return state_ == CallState::Idle && naming_.owed() && jobs_.empty() && taken_.empty();
     }
     void sendOwedIdent();
+    // The frequency stayed in use: the call fails; a lone Ident next to key is owed again.
+    void giveUp(CallFailure why);
+    void putIdentBack();
     // What a hang-up left queued (the Disconnect, or the closing Ident where it keys none) keys no
     // earlier than `not_before`. The engine holds it while a DATA burst it committed is on the air
     // and its end unknown, then sets the peer's latest possible answer's end. Jobs behind it wait.
@@ -114,7 +117,6 @@ class CallControl {
     static SampleTime disconnectKeyDownEnd(Band band, SampleTime end) {
         return end + longFrameSamples(band);
     }
-    // The current call's peer by name, once known.
     const std::optional<wire::Callsign>& peerCallsign() const { return peer_callsign_; }
     // When the peer hears again after the latest frame heard from it (its end, its announced
     // deaf-after, the guard): link's first data burst after Connected keys no earlier.
@@ -127,9 +129,7 @@ class CallControl {
     bool identifyCaller(std::uint32_t generation, const wire::Callsign& caller);
     // A received file is delivered only once the exchange's peer has proven its callsign.
     bool peerIdentified() const { return identified_; }
-    // How many times a peer proved its callsign in this station's exchanges: it moves once per
-    // exchange, when peerIdentified becomes true (an engine event; a re-keyed Ident adds none).
-    std::uint32_t identifications() const { return identifications_; }
+    std::uint32_t identifications() const { return identifications_; }  // once per exchange
     // The data path's ACK turns. For a short caller without a callsign item the callee keys no
     // DATA ACK before it identified this station, so a heard one confirms the Ident, and an
     // unanswered turn before any keys the Ident again ahead of the next burst. A first burst's
@@ -214,8 +214,7 @@ class CallControl {
     // callee's (this station's own when it answered, the called station's when it called).
     CallKeys keys() const { return {own_key_, callee_key_}; }
     // The call's seq (meaningful while acceptance() is FromPeer): with the peer, the call's
-    // identity. A renewed call (the peer called anew while connected) keeps the peer and the
-    // FromPeer acceptance but not the seq.
+    // identity. A renewed call (the peer called anew while connected) keeps all but the seq.
     std::uint16_t callSeq() const { return seq_; }
 
    private:
@@ -266,10 +265,10 @@ class CallControl {
     void emit(CallEventKind kind);
     void publishSetup(DataRole role, std::uint16_t payload_bytes);
     void encodingFailed();
-    // A job of `bodies`' frames, in order, on one key-down. False ends the exchange.
-    bool queue(ControlJob kind, std::initializer_list<wire::FrameBody> bodies,
-               SampleTime not_before, std::optional<wire::ControlCode> code = std::nullopt,
-               sync::ChirpLength chirp = sync::ChirpLength::Full);
+    bool queue(  // `bodies`' frames, in order, on one key-down; false ends the exchange
+        ControlJob kind, std::initializer_list<wire::FrameBody> bodies, SampleTime not_before,
+        std::optional<wire::ControlCode> code = std::nullopt,
+        sync::ChirpLength chirp = sync::ChirpLength::Full);
     // The chirp this station names for the peer's next short-call frame from its reading of the
     // peer (call_short.cpp): Short where rate's verdict pays at what a missed
     // frame costs the call.
@@ -277,11 +276,14 @@ class CallControl {
     // The same verdict for the first DATA burst's anchor, at its rung's modulation and what a lost
     // first burst costs (CallSettings::first_burst_retry).
     sync::ChirpLength nameDataChirp(RungCode rung, PeerReading reading) const;
-    // The call ended: this station identifies, no earlier than `not_before`, if it keyed since
-    // its callsign was last on the air and no Ident is already queued to do it.
+    // The call ended: this station identifies, no earlier than `not_before`, if it keyed since its
+    // callsign was last on the air and nothing queued will: at a moment the peer keeps free for it
+    // (`in_place`, as `start_by` always is), or a lone one.
     bool identOwed() const;
+    AirUse airUseOf(const QueuedJob& job) const;
     static QueuedJob identBehind(const QueuedJob& disconnect, bool answerable);
-    void identifyAtEnd(SampleTime not_before, SampleTime start_by = kNoLatest);
+    void identifyAtEnd(SampleTime not_before, SampleTime start_by = kNoLatest,
+                       bool in_place = false);
     // The short call (call_short.cpp).
     void sendCallSignature(SampleTime not_before);
     std::uint16_t shortPayloadBytes() const;
@@ -307,8 +309,8 @@ class CallControl {
     SampleTime calleeIdentOver(Band band, SampleTime answer_end, SampleTime deaf_after,
                                std::optional<RungCode> cap) const;
     void leaveReplyTurn();
-    // The latest start of the peer's reply to a frame this station sent (link::replyWindow): past
-    // the later of when it hears again and the deaf-after it announced, at this call's slack.
+    // The latest start of the peer's reply to a frame this station sent (link::replyWindow), at
+    // the later of its own deafness and the one it announced, and this call's slack.
     SampleTime replyLatest(const Sent& sent, SampleTime announced) const;
     void shortTimeOut(SampleTime deadline, SampleTime decided_through);
     std::uint8_t deafClass() const;
@@ -321,9 +323,8 @@ class CallControl {
     // When the peer, heard ending at `heard_end`, hears again (link::replyNotBefore at its
     // deaf-after).
     SampleTime peerFreeAfter(SampleTime heard_end) const;
-    // When an answer this station may have missed, started by `deadline`, has surely ended and
-    // its sender hears again: a long frame, then the wire's longest deaf-after (the sender's is
-    // unknown, unheard).
+    // When an answer this station may have missed, started by `deadline`, has surely ended and its
+    // sender hears again: a long frame, then the wire's longest deaf-after (the sender's: unheard).
     SampleTime missedAnswerOver(Band band, SampleTime deadline) const;
 
     CallSettings settings_;
@@ -386,8 +387,7 @@ class CallControl {
     RungCode first_rung_{1};  // the first DATA rung agreed during setup
     sync::ChirpLength first_chirp_ = sync::ChirpLength::Full;  // and its first burst's anchor
     std::deque<QueuedJob> jobs_;                               // to take
-    // The last call\'s, encoded for its peer, until another call has something on the air.
-    std::optional<QueuedJob> closing_ident_;
+    std::optional<QueuedJob> closing_ident_;  // the last call's, until another keys something
     bool aborted_ = false;        // no closing Ident by itself, until the next job is taken
     std::deque<TakenJob> taken_;  // taken, awaiting their report
     std::deque<CallEvent> events_;

@@ -6,7 +6,10 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
+
+#include "app/gui/frame.hpp"
 
 namespace ultra::app::gui {
 
@@ -33,6 +36,8 @@ class Window {
     bool listen(View& view);
     // Draws a frame, unless nobody can see it.
     void draw(View& view);
+    // The same, and what the renderer then holds; none, and `error`, when it gives nothing back.
+    std::optional<Frame> drawAndRead(View& view, std::string& error);
     // Keeps this computer from falling asleep, or lets it.
     void keepAwake(bool awake);
     // The last frame drawn, as a BMP; a canvas's alone.
@@ -40,6 +45,8 @@ class Window {
 
    private:
     struct Impl;
+    bool seen() const;
+    void render(View& view);
     static std::unique_ptr<Window> open(const Canvas& canvas, bool shown, std::string& error);
     explicit Window(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> impl_;

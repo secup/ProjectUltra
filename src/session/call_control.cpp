@@ -303,7 +303,7 @@ void CallControl::onDisconnect(const Heard& heard) {
     // The closer's Ident follows its Disconnect on the same key-down: this station's waits until
     // the closer hears again after it.
     holdJobsUntil(peerFreeAfter(disconnectKeyDownEnd(heard.band, heard.start + heard.samples)));
-    identifyAtEnd(0);
+    identifyAtEnd(0, kNoLatest, true);
 }
 
 void CallControl::sent(const Sent& sent) {

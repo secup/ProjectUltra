@@ -13,8 +13,8 @@ bool StationController::call(const std::string& to, std::string& error) {
         error = "the station is off";
     else if (snapshot_.call.phase != CallPhase::Idle)
         error = "a call is already up";
-    else if (*peer == wire::makeCallsign(settings_.callsign))
-        error = "that is this station's own callsign";
+    else if (const std::string refused = outbox_.refusalOf(callsignText(*peer)); !refused.empty())
+        error = refused;
     else {
         const std::string name = callsignText(*peer);
         std::vector<std::uint64_t> batch = outbox_.nextBatch(name);

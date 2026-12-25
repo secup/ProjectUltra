@@ -5,6 +5,7 @@
 #include <imgui.h>
 #include <imgui_impl_sdl2.h>
 #include <imgui_impl_sdlrenderer2.h>
+#include <string_view>
 #include <utility>
 
 #include "app/files.hpp"
@@ -22,6 +23,32 @@ constexpr std::uint64_t kLeastMs = 16;
 
 constexpr int kLeastWidth = 1000;
 constexpr int kLeastHeight = 640;
+
+std::string nameOf(SDL_Renderer* renderer) {
+    SDL_RendererInfo info{};
+    return SDL_GetRendererInfo(renderer, &info) == 0 ? info.name : "";
+}
+
+// Direct3D 9, SDL's own first choice on Windows, may leave the window black. The hint names a
+// driver that only Windows has, and SDL_RENDER_DRIVER in the environment goes before it; without
+// that driver SDL takes its first choice after all, and this the first of the others.
+SDL_Renderer* rendererOnScreen(SDL_Window* window) {
+    constexpr std::string_view kMayStayBlack = "direct3d";
+    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "direct3d11");
+    // No wait for the display's refresh: a sleeping display never refreshes.
+    SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, 0);
+    if (renderer == nullptr || nameOf(renderer) != kMayStayBlack ||
+        SDL_GetHint(SDL_HINT_RENDER_DRIVER) == kMayStayBlack)
+        return renderer;
+    SDL_DestroyRenderer(renderer);
+    for (int k = 0; k < SDL_GetNumRenderDrivers(); ++k) {
+        SDL_RendererInfo info{};
+        if (SDL_GetRenderDriverInfo(k, &info) != 0 || info.name == kMayStayBlack) continue;
+        renderer = SDL_CreateRenderer(window, k, 0);
+        if (renderer != nullptr) return renderer;
+    }
+    return nullptr;
+}
 
 }  // namespace
 
@@ -64,8 +91,8 @@ bool Window::Impl::open(Canvas canvas, bool shown) {
                               SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
     if (window == nullptr) return false;
     SDL_SetWindowMinimumSize(window, scaled(kLeastWidth), scaled(kLeastHeight));
-    // No wait for the display's refresh: a sleeping display never refreshes.
-    renderer = SDL_CreateRenderer(window, -1, shown ? 0 : SDL_RENDERER_SOFTWARE);
+    renderer =
+        shown ? rendererOnScreen(window) : SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
     if (renderer == nullptr) return false;
     imgui = ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -115,10 +142,43 @@ bool Window::listen(View& view) {
     return closed;
 }
 
+bool Window::seen() const {
+    constexpr std::uint32_t kUnseen = SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED;
+    return (SDL_GetWindowFlags(impl_->window) & kUnseen) == 0;
+}
+
 void Window::draw(View& view) {
     impl_->drawn_ms = SDL_GetTicks64();
-    constexpr std::uint32_t kUnseen = SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED;
-    if ((SDL_GetWindowFlags(impl_->window) & kUnseen) != 0) return;
+    if (!seen()) return;
+    render(view);
+    SDL_RenderPresent(impl_->renderer);
+}
+
+// Read before it is presented: after that a renderer need not hold it any more.
+std::optional<Frame> Window::drawAndRead(View& view, std::string& error) {
+    if (!seen()) {
+        error = "the window is hidden";
+        return std::nullopt;
+    }
+    render(view);
+    Frame frame{.scale = ImGui::GetStyle().FontScaleDpi * ImGui::GetIO().DisplayFramebufferScale.x,
+                .renderer = nameOf(impl_->renderer),
+                .pixels = {}};
+    bool read = SDL_GetRendererOutputSize(impl_->renderer, &frame.width, &frame.height) == 0;
+    if (read) {
+        frame.pixels.resize(static_cast<std::size_t>(frame.width) *
+                            static_cast<std::size_t>(frame.height));
+        read = SDL_RenderReadPixels(impl_->renderer, nullptr, SDL_PIXELFORMAT_ARGB8888,
+                                    frame.pixels.data(),
+                                    frame.width * static_cast<int>(sizeof(std::uint32_t))) == 0;
+    }
+    SDL_RenderPresent(impl_->renderer);
+    if (read) return frame;
+    error = std::string("the picture cannot be read back: ") + SDL_GetError();
+    return std::nullopt;
+}
+
+void Window::render(View& view) {
     ImGui_ImplSDLRenderer2_NewFrame();
     ImGui_ImplSDL2_NewFrame();
     ImGui::NewFrame();
@@ -129,7 +189,6 @@ void Window::draw(View& view) {
     SDL_SetRenderDrawColor(impl_->renderer, 0, 0, 0, 255);
     SDL_RenderClear(impl_->renderer);
     ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), impl_->renderer);
-    SDL_RenderPresent(impl_->renderer);
 }
 
 void Window::keepAwake(bool awake) {
