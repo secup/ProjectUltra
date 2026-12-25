@@ -26,7 +26,7 @@ bool FrequencyWatch::free(session::AirUse use, SampleTime now) {
     if (receiving_ || reading_.use != rx::ChannelUse::Clear) return false;
     if (found_busy_ && !slots_)
         slots_ = static_cast<SampleTime>(splitmix64Next(rng_) % kSlots) * kSlot;
-    return reading_.clear_for >= (opens ? kFirstClear : 0) + slots_.value_or(0);
+    return reading_.clear_for >= (opens ? first_clear_ : 0) + slots_.value_or(0);
 }
 
 session::CallFailure FrequencyWatch::hopeless(std::optional<SampleTime> longest) const {

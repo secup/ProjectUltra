@@ -39,6 +39,10 @@ Colour meanOf(const Frame& frame, int column, int row) {
 
 }  // namespace
 
+bool mayStayBlack(std::string_view renderer) {
+    return renderer == "direct3d";
+}
+
 bool isOneColour(const Frame& frame) {
     return std::ranges::adjacent_find(frame.pixels, std::ranges::not_equal_to{}) ==
            frame.pixels.end();

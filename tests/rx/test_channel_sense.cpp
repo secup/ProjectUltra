@@ -147,6 +147,75 @@ ULTRA_TEST(channelSenseForgivesTheReceiversOwnBirdie) {
     }
 }
 
+// What is wholly beside our 500 Hz leaves it clear however strong; a voice that reaches into it is
+// heard where the receiver passes both sides.
+ULTRA_TEST(channelSenseAsksWhetherItReachesIntoOurBand) {
+    const auto speech = voice(20.0, 81651);
+    const std::vector<std::vector<float>> beside{
+        morse(20.0, 81652, 700.0), morse(20.0, 81653, 2300.0),
+        tones(20.0, 81654, {.low_hz = 900.0, .spacing_hz = 170.0, .count = 2, .baud = 45.45}),
+        filtered(speech, 300.0, 1050.0, 100.0), filtered(speech, 1950.0, 2700.0, 100.0)};
+    for (const double snr_db : {10.0, 20.0, 30.0})
+        for (const auto& signal : beside) {
+            auto audio = noise(20.0, 81655);
+            add(audio, signal, 0.0, snr_db);
+            ChannelSense sense(Band::Narrow);
+            CHECK(listen(sense, audio).busy_runs == 0);
+        }
+    auto edge = noise(20.0, 81655);
+    add(edge, filtered(speech, 300.0, 1400.0, 100.0), 0.0, 30.0);
+    ChannelSense at_edge(Band::Narrow);
+    CHECK(listen(at_edge, edge).busy_runs > 0);
+    auto audio = noise(20.0, 81656);
+    add(audio, speech, 0.0, 15.0);
+    ChannelSense sense(Band::Narrow);
+    CHECK(listen(sense, audio).longest_clear < ChannelSense::clearSamples(Band::Narrow));
+}
+
+// A voice of half a minute, 9 dB under the level at which it is just usable, never reads clear for
+// as long as a call waits.
+ULTRA_TEST(channelSenseHoldsACallThroughAVoice) {
+    auto audio = noise(30.0, 81657);
+    add(audio, voice(30.0, 81658), 0.0, 3.0);
+    ChannelSense sense(Band::Wide);
+    CHECK(listen(sense, audio).longest_clear < ChannelSense::clearSamples(Band::Wide));
+}
+
+// The receiver's own hump, 400 Hz wide, alone and with a birdie beside it, while the AGC moves the
+// whole band by 6 dB: Clear after its minute, and a station is still heard.
+ULTRA_TEST(channelSenseForgivesTheReceiversOwnHump) {
+    for (const double hump_db : {14.0, 20.0})
+        for (const bool birdie : {false, true}) {
+            auto audio = noise(84.0, 81541);
+            add(audio, flatNoise(84.0, 81542, 1000.0, 1400.0), 0.0, hump_db);
+            if (birdie) add(audio, carrier(84.0, 2005.0), 0.0, 0.0);
+            for (std::size_t n = 0; n < audio.size(); ++n)
+                audio[n] *= static_cast<float>(amplitudeRatioFromDb(
+                    3.0 * std::sin(kTau * static_cast<double>(n) / kSampleRateHz / 30.0)));
+            add(audio, carrier(3.0, 1720.0), 80.0, 6.0);
+            ChannelSense sense(Band::Wide);
+            const std::span<const float> all(audio);
+            CHECK(listen(sense, all.first(samplesOf(50.0))).last_busy > 49.9);
+            listen(sense, all.subspan(samplesOf(50.0), samplesOf(15.0)));
+            CHECK(listen(sense, all.subspan(samplesOf(65.0), samplesOf(15.0))).busy_runs == 0);
+            CHECK(sense.reading().use == ChannelUse::Clear);
+            CHECK(listen(sense, all.subspan(samplesOf(80.0), samplesOf(3.0))).busy_runs == 1);
+        }
+}
+
+// A birdie so weak that it is over the threshold only now and then is the receiver's all the same.
+ULTRA_TEST(channelSenseForgivesAWeakBirdie) {
+    for (const Band band : kBands)
+        for (const double snr_db : {-12.0, -11.0, -10.0}) {
+            auto audio = noise(120.0, 81543);
+            add(audio, carrier(120.0, 1405.0), 0.0, snr_db);
+            ChannelSense sense(band);
+            const std::span<const float> all(audio);
+            listen(sense, all.first(samplesOf(75.0)));
+            CHECK(listen(sense, all.subspan(samplesOf(75.0))).busy_runs <= 1);
+        }
+}
+
 ULTRA_TEST(channelSenseDoesNotGetUsedToKeying) {
     for (const Band band : kBands) {
         auto audio = noise(90.0, 81516);

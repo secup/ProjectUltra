@@ -137,6 +137,10 @@ void CallTracker::observe(const engine::StationEvent& event) {
         case Kind::FrameHeard:
             heard(event);
             break;
+        case Kind::IdentSettled:
+            feed_.tell({.kind = EventKind::IdentSettled, .ident_owed = event.ident_owed});
+            if (event.ident_owed) notice("the station ID did not go out: it is still owed");
+            break;
         case Kind::RenderLate:
             notice("this computer prepares its transmissions too slowly");
             break;

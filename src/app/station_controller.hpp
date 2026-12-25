@@ -171,7 +171,7 @@ class StationController {
     bool isIdle(std::string& error);
     void collect();
     void take(const engine::StationEvent& event);
-    bool takeItem();
+    void takeItem();
     void tellKeying(SampleTime latest);
     void measure(SampleTime now);
     void turnOff();

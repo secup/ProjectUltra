@@ -106,12 +106,14 @@ frontend that looks away for a minute reads the same story as one that looks all
   not be known yet: `Named` follows once it is.
 - **Items.** `Turn` starts this station's batch, and `Item` gives each entry's way: Sending, then
   Delivered or Failed. A failure can follow the end of its call. `Received` comes before that end,
-  unless more than four items waited for a frontend that did not look: the fifth and later ones can
-  follow it. Each is booked to the call it names itself, by its station and seq, so neither a late
+  however many waited for a frontend that did not look. Each is booked to the call it names itself, by its station and seq, so neither a late
   look nor a missing event puts it in another call.
 - **An offer** is a caller, its call's seq and its band. It ends in one `OfferGone`, or in its
   caller's `Connected`. `acceptCall` and `refuseCall` take the offer itself, so that a late word
   never answers a later call.
+- **`IdentSettled`** answers `sendOwedIdent()`, once for all asked for until then and behind the end of
+  the call it is owed for: the ID is on the air whole, or none was owed; with `ident_owed`, it did not
+  go out.
 - **`Keyed` and `Unkeyed`** come from the card's own thread (`KeyEdges`), which notes each edge with
   its time; the frontend's thread puts it in its place among the engine's events. They are the
   station's own transmission, not the radio's: whether that followed is `may_transmit`. Keyed by VOX,
@@ -402,14 +404,16 @@ Direct3D 11, OpenGL and the software renderer drew it. So the window asks for Di
 there is none takes any other but Direct3D 9, the software renderer last. `SDL_RENDER_DRIVER` in the
 environment goes before that; the other systems keep SDL's choice.
 
-`ultra_gui --check-window` tells whether a computer draws the window. It opens the real one for a
+`ultra_gui --check-window` tells whether a computer's renderer draws the window. It opens the real one for a
 moment, with default settings and the station off, reads back what the renderer drew and compares
 the mean colours of 24 x 18 areas with the same window drawn in memory by the software renderer. It
 prints the renderer, the size, the scale and the verdict, and ends with 0 or 1. No sound card and no
 port is opened, and no settings are read or saved. On Windows the program has no console: send what
-it says to a file (`ultra_gui --check-window > check.txt`). The picture is read before it is
-presented, so a fault between the renderer and the display is the eye's to find. CTest runs it on
-SDL's dummy display.
+it says to a file (`ultra_gui --check-window > check.txt`). CTest runs it on SDL's dummy display.
+
+It does not see the screen. The picture is read before it is presented, and Direct3D 9 draws the
+right one and loses it after that. So the check fails on that renderer by its name, and on any other
+only a look at the window tells that the picture arrives.
 
 ## What a look costs
 

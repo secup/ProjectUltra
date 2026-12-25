@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdint>
 #include <iterator>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -34,7 +35,9 @@ bool StationCore::dropItems(const wire::Callsign& to) {
 }
 
 bool StationCore::takeItem(ReceivedItem& item) {
-    return impl_->files_out.tryPop(item);
+    std::optional<ReceivedItem> oldest = impl_->received.take();
+    if (oldest) item = std::move(*oldest);
+    return oldest.has_value();
 }
 
 bool StationCore::takeConstellation(MemberPoints& points) {

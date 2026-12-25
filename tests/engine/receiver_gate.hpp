@@ -82,6 +82,10 @@ struct ReceiverGate {
         s.control_thread = std::thread([&s] { s.controlLoop(); });
     }
 
+    static void emit(StationCore& core, StationEvent event) {
+        core.impl_->events_out.emit(std::move(event));
+    }
+
     static void delayReceiver(StationCore& core, std::chrono::duration<double> delay) {
         auto& s = *core.impl_;
         s.receiver_thread = std::thread([&s, delay] {

@@ -285,11 +285,9 @@ void StationController::take(const engine::StationEvent& event) {
     constellation_.heard(event);
 }
 
-bool StationController::takeItem() {
+void StationController::takeItem() {
     engine::ReceivedItem item;
-    if (!station_->core.takeItem(item)) return false;
-    tracker_.received(std::move(item));
-    return true;
+    if (station_->core.takeItem(item)) tracker_.received(std::move(item));
 }
 
 void StationController::tellKeying(SampleTime latest) {
@@ -304,8 +302,6 @@ void StationController::turnOff() {
     snapshot_.may_transmit = radio_->mayTransmit();
     station_->core.stop();
     collect();
-    while (takeItem()) {
-    }  // one whose event the engine still held
     if (std::exchange(keyed_, false)) feed_.tell({.kind = EventKind::Unkeyed});
     if (snapshot_.ident_owed)
         tracker_.notice(

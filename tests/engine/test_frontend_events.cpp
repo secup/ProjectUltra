@@ -116,4 +116,26 @@ ULTRA_TEST(aFullEventQueueKeepsTheCallsNumberToItsEnd) {
     CHECK(next == kinds.size());
 }
 
+// Nor does a wait lose why a call was never placed, or that the callsign is still owed.
+ULTRA_TEST(aFullEventQueueKeepsWhatAnEventSays) {
+    using session::CallFailure;
+    for (const CallFailure why : {CallFailure::NoAudio, CallFailure::FrequencyBusy}) {
+        FrontendEvents events(1);
+        events.emit(result(Kind::Calling));
+        StationEvent failed = result(Kind::CallFailed);
+        failed.call_failure = why;
+        events.emit(std::move(failed));
+        StationEvent settled = result(Kind::IdentSettled);
+        settled.ident_owed = true;
+        events.emit(std::move(settled));
+        std::array<StationEvent, 1> got{};
+        CHECK(events.poll(got) == 1 && got[0].kind == Kind::Calling);
+        events.flush();
+        CHECK(events.poll(got) == 1 && got[0].kind == Kind::CallFailed &&
+              got[0].call_failure == why);
+        events.flush();
+        CHECK(events.poll(got) == 1 && got[0].kind == Kind::IdentSettled && got[0].ident_owed);
+    }
+}
+
 }  // namespace ultra::engine

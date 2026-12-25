@@ -2,7 +2,7 @@
 //
 //   ultra_gui
 //   ultra_gui --self-test       draws a few frames in memory over a computer with no sound card
-//   ultra_gui --check-window    opens the window for a moment and checks what the screen gets
+//   ultra_gui --check-window    opens the window for a moment and checks what its renderer draws
 
 #include <exception>
 #include <filesystem>

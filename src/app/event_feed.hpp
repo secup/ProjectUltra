@@ -27,17 +27,18 @@ struct Offer {
 };
 
 enum class EventKind : std::uint8_t {
-    Offered,    // `offer`, at `snr_db`. It ends once: OfferGone, or `peer`'s Connected
-    OfferGone,  // `offer`: it stopped calling, was refused, or is answered no more
-    Calling,    // `call`, placed by this station: accepted, not yet on the air
-    Connected,  // `call`. The first word of one that came in
-    Named,      // `call`'s other station, whose callsign was not known when it connected
-    Turn,       // `call`: this station's turn; its Items follow
-    Item,       // `entry` of the log, sent in `call`: now `progress`, `why` if it failed
-    Received,   // `entry` of the log, whole
-    Ended,      // `call`: once for each Calling, and each Connected that came in
-    Keyed,      // the station's own transmission begins
-    Unkeyed,    // and ends; whether the radio followed is StationSnapshot::may_transmit's to say
+    Offered,       // `offer`, at `snr_db`. It ends once: OfferGone, or `peer`'s Connected
+    OfferGone,     // `offer`: it stopped calling, was refused, or is answered no more
+    Calling,       // `call`, placed by this station: accepted, not yet on the air
+    Connected,     // `call`. The first word of one that came in
+    Named,         // `call`'s other station, whose callsign was not known when it connected
+    Turn,          // `call`: this station's turn; its Items follow
+    Item,          // `entry` of the log, sent in `call`: now `progress`, `why` if it failed
+    Received,      // `entry` of the log, whole
+    Ended,         // `call`: once for each Calling, and each Connected that came in
+    IdentSettled,  // the ID the operator asked for: on the air whole, unless `ident_owed` still
+    Keyed,         // the station's own transmission begins
+    Unkeyed,       // and ends; whether the radio followed is StationSnapshot::may_transmit's to say
 };
 
 // Why a call ended, as far as this station knows.
@@ -65,6 +66,7 @@ struct Event {
     std::string why{};
     std::uint64_t entry = 0;
     Progress progress = Progress::Queued;
+    bool ident_owed = false;
     std::optional<Offer> offer{};
     std::optional<double> snr_db{};
 };
