@@ -270,7 +270,8 @@ configuration of the same code; the narrow chirp is 2.2 s (session.md, Open).
 ### M7 Session features
 
 Gate: a three-station monitor test; file transfers with 500 ms VOX. Station ID, monitor mode
-(designed, not built: [monitor.md](docs/design/monitor.md); Mac), VOX handling, carrier sense. Manual accept is written
+(its reader is built and gated, late joins, the recording reader and the window are left:
+[monitor.md](docs/design/monitor.md); Mac), VOX handling, carrier sense. Manual accept is written
 (session.md, The operator accepts; Windows). The periodic Ident inside a long
 contact is written: both stations name themselves at least every ten minutes, with no setting
 (session.md, Inside a long contact; Windows). Turn

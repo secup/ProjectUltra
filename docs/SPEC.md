@@ -83,7 +83,7 @@ These rules are not guidelines. A PR that breaks one is not merged, and CI check
 
 ## Architecture
 
-v2 is fourteen modules in strict layers. Each depends only on the layers below it, and one owner holds each module. Events flow up through queues; commands flow down through function calls. No callback reaches upward. The allowed dependencies are `cmake/modules.txt`; CMake links and the checker enforces exactly those.
+v2 is fifteen modules in strict layers. Each depends only on the layers below it, and one owner holds each module. Events flow up through queues; commands flow down through function calls. No callback reaches upward. The allowed dependencies are `cmake/modules.txt`; CMake links and the checker enforces exactly those.
 
 ```
  app        GUI · TNC API · CLI, no modem logic            (GUI thread: reads snapshots)
@@ -111,8 +111,9 @@ Samples rise from audio to rx as events, and jobs fall from control to tx. The l
 | `rx` | The receiver pipeline: acquire, slice, demodulate, measure, decode, recover (bounded), emit `RxEvent` | Protocol decisions |
 | `link` | Selective-repeat ARQ, turn-taking, tone ACK content, file transfer | Reading samples |
 | `rate` | The rate controller: the connect pick and in-session rung and waveform commands, from `FrameEvidence` | Demodulating |
-| `session` | Call control: CONNECT, MODE_CHANGE, DISCONNECT, station ID, monitor, manual accept | Touching audio |
+| `session` | Call control: CONNECT, MODE_CHANGE, DISCONNECT, station ID, manual accept | Touching audio |
 | `engine` | `StationCore`: builds the modules, owns the threads; the only interface frontends see | Algorithms |
+| `monitor` | A listen-only station: the calls between others, read from received audio | Transmitting; clocks, threads, files |
 | `app` | GUI, TNC API, CLI, all thin | Modem logic of any kind |
 | `sim` | Channel models, channel server, virtual sound device on the sample clock, TX/PA model | Anything production links |
 | `tools` | Measurement harnesses built on `engine` or `rx` only (`station_live`, a live station, on `app`) | A private copy of any decoder |

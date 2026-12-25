@@ -1,13 +1,17 @@
 # monitor
 
-Design, not built. A station that only listens and reads the calls between other stations. The
-numbers marked [M] come from a scratch listener built on `rx` as it stands, unchanged, hearing whole
+A station that only listens and reads the calls between other stations. Slice 1 is built
+(`src/monitor/`); what is not is named under Slices. The numbers marked [M] come from a scratch listener built on `rx` as it stands, unchanged, hearing whole
 simulated calls through paths of its own (its dial 17 to 25 Hz off the senders', its card 80 ppm and
 40 ppm off theirs). They are single calls: they show that the way works, not how often.
 
+**Nothing on the air is encrypted.** Any listener can read every content, as the amateur rules ask.
+What the code calls a "key" only seeds a frame's checksum, so that a station takes no frame meant for
+another call. The monitor needs it to know that what it read is right.
+
 ## How a call opens to a listener
 
-Whitening is keyed by a frame's own head, so any converged block can be read. The key only seeds its
+Whitening is seeded by a frame's own head, so any converged block can be read. The key only seeds its
 CRC. What a monitor lacks is the proof that a block is right.
 
 | Heard | Sealed with | What it gives |
@@ -34,7 +38,11 @@ iterations running. Stopping at the first parse took up to 9 % wrong blocks. [M,
 | ShortConnect, 336 bits | -1 dB | 1.4 % | 98.3 % | 0.3 % |
 | CallBurst, 648 bits | -4 dB | 0.5 % | 99.3 % | 0.2 % |
 
-A wrong candidate opens nothing: the call then stays unread until an Ident.
+A wrong candidate opens nothing. So the monitor holds several a call: a retry, a later request and
+the answer each bring one, and the first DATA CRC chooses (`KeyRing`). DATA without a key is never
+accepted: the decoder goes on to its last iteration, so a right key loses nothing to a wrong stop.
+A DATA block the decoder gave twice running is set aside, bounded in bytes (`UnopenedBlocks`), and a
+key that comes later opens it.
 
 **Without frame 3 or 4**, in this order:
 1. A remembered callsign whose hash fits, for the callee or, from the middle of a call, either
@@ -62,6 +70,8 @@ modes' signals are not measured; slice 1 does it.
   hears it. Behind one that stays, each byte is tried as an item header until its length and content
   CRC-32C fit. An item is shown or saved only if its CRC passes; any other as "heard 71 %".
   Live chunks (each complete by itself) go the same way.
+- **A live stream's end** is a chunk of no bytes. A transfer that fails sends none, so a stream whose
+  call ended, or was lost, before that chunk is shown as cut off, never as still running.
 - **Turns.** Offsets and keys restart with each turn. TurnOver names the turn; if it was missed, the
   next few turn numbers are tried.
 - **ACKs.** `AckReceiver`, in the window after each burst, at the answerer's last CFO. With no frame
@@ -86,6 +96,31 @@ What the keyless receiver read [M; pair and monitor at the same SNR unless said]
 | 500 Hz, 600 bytes, AWGN 15 dB | first burst | 1 of 1 | 1 of 1 |
 | 500 Hz, 600 bytes, Good 15 dB | full | 1 of 1 | 1 of 1 |
 
+## What the gate holds it to
+
+"What it could decode" is what a receiver **given** every key from the start reads of the same audio
+(`tests/monitor/listened_air.cpp`). On clean paths the monitor loses nothing against it: first burst,
+short and full calls on both bands, a robust call, calls one after the other, one amid another, two
+that cross; every file back byte for byte, no call made up. The listener's card runs 100 ppm off the
+caller's, each pair on its own fade and dial.
+
+Near the limit it may lose the calls whose request the missing key costs it, at worst 2.2 in 100 (the
+first row of the table above). Measured, 40 calls of 200 bytes a row, listener weaker than the pair:
+
+| Call | Pair / listener | Frames readable | Lost |
+| --- | --- | --- | --- |
+| Wide, stations' pick, Good | 5 / 0 dB | 48 | 4, one call |
+| Wide, stations' pick, AWGN | 8 / 2 dB | 64 | 0 |
+| Wide, rung 2, AWGN | 0 / -5 dB | 122 | 0 |
+| Wide, rung 2, AWGN | 0 / -7 dB | 120 | 0 |
+| 500 Hz, stations' pick, Good | 5 / -2 dB | 23 | 0 |
+
+In the lost call the request failed and the answer was read: the search of the callee's key (2,
+above) would open it.
+
+Noise gives nothing. Of twelve signals of other modes and our own pieces, 40 s each at 20 dB on both
+bands, none gave a frame or a call; voice gave two false chirps a band, told as unread.
+
 ## Cost
 
 Of one M4 core [M]: idle 0.7 % a receiver; on a busy call 3.8 %; ACKs 0.1 %; one push at most
@@ -105,23 +140,22 @@ deadline: the work runs on its own thread behind a ring, and samples lost to a f
 - **`app`** adds the thread, UTC, the heard list, the remembered callsigns (a plain file) and saving,
   through `safeFileName` and `saveWhole`. A callsign is learned only from a frame whose CRC is
   proven. Received content is never opened.
+- **Saving is off** unless the operator turns it on: nobody at this station asked for these files.
+  Turned on, it is bounded on the disk too, in bytes a day; an item past the bound is shown, not
+  saved.
 - **No keying.** While it monitors there is no `StationCore` and no PTT line, and the card is opened
   for capture alone. Refused in a call. Afterwards the station starts on its settings as they were.
 
 ## Needed elsewhere
 
-- `rx` (ours): an OFDM expectation for either chirp order; the clock model restarted without
-  dropping the pools. Existing calls must give the same events, sample for sample.
-- `link`: finding the next item behind a hole. `engine`: `stationShapes` made public, and
-  `readRecording` moved. `audio`: capture without playback.
+- `link`: finding the next item behind a hole. `engine`: `readRecording` moved. `audio`: capture
+  without playback.
 - The channel sensor (rx.md), for "on the air, not readable".
 
 ## Slices
 
-1. `monitor/` with its test in `tests/`: full and short calls on both bands between two stations,
-   heard by a third on its own path with its own fade, dial and clock (100 ppm apart). It must read
-   every frame it could decode, scored against what was sent, and give the item back byte for byte.
-   A foreign signal and an hour of noise give nothing. SPEC's M7 gate.
-2. Late joins, holes, turns, remembered callsigns; the receiver per direction, if it pays; the Pi 5.
+1. Built: `monitor/` and its gate (above), SPEC's M7 gate for the monitor.
+2. Late joins, holes, turns, remembered callsigns, the callee's key search; the receiver per
+   direction, if it pays; the Pi 5.
 3. The recording reader and the command line on it.
 4. `app`: thread, files, heard list, sensor, the switch from station to monitor. Then the window.

@@ -181,7 +181,7 @@ frames it can accept and which key it uses.
 | Idle, not taking calls | none (rx only listens) | — |
 | Calling B | ConnectAck from B under B's key; B's Connect (a collision) under mine | `callPairKey(B, me, B)`, `callPairKey(B, me, me)` |
 | Answered A (ConnectAck sent) | A's Connect again (its retry: answer again), then A's first session frame | `callPairKey(A, me, me)` |
-| Monitor (not built) | every shape | monitor.md, How a call opens to a listener |
+| Monitor (its own module, no session) | every shape | monitor.md, How a call opens to a listener |
 
 ## The state machine
 

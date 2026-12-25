@@ -72,6 +72,8 @@ set(ULTRA_TEST_SHARDS_engine 64)
 set(ULTRA_SHARD_TIMEOUT_engine 3900)
 set(ULTRA_TEST_SHARDS_phy 8)
 set(ULTRA_TEST_SHARDS_tx 8)
+# monitor's run whole calls between two stations, heard by a third.
+set(ULTRA_TEST_SHARDS_monitor 8)
 # app's run whole calls between two controllers.
 set(ULTRA_TEST_SHARDS_app 4)
 # sync's cut-chirp grids stream every cut of both sweeps through a detector, both geometries.
@@ -119,6 +121,11 @@ foreach(module IN LISTS ULTRA_MODULE_ORDER)
     ultra_module_tests(${module})
   endif()
 endforeach()
+
+# monitor's listen to the sweeps' stations on the simulated air.
+if(TARGET test_monitor)
+  target_link_libraries(test_monitor PRIVATE sweep_common)
+endif()
 
 find_package(Threads REQUIRED)
 foreach(threaded IN ITEMS phy tx)
