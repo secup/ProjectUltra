@@ -178,19 +178,11 @@ ULTRA_TEST(spectrumFloorStaysUnderTheLongestBurst) {
     CHECK_NEAR(spreadOf(lastLine(spectrum).levels).mean, 20.0, 1.5);
 }
 
-ULTRA_TEST(spectrumMarksItsOwnTransmissionAndStartsAfreshPastAGap) {
+ULTRA_TEST(spectrumStartsAfreshPastAGap) {
     Spectrum spectrum(Band::Wide);
     hear(spectrum, noiseOf(1.0, 0.01));
-    CHECK(!lastLine(spectrum).deaf);
-    hear(spectrum, noiseOf(1.0, 0.5, 2), true);
-    CHECK(lastLine(spectrum).deaf);
-    hear(spectrum, noiseOf(1.0, 0.01, 3));
-    CHECK(!lastLine(spectrum).deaf);
-    for (std::uint64_t n = 0; n < spectrum.count(); ++n)
-        if (!spectrum.line(n).deaf) CHECK_NEAR(spreadOf(spectrum.line(n).levels).mean, 0.0, 2.0);
-
     const std::uint64_t before = spectrum.count();
-    hear(spectrum, noiseOf(0.05, 0.01, 4), false, true);
+    hear(spectrum, noiseOf(0.05, 0.01, 4), Sound::Received, After::Loss);
     CHECK(spectrum.count() == before && spectrum.nextLine() < 1.0);
 }
 

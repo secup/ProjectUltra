@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/gui/desk.hpp"
 #include "app/station_controller.hpp"
 #include "app/words.hpp"
 #include "check.hpp"
@@ -73,6 +74,14 @@ struct KeyedStation {
         };
         return machine;
     }
+    // Off, and its radio still keyed: it answered no release.
+    void leaveKeyed() {
+        CHECK(station.start(error) && station.call("W1AW", error));
+        CHECK(runUntilKeyed(true));
+        rig->answers = false;
+        station.stopAtOnce();
+        CHECK(station.snapshot().power == Power::Off && station.snapshot().may_transmit);
+    }
     // The card's periods until the station asks for `keyed`, and the radio has followed.
     bool runUntilKeyed(bool keyed) {
         const std::vector<float> quiet(480, 0.0F);
@@ -136,15 +145,54 @@ ULTRA_TEST(aRadioThatIsNotReleasedIsSaidAboveAll) {
 
 ULTRA_TEST(aStationCutWhileItsRadioHangsStillSaysSo) {
     KeyedStation on;
-    CHECK(on.station.start(on.error) && on.station.call("W1AW", on.error));
-    CHECK(on.runUntilKeyed(true));
-    on.rig->answers = false;
-    on.station.stopAtOnce();
-    CHECK(on.station.snapshot().power == Power::Off && on.station.snapshot().may_transmit);
+    on.leaveKeyed();
     on.station.update();
     CHECK(on.station.snapshot().may_transmit);
     on.station.radioIsReleased();
     CHECK(!on.station.snapshot().may_transmit);
+}
+
+// Another station would key a second radio, or this one again. Only the operator knows of this one.
+ULTRA_TEST(noStationStartsWhileARadioMayTransmit) {
+    KeyedStation on;
+    on.leaveKeyed();
+    on.rig->answers = true;
+    const OperatorSettings same = on.station.settings();
+    OperatorSettings vox = same;
+    vox.ptt = {};
+    for (const OperatorSettings& settings : {vox, same}) {
+        CHECK(on.station.configure(settings, on.error));
+        CHECK(on.station.snapshot().may_transmit);
+        CHECK(!on.station.start(on.error));
+        CHECK(on.error == "the radio may still be transmitting: unkey it by hand, then confirm it");
+        CHECK(on.station.snapshot().power == Power::Off && on.station.snapshot().may_transmit);
+    }
+    on.station.radioIsReleased();
+    CHECK(on.station.start(on.error) && !on.station.snapshot().may_transmit);
+}
+
+// The switch was told to release the radio as it opened, whatever the radio was left at.
+ULTRA_TEST(aStartThatFailsStillSaysThatItsRadioDoesNotAnswer) {
+    KeyedStation on;
+    on.computer.refusal = "the sound card does not start";
+    CHECK(!on.station.start(on.error) && !on.station.snapshot().may_transmit);
+    on.rig->answers = false;
+    CHECK(!on.station.start(on.error) && on.error == on.computer.refusal);
+    CHECK(on.station.snapshot().power == Power::Off && on.station.snapshot().may_transmit);
+}
+
+// However often it is closed: what the operator has not confirmed keeps the window open.
+ULTRA_TEST(closingTheWindowConfirmsNothingAboutTheRadio) {
+    KeyedStation on;
+    gui::Desk desk(on.station, {});
+    on.leaveKeyed();
+    for (int k = 0; k < 4; ++k) {
+        desk.close();
+        desk.update();
+        CHECK(!desk.closed() && on.station.snapshot().may_transmit);
+    }
+    desk.radioIsReleased();
+    CHECK(desk.closed());
 }
 
 ULTRA_TEST(keyingSettingsThatCannotWorkAreRefused) {

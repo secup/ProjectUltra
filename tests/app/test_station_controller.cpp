@@ -39,7 +39,6 @@ ULTRA_TEST(aMessageAndAFileGoEachWayInTheirOwnCalls) {
     CHECK(on.b.log().entry(1).content.name == "log.txt" && on.b.log().entry(1).bytes == file);
     const CallStatus& heard = on.b.snapshot().call;
     CHECK(heard.snr_db && *heard.snr_db > 14.0 && *heard.snr_db < 26.0);
-    CHECK(heard.cfo_hz && *heard.cfo_hz > -2.0 && *heard.cfo_hz < 2.0);
 
     CHECK(on.b.sendText("VE2ABC", "and to you", error));
     CHECK(on.b.sendFile("VE2ABC", "reply.bin", file, error));

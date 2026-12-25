@@ -1,6 +1,5 @@
 #include "app/gui/callers_panel.hpp"
 
-#include <array>
 #include <imgui.h>
 #include <string>
 #include <vector>
@@ -12,8 +11,6 @@ namespace ultra::app::gui {
 
 namespace {
 
-constexpr std::array kChoices{session::Answering::Off, session::Answering::Ask,
-                              session::Answering::Automatic};
 constexpr ImVec4 kCallerBack{0.12F, 0.32F, 0.45F, 1.0F};
 
 // The operator's word on it, once given: the strip is drawn from it before it is carried out.
@@ -25,17 +22,17 @@ Word drawCaller(const Caller& caller) {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, kCallerBack);
     if (ImGui::BeginChild("caller", {0.0F, 0.0F},
                           ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY)) {
-        const float buttons_at = rightEdge() - em(15.0F);
+        const float refuse_at = rightEdge() - em(7.0F);
         ImGui::AlignTextToFramePadding();
         heading((caller.name + " is calling").c_str());
         ImGui::SameLine(em(14.0F));
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(callerText(caller).c_str());
-        ImGui::SameLine(buttons_at);
-        ImGui::BeginDisabled(caller.accepted);
-        if (ImGui::Button("Accept", {em(7.0F), 0.0F})) word = Word::Accept;
-        ImGui::EndDisabled();
-        ImGui::SameLine();
+        if (!caller.accepted) {
+            ImGui::SameLine(refuse_at - em(8.0F));
+            if (ImGui::Button("Accept", {em(7.0F), 0.0F})) word = Word::Accept;
+        }
+        ImGui::SameLine(refuse_at);
         if (ImGui::Button("Refuse", {em(7.0F), 0.0F})) word = Word::Refuse;
     }
     ImGui::EndChild();
@@ -45,16 +42,6 @@ Word drawCaller(const Caller& caller) {
 }
 
 }  // namespace
-
-void drawAnswering(Desk& desk, float width) {
-    const session::Answering chosen = desk.station().answering();
-    ImGui::SetNextItemWidth(width);
-    if (!ImGui::BeginCombo("##answering", answeringText(chosen).c_str())) return;
-    for (const session::Answering choice : kChoices)
-        if (ImGui::Selectable(answeringText(choice).c_str(), choice == chosen))
-            desk.setAnswering(choice);
-    ImGui::EndCombo();
-}
 
 void drawCallers(Desk& desk) {
     const std::vector<Caller> waiting = desk.station().callers();  // a word changes the list

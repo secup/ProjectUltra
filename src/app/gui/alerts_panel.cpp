@@ -36,9 +36,12 @@ void drawKeyedRadio(Desk& desk, const StationSnapshot& now) {
         const bool off = now.power == Power::Off;
         ImGui::PushTextWrapPos(0.0F);
         ImGui::TextUnformatted(
-            off ? "It may still be transmitting: it never answered the command that releases it."
+            off ? "It may still be transmitting: it never answered the command that releases it. "
+                  "See "
+                  "that it is not, then confirm it here."
                 : "It may be transmitting: it does not answer the command that releases it. The "
                   "station goes on trying.");
+        if (off && desk.closing()) ImGui::TextUnformatted("The window stays open until then.");
         ImGui::PopTextWrapPos();
         if (off && ImGui::Button("The radio is not transmitting")) desk.radioIsReleased();
     }

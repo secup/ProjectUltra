@@ -1,0 +1,134 @@
+// The settings window: each page as it opens and with its times shown, what is wrong on one, and
+// that none scrolls at any size.
+
+#include <imgui_internal.h>
+#include <string>
+#include <utility>
+
+#include "app/gui/settings_faults.hpp"
+#include "app/gui/style.hpp"
+#include "pictures.hpp"
+
+namespace ultra::app::gui {
+
+namespace {
+
+void nothingScrolls() {
+    for (const ImGuiWindow* const window : ImGui::GetCurrentContext()->Windows)
+        if (window->Active && window->RootWindow->Name == std::string("Settings"))
+            CHECK(window->ScrollMax.x <= 0.0F && window->ScrollMax.y <= 0.0F);
+}
+
+void theSettingsOf(Pictures& pictures, const OperatorSettings& settings, SettingsPage page,
+                   const std::string& name) {
+    SimulatedComputer computer(1);
+    StationController station(settings, computer.machine());
+    Desk desk(station, {});
+    View view(desk, twoCards);
+    view.openSettings(page);
+    pictures.take(view, name);
+    nothingScrolls();
+}
+
+const ImGuiWindow* theWindow() {
+    return ImGui::FindWindowByName("Settings");
+}
+
+std::string pageShown() {
+    ImGuiContext& all = *ImGui::GetCurrentContext();
+    for (int n = 0; n < all.TabBars.GetMapSize(); ++n)
+        if (ImGuiTabBar* const bar = all.TabBars.TryGetMapData(n))
+            for (ImGuiTabItem& tab : bar->Tabs)
+                if (tab.ID == bar->SelectedTabId) return ImGui::TabBarGetTabName(bar, &tab);
+    return {};
+}
+
+void clickSave(Pictures& pictures, View& view) {
+    const ImGuiWindow& window = *theWindow();
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(window.Pos.x + em(3.0F), window.Pos.y + window.Size.y - em(1.6F));
+    pictures.settle(view);
+    for (const bool down : {true, false}) {
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+        pictures.settle(view);
+    }
+}
+
+// Save turns to the page that is wrong; with none, it closes.
+void theSaving(Pictures& pictures) {
+    for (const bool wrong : {true, false}) {
+        SimulatedComputer computer(1);
+        OperatorSettings settings = operatorOf("VE2ABC");
+        if (wrong) settings.rx_recovery_ms = 9000.0;
+        StationController station(settings, computer.machine());
+        Desk desk(station, {});
+        View view(desk, twoCards);
+        view.openSettings();
+        pictures.settle(view);
+        CHECK(pageShown().starts_with("Station"));
+        clickSave(pictures, view);
+        CHECK(theWindow()->Active == wrong);
+        if (wrong) CHECK(pageShown().starts_with("Radio (!)"));
+    }
+}
+
+// Each page finds its own faults, and what no page has alone is the radio's.
+void theFaultsPages() {
+    const auto only = [](const OperatorSettings& settings, SettingsPage page) {
+        const PageFaults faults = faultsIn(settings);
+        for (const SettingsPage other : kSettingsPages)
+            CHECK(faults.at(indexOf(other)).empty() == (other != page));
+    };
+    const OperatorSettings good = operatorOf("VE2ABC");
+    for (const std::string& fault : faultsIn(good))
+        CHECK(fault.empty());
+    OperatorSettings wrong = good;
+    wrong.callsign.clear();
+    only(wrong, SettingsPage::Station);
+    wrong = good;
+    wrong.input_latency_ms = 2000.0;
+    only(wrong, SettingsPage::Sound);
+    wrong = good;
+    wrong.ptt.kind = audio::PttKind::SerialDtr;  // and no port
+    only(wrong, SettingsPage::Radio);
+    wrong = good;
+    wrong.recording = true;  // and no folder
+    only(wrong, SettingsPage::Limits);
+}
+
+// The longest each page gets.
+void theFullPages(Pictures& pictures) {
+    OperatorSettings settings = operatorOf("VE2ABC");
+    settings.rx_recovery_ms = 25.0;  // not the usual: the radio's times show
+    settings.recording = settings.keep_open = true;
+    settings.recording_folder = "/data/recordings";
+    settings.duty_limit_pct = 50.0;
+    settings.duty_longest_s = 120.0;
+    theSettingsOf(pictures, settings, SettingsPage::Station, "60-settings-station");
+    theSettingsOf(pictures, settings, SettingsPage::Sound, "61-settings-sound");
+    theSettingsOf(pictures, settings, SettingsPage::Radio, "62-settings-vox");
+    theSettingsOf(pictures, settings, SettingsPage::Limits, "63-settings-limits");
+    settings.ptt = {.kind = audio::PttKind::SerialRts, .port = "/dev/cu.usbserial-10"};
+    theSettingsOf(pictures, settings, SettingsPage::Radio, "64-settings-rts");
+    settings.ptt.kind = audio::PttKind::Rigctld;
+    settings.command_latency_ms = 5000.0;
+    theSettingsOf(pictures, settings, SettingsPage::Radio, "65-settings-radio-wrong");
+}
+
+// What a new operator sees: only what they must set.
+void theFirstPages(Pictures& pictures) {
+    theSettingsOf(pictures, {}, SettingsPage::Station, "66-settings-first");
+    theSettingsOf(pictures, {}, SettingsPage::Sound, "67-settings-first-sound");
+    theSettingsOf(pictures, {}, SettingsPage::Radio, "68-settings-first-radio");
+}
+
+}  // namespace
+
+void theSettings(Pictures& pictures) {
+    theFaultsPages();
+    theSaving(pictures);
+    theFullPages(pictures);
+    theFirstPages(pictures);
+}
+
+}  // namespace ultra::app::gui

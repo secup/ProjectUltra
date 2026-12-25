@@ -1,6 +1,7 @@
 #pragma once
 
-// The heard audio, drawn: its spectrum and its waterfall (docs/design/app.md, The waterfall).
+// The audio heard and sent, drawn: its spectrum and its waterfall (docs/design/app.md, The
+// waterfall).
 
 #include <cstdint>
 #include <imgui.h>

@@ -29,13 +29,16 @@ std::optional<wire::Callsign> stationNamed(const std::string& text, std::string&
 // The card's callback is the station's.
 class StationController::Station final : public audio::CardCallback {
    public:
-    Station(const StationPlan& plan, HeardQueue& heard) : core(plan.station), tap_(heard) {}
+    Station(const StationPlan& plan, HeardQueue& heard)
+        : core(plan.station), tap_(heard, plan.card.period_samples) {}
     bool period(std::span<const float> heard, std::span<float> played) override {
         const SampleTime first = core.now();
-        tap_.period(heard, [this, first](std::size_t i) {
+        tap_.listen(heard.size(), [this, first](std::size_t i) {
             return core.hears(first + static_cast<SampleTime>(i));
         });
-        return core.period(heard, played);
+        const bool keyed = core.period(heard, played);
+        tap_.period(heard, played);
+        return keyed;
     }
     engine::StationCore core;
 
@@ -65,6 +68,10 @@ bool StationController::start(std::string& error) {
         error = "the station is already on";
         return false;
     }
+    if (snapshot_.may_transmit) {
+        error = "the radio may still be transmitting: unkey it by hand, then confirm it";
+        return false;
+    }
     std::optional<StationPlan> plan = planStation(settings_, error);
     if (!plan) return false;
     plan->station.threading = machine_.threading;
@@ -82,6 +89,11 @@ bool StationController::start(std::string& error) {
         }
     }
     if (!runs) {
+        // Its switch was told to release the radio, whatever that was left at.
+        if (radio_) {
+            radio_->stop();
+            snapshot_.may_transmit = radio_->mayTransmit();
+        }
         radio_.reset();
         station_.reset();
         return false;

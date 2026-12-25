@@ -18,7 +18,13 @@ float brightnessOf(float level_db);
 
 Rgba levelColour(float level_db);
 
-// The station's own transmission: a colour no level has.
+// The same for what the station sends, against a carrier at its peak: OFDM that fills the wide band
+// lies near the middle, a chirp near the top.
+inline constexpr float kDarkestSentDb = -45.0F;
+inline constexpr float kLightestSentDb = -5.0F;
+Rgba sentLevelColour(float level_db);
+
+// While the radio hears nothing and nothing is sent: a colour no level has.
 inline constexpr Rgba kDeafColour{74, 28, 30, 255};
 
 // A row of pixels across 0 Hz to kSpectrumTopHz as the spectrum was at `line`, whole or between
