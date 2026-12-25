@@ -1,7 +1,8 @@
 #pragma once
 
 // A host's two TCP connections to its Session: commands on one port, bytes on the next
-// (docs/design/app.md, The TNC). It moves bytes and knows no command.
+// (docs/design/app.md, The TNC). A connection is the host once it has given a command; a browser is
+// none.
 
 #include <chrono>
 #include <cstdint>
@@ -32,8 +33,10 @@ class Server {
    private:
     Server(Session& session, Note note);
 
-    void welcome(double now);
-    void welcomeData();
+    void welcome();
+    void hearNewcomers(double now);
+    void attachData();
+    bool takesData() const;
     void readData(double now);
     void readCommands();
     void dropHost(const std::string& why);

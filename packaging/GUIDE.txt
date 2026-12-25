@@ -479,12 +479,14 @@ same folder; on macOS in ProjectUltra.app/Contents/MacOS, started from Terminal.
   Its own lines in the file:
 
   host_port = 8300           change it if another program has that port.
-  host_address = 127.0.0.1   this computer alone. With another address anyone
-                             who reaches it can transmit with your radio: there
-                             is no password.
+  host_address = 127.0.0.1   only programs on this computer can connect. All of
+                             them can: there is no password. Web pages are
+                             refused. With another address, anyone who reaches
+                             it can transmit with your radio.
   ident_after_abort = on     after the other program stops a contact at once,
                              your callsign still goes out by itself.
-  received_folder =          where files sent to you go. Empty: they are lost.
+  received_folder =          where files sent to you go. The folder must exist.
+                             Empty: they are lost.
 
   The callsign and bandwidth that the other program gives count until ultra_tnc
   ends. Nobody is answered before that program says so. If it is closed or

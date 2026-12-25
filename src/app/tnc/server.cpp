@@ -5,9 +5,12 @@
 #include <cstddef>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "app/tnc/command.hpp"
+#include "app/tnc/line_reader.hpp"
 #include "audio/os_socket.hpp"
 
 namespace ultra::app::tnc {
@@ -18,6 +21,10 @@ namespace os = audio::os;
 
 // A host that leaves so much unread has stopped reading.
 constexpr std::size_t kMostUnread = std::size_t{1} << 20U;
+// Connections that have not said what they are: a new one ends the oldest.
+constexpr std::size_t kMostNew = 8;
+// Read at once from a data connection.
+constexpr std::size_t kBlock = 16384;
 
 struct Connection {
     os::Socket socket;
@@ -73,6 +80,65 @@ os::Socket acceptOne(const os::Socket& listener) {
     return socket;
 }
 
+std::string_view textOf(std::span<const std::uint8_t> bytes) {
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
+// Whether what a data connection begins with is a browser's request to that very port, which its
+// Host line always names. Any other is the host's own bytes.
+bool isRequestTo(std::uint16_t port, std::string_view start) {
+    if (!isHttp(start)) return false;
+    const std::string end = ":" + std::to_string(port) + "\r";
+    const std::size_t at = start.find("\r\nHost:");
+    if (at == std::string_view::npos) return false;
+    const std::string_view line = start.substr(at + 2);
+    return line.substr(0, line.find('\r') + 1).ends_with(end);
+}
+
+// A command connection before its first command.
+struct Newcomer {
+    Connection link;
+    std::uint64_t order = 0;
+    std::string start{};  // its first bytes, until they tell a browser
+    LineReader lines{};
+
+    enum class Is : std::uint8_t { Unknown, Gone, Host };
+
+    // `commands`: its first command, and what came with it.
+    Is hear(std::string& commands) {
+        std::array<std::uint8_t, 4096> block{};
+        const auto count = os::receiveSome(link.socket.handle(), block);
+        if (!count) return Is::Gone;
+        std::string_view text = textOf(std::span(block).first(*count));
+        if (start.size() < kTells) start.append(text.substr(0, kTells));
+        if (isHttp(start)) return Is::Gone;
+        while (!text.empty()) {
+            const std::string_view piece = text.substr(0, text.find('\r'));
+            const std::size_t taken = std::min(piece.size() + 1, text.size());
+            lines.take({reinterpret_cast<const std::uint8_t*>(text.data()), taken});
+            text.remove_prefix(taken);
+            const std::optional<HostLine> line = lines.next();
+            if (!line) continue;
+            if (!line->too_long && readCommand(line->text)) {
+                commands = line->text + "\r" + std::string(text);
+                return Is::Host;
+            }
+            constexpr std::string_view kWrong = "WRONG\r";
+            link.unsent.insert(link.unsent.end(), kWrong.begin(), kWrong.end());
+        }
+        return link.unsent.size() > block.size() ? Is::Gone : Is::Unknown;
+    }
+
+   private:
+    static constexpr std::size_t kTells = 8;
+};
+
+// A data connection that is no host's yet.
+struct NewData {
+    os::Socket socket;
+    std::uint64_t order = 0;
+};
+
 }  // namespace
 
 struct Server::Connections {
@@ -81,6 +147,13 @@ struct Server::Connections {
     os::Socket data_port;
     Connection commands;
     Connection data;
+    std::uint64_t data_order = 0;
+    bool data_silent = false;         // it has brought nothing yet
+    std::uint64_t call = 0;           // the one data.unsent came in
+    std::vector<Newcomer> newcomers;  // oldest first, as these
+    std::vector<NewData> new_data;
+    std::uint64_t accepted = 0;  // how many came: the order of each
+    std::uint16_t port = 0;
 };
 
 Server::Server(Session& session, Note note)
@@ -100,6 +173,7 @@ std::unique_ptr<Server> Server::open(const std::string& address, std::uint16_t p
     if (!all.command_port.open()) return nullptr;
     all.data_port = listenAt(address, static_cast<std::uint16_t>(port + 1), error);
     if (!all.data_port.open()) return nullptr;
+    all.port = port;
     return server;
 }
 
@@ -117,45 +191,87 @@ void Server::listen(std::chrono::milliseconds wait, double now) {
     ask(all.command_port, true, false);
     ask(all.data_port, true, false);
     ask(all.commands.socket, session_.takesCommands(), !all.commands.unsent.empty());
-    ask(all.data.socket, session_.dataRoom() != 0, !all.data.unsent.empty());
+    ask(all.data.socket, takesData(), !all.data.unsent.empty());
+    for (const Newcomer& one : all.newcomers)
+        ask(one.link.socket, true, !one.link.unsent.empty());
     static_cast<void>(os::waitOn(asked, static_cast<int>(wait.count())));
     // Nothing waits below: each takes what there is. Bytes come before the commands that may end
     // their call.
-    welcome(now);
-    welcomeData();
+    welcome();
+    hearNewcomers(now);
+    attachData();
     readData(now);
     readCommands();
 }
 
-// A new host takes the place of the last, whose connections both end.
-void Server::welcome(double now) {
+void Server::welcome() {
     Connections& all = *connections_;
-    os::Socket host = acceptOne(all.command_port);
-    if (!host.open()) return;
-    if (all.commands.socket.open()) dropHost("another host takes its place");
-    all.commands.socket = std::move(host);
-    session_.hostCame(now);
-    note_("a host is connected");
+    for (os::Socket one = acceptOne(all.command_port); one.open();
+         one = acceptOne(all.command_port)) {
+        if (all.newcomers.size() == kMostNew) all.newcomers.erase(all.newcomers.begin());
+        Newcomer newcomer{.link = {.socket = std::move(one), .unsent = {}},
+                          .order = ++all.accepted};
+        all.newcomers.push_back(std::move(newcomer));
+    }
+    for (os::Socket one = acceptOne(all.data_port); one.open(); one = acceptOne(all.data_port)) {
+        if (all.new_data.size() == kMostNew) all.new_data.erase(all.new_data.begin());
+        all.new_data.push_back({.socket = std::move(one), .order = ++all.accepted});
+    }
 }
 
-void Server::welcomeData() {
+// The first that gives a command takes the place of the host there was.
+void Server::hearNewcomers(double now) {
     Connections& all = *connections_;
-    os::Socket host = acceptOne(all.data_port);
-    if (!host.open() || !all.commands.socket.open()) return;
-    // What waited for a data connection goes to this one; the last one's rest does not.
-    if (all.data.socket.open()) all.data.close();
-    all.data.socket = std::move(host);
+    std::string commands;
+    for (std::size_t k = 0; k < all.newcomers.size();) {
+        const Newcomer::Is is = all.newcomers[k].hear(commands);
+        if (is == Newcomer::Is::Host) {
+            if (all.commands.socket.open()) dropHost("replaced by another");
+            all.commands = std::move(all.newcomers[k].link);
+            session_.hostCame(now);
+            session_.command(
+                {reinterpret_cast<const std::uint8_t*>(commands.data()), commands.size()});
+            note_("host connected");
+        }
+        if (is == Newcomer::Is::Unknown)
+            ++k;
+        else
+            all.newcomers.erase(all.newcomers.begin() + static_cast<std::ptrdiff_t>(k));
+    }
+}
+
+// The newest one, where the host has none open.
+void Server::attachData() {
+    Connections& all = *connections_;
+    if (!all.commands.socket.open() || all.data.socket.open() || all.new_data.empty()) return;
+    all.data.socket = std::move(all.new_data.back().socket);
+    all.data_order = all.new_data.back().order;
+    all.data_silent = true;
+    all.new_data.pop_back();
+}
+
+// Room for a block at first, so that a browser's request is seen whole.
+bool Server::takesData() const {
+    return session_.dataRoom() >= (connections_->data_silent ? kBlock : 1);
 }
 
 void Server::readData(double now) {
-    Connection& data = connections_->data;
-    std::array<std::uint8_t, 16384> block{};
-    while (data.socket.open() && session_.dataRoom() != 0) {
+    Connections& all = *connections_;
+    Connection& data = all.data;
+    std::array<std::uint8_t, kBlock> block{};
+    while (data.socket.open() && takesData()) {
         const auto into = std::span(block).first(std::min(block.size(), session_.dataRoom()));
         const auto count = os::receiveSome(data.socket.handle(), into);
-        if (!count) data.socket.close();
-        if (!count || *count == 0) return;
-        session_.data(into.first(*count), now);
+        const auto got = into.first(count.value_or(0));
+        const bool request =
+            all.data_silent && isRequestTo(static_cast<std::uint16_t>(all.port + 1), textOf(got));
+        if (request) note_("web request on the data port refused");
+        if (!count || request) data.socket.close();
+        attachData();
+        if (!count || request) continue;
+        if (got.empty()) return;
+        all.data_silent = false;
+        session_.data(got, now);
     }
 }
 
@@ -164,7 +280,7 @@ void Server::readCommands() {
     std::array<std::uint8_t, 4096> block{};
     while (commands.socket.open() && session_.takesCommands()) {
         const auto count = os::receiveSome(commands.socket.handle(), block);
-        if (!count) dropHost("it closed its command connection");
+        if (!count) dropHost("connection closed");
         if (!count || *count == 0) return;
         session_.command(std::span(block).first(*count));
     }
@@ -174,22 +290,32 @@ void Server::send() {
     Connections& all = *connections_;
     const std::string replies = session_.takeReplies();
     const std::vector<std::uint8_t> bytes = session_.takeData();
+    // What one call brought and no connection took does not go in the next.
+    if (std::exchange(all.call, session_.callsTold()) != session_.callsTold())
+        all.data.unsent.clear();
+    std::erase_if(all.newcomers, [](Newcomer& one) { return !one.link.send(); });
     if (!all.commands.socket.open()) return;
     all.commands.unsent.insert(all.commands.unsent.end(), replies.begin(), replies.end());
     all.data.unsent.insert(all.data.unsent.end(), bytes.begin(), bytes.end());
     if (!all.commands.send())
-        dropHost("its command connection broke");
+        dropHost("connection broken");
     else if (all.commands.unsent.size() > kMostUnread || all.data.unsent.size() > kMostUnread)
-        dropHost("it does not read what it is sent");
+        dropHost("replies not read");
     else if (!all.data.send())
         all.data.socket.close();
 }
 
+// A data connection opened after the next host's command connection is that one's.
 void Server::dropHost(const std::string& why) {
-    connections_->commands.close();
-    connections_->data.close();
+    Connections& all = *connections_;
+    all.commands.close();
+    const bool next = std::ranges::any_of(
+        all.newcomers, [&](const Newcomer& one) { return one.order < all.data_order; });
+    if (next && all.data.socket.open())
+        all.new_data.push_back({.socket = std::move(all.data.socket), .order = all.data_order});
+    all.data.close();
     session_.hostLeft();
-    note_("the host is gone: " + why);
+    note_("host disconnected: " + why);
 }
 
 }  // namespace ultra::app::tnc

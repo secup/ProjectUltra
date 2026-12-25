@@ -196,8 +196,9 @@ add_test(NAME packaging
 
 # The host's TNC: its parser, session and sockets over simulated stations (tests/tnc).
 if(TARGET ultra_host)
-  add_executable(test_host test_main.cpp tnc/test_commands.cpp tnc/test_lines.cpp
-                           tnc/test_monitor.cpp tnc/test_replies.cpp tnc/test_server.cpp
+  add_executable(test_host test_main.cpp tnc/test_changes.cpp tnc/test_commands.cpp
+                           tnc/test_connections.cpp tnc/test_lines.cpp tnc/test_monitor.cpp
+                           tnc/test_received.cpp tnc/test_replies.cpp tnc/test_server.cpp
                            tnc/test_session_calls.cpp tnc/test_session_endings.cpp)
   add_executable(tnc_pair tnc/pair_program.cpp)
   foreach(program IN ITEMS test_host tnc_pair)
@@ -225,6 +226,14 @@ if(TARGET ultra_host)
   ultra_host_transcript(abort_queued --with-peer --abort-queued)
   ultra_host_transcript(listen_after_abort --with-peer --listen-after-abort)
   ultra_host_transcript(ask_after_abort --with-peer --listen-after-abort --bandwidth 500 --ask)
+endif()
+
+# The program itself, with a reader of its output that is gone or stuck.
+if(TARGET ultra_tnc)
+  add_test(NAME tnc_program
+           COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/tnc/test_program.py
+                   $<TARGET_FILE:ultra_tnc> $<TARGET_FILE:station_live>)
+  set_tests_properties(tnc_program PROPERTIES TIMEOUT 120)
 endif()
 
 # Check the host transcript reader without a radio, an open port or a running station.

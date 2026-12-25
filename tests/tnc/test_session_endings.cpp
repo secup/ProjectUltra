@@ -120,7 +120,7 @@ ULTRA_TEST(bytesNobodyConfirmedAreNeverToldAsSent) {
     CHECK(pair.alpha.told("BUFFER 0") == 1 && pair.alpha.story() == "DISCONNECTED");
     CHECK(pair.bravo.story() == "DISCONNECTED");
     const std::string& last = pair.alpha.notes.back();
-    CHECK(last.find("were not confirmed") != std::string::npos);
+    CHECK(last.find("not confirmed") != std::string::npos);
     pair.run(1.0);
     CHECK(pair.on.a.log().entries().empty());
 }

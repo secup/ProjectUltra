@@ -6,7 +6,7 @@ The test driver speaks the host protocol to simulated stations. Its reference is
 
 The CTest job `tnc_transcripts` checks the driver offline with scripted byte streams. It opens no ports. A pass checks the reader, framing and assertions. It cannot establish compatibility of a running TNC.
 
-The CTest jobs `tnc_live_*` run every example below over TCP against `tnc_pair`, two whole stations of this build on one simulated channel, through `run_pair.py`. `tnc_0` to `tnc_3` test the same session without the driver.
+The CTest jobs `tnc_live_*` run every example below over TCP against `tnc_pair`, two whole stations of this build on one simulated channel, through `run_pair.py`. `tnc_0` to `tnc_3` test the same session without the driver, and `tnc_program` the program itself with no sound card.
 
 By hand, `tnc_pair` prints its two command ports and runs until its input ends. For any other TNC, start fresh, isolated simulator fixtures with no radio or physical keying. Use an unused command port and the next port for binary data. A command connection can replace the previous host. The pair and cancellation tests request transmissions. Never use an operator's running station. The driver connects only to IPv4 loopback and has no default target.
 
@@ -20,7 +20,7 @@ python -I -B tests/tnc/loopback.py 18300 --peer 18310 --listen-after-abort
 python -I -B tests/tnc/loopback.py 18300 --peer 18310 --listen-after-abort --bandwidth 500 --ask
 ```
 
-Use one idle station for the first two tests, with no answering peer. For the other tests use two stations on the same simulated channel. Each test starts with a fresh command owner. The driver expects a response to VERSION before opening the data port because accepting a command socket clears the old data socket. Its timeouts bound the test process. Modem timing stays on the audio clock.
+Use one idle station for the first two tests, with no answering peer. For the other tests use two stations on the same simulated channel. Each test starts with a fresh command owner. The driver expects a response to VERSION before opening the data port because a connection becomes the host with its first command, which clears the old host's data socket. Its timeouts bound the test process. Modem timing stays on the audio clock.
 
 The idle check splits and joins commands, checks the 4096-byte boundary and requires one refusal for a longer line, then a valid reply to the following command. CR ends a command. The input reader ignores LF. Replies end in a single CR. The pair checks the initiator first on both CONNECTED lines, manual or automatic answer order, one host byte, a 4097-byte body containing every octet, short replies in both directions, drain and disconnect. The data port carries no framing or compression markers.
 
@@ -39,8 +39,8 @@ The right column is the target contract. A command that needs an unavailable ope
 | Command | Original host reply | Target and effect |
 | --- | --- | --- |
 | `VERSION` | `VERSION <build>` | Same prefix with this build, no banner |
-| `MYCALL <primary> [aliases]` | `OK` for one to five valid calls | `OK` on idle reconfiguration. Reject extra calls until aliases actually work. The original bridge applies only the first name. |
-| `BW500` | `OK` when idle | Select narrow through settings before `OK` |
+| `MYCALL <primary> [aliases]` | `OK` for one to five valid calls | `OK` once the station runs on it, or at once when it must wait for a call's end or an owed ID. Reject extra calls until aliases actually work. The original bridge applies only the first name. |
+| `BW500` | `OK` when idle | Select narrow through settings before `OK`, likewise |
 | `BW2300` | `OK` when idle | Select wide and retain the 2300 host label |
 | `BW2750` | `OK` when idle | Select wide and retain the 2750 host label |
 | `LISTEN OFF` | `OK` with a local name | Stop answering, the initial setting |

@@ -26,6 +26,7 @@ class LineReader {
     void take(std::span<const std::uint8_t> bytes);
     std::optional<HostLine> next();
     std::size_t waiting() const { return lines_.size(); }
+    const std::deque<HostLine>& lines() const { return lines_; }
 
    private:
     void endLine();

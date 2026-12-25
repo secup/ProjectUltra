@@ -3,8 +3,6 @@
 #include <array>
 #include <utility>
 
-#include "app/files.hpp"
-#include "app/received_files.hpp"
 #include "app/words.hpp"
 
 namespace ultra::app::tnc {
@@ -28,10 +26,13 @@ Session::Session(StationController& station, Monitoring& monitoring,
                  std::filesystem::path received_to, Note note)
     : station_(station),
       monitoring_(monitoring),
-      received_to_(std::move(received_to)),
       note_(std::move(note)),
       events_(station.events()),
-      bandwidth_(station.settings().band == Band::Narrow ? "500" : "2300") {}
+      files_(std::move(received_to), note_, replies_) {}
+
+std::string Session::bandwidth() const {
+    return station_.settings().band == Band::Narrow ? "500" : wide_;
+}
 
 void Session::hostCame(double now) {
     now_ = now;
@@ -43,11 +44,11 @@ void Session::hostLeft() {
     if (!hosted_) return;
     hosted_ = false;
     if (inCall()) {
-        note_("the host left its call: hanging up");
+        note_("host gone in a call: hanging up");
         hang_up_due_ = true;
     }
     const std::size_t lost = outgoing_.end();
-    if (lost != 0) note_(std::to_string(lost) + " bytes of the host's were not confirmed");
+    if (lost != 0) note_(std::to_string(lost) + " bytes not confirmed");
     call_ = {};
     last_call_ = 0;
     offers_.clear();
@@ -55,6 +56,8 @@ void Session::hostLeft() {
     lines_ = {};
     received_.clear();
     static_cast<void>(replies_.take());
+    files_.hostLeft();
+    changes_.known();
     standing_ = session::Answering::Off;
     listen_due_ = true;
     std::string error;
@@ -62,14 +65,17 @@ void Session::hostLeft() {
 }
 
 bool Session::idle() const {
-    return !inCall() && !aborted_ && !ident_until_ &&
-           station_.snapshot().call.phase == CallPhase::Idle && outgoing_.clear();
+    const StationSnapshot& now = station_.snapshot();
+    // One that is owed and not sent by itself is configure()'s to refuse for.
+    const bool ident = now.ident_owed && station_.settings().ident_after_abort;
+    return !inCall() && !aborted_ && !ident_until_ && !ident && !now.transmitting &&
+           now.call.phase == CallPhase::Idle && outgoing_.clear();
 }
 
 void Session::data(std::span<const std::uint8_t> bytes, double now) {
     now_ = now;
     if (!call_.told) {
-        note_(std::to_string(bytes.size()) + " bytes from the host outside a call: not sent");
+        note_(std::to_string(bytes.size()) + " bytes outside a call: not sent");
         return;
     }
     outgoing_.write(bytes, now);
@@ -84,9 +90,10 @@ void Session::update(double now) {
         events_->pop_front();
         take(event);
     }
-    if (const std::string why = station_.takeRefusal(); !why.empty()) note_(why);
     lookAtAnswer();
-    lookAtAbort();
+    lookAtIdent();
+    lookAtChanges();
+    if (const std::string why = station_.takeRefusal(); !why.empty()) note_(why);
     if (hosted_) carryOut();
     if (const std::optional<Offer> offer = inCall() ? std::nullopt : offers_.next())
         replies_.say("INCOMING " + offer->caller);
@@ -99,6 +106,7 @@ void Session::update(double now) {
         listen_due_ = true;
     }
     applyListening();
+    files_.update(now);
     if (hosted_) {
         telemetry_.look(station_.snapshot(), now);
         monitor_lines_.look(monitoring_, replies_);
@@ -175,7 +183,9 @@ void Session::tellConnected() {
     const std::optional<wire::Callsign> own = wire::makeCallsign(station_.settings().callsign);
     const std::string mine = own ? callsignText(*own) : station_.settings().callsign;
     replies_.say("CONNECTED " + (call_.placed ? mine : call_.peer) + " " +
-                 (call_.placed ? call_.peer : mine) + " " + bandwidth_);
+                 (call_.placed ? call_.peer : mine) + " " + bandwidth());
+    received_.clear();
+    ++calls_told_;
     outgoing_.begin(call_.peer);
     for (const std::uint64_t entry : std::exchange(call_.early, {}))
         received(entry, true);
@@ -211,25 +221,31 @@ void Session::finish() {
     last_call_ = was.number;
     std::string error;
     if (!was.early.empty() && station_.remove(was.early, error))
-        note_("what a station sent that never gave its callsign was dropped");
+        note_("data of a station with no callsign dropped");
     const std::size_t lost = outgoing_.end();
     if (was.aborted) telemetry_.backlog(0, now_);
     replies_.say(was.told || was.placed || was.leaves ? "DISCONNECTED" : "CANCELPENDING");
     telemetry_.backlog(0, now_);
-    if (lost != 0)
-        note_(std::to_string(lost) +
-              " bytes of the host's were not confirmed: they may have arrived or not");
+    if (lost != 0) note_(std::to_string(lost) + " bytes not confirmed: delivery unknown");
 }
 
-// Whoever aborted a call, the station still owes its callsign when they are gone.
-void Session::lookAtAbort() {
-    if (!aborted_ || inCall() || station_.snapshot().call.phase != CallPhase::Idle) return;
+// After an abort, whoever's, and before settings that would take the callsign it is owed under.
+void Session::lookAtIdent() {
+    if (inCall() || ident_until_ || station_.snapshot().call.phase != CallPhase::Idle) return;
+    const bool before_change = changes_.waits() && station_.snapshot().ident_owed;
+    if (!aborted_ && !before_change) return;
     aborted_ = false;
+    listen_due_ = true;
     std::string error;
     if (station_.settings().ident_after_abort && station_.sendOwedIdent(error))
         ident_until_ = now_ + kIdentWait;
-    else
-        listen_due_ = true;
+}
+
+// With settings the host was told OK of and that then failed, nobody is answered under the others.
+void Session::lookAtChanges() {
+    const bool before = changes_.refused();
+    changes_.update(idle(), monitoring_.on(), now_);
+    if (changes_.refused() && !before && !held_.begun) standing_ = session::Answering::Off;
 }
 
 void Session::endWhatIsDone() {
@@ -250,9 +266,12 @@ void Session::hangUp() {
     if (now.power != Power::On || station_.hangUp(error)) hang_up_due_ = false;
 }
 
+// A station that comes on anew has to be told again.
 void Session::applyListening() {
     std::string error;
-    if (listen_due_ && !aborted_ && !ident_until_ && station_.setAnswering(standing_, error))
+    if (changes_.waits() || station_.snapshot().power != Power::On)
+        listen_due_ = true;
+    else if (listen_due_ && !aborted_ && !ident_until_ && station_.setAnswering(standing_, error))
         listen_due_ = false;
 }
 
@@ -260,32 +279,16 @@ void Session::received(std::uint64_t id, bool ours) {
     const LogEntry* const entry = station_.log().find(id);
     if (entry == nullptr) return;
     if (!hosted_ || !ours)
-        note_("something received in a call of no host's was dropped");
+        note_("data received without a host dropped");
     else if (entry->content.type == link::ContentType::Opaque)
         received_.insert(received_.end(), entry->bytes.begin(), entry->bytes.end());
     else if (entry->content.type == link::ContentType::Message)
         replies_.say("MSG RECEIVED " + entry->peer + " " +
                      summaryText(*entry, entry->bytes.size()));
     else if (entry->content.type == link::ContentType::File)
-        saveFile(*entry);
+        files_.take(*entry, now_);
     std::string error;
     static_cast<void>(station_.remove(std::array{id}, error));
-}
-
-void Session::saveFile(const LogEntry& entry) {
-    const std::string size = std::to_string(entry.bytes.size());
-    if (received_to_.empty()) {
-        note_("a file of " + size + " bytes from " + entry.peer +
-              " was not kept: received_folder is not set");
-        return;
-    }
-    std::string error;
-    const auto file = saveReceived(
-        received_to_, {.metadata = entry.content, .bytes = entry.bytes, .end = 0}, error);
-    if (file)
-        replies_.say("FILE RECEIVED " + size + " " + pathText(*file));
-    else
-        note_("a file from " + entry.peer + " was not saved: " + error);
 }
 
 }  // namespace ultra::app::tnc

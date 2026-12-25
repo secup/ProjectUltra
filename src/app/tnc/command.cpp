@@ -73,7 +73,7 @@ struct Form {
     bool (*fits)(const Words&);
     const char* notice = "";
 };
-constexpr const char* kNoMode = "this station has no such mode, and works the same without";
+constexpr const char* kNoMode = "not supported, ignored";
 constexpr std::array kForms{
     Form{"VERSION", Verb::Version, none},
     Form{"MYCALL", Verb::MyCall, one},
@@ -93,19 +93,25 @@ constexpr std::array kForms{
     Form{"SENDMSG", Verb::SendMessage, some},
     Form{"SENDFILE", Verb::SendFile, some},
     Form{"MONITOR", Verb::Monitor, monitoring},
-    Form{"COMPRESSION", Verb::Nothing, compression,
-         "the station compresses whatever that makes shorter, by itself"},
+    Form{"COMPRESSION", Verb::Nothing, compression, "COMPRESSION ignored: always automatic"},
     Form{"CHAT", Verb::Nothing, onOrOff, kNoMode},
-    Form{"CWID", Verb::Nothing, onOrOff, "the station sends no Morse ID"},
+    Form{"CWID", Verb::Nothing, onOrOff, "CWID ignored: no Morse ID"},
     Form{"PUBLIC", Verb::Nothing, onOrOff, kNoMode},
     Form{"P2P", Verb::Nothing, session, kNoMode},
     Form{"WINLINK", Verb::Nothing, session, kNoMode},
-    Form{"IGNOREKISSDCD", Verb::Nothing, any, "the station has no KISS port"},
-    Form{"RETRIES", Verb::Nothing, number, "the station chooses its retries by itself"},
-    Form{"CALLINT", Verb::Nothing, number, "the station times its calls by itself"},
+    Form{"IGNOREKISSDCD", Verb::Nothing, any, "IGNOREKISSDCD ignored: no KISS port"},
+    Form{"RETRIES", Verb::Nothing, number, "RETRIES ignored: automatic"},
+    Form{"CALLINT", Verb::Nothing, number, "CALLINT ignored: automatic"},
 };
 
 }  // namespace
+
+bool isHttp(std::string_view start) {
+    constexpr std::array<std::string_view, 9> kMethods{
+        "GET ", "HEAD ", "POST ", "PUT ", "DELETE ", "OPTIONS ", "PATCH ", "TRACE ", "PRI "};
+    return std::ranges::any_of(kMethods,
+                               [&](std::string_view method) { return start.starts_with(method); });
+}
 
 std::optional<Command> readCommand(const std::string& line) {
     const auto control = [](char c) { return (c >= 0 && c < ' ' && c != '\t') || c == '\x7F'; };

@@ -5,7 +5,8 @@ if(NOT TARGET ultra_app)
   return()
 endif()
 
-add_library(ultra_host STATIC command.cpp line_reader.cpp monitor_lines.cpp outgoing.cpp
+add_library(ultra_host STATIC changes.cpp command.cpp kept_files.cpp line_reader.cpp
+                              monitor_lines.cpp outgoing.cpp
                               server.cpp session.cpp session_commands.cpp telemetry.cpp)
 target_link_libraries(ultra_host PUBLIC ultra_app)
 if(WIN32)

@@ -405,38 +405,64 @@ makes of it.
 
 - **Parts:** `LineReader` and `readCommand` turn bytes into commands. `Session` carries them out and
   tells the host what the station did, from `EventFeed` and the snapshot; it knows no socket and no
-  clock. `Outgoing` is the host's stream. `Server` moves bytes between a `Session` and two TCP ports
-  and knows no command. `main.cpp` runs them, one thread, a look every 20 ms at the longest.
+  clock. `Changes` is what MYCALL and BW change, `Outgoing` the host's stream, `KeptFiles` the files
+  received. `Server` moves bytes between a `Session` and two TCP ports. `main.cpp` runs them, one
+  thread, a look every 20 ms at the longest.
 - **Settings:** all in the one file. `host_address` (127.0.0.1) and `host_port` (8300, data on the
   next port), `ident_after_abort` (on), `received_folder` (empty: files from the air are not kept).
   `planHost` checks the first two for the TNC alone, so a wrong one never keeps the window from
-  starting. The host's MYCALL and BW change the running station, not the file. Two settings are the
+  starting: one of these four whose value does not parse stands at its default there, and the window
+  names its line (`SettingsSource::host_fault`). The host's MYCALL and BW change the running station, not the file. Two settings are the
   interface's own: a call this station places is always kept open, and nobody is answered before
   LISTEN. The program refuses to start on a setting no station can run on, naming its line; only the
   callsign may be missing, for the host to give. Where there is no file it writes the commented
   defaults and ends.
-- **One host at a time.** A new command connection takes the place of the last, and both connections
-  of that one are closed. A data connection counts only beside a command connection, and stands
-  through any number of calls. There is no password: an address other than this computer's lets
-  anyone who reaches it transmit, and the program says so.
+- **One host at a time.** A command connection is the host from its first valid command on. It then
+  takes the place of the last one, whose connections are closed, but for a data connection opened
+  after the new command connection, which is the new host's. A program that only looks whether the
+  ports answer changes nothing. A data connection waits for its host, stands through any number of
+  calls, and gives way to another once it is closed. What a call brought and no connection took is
+  dropped when the next call is up.
+- **Who can connect.** There is no password. 127.0.0.1 keeps other computers out, not this one's:
+  every program on it can transmit, and a browser would carry any web page's request to these ports.
+  So a command connection that begins as an HTTP request is closed before it is anything, and a data
+  connection that begins with an HTTP request to that very port, by its Host line, puts nothing in a
+  call. Another address lets anyone who reaches it transmit, and the program says so.
 - **A host that vanishes** (its command connection ends, or it leaves 1 MiB unread) takes its call
   with it: the call is hung up in good order, unsent bytes are dropped, nobody is answered any more
   and the monitor is left. A radio must not go on working for nobody. The hang-up is the orderly
   one, not an abort, so that the other station is told and hears the callsign.
-- **OK means done.** MYCALL and BW restart the station and are answered once it runs, which behind a
-  radio on CAT can take seconds; a station that then does not run is WRONG. A command that finds the
-  station busy for a moment is tried for 4 s. What a WRONG was about is in the program's own output.
-- **ABORT:** `BUFFER 0` if bytes waited, then DISCONNECTED. The station answers nobody until its ID
+- **MYCALL and BW** restart the station and are answered once it runs, which behind a radio on CAT can
+  take seconds. What it runs on already is OK at any time. While it ends a call or owes its ID, a
+  change is checked, answered OK and made afterwards: the ID goes out first, under the old callsign,
+  again if the frequency stayed busy. A CONNECT waits for that change without a limit, an ABORT ends
+  the wait, and LISTEN takes effect with it. With `ident_after_abort` off nobody sends an owed ID, so
+  a change is WRONG until a call has carried the callsign.
+- **A change no station runs on** is WRONG, and the station has its former settings again. Where OK
+  was said before it failed, nobody is answered, and LISTEN and CONNECT are WRONG until a MYCALL or
+  BW is OK. A station that does not come back is tried every 5 s, and at each command that needs it,
+  which is WRONG as long as it stays off.
+- **Other commands** that find the station busy are tried for 4 s. What a WRONG was about is in the
+  program's own output.
+- **ABORT** acts whenever the station has a call, answers one or transmits, also for a host that came
+  after that call began. It waits for no other command: one that waits gets its answer first, WRONG,
+  or OK for settings already taken. `BUFFER 0` if bytes waited, then DISCONNECTED. The station answers nobody until its ID
   has gone out (`ident_after_abort`) or was given up, within a minute, and then as the last LISTEN
   said. The window's red button never sends by itself: there an operator has just stopped the
   transmitter by hand.
 - **PENDING** comes once the station answers a call, or on ACCEPT; then CONNECTED, once the caller's
-  callsign is proven, or CANCELPENDING. ACCEPT and REJECT are for the call that was shown and for no
+  callsign is proven, or CANCELPENDING. The engine's state can be a step ahead of its events, so an
+  answer whose call is up already still counts as one (`CallStatus::answers`). ACCEPT and REJECT are for the call that was shown and for no
   later one of the same station (`Offer`). A crossed call is DISCONNECTED, then PENDING and
   CONNECTED for the other station's.
+- **Received files** go to `received_folder`, which must take one when the program starts. One it does
+  not take later is kept in memory and tried every 10 s, and once more at the end.
 - **Reports:** PTT from the station's own keying, SN and BITRATE as they change in a call, BUSY from
   the channel sense while `listen_first` is on, BUFFER, and IAMALIVE every 60 s. STATS says `none`
   for the frame counts, which the station does not keep.
+- **What a program prints** (`app/program_output.hpp`, for the window and `station_live` too) goes out
+  by a thread of its own: a terminal that is stopped or a log nobody reads costs the oldest lines, and
+  a reader that is gone is no signal that ends the program. The end waits a second for it at most.
 - **The end:** Ctrl+C hangs up and lets the last frame out, a second one stops at once. SIGTERM,
   SIGHUP and a closed Windows console stop at once: the system may not wait. The program ends by
   itself, with the reason and a failure code, when its station does; a radio that does not answer
@@ -616,7 +642,8 @@ a lost card, refused commands, a file whose receiver raises the speed, the const
 comes on; the settings' refusals and their file. `thisMachine()` opens real devices and is not run in
 a test.
 `tests/tnc`: the TNC's lines and commands, whole calls between two hosts over the simulated card,
-the TCP connections on this computer's own address, and the driver of a host's transcripts against
+the TCP connections on this computer's own address, the program itself with a reader that is gone or
+stuck (`test_program.py`), and the driver of a host's transcripts against
 `tnc_pair`, two such stations in one program.
 `test_keying`: a switch of the test's own, that fails and hangs. `test_cat`: a radio on CAT, by rig's
 fake rigctld. `test_recording`: a folder written
