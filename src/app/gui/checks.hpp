@@ -9,7 +9,8 @@ namespace ultra::app::gui {
 int selfTest();
 
 // Opens the real window for a moment, reads back what this computer's renderer drew, and compares
-// it with the same window drawn in memory. Says what it found. The program's exit code.
+// it with the same window drawn in memory. What the screen then shows it cannot tell. Says what it
+// found. The program's exit code.
 int checkWindow();
 
 }  // namespace ultra::app::gui

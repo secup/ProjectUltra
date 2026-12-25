@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ultra::app::gui {
@@ -15,6 +16,10 @@ struct Frame {
     std::string renderer{};             // SDL's name for what drew it
     std::vector<std::uint32_t> pixels;  // 0xAARRGGBB, row by row
 };
+
+// Direct3D 9, by SDL's name for it: on a real computer it drew the right picture, and the window on
+// the screen stayed black.
+bool mayStayBlack(std::string_view renderer);
 
 bool isOneColour(const Frame& frame);
 
