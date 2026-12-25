@@ -111,7 +111,7 @@ bool idOf(ma_backend backend, const Direction& direction, std::optional<ma_devic
     const std::optional<ma_device_id>& resolved = *direction.resolved;
     const std::string& named = *direction.named;
     if (!named.empty()) {
-        const auto at = pickCardDevice(namesOf(infos), named, error);
+        const auto at = cardDeviceNamed(namesOf(infos), named, error);
         if (!at) return false;
         id = infos[*at].id;
         return true;
@@ -146,6 +146,10 @@ struct SoundCard::Impl {
 
     // miniaudio's audio thread: never allocates, locks or waits.
     void run(float* out, const float* in, ma_uint32 frames) {
+        if (out == nullptr) {
+            periods.listen(std::span<const float>(in, frames));
+            return;
+        }
         const bool up =
             periods.run(std::span<const float>(in, frames), std::span<float>(out, frames));
         const std::uint64_t edges = ptt_edges.load(std::memory_order_relaxed);
@@ -190,6 +194,28 @@ void onNotification(const ma_device_notification* notification) {
     impl->notified(notification->type);
 }
 
+// The ids are borrowed: they outlive the device's opening.
+ma_device_config deviceConfig(const SoundCardConfig& config,
+                              const std::optional<ma_device_id>& capture,
+                              const std::optional<ma_device_id>& playback, SoundCard::Impl* impl) {
+    ma_device_config device =
+        ma_device_config_init(config.capture_only ? ma_device_type_capture : ma_device_type_duplex);
+    device.capture.pDeviceID = capture ? &*capture : nullptr;
+    device.capture.format = ma_format_f32;
+    device.capture.channels = 1;
+    device.playback.pDeviceID = playback ? &*playback : nullptr;
+    device.playback.format = ma_format_f32;
+    device.playback.channels = 1;
+    device.sampleRate = static_cast<ma_uint32>(kSampleRateHz);
+    device.periodSizeInFrames = static_cast<ma_uint32>(config.period_samples);
+    device.periods = config.periods;
+    device.dataCallback = onPeriod;
+    device.notificationCallback = onNotification;
+    device.wasapi.noAutoStreamRouting = MA_TRUE;
+    device.pUserData = impl;
+    return device;
+}
+
 }  // namespace
 
 DefaultOpen defaultOpen(bool resolved_id, bool lone_flag, bool null_follows_default) {
@@ -230,21 +256,41 @@ bool CardPeriods::run(std::span<const float> heard, std::span<float> played) {
     return false;
 }
 
-std::optional<std::size_t> pickCardDevice(std::span<const std::string> names,
-                                          const std::string& wanted, std::string& error) {
-    // The exact names, else the names holding it: one, or the choice is the operator's to make.
-    std::vector<std::size_t> matches;
-    for (std::size_t i = 0; i < names.size(); ++i)
-        if (names[i] == wanted) matches.push_back(i);
-    if (matches.empty())
-        for (std::size_t i = 0; i < names.size(); ++i)
-            if (names[i].find(wanted) != std::string::npos) matches.push_back(i);
+namespace {
+
+// The devices `matches` names: one, or the choice is the operator's to make.
+std::optional<std::size_t> onlyMatch(std::span<const std::string> names,
+                                     const std::vector<std::size_t>& matches,
+                                     const std::string& wanted, std::string& error) {
     if (matches.size() == 1) return matches.front();
     error = matches.empty() ? "no sound device matches \"" + wanted + "\" (list them with --list)"
                             : "\"" + wanted + "\" matches several sound devices:";
     for (const std::size_t i : matches)
         error += "\n  " + names[i];
     return std::nullopt;
+}
+
+std::vector<std::size_t> namesEqual(std::span<const std::string> names, const std::string& name) {
+    std::vector<std::size_t> matches;
+    for (std::size_t i = 0; i < names.size(); ++i)
+        if (names[i] == name) matches.push_back(i);
+    return matches;
+}
+
+}  // namespace
+
+std::optional<std::size_t> cardDeviceNamed(std::span<const std::string> names,
+                                           const std::string& name, std::string& error) {
+    return onlyMatch(names, namesEqual(names, name), name, error);
+}
+
+std::optional<std::size_t> pickCardDevice(std::span<const std::string> names,
+                                          const std::string& wanted, std::string& error) {
+    std::vector<std::size_t> matches = namesEqual(names, wanted);
+    if (matches.empty())
+        for (std::size_t i = 0; i < names.size(); ++i)
+            if (names[i].find(wanted) != std::string::npos) matches.push_back(i);
+    return onlyMatch(names, matches, wanted, error);
 }
 
 std::optional<CardDevices> listCardDevices(std::string& error) {
@@ -276,40 +322,20 @@ std::unique_ptr<SoundCard> SoundCard::open(const SoundCardConfig& config, CardCa
     impl->context_open = true;
     Listed listed;
     if (!listOn(impl->context, listed, error,
-                {.capture = config.capture.empty(), .playback = config.playback.empty()}))
+                {.capture = config.capture.empty(),
+                 .playback = !config.capture_only && config.playback.empty()}))
         return nullptr;
     // Each direction's device by its id: the station's sample clock is one device's, so the
     // backend must never move it to another (it stops instead, a loss the station sees).
     std::optional<ma_device_id> capture;
     std::optional<ma_device_id> playback;
     const ma_backend backend = impl->context.backend;
-    if (!idOf(backend,
-              {.infos = &listed.capture,
-               .resolved = &listed.capture_default,
-               .named = &config.capture,
-               .name = "capture"},
-              capture, error) ||
-        !idOf(backend,
-              {.infos = &listed.playback,
-               .resolved = &listed.playback_default,
-               .named = &config.playback,
-               .name = "playback"},
-              playback, error))
+    const Direction in{&listed.capture, &listed.capture_default, &config.capture, "capture"};
+    const Direction out{&listed.playback, &listed.playback_default, &config.playback, "playback"};
+    if (!idOf(backend, in, capture, error) ||
+        (!config.capture_only && !idOf(backend, out, playback, error)))
         return nullptr;
-    ma_device_config device = ma_device_config_init(ma_device_type_duplex);
-    device.capture.pDeviceID = capture ? &*capture : nullptr;
-    device.capture.format = ma_format_f32;
-    device.capture.channels = 1;
-    device.playback.pDeviceID = playback ? &*playback : nullptr;
-    device.playback.format = ma_format_f32;
-    device.playback.channels = 1;
-    device.sampleRate = static_cast<ma_uint32>(kSampleRateHz);
-    device.periodSizeInFrames = static_cast<ma_uint32>(config.period_samples);
-    device.periods = config.periods;
-    device.dataCallback = onPeriod;
-    device.notificationCallback = onNotification;
-    device.wasapi.noAutoStreamRouting = MA_TRUE;
-    device.pUserData = impl.get();
+    const ma_device_config device = deviceConfig(config, capture, playback, impl.get());
     if (ma_device_init(&impl->context, &device, impl->device.get()) != MA_SUCCESS) {
         error = "cannot open the sound devices at 48 kHz mono";
         return nullptr;
