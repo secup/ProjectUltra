@@ -36,3 +36,10 @@ add_test(NAME ultra_gui_self_test COMMAND ultra_gui --self-test)
 # The check of the window on the screen, where there is none.
 add_test(NAME ultra_gui_check_window COMMAND ultra_gui --check-window)
 set_tests_properties(ultra_gui_check_window PROPERTIES ENVIRONMENT SDL_VIDEODRIVER=dummy)
+if(ULTRA_TSAN)
+  set_property(
+    TEST ultra_gui_self_test ultra_gui_check_window
+    APPEND
+    PROPERTY ENVIRONMENT
+             "TSAN_OPTIONS=suppressions=${PROJECT_SOURCE_DIR}/tests/gui/system_locks.tsan")
+endif()

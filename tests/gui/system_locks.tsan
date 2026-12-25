@@ -1,0 +1,4 @@
+# What ThreadSanitizer is not to report of the window's own tests: D-Bus, which SDL opens and
+# closes with the window, takes two of its locks in one order as it opens and in the other as it
+# closes, both times in the main thread. Only what D-Bus itself locks is left out.
+deadlock:libdbus-1.so
