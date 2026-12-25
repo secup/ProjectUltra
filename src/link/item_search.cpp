@@ -147,27 +147,34 @@ ItemSearch::Tried ItemSearch::tryCallsign(Run& run) {
     return Tried::Taken;
 }
 
-// A whole record, if its checksum and its content say it is an item's.
+// A whole record, if its checksum says it is an item's. One of content that then does not open
+// gives no item, and what lies inside is still not looked at: a sender could nest thousands such.
 bool ItemSearch::takeRecord(Run& run, const Waiting& at, std::vector<FoundItem>& found) {
     const auto record = run.from(at.start).first(at.head.size);
-    if (!originalBytes(record, at.head)) return false;
-    checked_ += record.size() - at.head.header;
-    if (!recordChecks(record, at.head)) return false;
+    const std::optional<std::size_t> original = originalBytes(record, at.head);
+    if (!original) return false;
+    const std::size_t from = at.start - run.start;
+    if (run.crc.of(run.bytes, from + at.head.header, from + at.head.size, work_) !=
+        item::sealedCrc(record))
+        return false;
     const std::size_t end = at.start + record.size();
     const bool described = boundaries_.contains(at.start);
+    bool content = false;
     if (at.head.metadata()) {
         std::optional<ItemMetadata> metadata = decodeMetadata(record.subspan(at.head.header));
         if (!metadata) return false;
         metadata_[end] = std::move(*metadata);
     } else {
         std::optional<std::vector<std::uint8_t>> bytes = openRecord(record, at.head, kMaxFileBytes);
-        if (!bytes) return false;
-        found.push_back({.item = {.metadata = describe(at.start),
-                                  .bytes = std::move(*bytes),
-                                  .end = static_cast<std::uint32_t>(end)},
-                         .described = described});
+        if (at.head.compressed()) work_ += *original;
+        content = bytes.has_value();
+        if (bytes)
+            found.push_back({.item = {.metadata = describe(at.start),
+                                      .bytes = std::move(*bytes),
+                                      .end = static_cast<std::uint32_t>(end)},
+                             .described = described});
     }
-    close(run, at.start, {.end = end, .content = !at.head.metadata(), .described = described});
+    close(run, at.start, {.end = end, .content = content, .described = described});
     return true;
 }
 

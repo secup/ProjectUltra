@@ -3,8 +3,10 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
+#include "base/splitmix64.hpp"
 #include "check.hpp"
 #include "wire/info_block.hpp"
 #include "wire/station.hpp"
@@ -36,6 +38,21 @@ std::vector<std::uint8_t> sealed(const std::vector<std::uint8_t>& content, std::
 ULTRA_TEST(crc32cHasItsCheckValue) {
     const std::vector<std::uint8_t> digits = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
     CHECK(crc32c(digits) == 0xE3069283U);
+}
+
+ULTRA_TEST(aStretchsChecksumComesFromThoseAroundIt) {
+    std::vector<std::uint8_t> bytes(70'000);
+    std::uint64_t state = 5;
+    for (std::uint8_t& byte : bytes)
+        byte = static_cast<std::uint8_t>(splitmix64Next(state));
+    const std::span<const std::uint8_t> all(bytes);
+    for (const std::size_t front : {0U, 1U, 63U, 4096U, 69'999U, 70'000U}) {
+        const std::uint32_t before = crc32c(all.first(front));
+        const std::span<const std::uint8_t> last = all.subspan(front);
+        CHECK(crc32cAfter(before, last) == crc32c(all));
+        CHECK(crc32cOfLast(crc32c(all), before, static_cast<std::uint32_t>(last.size())) ==
+              crc32c(last));
+    }
 }
 
 ULTRA_TEST(aSealedBlockMatchesThePinnedVector) {

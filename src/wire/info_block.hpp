@@ -20,6 +20,11 @@ constexpr std::size_t contentBytes(std::size_t info_bytes) {
 // CRC-32C (Castagnoli; reflected, initial and final value 0xFFFFFFFF): "123456789" gives
 // 0xE3069283. The CRC is stored after the content big-endian.
 std::uint32_t crc32c(std::span<const std::uint8_t> bytes);
+// Of bytes in two parts, the first one's checksum `before`.
+std::uint32_t crc32cAfter(std::uint32_t before, std::span<const std::uint8_t> bytes);
+// Of the last `count` bytes of a stretch, from the checksum of all of it and that of what stands in
+// front of them. Its cost does not depend on `count`.
+std::uint32_t crc32cOfLast(std::uint32_t whole, std::uint32_t front, std::uint32_t count);
 
 // A block content's head: a control frame's kind, seq and two station hashes (control_frame.hpp);
 // a data frame's header (flags, seq) and its first six payload bytes (data_frame.hpp).

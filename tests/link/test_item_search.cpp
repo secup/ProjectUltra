@@ -214,9 +214,9 @@ ULTRA_TEST(theOrderHeardDoesNotMatter) {
 }
 
 // A megabyte of noise entered behind its first frame, a frame at a time. One byte in 256 looks like
-// the head of a raw item, one in 32 of those ends within the file, after a third of it on average:
-// 43 MB checked over the whole stream, where a search begun again at every frame would check that
-// thousands of times.
+// the head of a raw item, one in 32 of those ends within the file: 125 checks over the whole
+// stream, 0.1 kB each beside one pass over it, where a search begun again at every frame would
+// check them thousands of times.
 ULTRA_TEST(aLongFileBehindAHoleIsCheckedOnce) {
     constexpr std::size_t kFile = 1'000'000;
     constexpr std::size_t kFrame = 400;
@@ -227,8 +227,55 @@ ULTRA_TEST(aLongFileBehindAHoleIsCheckedOnce) {
                    std::span(stream).subspan(at, std::min(kFrame, stream.size() - at)));
         CHECK(search.take().empty());
     }
-    std::printf("%.1f MB checked\n", static_cast<double>(search.checkedBytes()) / 1e6);
-    CHECK(search.checkedBytes() < 100 * kFile);
+    std::printf("%.1f MB read\n", static_cast<double>(search.workBytes()) / 1e6);
+    CHECK(search.workBytes() < 2 * kFile);
     search.add(0, std::span(stream).first(kFrame));
     CHECK(search.take().size() == 1);
+}
+
+namespace {
+
+// Heads all through `bytes`, each of a record that ends where the last one does; compressed ones of
+// a right checksum, which claim the most a record can hold and do not open.
+std::vector<std::uint8_t> nestedHeads(std::size_t bytes, bool sealed) {
+    const std::size_t step = sealed ? kCompressedHeader : sizeof(std::uint32_t);
+    std::vector<std::uint8_t> out(bytes);
+    for (std::size_t at = (bytes / step - 4) * step + step; at != 0;) {
+        at -= step;
+        const std::span<std::uint8_t> record = std::span(out).subspan(at);
+        if (!sealed) {
+            item::putBigEndian(static_cast<std::uint32_t>(record.size() - kFileHeaderBytes),
+                               record);
+            continue;
+        }
+        const std::size_t stored = record.size() - kCompressedHeader;
+        item::putBigEndian(static_cast<std::uint32_t>(std::min(kMaxFileBytes, 1000 * stored)),
+                           record.subspan(kFileHeaderBytes));
+        item::seal(record, kCompressedItem, record.subspan(kCompressedHeader));
+    }
+    return out;
+}
+
+}  // namespace
+
+// Whatever is sent costs no more than some reads of it: 100 kB of heads that all end with the last
+// byte cost 1.2 GB when each record was read by itself, and four times the bytes sixteen times
+// that.
+ULTRA_TEST(nestedHeadsCostWhatTheirBytesDo) {
+    constexpr std::size_t kFrame = 500;
+    for (const std::size_t size : {std::size_t{25'000}, std::size_t{100'000}}) {
+        const std::vector<std::uint8_t> stream = nestedHeads(size, false);
+        ItemSearch search(wire::kNoStation);
+        for (std::size_t at = 0; at < size; at += kFrame) {
+            search.add(static_cast<std::uint32_t>(1000 + at),
+                       std::span(stream).subspan(at, std::min(kFrame, size - at)));
+            CHECK(search.take().empty());
+        }
+        CHECK(search.workBytes() < 2 * StretchCrc::kSpacing / sizeof(std::uint32_t) * size + size);
+    }
+    const std::vector<std::uint8_t> sealed = nestedHeads(24'000, true);
+    ItemSearch search(wire::kNoStation);
+    search.add(1000, sealed);
+    CHECK(search.take().empty());
+    CHECK(search.workBytes() < 2 * kMaxFileBytes);
 }
