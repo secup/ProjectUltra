@@ -1917,6 +1917,36 @@ cable_station --me N0AAA --capture "BlackHole 2ch" --playback "BlackHole 16ch"
 - **`--snr-db`** adds the simulator's white noise at the card's input, for a peer playing at this
   station's level: the cable itself has none.
 
+## cable_calls
+
+Calls between two `cable_station`s, one after another, for as long as asked: ten minutes is the
+usual check. Nothing else may play on the two cables meanwhile.
+
+```
+python3 tools/cable_calls/cable_calls.py [--minutes 10] [--seed 1] [--snr-db DB] [--log FILE]
+```
+
+- **The calls** come in decks of some ten minutes, shuffled, and the first deck is always played
+  whole. Each carries one file of random content. Wideband: two new calls, each 30 s or more after
+  the last and of 1 B to 60 kB; after each a reply, straight back within 5 s of its end; and one
+  that a station leaves half way, by an abort or with its whole process. At 500 Hz: one new call and
+  one reply, up to 6 kB.
+- **A fault** (`verdict.py`) is content that differs, comes twice, or never comes though the sender
+  was told it did; an undisturbed call whose item is not delivered; more or fewer than one end of a
+  call at a station still there; any line that has no place in such a call, `underruns` and `fault`
+  among them; a card behind the computer's clock by more than 100 ms and 100 ppm; a process that
+  ends badly or grows too much. Each is told as it is found with the computer's load beside it: one
+  found on a busy machine counts once it also shows on a quiet one.
+- **Growth** is the slope of the resident memory, less the contents the log keeps, read before each
+  call with both stations idle and off the air for 10 s, from the second deck on: a station takes
+  more at its first call and at its first in the other band. It is too much beyond 6 MB an hour, a
+  GB a week, by three standard errors. Ten minutes are too short for it.
+- **The verdict** gives the time to connect for each band and kind of call, each process's memory and
+  processor share, and PASS or FAIL (exit code 1). No file is written but the one `--log` names.
+- **The computer** is kept awake while it runs (macOS, `caffeinate -i`); its display may sleep, as an
+  operator's does.
+- **In CI** (no cable): `cable_calls_verdict`, the rules on lines written by hand.
+
 ## chirp_probe
 
 A dual chirp of any geometry through `sim::Path` (`--fading`, `--snr-db` as PEP over noise in

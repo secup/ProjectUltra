@@ -460,6 +460,8 @@ if(TARGET ultra_app)
                         ultra_sim)
   ultra_apply_standards(cable_station)
 endif()
+add_test(NAME cable_calls_verdict
+         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/cable_calls/test_verdict.py)
 
 # ofdm_peak_probe: tx's OFDM peak control measured on phy's frames, before any channel.
 add_executable(ofdm_peak_probe ofdm_peak_probe/main.cpp ofdm_peak_probe/measure.cpp)
