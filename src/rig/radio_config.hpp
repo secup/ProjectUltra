@@ -28,8 +28,8 @@ enum class RadioAudio : std::uint8_t {
 };
 inline constexpr std::string_view kKeyingAudioHelp =
     "Which input the radio sends when the program keys it. Data is the USB or rear input, where "
-    "the "
-    "modem's sound arrives. With the wrong one the radio sends silence, or the sound of the room.";
+    "the modem's sound arrives. With the wrong one the radio sends silence, or the sound of the "
+    "room.";
 
 struct RadioConfig {
     int model = 0;                   // RadioModel::number

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
+#include <cstdint>
 #include <hamlib/rig.h>
 #include <string>
 #include <tuple>
@@ -31,6 +33,27 @@ std::string textOf(rig_model_t model, rig_caps_cptr_e which) {
     return text == nullptr ? std::string() : std::string(text);
 }
 
+// What Hamlib sets `name` to for the model unless told; empty when it has none.
+std::string defaultOf(rig_model_t model, const char* name) {
+    RIG* rig = rig_init(model);
+    if (rig == nullptr) return {};
+    std::array<char, 512> value{};
+    const int code = rig_get_conf2(rig, rig_token_lookup(rig, name), value.data(),
+                                   static_cast<int>(value.size()));
+    (void)rig_cleanup(rig);
+    return code == RIG_OK ? value.data() : std::string();
+}
+
+std::uint16_t tcpPortOf(rig_model_t model) {
+    if (portOf(model) != RadioPort::Network) return 0;
+    const std::string at = defaultOf(model, "rig_pathname");
+    std::uint16_t port = 0;
+    const auto colon = at.rfind(':');
+    if (colon != std::string::npos)
+        (void)std::from_chars(at.data() + colon + 1, at.data() + at.size(), port);
+    return port;
+}
+
 // Reaching a radio in bounded time takes a connection that is accepted or refused.
 std::string whyUnusable(rig_model_t model) {
     if (rig_get_caps_int(model, RIG_CAPS_PORT_TYPE) != RIG_PORT_UDP_NETWORK) return {};
@@ -49,6 +72,7 @@ int takeModel(const rig_model_t model, rig_ptr_t into) {
          .name = textOf(model, RIG_CAPS_MODEL_NAME_CPTR),
          .status = textOf(model, RIG_CAPS_STATUS_CPTR),
          .port = portOf(model),
+         .tcp_port = tcpPortOf(model),
          .unusable = whyUnusable(model),
          .chooses_audio = rig_get_caps_int(model, RIG_CAPS_PTT_TYPE) == RIG_PTT_RIG_MICDATA,
          .keys_by_cat = keysByCat(model)});
@@ -80,14 +104,8 @@ const std::vector<RadioModel>& radioModels() {
 }
 
 bool holdsRts(const RadioModel& model) {
-    if (model.port != RadioPort::Serial) return false;
-    RIG* rig = rig_init(static_cast<rig_model_t>(model.number));
-    if (rig == nullptr) return false;
-    std::array<char, 128> how{};
-    const auto token = rig_token_lookup(rig, "serial_handshake");
-    const bool read = rig_get_conf2(rig, token, how.data(), static_cast<int>(how.size())) == RIG_OK;
-    (void)rig_cleanup(rig);
-    return read && std::string(how.data()) == "Hardware";
+    return model.port == RadioPort::Serial &&
+           defaultOf(static_cast<rig_model_t>(model.number), "serial_handshake") == "Hardware";
 }
 
 const RadioModel* findRadioModel(int number) {

@@ -22,10 +22,28 @@ Hamlib is missing.
     VOX station's `PttLine` keys nothing and gives the reads their thread.
 - **`rig/radio_models.hpp`:** every radio with its maker, name, Hamlib's status, what it is reached
   by, and whether CAT can key it. Ports come from `audio::listSerialPorts`.
+- **`rig/radio_settings.hpp`:** the same as text, for a settings page, a file or a command line.
+  `radioConfigOf` reads the settings below, `radioNamed` one radio, `radioTitle` writes it.
 - **`rig/radio_use.hpp`:** `radioUse(station, answering)`, the one rule for when the radio may be
   asked. The frontend passes it as `use`.
 
 A rigctld is Hamlib's network radio, `kRigctld`, at `host` and `tcp_port`: the same path.
+
+## The settings
+
+| Setting | Text | Left empty |
+| --- | --- | --- |
+| `radio` | Hamlib's number, the maker and model as listed, or the model alone | an error |
+| `keying` | `vox`, `rts`, `dtr`, `cat` | `cat` |
+| `keying_port` | a serial port; for a network radio `host:port`, `host` or `[IPv6]:port` | this computer, at the port that radio's server usually has |
+| `keying_baud` | the serial port's speed | the radio's own |
+| `keying_audio` | `data`, `mic` | the data input where there is a choice |
+| `cat_lines` | `low`, `high` | `low` |
+
+Capitals, blanks and dashes in a radio's name do not count: `ft891` is the Yaesu FT-891. A name of
+several radios or of none is never guessed at: the error lists the radios of that name, or the five
+nearest. `rts` and `dtr` with a radio are lines of its CAT port. Without a radio, `vox`, `rts` and
+`dtr` are `audio::openPtt`'s, with no CAT at all.
 
 ## How long a command takes
 
@@ -142,11 +160,12 @@ from the detector's verdict on it, 0.28 s and 0.13 s were left.
 - On Windows Hamlib's port settings keep DTR raised: a driver that sets the port up again while it
   is open may raise it for that moment.
 - The input can be chosen by CAT on the 13 models whose driver has both PTT commands and through a
-  rigctld (`RadioModel::chooses_audio`). There the data input is the default. All others, the FT-891,
-  FT-991 and IC-7300 among them, get the plain PTT: which input they send is their own mode's and
-  menu's, and a data mode is usually what takes the rear or USB input.
-- A rigctld takes the PTT that names an input for any radio. A far end that refuses it gets the plain
-  one, unless the operator chose the input. Whether the radio behind a rigctld can choose is not told.
+  rigctld (`RadioModel::chooses_audio`). There the data input is the default. All others, the
+  FT-891, FT-991 and IC-7300 among them, get the plain PTT: which input they send is their own
+  mode's and menu's, and a data mode is usually what takes the rear or USB input.
+- A rigctld takes the PTT that names an input for any radio. A far end that refuses it gets the
+  plain one, unless the operator chose the input. Whether the radio behind a rigctld can choose is
+  not told.
 - Hamlib ignores SIGPIPE for the whole process once it has opened a network radio.
 
 ## Packaging

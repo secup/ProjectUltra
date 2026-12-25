@@ -12,6 +12,7 @@
 #include "rig/link_settings.hpp"
 #include "rig/radio_config.hpp"
 #include "rig/radio_models.hpp"
+#include "rig/radio_settings.hpp"
 
 namespace ultra::rig {
 
@@ -51,7 +52,7 @@ bool ownsALine(RadioKeying keying) {
 // Why `config` cannot work, empty when it can.
 std::string faultOf(const RadioConfig& config, const RadioModel* model) {
     if (model == nullptr) return "this version of Hamlib does not know the chosen radio";
-    const std::string name = model->maker + " " + model->name;
+    const std::string name = radioTitle(*model);
     if (!model->unusable.empty()) return "the " + name + ": " + model->unusable;
     if (config.keying == RadioKeying::Cat && !model->keys_by_cat)
         return "Hamlib cannot key the " + name + " by CAT: choose RTS, DTR or VOX";
