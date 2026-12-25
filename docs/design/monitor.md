@@ -207,7 +207,32 @@ One receiver a band: `rx` takes a chirp's mark in either order, since a listener
 ## Needed elsewhere
 
 - `engine`: `readRecording` moved. `audio`: capture without playback.
-- The channel sensor (rx.md), for "on the air, not readable".
+- **What cannot be read.** `AirWatch` holds the frequency's sensor
+  ([rx.md](rx.md#is-the-frequency-in-use)) against what the receivers read. A signal that went on
+  for 5 s with no frame under way is told as "on the air for 15 s, not readable: 1200 Hz, 20 dB over
+  the noise": another mode, a voice, or a call too weak. It is told once, when it is over, and
+  `Monitor::air()` shows it while it lasts. A chirp is found seconds after it began, so only what the
+  receivers have decided counts, 2.8 s behind the air on the wide band and 5.8 s at 500 Hz. Shorter
+  signals are not told: a call's own ACKs are among them. The sensor costs 0.1 % of an M4 core.
+
+## What a frontend does
+
+One `Monitoring` beside its `StationController`, given the callsigns' file, from the same thread:
+
+- `start(error)` and `stop(error)` on the operator's word. The station is off meanwhile, and starting
+  it is refused.
+- `update()` at every look, as often as the controller's. Then `on()`, and `fault()` when it stopped
+  unasked.
+- `heard()`: `lines()` through `heardText`, `calls()` through `callText`, `stations()` through
+  `stationText`, each with `names()`. A line changes when a late name comes, and `saved` says where
+  its file went or why it did not.
+- `airText(air())`: receiving, on the air and not readable, in use, or nothing heard.
+- `filesProblem()` and `lostSeconds()`, shown when there is something to show.
+- `takeHeard(block)`: the audio for a waterfall and the level, as the controller gives it.
+
+The settings are the shared file's: `capture`, `monitor_save` (off unless set), `monitor_folder`,
+`monitor_mb_a_day`. `planMonitor` checks them, and `start` calls it. A station's callsign, output and
+keying are not asked for.
 
 ## Slices
 
@@ -215,5 +240,5 @@ One receiver a band: `rx` takes a chirp's mark in either order, since a listener
 2. Built: late joins, holes, turns, remembered callsigns, the callee's key search. Left: the receiver
    per direction, for at most the 3 items in 60 of the table above; the Pi 5's cost.
 3. The recording reader and the command line on it.
-4. `app`. Built: thread, heard list, files, wording, the switch from station to monitor. Left: a card
-   opened for capture alone (it plays silence now), the sensor, the settings. Then the window.
+4. `app`. Built: thread, heard list, files, wording, the switch from station to monitor, a card
+   opened for capture alone, the sensor, the settings. Left: the window.

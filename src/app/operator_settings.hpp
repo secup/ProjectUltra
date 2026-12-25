@@ -3,6 +3,8 @@
 // Every frontend reads the same settings and checks the station it makes (docs/design/app.md).
 
 #include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <map>
 #include <optional>
 #include <string>
@@ -58,6 +60,10 @@ struct OperatorSettings {
     // some 700 MB an hour.
     bool recording = false;
     std::string recording_folder;
+    // The monitor saves the files it reads whole in `monitor_folder`, so many MB a UTC day.
+    bool monitor_save = false;
+    std::string monitor_folder;
+    double monitor_mb_a_day = 100.0;
     // The duty meter's window, and the rig's rating if either part of one is entered: no fraction
     // is 100 %, no longest key-down is the window.
     double duty_window_min = static_cast<double>(engine::kDefaultDutyWindow) / (60.0 * 48000.0);
@@ -74,6 +80,13 @@ struct StationPlan {
     SampleTime longest_key_down = 0;  // keyed any longer, something is wrong
 };
 
+// The station as one that only listens (Monitoring): it needs no callsign and no keying.
+struct MonitorPlan {
+    audio::SoundCardConfig card;  // capture alone
+    std::optional<std::filesystem::path> save_to;
+    std::uint64_t bytes_a_day = 0;
+};
+
 // A keying kind as the settings file and a command line name it: "vox", "rts", "dtr", "rigctld".
 const char* keyingName(audio::PttKind kind);
 std::optional<audio::PttKind> keyingNamed(const std::string& name);
@@ -84,6 +97,11 @@ double firstCommandMs(audio::PttKind kind);
 // words, when a value is out of range or no station may run on them. The optional list holds
 // the names behind the first fault even for values entered in the window. Empty on success.
 std::optional<StationPlan> planStation(const OperatorSettings& settings, std::string& error,
+                                       const SettingsSource& source = {},
+                                       std::vector<std::string>* fields = nullptr);
+
+// The same for the monitor, which these settings may allow where they allow no station.
+std::optional<MonitorPlan> planMonitor(const OperatorSettings& settings, std::string& error,
                                        const SettingsSource& source = {},
                                        std::vector<std::string>* fields = nullptr);
 

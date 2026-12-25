@@ -23,6 +23,9 @@ namespace {
 // receiver thread, 100 ms (engine.md, Threads).
 constexpr SampleTime kDecodeBound = samplesFromMs(100);
 
+// A day of the fastest call's data is under 100 MB: past this a number is a slip.
+constexpr double kMostMbADay = 100000.0;
+
 struct KeyingName {
     audio::PttKind kind;
     const char* name;
@@ -213,6 +216,30 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
                             station.keying.tx_delay + station.keying.ptt_tail + samplesFromMs(1000);
     const auto period = static_cast<SampleTime>(plan.card.period_samples);
     if (!timingFits(station, period, fault)) return std::nullopt;
+    return plan;
+}
+
+std::optional<MonitorPlan> planMonitor(const OperatorSettings& settings, std::string& error,
+                                       const SettingsSource& source,
+                                       std::vector<std::string>* fields) {
+    error.clear();
+    if (fields) fields->clear();
+    const Refusal fault{source, error, fields};
+    MonitorPlan plan{};
+    plan.card.capture = settings.capture;
+    plan.card.capture_only = true;
+    if (!settings.monitor_save) return plan;
+    if (settings.monitor_folder.empty()) {
+        fault.reject({"monitor_folder"}, "no folder is chosen for the monitor's files",
+                     "monitor_save");
+        return std::nullopt;
+    }
+    if (!(settings.monitor_mb_a_day >= 1.0 && settings.monitor_mb_a_day <= kMostMbADay)) {
+        fault.reject({"monitor_mb_a_day"}, "the monitor saves 1 to 100000 MB a day");
+        return std::nullopt;
+    }
+    plan.save_to = pathOf(settings.monitor_folder);
+    plan.bytes_a_day = static_cast<std::uint64_t>(settings.monitor_mb_a_day * 1e6);
     return plan;
 }
 

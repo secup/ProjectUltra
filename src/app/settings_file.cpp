@@ -127,6 +127,10 @@ void eachSetting(Settings& s, const Visit& visit) {
     visit("keep_open", s.keep_open, "Set on to keep the window's calls open, off to hang up.");
     visit("recording", s.recording, "Choose on or off. Recording requires a folder.");
     visit("recording_folder", s.recording_folder, "Folder for recordings.");
+    visit("monitor_save", s.monitor_save,
+          "Set on to save the files the monitor reads. This requires a folder.");
+    visit("monitor_folder", s.monitor_folder, "Folder for the monitor's files.");
+    visit("monitor_mb_a_day", s.monitor_mb_a_day, "Most the monitor saves a day, 1 to 100000 MB.");
     visit("duty_window_min", s.duty_window_min, "Duty meter window in minutes.");
     visit("duty_limit_pct", s.duty_limit_pct,
           "Duty limit in percent. Omit for no percentage limit.", "50");

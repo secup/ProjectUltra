@@ -19,8 +19,12 @@ constexpr std::size_t kShownBlocks = 200;
 
 }  // namespace
 
-Monitoring::Monitoring(StationController& station, Machine machine)
-    : station_(station), machine_(std::move(machine)), shown_(kShownBlocks) {}
+Monitoring::Monitoring(StationController& station, Machine machine,
+                       std::filesystem::path names_file)
+    : station_(station),
+      machine_(std::move(machine)),
+      names_file_(std::move(names_file)),
+      shown_(kShownBlocks) {}
 
 Monitoring::~Monitoring() {
     if (!on()) return;
@@ -28,20 +32,21 @@ Monitoring::~Monitoring() {
     station_.stayOff();
 }
 
-bool Monitoring::start(const MonitorSettings& settings, std::string& error) {
+bool Monitoring::start(std::string& error) {
     if (on()) return true;
-    if (!station_.standAside(error)) return false;
+    const std::optional<MonitorPlan> plan = planMonitor(station_.settings(), error);
+    if (!plan || !station_.standAside(error)) return false;
     fault_.clear();
     files_problem_.clear();
     names_.reset();
     files_.reset();
-    if (!settings.names_file.empty()) {
-        names_.emplace(settings.names_file);
+    if (!names_file_.empty()) {
+        names_.emplace(names_file_);
         files_problem_ = names_->problem();
         list_.setNames(names_->names());
     }
-    if (settings.save_to) files_.emplace(*settings.save_to, settings.bytes_a_day);
-    if (listen(error)) return true;
+    if (plan->save_to) files_.emplace(*plan->save_to, plan->bytes_a_day);
+    if (listen(plan->card, error)) return true;
     card_.reset();
     listener_.reset();
     std::string also;
@@ -49,9 +54,7 @@ bool Monitoring::start(const MonitorSettings& settings, std::string& error) {
     return false;
 }
 
-bool Monitoring::listen(std::string& error) {
-    const audio::SoundCardConfig config{.capture = station_.settings().capture,
-                                        .playback = station_.settings().playback};
+bool Monitoring::listen(const audio::SoundCardConfig& config, std::string& error) {
     lost_ = 0;
     try {
         listener_ = std::make_unique<Listener>(machine_.threading, shown_, config.period_samples,
@@ -61,7 +64,9 @@ bool Monitoring::listen(std::string& error) {
         return false;
     }
     card_ = machine_.open(config, *listener_, error);
-    return card_ && card_->start(error);
+    if (!card_ || !card_->start(error)) return false;
+    capture_ = card_->captureName();
+    return true;
 }
 
 bool Monitoring::stop(std::string& error) {
@@ -86,6 +91,7 @@ void Monitoring::close() {
     list_.close();
     saveItems(std::chrono::system_clock::now());
     saveNames();
+    air_ = {};
     card_.reset();
     listener_.reset();
 }
@@ -94,6 +100,7 @@ void Monitoring::take() {
     const AirClock clock{.utc = std::chrono::system_clock::now(), .samples = listener_->now()};
     lost_ = listener_->lost();
     Listener::Told told = listener_->look();
+    air_ = told.air;
     if (told.heard.empty()) return;
     for (monitor::Heard& heard : told.heard)
         list_.add(std::move(heard), clock);

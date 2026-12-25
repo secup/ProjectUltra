@@ -38,7 +38,7 @@ one library, so a change here reaches all of them. It holds no modem logic and n
   received, ready to draw (`StationController::constellation()`).
 - **`app/radio.hpp`:** `Radio`, the card and the switch that keys the radio, opened and closed as one.
 - **`app/monitoring.hpp`:** `Monitoring`, the station as one that only listens, and `HeardList`, what
-  it heard ([monitor.md](monitor.md), Shape).
+  it heard ([monitor.md](monitor.md), What a frontend does).
 - **`app/card.hpp`:** `Card`, a sound card that runs or says why it does not (lost, moved, stalled,
   a bad period), and `Machine`, what a station needs of its computer: its cards, its transmit switch, its
   threading, a seed. `thisMachine()` is the real one; a test gives the simulator's.

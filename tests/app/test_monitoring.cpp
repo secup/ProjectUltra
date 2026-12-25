@@ -50,7 +50,7 @@ struct Three {
     StationController a{operatorOf("VE2ABC"), computers[0].machine()};
     StationController b{operatorOf("W1AW"), computers[1].machine()};
     StationController c{operatorOf("K1ABC"), computers[2].machine()};
-    Monitoring monitoring{c, computers[2].machine()};
+    Monitoring monitoring{c, computers[2].machine(), scratchFolder() / "monitored" / "heard.txt"};
     Meter meter{computers[2]};
     sim::Air air = makeAir();
 
@@ -117,14 +117,16 @@ ULTRA_TEST(aListeningStationReadsTheOthersCallAndComesBack) {
     CHECK(air.c.setAnswering(session::Answering::Ask, error));
     air.runUntil(1.0, [] { return false; });
     const std::size_t sounds = air.meter.sounds;
-    CHECK(air.monitoring.start(
-        {.names_file = folder.path / "heard.txt", .save_to = folder.path, .bytes_a_day = 1000},
-        error));
+    OperatorSettings saving = air.c.settings();
+    saving.monitor_save = true;
+    CHECK(air.c.configure(saving, error) && !air.monitoring.start(error));  // no folder
+    CHECK(air.c.snapshot().power == Power::On);
+    saving.monitor_folder = pathText(folder.path);
+    CHECK(air.c.configure(saving, error) && air.monitoring.start(error));
     CHECK(air.c.snapshot().power == Power::Off && !air.c.start(error));
 
     CHECK(air.a.sendText("W1AW", "good evening", error));
     CHECK(air.a.sendFile("W1AW", "notes.bin", incompressible(300), error));
-    CHECK(air.a.sendFile("W1AW", "large.bin", incompressible(900), error));
     CHECK(air.a.call("W1AW", error));
     const HeardList& heard = air.monitoring.heard();
     CHECK(air.runUntil(120.0, [&] {
@@ -138,10 +140,11 @@ ULTRA_TEST(aListeningStationReadsTheOthersCallAndComesBack) {
 
     const auto saved = readToSend(folder.path / "notes.bin", error);
     CHECK(saved == incompressible(300));
-    CHECK(!std::filesystem::exists(folder.path / "large.bin"));  // past the day's limit
     CHECK(std::ranges::any_of(heard.lines(), [](const HeardList::Line& line) {
-        return line.saved.find("limit") != std::string::npos;
+        return line.saved.find("notes.bin") != std::string::npos;
     }));
+    CHECK(!shows(heard, " s, not readable"));
+    CHECK(air.monitoring.air().channel.use != rx::ChannelUse::Unknown);
 
     CHECK(air.monitoring.stop(error) && !air.monitoring.on());
     CHECK(air.meter.sounds == sounds);
@@ -153,19 +156,19 @@ ULTRA_TEST(aListeningStationReadsTheOthersCallAndComesBack) {
 ULTRA_TEST(aStationInACallDoesNotStandAside) {
     Three air;
     std::string error;
-    Monitoring monitoring(air.a, air.computers[0].machine());
+    Monitoring monitoring(air.a, air.computers[0].machine(), {});
     CHECK(air.a.sendText("W1AW", "good evening", error) && air.a.call("W1AW", error));
     CHECK(air.runUntil(60.0, [&] { return air.a.snapshot().call.phase != CallPhase::Idle; }));
-    CHECK(!monitoring.start({}, error) && error.find("end the call") != std::string::npos);
+    CHECK(!monitoring.start(error) && error.find("end the call") != std::string::npos);
     CHECK(!monitoring.on() && air.a.snapshot().power == Power::On);
 }
 
 ULTRA_TEST(aCardThatFailsEndsTheListeningAndTheStationStaysOff) {
     SimulatedComputer computer{1};
     StationController station{operatorOf("K1ABC"), computer.machine()};
-    Monitoring monitoring{station, computer.machine()};
+    Monitoring monitoring{station, computer.machine(), {}};
     std::string error;
-    CHECK(station.start(error) && monitoring.start({}, error));
+    CHECK(station.start(error) && monitoring.start(error));
     computer.fault = "the sound card is gone";
     monitoring.update();
     CHECK(!monitoring.on() && monitoring.fault() == computer.fault);
@@ -177,12 +180,12 @@ ULTRA_TEST(aCardThatFailsEndsTheListeningAndTheStationStaysOff) {
 ULTRA_TEST(aStationThatWasOffStaysOffAfterTheListening) {
     SimulatedComputer computer{1};
     StationController station{operatorOf("K1ABC"), computer.machine()};
-    Monitoring monitoring{station, computer.machine()};
+    Monitoring monitoring{station, computer.machine(), {}};
     std::string error;
     computer.refusal = "in use by another program";
-    CHECK(!monitoring.start({}, error) && error == computer.refusal && !monitoring.on());
+    CHECK(!monitoring.start(error) && error == computer.refusal && !monitoring.on());
     computer.refusal.clear();
-    CHECK(monitoring.start({}, error) && monitoring.stop(error));
+    CHECK(monitoring.start(error) && monitoring.stop(error));
     CHECK(station.snapshot().power == Power::Off);
 }
 

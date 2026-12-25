@@ -338,4 +338,25 @@ ULTRA_TEST(noCardOrSeveralNeverFallsBackToTheDefault) {
     CHECK(error.find("USB Left") == std::string::npos);
 }
 
+// It neither transmits nor plays, so what a station needs for that is not asked of it.
+ULTRA_TEST(theMonitorNeedsOnlyACardToHear) {
+    std::string error;
+    OperatorSettings settings;
+    settings.capture = "the radio";
+    settings.playback = "gone";
+    const auto plan = planMonitor(settings, error);
+    CHECK(plan && plan->card.capture == "the radio" && plan->card.capture_only);
+    CHECK(plan && plan->card.playback.empty() && !plan->save_to);
+    settings.monitor_save = true;
+    std::vector<std::string> fields;
+    CHECK(!planMonitor(settings, error, {}, &fields));
+    CHECK(fields == std::vector<std::string>{"monitor_folder"} && !error.empty());
+    settings.monitor_folder = "received";
+    const auto saving = planMonitor(settings, error, {}, &fields);
+    CHECK(saving && saving->bytes_a_day == 100'000'000 && fields.empty());
+    settings.monitor_mb_a_day = std::nan("");
+    CHECK(!planMonitor(settings, error, {}, &fields));
+    CHECK(fields == std::vector<std::string>{"monitor_mb_a_day"});
+}
+
 }  // namespace ultra::app
