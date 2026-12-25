@@ -186,7 +186,8 @@ void Monitor::takeControl(Side& side, const rx::RxEvent& event, std::vector<Hear
     if (held && held->proven)
         call = &book_.of(*held, said.band, said.at);
     else if (said.proven || ends_call)  // both ends' hashes are those of a call heard
-        call = book_.between(frame->from, frame->to);
+        call = book_.ofSeq(frame->from, frame->to, frame->seq);
+    if (call == nullptr && (said.proven || ends_call)) call = book_.between(frame->from, frame->to);
     if (call != nullptr) {
         said.call = call->record.number;
         noteEvidence(call->record, event.evidence.end);

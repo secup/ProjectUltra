@@ -226,17 +226,26 @@ std::optional<PathKey> KeyRing::ofEarlierData(std::uint32_t key) const {
     return std::nullopt;
 }
 
-// Every call between two stations has the same pair keys, so one call's open the next one's
-// request.
+// Two stations' calls to the same callee have the same pair keys, so one call's open the next one's
+// request. A key the callee's own callsign gives proves the frame, whoever showed it first.
 std::optional<PathKey> KeyRing::ofControl(const wire::ControlFrame& frame,
                                           std::uint32_t key) const {
     std::optional<PathKey> held;
     for (const PathKey& k : keys_) {
         if (k.pair != key || k.from() != frame.from || k.to() != frame.to) continue;
         held = k;
-        if (k.call.seq == frame.seq) return held;
+        if (k.call.seq == frame.seq) break;
     }
-    if (!held) return named(frame, key);
+    if (!held || !held->proven)
+        if (const std::optional<PathKey> known = named(frame, key)) {
+            if (held && held->call == known->call) {
+                held->callee_key = known->callee_key;
+                held->proven = true;
+                return held;
+            }
+            return known;
+        }
+    if (!held || held->call.seq == frame.seq) return held;
     held->call.seq = frame.seq;
     held->turn = 0;
     held->opening.reset();

@@ -148,4 +148,18 @@ ULTRA_TEST(itemsBehindAMissedBurstAreRead) {
     CHECK(listened.calls.size() == 1 && !listened.calls.front().streams.front().whole());
 }
 
+// A first burst's callee sends no frame of its own, only tone ACKs, so nothing says where to look
+// for them. Once it has sent one, here a call of its own, they are read.
+ULTRA_TEST(theAcksOfAFirstBurstNeedTheAnswerersFrame) {
+    const Scene scene{.dials = {{.from = 0, .to = 1, .at_s = 1.0, .bytes = 300},
+                                {.from = 1, .to = 0, .at_s = 45.0, .bytes = 300}},
+                      .seed = 25};
+    const Listened listened = listen(play(scene).heard, 480, std::array{callsignOf(0)});
+    CHECK(listened.calls.size() == 2 && listened.items.size() == 2);
+    if (listened.calls.size() != 2) return;
+    CHECK(listened.calls[0].acks == 0);
+    CHECK(listened.calls[1].callee == wire::hashCallsign(callsignOf(0)));
+    CHECK(listened.calls[1].acks == 1);
+}
+
 }  // namespace ultra::monitor

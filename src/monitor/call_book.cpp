@@ -29,9 +29,7 @@ Call& CallBook::open(const CallRecord& record) {
 
 Call& CallBook::of(const PathKey& key, Band band, SampleTime at) {
     const CallId& id = key.call;
-    Call* known = nullptr;
-    for (Call& call : calls_)
-        if (call.record.seq == id.seq && joins(call.record, id.caller, id.callee)) known = &call;
+    Call* known = ofSeq(id.caller, id.callee, id.seq);
     if (known == nullptr) known = between(id.caller, id.callee);
     if (known == nullptr || (known->record.seq && known->record.seq != id.seq))
         known = &open({.number = kNoCall,
@@ -61,6 +59,12 @@ Call& CallBook::ofBurst(wire::StationHash from, wire::StationHash to, Band band,
     if (Call* known = between(from, to)) return *known;
     return open(
         {.number = kNoCall, .band = band, .caller = from, .callee = to, .first = at, .last = at});
+}
+
+Call* CallBook::ofSeq(wire::StationHash a, wire::StationHash b, std::uint16_t seq) {
+    for (Call& call : calls_ | std::views::reverse)
+        if (call.record.seq == seq && joins(call.record, a, b)) return &call;
+    return nullptr;
 }
 
 Call* CallBook::find(CallNumber number) {

@@ -111,6 +111,28 @@ ULTRA_TEST(aConnectAckProvesBothDirections) {
                                                    key.from_caller ? callee() : caller()));
 }
 
+// An Ident's keys do not say who called; the next call's request, sealed with one of them, does.
+ULTRA_TEST(aRequestUnderAnIdentsKeyIsProven) {
+    KeyRing ring;
+    ring.learn(ident(caller(), callee()), wire::publicKey());
+    const wire::ControlFrame next = request(60, kSeq + 1);
+    const std::optional<PathKey> held = ring.ofControl(next, keyBetween(caller(), callee()));
+    CHECK(held && held->proven && held->call.seq == kSeq + 1);
+    ring.learn(next, keyBetween(caller(), callee()));
+    const std::optional<PathKey> data =
+        ring.ofData(wire::dataKey(keyBetween(caller(), callee()), kSeq + 1));
+    CHECK(data && data->proven && data->opening.has_value());
+}
+
+// A key the search found is only one of several that fit: it proves no request.
+ULTRA_TEST(aRequestUnderASearchedKeyIsNotProven) {
+    KeyRing ring;
+    const CallId call{wire::hashCallsign(caller()), wire::hashCallsign(callee()), kSeq};
+    ring.addBoth(call, wire::callsignKey(callee()), false);
+    const auto held = ring.ofControl(request(60, kSeq + 1), keyBetween(caller(), callee()));
+    CHECK(held && !held->proven);
+}
+
 // The ring is bounded, and a call being read keeps its key however many others are heard.
 ULTRA_TEST(aFullRingKeepsTheProvenKey) {
     const std::uint32_t right = keyBetween(caller(), callee());

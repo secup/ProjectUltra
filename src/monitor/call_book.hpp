@@ -31,6 +31,8 @@ class CallBook {
     Call* between(wire::StationHash a, wire::StationHash b);
     // That, or a new one of unknown seq: a descriptor names both ends and no call.
     Call& ofBurst(wire::StationHash from, wire::StationHash to, Band band, SampleTime at);
+    // The call of that seq between them, ended or not: an Ident can follow its call's end.
+    Call* ofSeq(wire::StationHash a, wire::StationHash b, std::uint16_t seq);
     Call* find(CallNumber number);
 
     // The open calls with nothing heard since `before`.
