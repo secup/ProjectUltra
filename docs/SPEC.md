@@ -77,17 +77,19 @@ These rules are not guidelines. A PR that breaks one is not merged, and CI check
 ### Language and tooling
 
 16. C++20 with clang-format and clang-tidy. Builds use `-Wall -Wextra -Werror` on clang, gcc and MSVC. CI runs ASan/UBSan and TSan builds.
-17. Allowed dependencies: PocketFFT, Dear ImGui (GUI only) and one portable audio library, miniaudio (the owner's choice). Anything else needs the owner's approval.
+17. Allowed dependencies: PocketFFT, Dear ImGui (GUI only), one portable audio library, miniaudio, and one radio library, Hamlib, in module `rig` alone (the owner's choices). Anything else needs the owner's approval.
 18. The real-time path does no allocation and no logging, and holds no lock across DSP. Logs go to a lock-free queue drained elsewhere.
 19. Errors are values (`expected`-style results). A fallback that hides a failure is a defect.
 
 ## Architecture
 
-v2 is fourteen modules in strict layers. Each depends only on the layers below it, and one owner holds each module. Events flow up through queues; commands flow down through function calls. No callback reaches upward. The allowed dependencies are `cmake/modules.txt`; CMake links and the checker enforces exactly those.
+v2 is fifteen modules in strict layers. Each depends only on the layers below it, and one owner holds each module. Events flow up through queues; commands flow down through function calls. No callback reaches upward. The allowed dependencies are `cmake/modules.txt`; CMake links and the checker enforces exactly those.
 
 ```
  app        GUI · TNC API · CLI, no modem logic            (GUI thread: reads snapshots)
   │ calls down; reads snapshots
+ rig        the radio on CAT, through Hamlib               (the PTT line's thread)
+  │ asks whether the station is idle
  engine     StationCore: builds the modules, owns the threads
   │ builds, starts threads
  session · link · rate   one event loop on RxEvents and sample-time timers   (control thread)
@@ -102,7 +104,8 @@ Samples rise from audio to rx as events, and jobs fall from control to tx. The l
 
 | Module | Owns | Never does |
 | --- | --- | --- |
-| `audio` | Sound device I/O, PTT (CAT, RTS/DTR, VOX), the sample clock, TX release timing | Any DSP or protocol decision |
+| `rig` | The radio through Hamlib: PTT by CAT, frequency and mode, the list of radios | Deciding when to key |
+| `audio` | Sound device I/O, PTT (rigctld, RTS/DTR, VOX) and its fail-safe line, the sample clock, TX release timing | Any DSP or protocol decision |
 | `tx` | One path from frame bits to air samples: modulate, in-band filter (one FIR factory), peak control, level | Choosing what to send |
 | `sync` | Chirp detection, LTS/structure acquisition, `CfoTracker`, `ClockTracker` (sound-card drift) | Decoding bits |
 | `phy` | Waveforms `spread` (MSK-DSSS), `dpsk` (DQPSK), `ofdm`: geometry, modulator, demodulator, channel estimate, equaliser, LLRs, frame measurements | Holding session state |

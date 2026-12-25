@@ -28,6 +28,9 @@ class TcpClient {
     // the next one's.
     std::optional<std::string> ask(const std::string& line, std::chrono::milliseconds limit);
 
+    // The peer's numeric address: what reaches it again with no look-up.
+    std::string address() const;
+
     struct Socket;
 
    private:

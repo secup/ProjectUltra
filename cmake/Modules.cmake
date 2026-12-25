@@ -46,11 +46,42 @@ function(ultra_module name)
   ultra_apply_standards(ultra_${name})
 endfunction()
 
+# What a module that holds code needs and this build has not: a third-party library that is not on
+# this computer, or a module left out for that reason. Empty when it can be built.
+function(ultra_missing_for name result)
+  set(missing "")
+  foreach(dep IN LISTS ULTRA_DEPS_${name})
+    if(TARGET ultra_${dep})
+      continue()
+    endif()
+    if(NOT dep IN_LIST ULTRA_MODULE_ORDER OR IS_DIRECTORY ${CMAKE_SOURCE_DIR}/src/${dep})
+      list(APPEND missing ${dep})
+    endif()
+  endforeach()
+  set(${result} "${missing}" PARENT_SCOPE)
+endfunction()
+
 macro(ultra_add_modules)
   ultra_read_module_table()
   foreach(module IN LISTS ULTRA_MODULE_ORDER)
     if(IS_DIRECTORY ${CMAKE_SOURCE_DIR}/src/${module})
-      ultra_module(${module})
+      ultra_missing_for(${module} missing)
+      if(missing)
+        message(STATUS "Module ${module} is left out: no ${missing}")
+      else()
+        ultra_module(${module})
+      endif()
     endif()
   endforeach()
 endmacro()
+
+# Puts what Hamlib needs at run time beside a program that links module rig (Windows; elsewhere
+# the system has it).
+function(ultra_ship_hamlib program)
+  if(ULTRA_HAMLIB_FILES)
+    add_custom_command(TARGET ${program} POST_BUILD
+                       COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ULTRA_HAMLIB_FILES}
+                               $<TARGET_FILE_DIR:${program}>
+                       VERBATIM)
+  endif()
+endfunction()

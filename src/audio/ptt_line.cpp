@@ -156,6 +156,11 @@ void PttLine::run() {
                            std::memory_order_relaxed);
         last = now;
         publish();
+        if (driver_.released()) {
+            const SampleTime rested = samplesSince(start);
+            radio_->rest();
+            last += samplesSince(start) - rested;
+        }
         std::this_thread::sleep_for(driver_.fault() == PttFault::ReleaseFailed ? kReleaseRetry
                                                                                : kPoll);
     }

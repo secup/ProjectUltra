@@ -53,8 +53,8 @@ the radio. It makes no DSP or protocol decision.
 
 ## PTT
 
-A radio is keyed by its VOX, by a serial port's RTS or DTR line, or by CAT through a running
-rigctld (`PttKind`). The keying method follows from that choice (`keyingMethodOf`), and
+A radio is keyed by its VOX, by a serial port's RTS or DTR line, by CAT through a running rigctld,
+or by CAT through Hamlib (`PttKind`; the last is module rig's, `rig.md`). The keying method follows from that choice (`keyingMethodOf`), and
 `keyingAgrees` refuses settings where the two differ. `openPtt` gives the command path, a
 `PttSwitch`; a `PttLine` drives it from `SoundCard::pttEdges()` on its own thread, since a command
 may block and the callback never may.
@@ -82,10 +82,14 @@ may block and the callback never may.
   should be set.
 - **Serial.** The port opens with RTS and DTR low, and only the chosen line moves. A POSIX open
   raises both for a moment before the program can lower them, and a USB adapter may pulse them
-  when plugged in. The port is held for this program alone, so CAT needs another one.
+  when plugged in. The port is held for this program alone, so CAT needs another one, or keys by the
+  line itself (`rig.md`).
 - **rigctld.** `T 1` and `T 0`, each answered `RPRT 0`; connecting and asking may each take
   500 ms. After a failure the next command makes a new connection, to the address looked up when
-  PTT was opened: the system's look-up has no time limit. Hamlib is not linked.
+  PTT was opened: the system's look-up has no time limit.
+- **Asking the radio.** While the radio is released the line calls `PttSwitch::rest()`, where a CAT
+  path asks for the frequency. A key-up waits for its return, so the path does so only while the
+  station keys nothing. That time is left out of `slowestCommand`.
 - **Command latency.** `KeyingTiming::command_latency` must cover the slowest command, and
   `command_spread` how much sooner one may act. How fast a real switch may be is not known, so
   `keyedThrough` gives it no least time: the line falls only once the audio and its tail have

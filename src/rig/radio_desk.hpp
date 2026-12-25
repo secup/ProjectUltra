@@ -1,0 +1,74 @@
+#pragma once
+
+// Where the frontend's wishes and the radio's answers meet: which command may go next, decided on
+// one lock and one clock. The commands themselves run outside it.
+
+#include <chrono>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <utility>
+
+#include "rig/radio.hpp"
+#include "rig/radio_use.hpp"
+
+namespace ultra::rig {
+
+struct RadioStep {
+    enum class Kind : std::uint8_t { Connect, ReadFrequency, ReadMode, SetFrequency, SetMode };
+    Kind kind = Kind::Connect;
+    std::int64_t frequency_hz = 0;  // SetFrequency's
+    std::string mode{};             // SetMode's
+};
+
+// How a command ended, as HamlibLink tells it.
+struct RadioAnswer {
+    bool done = false;
+    bool answered = false;   // the radio did answer, if only to refuse
+    bool connected = false;  // the connection is still good
+    std::string error{};
+    std::optional<std::int64_t> frequency_hz{};
+    std::optional<std::string> mode{};
+};
+
+struct Radio::Desk {
+    using Clock = std::chrono::steady_clock;
+    // `keys`: the connection is what keys the radio.
+    Desk(std::function<RadioUse()> rule, bool keys) : use_(std::move(rule)), keys_radio_(keys) {}
+
+    // PttLine's thread: the command to send now, if any; answer() must follow it.
+    std::optional<RadioStep> next(Clock::time_point now);
+    void answer(const RadioStep& step, const RadioAnswer& got, Clock::time_point now);
+    // The same thread: a key command's outcome, and the line's end.
+    void keyed(bool connected, const std::string& error);
+    void closed();
+
+    // Any thread.
+    bool ask(std::deque<RadioStep> steps);
+    bool holdForCall(Clock::time_point now);
+    RadioState state(Clock::time_point now) const;
+
+   private:
+    std::optional<RadioStep> choose(RadioUse allowed, Clock::time_point now);
+    void drop();
+
+    std::function<RadioUse()> use_;
+    bool keys_radio_;
+    mutable std::mutex mutex_;
+    std::deque<RadioStep> wanted_;  // the operator's, in order
+    bool under_way_ = false;        // a step is out
+    bool operators_ = false;        // and it is the operator's
+    bool refused_ = false;          // the operator's last wish: said until the next one
+    bool mode_next_ = false;        // the reads by themselves alternate
+    RadioState known_;
+    std::optional<Clock::time_point> read_at_;  // the frequency's last reading
+    Clock::time_point look_at_{};               // nothing to decide before it
+    Clock::time_point read_due_{};
+    Clock::time_point connect_due_{};
+    Clock::time_point held_until_{};
+};
+
+}  // namespace ultra::rig

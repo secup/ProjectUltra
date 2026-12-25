@@ -24,3 +24,5 @@ target_compile_definitions(ultra_miniz PUBLIC
                            MINIZ_NO_ARCHIVE_APIS MINIZ_NO_ARCHIVE_WRITING_APIS
                            MINIZ_NO_STDIO MINIZ_NO_TIME
                            MINIZ_NO_ZLIB_APIS MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
+
+include(hamlib.cmake)

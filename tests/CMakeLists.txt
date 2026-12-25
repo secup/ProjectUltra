@@ -94,6 +94,10 @@ set(ULTRA_ISOLATED_TESTS_engine aThreadedStallStopsOneBurstAndTheStationLearnsIt
                                 aStalledLaterMemberLeavesTheBurstOnTime)
 set(ULTRA_TEST_WORKERS_engine 5)
 set(ULTRA_ISOLATED_TIMEOUT_engine 600)
+# rig's bounds on a command, on the wall clock.
+set(ULTRA_ISOLATED_TESTS_rig noCommandTakesASecond settingTheModeTakesUnderASecond
+                             aReadIsNotCountedAsAKeyCommand
+                             aReleaseIsRetriedUntilTheRigctldIsBack)
 # Three times the longest measured: the optimized gate's job alone on 8 workers took 1,129 s on the
 # Linux builder (gcc Release; the narrow tables 680 s of it). Debug and sanitizer builds skip the
 # table re-derivations and read a sixteenth of one rung's ensemble, so they finish far inside it.
@@ -113,6 +117,10 @@ foreach(module IN LISTS ULTRA_MODULE_ORDER)
     ultra_module_tests(${module})
   endif()
 endforeach()
+
+if(TARGET test_rig)
+  ultra_ship_hamlib(test_rig)
+endif()
 
 find_package(Threads REQUIRED)
 foreach(threaded IN ITEMS phy tx)

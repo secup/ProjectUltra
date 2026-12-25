@@ -1,8 +1,9 @@
 #pragma once
 
 // How the radio is keyed besides its VOX (docs/design/audio.md, PTT): a serial port's RTS or DTR
-// line, or CAT through a running rigctld. A PttSwitch is one such command path; PttLine
-// (ptt_line.hpp) drives it from the station's PTT and drops it on every fault.
+// line, CAT through a running rigctld, or CAT through Hamlib (module rig). A PttSwitch is one such
+// command path; PttLine (ptt_line.hpp) drives it from the station's PTT and drops it on every
+// fault.
 
 #include <cstdint>
 #include <memory>
@@ -14,7 +15,7 @@
 
 namespace ultra::audio {
 
-enum class PttKind : std::uint8_t { Vox, SerialRts, SerialDtr, Rigctld };
+enum class PttKind : std::uint8_t { Vox, SerialRts, SerialDtr, Rigctld, Cat };
 
 // The station's keying method follows from the operator's choice; there is no second setting.
 constexpr KeyingMethod keyingMethodOf(PttKind kind) {
@@ -23,7 +24,7 @@ constexpr KeyingMethod keyingMethodOf(PttKind kind) {
 
 struct PttConfig {
     PttKind kind = PttKind::Vox;
-    std::string port;                // serial: as listSerialPorts names it
+    std::string port{};              // serial: as listSerialPorts names it
     std::string host = "127.0.0.1";  // rigctld's
     std::uint16_t tcp_port = 4532;
 };
@@ -44,7 +45,7 @@ constexpr KeyingTiming keyedThrough(PttKind kind, SampleTime slowest, KeyingTimi
 
 // A command latency to start from (KeyingTiming::command_latency) until PttLine::slowestCommand
 // has measured one: the line's poll, which an operating system's timer can stretch to 16 ms, and
-// for rigctld its round trip to the radio, 50-150 ms on common rigs and never a constant.
+// for CAT its round trip to the radio, 50-150 ms on common rigs and never a constant.
 constexpr SampleTime firstCommandLatency(PttKind kind) {
     switch (kind) {
         case PttKind::Vox:
@@ -53,6 +54,7 @@ constexpr SampleTime firstCommandLatency(PttKind kind) {
         case PttKind::SerialDtr:
             return samplesFromMs(20);
         case PttKind::Rigctld:
+        case PttKind::Cat:
             return samplesFromMs(200);
     }
     return 0;
@@ -68,9 +70,14 @@ class PttSwitch {
     // Keys or releases the radio; false when the command did not get through or was refused, and
     // the radio's state is then unknown. Blocks for kLongestCommand at most.
     virtual bool set(bool keyed) = 0;
+    // Called over and over while the radio is released and no command is due: a path that also asks
+    // the radio about itself does it here, one command a call. A key-up waits for its return, so it
+    // blocks only while the station is known to key nothing; kLongestCommand at most.
+    virtual void rest() {}
 };
 
-// Opens the path with the radio released; none, and `error`, when it cannot. Vox has no path.
+// Opens the path with the radio released; none, and `error`, when it cannot. Vox has no path, and
+// Cat's is module rig's (rig::Radio::open).
 // A serial port is opened with RTS and DTR both low, and stays so but for the line that keys. What
 // cannot be promised: between a POSIX open and the first ioctl the driver raises both lines for
 // some microseconds to a millisecond, and a USB adapter may pulse them when it is plugged in; an

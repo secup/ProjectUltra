@@ -1,6 +1,7 @@
 #include "audio/tcp_client.hpp"
 
 #include <algorithm>
+#include <array>
 #include <utility>
 
 #if defined(_WIN32)
@@ -160,6 +161,17 @@ std::unique_ptr<TcpClient> TcpClient::connect(const Addresses& to, std::chrono::
 
 TcpClient::TcpClient(std::unique_ptr<Socket> socket) : socket_(std::move(socket)) {}
 TcpClient::~TcpClient() = default;
+
+std::string TcpClient::address() const {
+    sockaddr_storage peer{};
+    socklen_t size = sizeof(peer);
+    std::array<char, NI_MAXHOST> host{};
+    if (getpeername(socket_->handle, reinterpret_cast<sockaddr*>(&peer), &size) != 0 ||
+        getnameinfo(reinterpret_cast<const sockaddr*>(&peer), size, host.data(),
+                    static_cast<socklen_t>(host.size()), nullptr, 0, NI_NUMERICHOST) != 0)
+        return {};
+    return host.data();
+}
 
 std::optional<std::string> TcpClient::ask(const std::string& line,
                                           std::chrono::milliseconds limit) {
