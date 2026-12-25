@@ -108,19 +108,19 @@ std::optional<std::vector<std::uint8_t>> readToSend(const std::filesystem::path&
                                                     std::string& error) {
     std::error_code refused;
     if (!std::filesystem::is_regular_file(file, refused)) {
-        error = "there is no file at \"" + pathText(file) + "\"";
+        error = "file not found: \"" + pathText(file) + "\"";
         return std::nullopt;
     }
     const std::uintmax_t size = std::filesystem::file_size(file, refused);
     if (!refused && size > wire::kStreamLimit) {
-        error = "it is too large to send";
+        error = "too large to send";
         return std::nullopt;
     }
     std::ifstream in(file, std::ios::binary);
     std::vector<std::uint8_t> bytes(refused ? 0 : static_cast<std::size_t>(size));
     in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     if (refused || !in || in.gcount() != static_cast<std::streamsize>(bytes.size())) {
-        error = "\"" + pathText(file) + "\" cannot be read";
+        error = "cannot read \"" + pathText(file) + "\"";
         return std::nullopt;
     }
     return bytes;
@@ -180,7 +180,7 @@ std::optional<std::filesystem::path> keepAside(const std::filesystem::path& file
     std::filesystem::path aside = numberedPath(file, number);
     if (!refused) std::filesystem::rename(file, aside, refused);
     if (!refused) return aside;
-    error = "\"" + pathText(file) + "\" cannot be kept under another name";
+    error = "cannot rename \"" + pathText(file) + "\"";
     return std::nullopt;
 }
 

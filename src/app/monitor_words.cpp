@@ -101,12 +101,23 @@ std::string whatText(const monitor::Heard& heard) {
 }
 
 std::string howEnded(const monitor::CallRecord& call) {
-    return call.end ? endText(*call.end) : "not over";
+    if (!call.end) return "In progress";
+    switch (*call.end) {
+        case monitor::CallEnd::Disconnected:
+            return "Disconnected";
+        case monitor::CallEnd::Closed:
+            return "Closed by the receiving station";
+        case monitor::CallEnd::Refused:
+            return "Declined";
+        case monitor::CallEnd::Lost:
+            return "Signal lost";
+    }
+    return "?";
 }
 
 std::string howText(const monitor::CallRecord& call) {
-    return std::to_string(call.frames_read) + " frames read, " +
-           std::to_string(call.frames_missed) + " missed, " + howEnded(call);
+    return howEnded(call) + ", " + std::to_string(call.frames_read) + " frames received, " +
+           std::to_string(call.frames_missed) + " missed";
 }
 
 std::string stationText(wire::StationHash station, std::span<const wire::Callsign> names) {
@@ -131,9 +142,10 @@ std::string heardText(const monitor::Heard& heard, std::span<const wire::Callsig
 }
 
 std::string airText(const monitor::OnAir& air) {
-    if (air.reading) return "receiving";
-    if (air.unread_for != 0) return unreadText(air.unread_for, air.channel.signal);
-    return heardText(air.channel);
+    if (air.reading) return "Receiving";
+    if (air.unread_for != 0)
+        return "Unreadable Signal, " + numberText(secondsFromSamples(air.unread_for), 0) + " s";
+    return channelText(air.channel);
 }
 
 std::string callText(const monitor::CallRecord& call, std::span<const wire::Callsign> names) {
@@ -142,16 +154,17 @@ std::string callText(const monitor::CallRecord& call, std::span<const wire::Call
 }
 
 std::string streamText(const monitor::StreamRecord& stream, std::span<const wire::Callsign> names) {
-    std::string text = stationText(stream.from, names) + " sent ";
-    if (stream.total) text += std::to_string(*stream.total) + " bytes: ";
-    text += std::to_string(stream.held) + " bytes heard";
+    std::string text =
+        "From " + stationText(stream.from, names) + ": " + std::to_string(stream.held);
+    if (stream.total) text += " of " + std::to_string(*stream.total);
+    text += " bytes received";
     if (stream.total)
         text += " (" + std::to_string(100 * std::min(stream.held, *stream.total) / *stream.total) +
                 " %)";
     if (stream.holes != 0)
         text += ", " + std::to_string(stream.holes) + (stream.holes == 1 ? " gap" : " gaps");
     return text + ", " + std::to_string(stream.items) + (stream.items == 1 ? " item" : " items") +
-           " whole";
+           " complete";
 }
 
 }  // namespace ultra::app

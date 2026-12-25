@@ -30,12 +30,12 @@ struct HeardItem {
 // All of them, the latest last.
 std::vector<HeardItem> heardItems(const HeardList& heard);
 
-// The message, or the file's name, on one line cut after `limit` bytes; "Under way" and "Not whole"
-// for a part.
+// The message, or the file's name, on one line cut after `limit` bytes; "Receiving" and
+// "Incomplete" for a part.
 std::string itemName(const HeardItem& item, std::size_t limit);
 // A part's is what its sender announced or, where that was not heard, what was held of it.
 std::string itemSize(const HeardItem& item);
-// Whether it can be trusted: "Checked, saved"; "72 % heard, not checked".
+// Whether it can be trusted: "Verified, saved"; "72 % received, unverified".
 std::string itemState(const HeardItem& item);
 
 }  // namespace ultra::app

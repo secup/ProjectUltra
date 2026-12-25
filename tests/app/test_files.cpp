@@ -113,13 +113,13 @@ ULTRA_TEST(aSaveTheDiskCannotHoldLeavesTheFolderAsItWas) {
 ULTRA_TEST(aFileToSendIsReadWholeOrNotAtAll) {
     const ScratchFile file("ultra_to_send.bin");
     std::string error;
-    CHECK(!readToSend(file.path(), error) && error.starts_with("there is no file at"));
+    CHECK(!readToSend(file.path(), error) && error.starts_with("file not found"));
     CHECK(!readToSend(file.path().parent_path(), error));
     file.write("some bytes");
     const auto bytes = readToSend(file.path(), error);
     CHECK(bytes && std::string(bytes->begin(), bytes->end()) == "some bytes");
     std::filesystem::resize_file(file.path(), std::uintmax_t{wire::kStreamLimit} + 1);
-    CHECK(!readToSend(file.path(), error) && error == "it is too large to send");
+    CHECK(!readToSend(file.path(), error) && error == "too large to send");
 }
 
 ULTRA_TEST(theSettingsLiveUnderTheOperatorsOwnFolder) {

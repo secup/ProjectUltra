@@ -152,7 +152,7 @@ frontend draws. It names no modulation: the ideal points and the view come from 
   text heights are left for it, 128 pixels at the usual size, the points of a dense constellation
   run together: the waterfall then has the whole width, as in the smallest window until its edge is
   dragged down. Without a member the same square is dark, with no rings and no axes, and says why in
-  small letters (`noMemberText`): "Nothing received now" in a call whose speed is OFDM, while the
+  small letters (`noMemberText`): "No signal" in a call whose mode is OFDM, while the
   station sends too; else "Not OFDM" of what is heard, and nothing while the radio does not hear.
 - **Its pixels** (`ConstellationImage`) are the display's own. Every received point is a round dot of
   its own, 1.7 pixels across at the usual text size and larger with it, placed to a fraction of a
@@ -166,13 +166,14 @@ frontend draws. It names no modulation: the ideal points and the view come from 
   several stay. The rule knows the points and the square, not the modulation.
 - **The dots are added up once** for the members that have come up fully, since those all fade alike;
   only a member still coming up is drawn anew each time.
-- **The caption** over it (`memberText`) gives the modulation, the EVM as "error -18 dB", and whether
+- **The caption** over it (`memberText`) gives the modulation, the EVM as "EVM -18 dB", and whether
   the member decoded. A warning about the input's level goes first where there is no room for both.
 
 ## Tuning
 
 `tuningOf(call)` is how far off the contact's other station is heard, by its newest decoded frame,
-and `tuningText` says it: "+7.3 Hz off, corrected". It is a row of its own in the window.
+and `tuningText` says it: "+7.3 Hz, corrected". In the window it is
+the row Frequency Offset.
 
 - **Above 0** the other station is heard above this radio's frequency; it reads this one as far below.
 - **Corrected** is always true of it: a frame decodes only once its offset is removed. A frame that
@@ -181,15 +182,15 @@ and `tuningText` says it: "+7.3 Hz off, corrected". It is a row of its own in th
   only the called station's frames (`session::ControlCheck`); what was heard while the engine still
   held the call back is left out by the tracker.
 - **Outside a contact, or before anything decoded in it,** there is no value and no row.
-- **Retuning** is asked for in amber, "+62.0 Hz off, retune", though that too is corrected: from
+- **Retuning** is asked for in amber, "+62.0 Hz, retune", though that too is corrected: from
   half of the range sync searches a chirp over (`sync::kMaxChirpCfoHz`, 100 Hz in both bands), so
   from 50 Hz: either radio may then still move as far again before calls are missed.
 
 ## Progress
 
 `CallStatus::transfer` is the engine's count of the encoded stream (engine.md, Status), and names
-the direction. A sender's stays at 0 until the other station's first receipt, and says that it waits
-for one: a bar there would show a guess. A receiver has no whole to compare with when the turn
+the direction. A sender's stays at 0 until the other station's first receipt, and says that nothing is
+confirmed yet: a bar there would show a guess. A receiver has no whole to compare with when the turn
 announced no size, and no bar.
 
 Three numbers for a host interface, each with its source:
@@ -222,7 +223,7 @@ engine with the call's seq and band, so it never answers a later call of the sam
 caller is not shown again while it goes on calling.
 
 From this station's answer until the call is up there is no call to tell of: the phase stays Idle and
-`CallStatus::answers` says so. The window then reads "Answering a call", and `hangUp()` takes the
+`CallStatus::answers` says so. The window then reads "Incoming Call", and `hangUp()` takes the
 answer back.
 
 `answering()` is what a call gets now, from the engine's own state. After an abort that is Off while
@@ -234,23 +235,24 @@ A station listens before it calls (engine.md, Listening first) unless the operat
 `StationSnapshot::frequency` is the engine's reading and, while a call or the station ID waits, for
 how long; it is absent while listening is off.
 
-- **The words** (`heardText`, `waitingText`): "Waiting: the frequency is in use, 1450 Hz, 12 dB over
-  the noise, for 8 s". A signal that fills the band has no frequency, and is named by its kind. Clear
-  reads "nothing heard", never that the frequency is free: some signals the sensor cannot hear.
+- **The words** (`channelText`, `waitingText`): "Channel Busy: 1450 Hz, 12 dB over the noise", and of
+  a call that waits "Channel Busy, 8 s", the signal then in Call Anyway's tooltip. A signal that fills
+  the band has no frequency, and is named by its kind. Clear reads "No Signal Heard", never that the
+  channel is free: some signals the sensor cannot hear.
 - **`hangUp()`** takes a waiting call back with nothing sent. **`callAnyway()`** lets the one being
   placed go, its retries too, whatever is heard; the next call listens again. In the window it has
   Call's place while the call waits.
 - **There is no bound** on a wait: the operator sees it and ends it. After 10 s of digital silence the
-  call ends by itself, `CallEnd::NoAudio`, and the notice points to the cable and the sound card, not to
-  the other station.
-- **"Listen first: off"** stands over the call, in amber, as long as it is off, also while the station
+  call ends by itself, `CallEnd::NoAudio`, and the notice names the audio input, not the
+  other station.
+- **"Channel Check Off"** stands over the call, in amber, as long as it is off, also while the station
   is.
 
 ## The audio input's channel
 
 `input_channel` names the one the radio is on, from 1; 0 hears them all, averaged. Averaged with a
 channel that carries nothing of it, the radio has half its level and the other's noise. The Audio
-page offers all together, left and right; a higher one, of an interface with more, is set in the
+page offers Mix, Left and Right; a higher one, of an interface with more, is set in the
 file. The monitor hears by the same setting.
 
 ## New settings
@@ -324,9 +326,9 @@ shown with its error and its last frequency, and the station goes on: what canno
   its time (rig.md, The test of the keying). A radio that took the command and says that it did not
   transmit is `RadioTestVerdict::Unsure`, shown amber, with the usual reasons: its USB SEND menu,
   its mode, transmit inhibit. Of a radio that cannot be asked, and of a line of the CAT port, whose
-  state might pass for the radio's, the operator is told to watch the radio.
+  state might pass for the radio's, the operator is told to check the radio.
 - **After its release it is asked until it is sure** (`RadioState::receives`, or its alarm): one good
-  answer may be of the moment before. A radio that stays unsure is `Unsure`, and to be watched.
+  answer may be of the moment before. A radio that stays unsure is `Unsure`, and to be checked.
 
 Only the selected keying method sets the timing. A station on VOX keeps the command latency,
 switching time and tail in the file without checking their ranges or converting them to samples.
@@ -341,9 +343,9 @@ deaf. Taken shorter, the reply is only late by as much. Over two virtual cables 
 its own each time the cards opened; at 30 ms each way the stations had counted on 120.
 
 - **A radio that does not answer its release** may be transmitting: `may_transmit` stands and every
-  frontend says "Unkey the radio by hand" above all else. The station ends its call but does not turn
-  off by itself, since its line goes on trying. Stopped at once, it waits up to three seconds for a
-  release. A warning still true then stands until the operator says that the radio is released:
+  frontend says "Radio may be transmitting. Unkey it manually." above all else. The station ends its
+  call but does not turn off by itself, since its line goes on trying. Stopped at once, it waits up
+  to three seconds for a release. A warning still true then stands until the operator says that the radio is released:
   nothing else ends it, neither other settings nor closing the window again, which stays open and
   says why. No station starts before that, on this radio or another. A start that fails says the
   same of a switch that did not answer.
@@ -410,9 +412,9 @@ without SDL2 only the window is not built.
 - **The monitor** takes the station's place at a switch in the header, and a window without a callsign
   offers it ([monitor.md](monitor.md#the-window)). `Desk` holds the `Monitoring`; the callsigns it
   remembers are in `heard.callsigns`, beside the settings.
-- **The settings** are on five pages (`SettingsPanel`): Station, Sound, Radio, Limits and recording,
-  and Monitor. A page shows what an operator must set; the times few ever do are under its Timing bar,
-  each beside its usual value, and show from the start only where one is not that. A page with a
+- **The settings** are on five pages (`SettingsPanel`): Station, Audio, Radio, Transmit &
+  Recording, and Monitor. A page shows what an operator must set; the times few ever do are under its
+  Advanced bar, each beside its default, and show from the start only where one is not that. A page with a
   value no station may run on has its tab marked and says why, as `planStation` puts it: `faultsIn`
   asks `checkSettings` and `planMonitor` about the whole draft, and marks every page that holds one of
   the settings they name. The sound's latencies and the radio's times share one limit, so past it
@@ -431,6 +433,12 @@ without SDL2 only the window is not built.
   queued entry, or what was sent and is done, goes unasked; several queued, or anything received, is
   asked about once.
 - **Closing** it stops the station first; closing again stops it at once.
+- **How it speaks.** Labels, buttons, headings and states are in Title Case, nouns or a verb and a
+  noun, with the terms of radio and desktop software: Callsign, TX, RX, PTT, CAT, SNR, EVM. Notices,
+  faults and refusals are one short clause in sentence case, the fault before what to do about it. A
+  tooltip is one sentence, only where an operator could choose wrongly; explanations are the guide's.
+  One thing has one name everywhere, the settings file's comments and the guide included. The
+  monitor's traffic (`heardText`, `whatText`) is what the TNC sends its host too, word for word.
 - **Words and files** (`app/words.hpp`, `app/files.hpp`) are every frontend's: the state in words,
   the settings' folder, a received file saved only where the operator says, never over another
   unasked. Every file is saved by `saveWhole`: a replaced one is written beside, brought to the disk
@@ -485,7 +493,7 @@ it, or on anything computed for it.
   received yellow for the first two.
 - **`InputLevel`** is the one absolute reading: the peak against the card's full scale, a warning
   for two seconds once a sample reaches it, and one after a second of exact zeros. What is sent has a
-  peak of its own, shown while it is ("Sending, peak -6 dB of full scale").
+  peak of its own, shown while it is ("TX Peak -6 dBFS").
 - **The pixels** (`paintRow`, `WaterfallPanel`): the texture has one pixel for each of the
   display's, a row painted once from the levels between two lines and two bins, before they become
   colours. The picture moves a pixel at a time with the audio, one line behind it, at 12 pixels a

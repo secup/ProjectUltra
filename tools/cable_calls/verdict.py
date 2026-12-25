@@ -5,18 +5,16 @@ import re
 import statistics
 
 # How a placed call or one that came in may end, in the window's own words.
-ENDS = ("the call with .* ended", ".* did not take the call",
-        ".* called at the same time: its call is answered first",
-        ".* was not called: another call was under way")
+ENDS = ("disconnected from .*", "call to .* failed: no answer",
+        "simultaneous call from .* answered first",
+        "call to .* failed: another call in progress")
 # Every other line of a call where nothing is wrong.
 EXPECTED = ("notice (calling|connected to) .*", "call .*", "power .*", "keyed", "released",
             "item [0-9]+ (queued|sending|delivered) ?", "received .*", "clock .*",
             *("notice " + end for end in ENDS))
 # After an abort, the other station loses what was on its way.
-CUT_SHORT = ("notice what .* was sending did not arrive whole: "
-             "nothing more was heard from the other station",
-             "item [0-9]+ failed (nothing more was heard from the other station"
-             "|the station stopped before the other one confirmed it)")
+CUT_SHORT = ("notice incomplete reception from .*: connection lost",
+             "item [0-9]+ failed (connection lost|station stopped before confirmation)")
 
 # A gap of two periods between two calls of the card's callback: worth a line, no fault by itself.
 LONG_GAP_MS = 20.0

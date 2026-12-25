@@ -158,7 +158,7 @@ void theCallWithTheDial(Pictures& pictures) {
     CHECK(on.a.sendFile("W1AW", "log.txt", incompressible(24'000), error));
     desk.call();
     const auto in_contact = [&on] {
-        return headlineOf(on.a.snapshot(), on.a.answering()).state == StationState::InContact;
+        return headlineOf(on.a.snapshot()).state == StationState::InContact;
     };
     CHECK(watch(on, desk, 90.0, in_contact));
     CHECK(!watch(on, desk, 12.0, [] { return false; }));
@@ -180,10 +180,10 @@ void theRadioThatTransmits(Pictures& pictures) {
     desk.radioIsReleased();
 }
 
-// Presses the page's Test and its question's Transmit, and waits for what comes of it.
+// Presses the page's Test PTT and its question's Transmit, and waits for what comes of it.
 RadioTestVerdict testedAs(Shown& window, const StationController& station) {
-    window.clickDown(33.5F, 5.0F, 1);
-    const ImGuiWindow* const question = windowNamed("Test the radio?");
+    window.clickDown(28.7F, 5.0F, 1);
+    const ImGuiWindow* const question = windowNamed("Test PTT");
     CHECK(question != nullptr);
     if (question == nullptr) return RadioTestVerdict::Failed;
     window.click(
@@ -200,7 +200,7 @@ void theTest(Pictures& pictures) {
     window.view().openSettings(SettingsPage::Radio);
     pictures.settle(window.view());
     // The button beside what keys the radio.
-    window.clickDown(33.5F, 5.0F, 1);
+    window.clickDown(28.7F, 5.0F, 1);
     window.take("90-test-asks");
     CHECK(on.rigctld.key_commands == 0);
     window.press(ImGuiKey_Escape);

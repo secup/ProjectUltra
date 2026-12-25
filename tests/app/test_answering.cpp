@@ -57,7 +57,7 @@ ULTRA_TEST(anAnswerCanBeTakenBack) {
     CHECK(on.a.sendText("W1AW", "hello", error) && on.a.call("W1AW", error));
     CHECK(on.runUntil(60.0, [&on] { return on.b.snapshot().call.answers; }));
     CHECK(on.b.snapshot().call.phase == CallPhase::Idle);
-    CHECK(headlineOf(on.b.snapshot(), on.b.answering()).state != StationState::Listening);
+    CHECK(headlineOf(on.b.snapshot()).state != StationState::Listening);
     CHECK(on.b.hangUp(error) && on.b.setAnswering(session::Answering::Off, error));
     CHECK(!on.runUntil(5.0, [] { return false; }) && !on.b.snapshot().call.answers);
     CHECK(on.runUntil(400.0, [&on] { return on.a.snapshot().call.phase == CallPhase::Idle; }));
@@ -110,16 +110,14 @@ ULTRA_TEST(anAcceptHoldsForItsOwnCallAlone) {
     callers.look(samplesFromSeconds(2.0));
     CHECK(callers.waiting().front().seconds_left == 10.0);
     CHECK(callerText(callers.waiting().front()) ==
-          "SNR 3 dB, 500 Hz. Accepted: answered when it calls again");
+          "SNR 3 dB, 500 Hz, accepted, answering at the next call");
     CHECK(callers.take(event).empty() && callers.waiting().front().accepted);
     event.seq = 6;
     CHECK(callers.take(event).empty() && !callers.waiting().front().accepted);
     callers.look(samplesFromSeconds(2.0));
-    CHECK(callerText(callers.waiting().front()) ==
-          "SNR 3 dB, 500 Hz. At least 10 s left to accept");
+    CHECK(callerText(callers.waiting().front()) == "SNR 3 dB, 500 Hz, 10 s left");
     callers.look(samplesFromSeconds(20.0));
-    CHECK(callerText(callers.waiting().front()) ==
-          "SNR 3 dB, 500 Hz. It may call again at any moment");
+    CHECK(callerText(callers.waiting().front()) == "SNR 3 dB, 500 Hz, less than 1 s left");
     event.kind = engine::StationEventKind::IncomingGone;
     event.seq = 5;
     CHECK(callers.take(event).empty() && callers.waiting().size() == 1);

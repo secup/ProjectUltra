@@ -41,8 +41,7 @@ int run() {
     std::string error;
     StationController station(settingsAtStart(file, error), thisMachine());
     Desk desk(station, file);
-    if (!error.empty())
-        desk.refuse("The settings file was not taken, and saving replaces it: " + error);
+    if (!error.empty()) desk.refuse("settings file not loaded, saving replaces it: " + error);
     const std::unique_ptr<Window> window = Window::open(error);
     if (!window) {
         std::cerr << "ultra_gui: " << error << "\n";

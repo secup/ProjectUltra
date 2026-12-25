@@ -8,9 +8,17 @@
 
 namespace ultra::app::gui {
 
+namespace {
+
+std::string defaultText(double ms) {
+    return "Default " + numberText(ms, 0) + " ms";
+}
+
+}  // namespace
+
 bool beginForm(const char* id) {
     if (!ImGui::BeginTable(id, 2)) return false;
-    ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed, em(12.0F));
+    ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed, em(15.8F));
     ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
     return true;
 }
@@ -19,17 +27,18 @@ void endForm() {
     ImGui::EndTable();
 }
 
-bool beginTiming(const char* id, bool& open) {
+bool beginAdvanced(const char* id, bool& open) {
     ImGui::SetNextItemOpen(open);
-    open = ImGui::CollapsingHeader("Timing");
+    open = ImGui::CollapsingHeader("Advanced");
     return open && beginForm(id);
 }
 
-void formLabel(const char* text) {
+void formLabel(const char* text, const char* tip) {
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(text);
+    if (tip != nullptr) ImGui::SetItemTooltip("%s", tip);
     ImGui::TableNextColumn();
 }
 
@@ -55,13 +64,11 @@ void formText(const char* text, std::string& value, const char* hint) {
     ImGui::PopID();
 }
 
-void formSwitch(const char* text, bool& on, const char* what) {
-    formLabel(text);
+void formSwitch(const char* text, bool& on, const char* tip) {
+    formLabel(text, tip);
     ImGui::PushID(text);
     ImGui::Checkbox("##on", &on);
-    ImGui::SameLine();
-    ImGui::AlignTextToFramePadding();
-    quietText(what);
+    ImGui::SetItemTooltip("%s", tip);
     ImGui::PopID();
 }
 
@@ -73,20 +80,21 @@ void formNumber(const char* text, double& value, const char* format) {
     ImGui::PopID();
 }
 
-void formTime(const char* text, double& ms, double usual_ms) {
+void formTime(const char* text, double& ms, double default_ms) {
     formNumber(text, ms, "%.0f ms");
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
-    quietText("Usually " + numberText(usual_ms, 0) + " ms");
+    quietText(defaultText(default_ms));
 }
 
-void formTime(const char* text, std::optional<double>& ms, double first, const char* usual) {
+void formTime(const char* text, std::optional<double>& ms, double default_ms) {
     const bool noted = !ms;  // in the field's place already
-    formOptional(text, ms, "%.0f ms", first, usual);
+    const std::string unset = defaultText(default_ms);
+    formOptional(text, ms, "%.0f ms", default_ms, unset.c_str());
     if (noted) return;
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
-    quietText(usual);
+    quietText(unset);
 }
 
 void formOptional(const char* text, std::optional<double>& value, const char* format, double first,

@@ -48,7 +48,7 @@ std::unique_ptr<SerialLine> SerialLine::open(const std::string& port, std::strin
         return SetCommState(handle, &state) != 0;
     }();
     if (!lowered || !line->set(Line::Rts, false) || !line->set(Line::Dtr, false)) {
-        error = port + " has no RTS and DTR lines to set";
+        error = "no RTS and DTR lines on " + port;
         return nullptr;
     }
     return line;
@@ -115,7 +115,7 @@ std::unique_ptr<SerialLine> SerialLine::open(const std::string& port, std::strin
     const bool lowered = setLines(file, TIOCM_RTS | TIOCM_DTR, false);
     std::unique_ptr<SerialLine> line(new SerialLine(std::make_unique<Port>(Port{file})));
     if (!lowered) {
-        error = port + " has no RTS and DTR lines to set";
+        error = "no RTS and DTR lines on " + port;
         return nullptr;
     }
     // No other program may open it, and hardware flow control may not move RTS.
@@ -126,7 +126,7 @@ std::unique_ptr<SerialLine> SerialLine::open(const std::string& port, std::strin
         return tcsetattr(file, TCSANOW, &state) == 0;
     }();
     if (!held || !setLines(file, TIOCM_RTS | TIOCM_DTR, false)) {
-        error = port + " cannot be set up: " + std::generic_category().message(errno);
+        error = "cannot configure " + port + ": " + std::generic_category().message(errno);
         return nullptr;
     }
     return line;

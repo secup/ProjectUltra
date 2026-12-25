@@ -19,7 +19,7 @@ namespace {
 
 constexpr const char* kTitle = "Settings";
 constexpr std::array<const char*, kSettingsPages.size()> kPageNames{
-    "Station", "Audio", "Radio", "Limits and recording", "Monitor"};
+    "Station", "Audio", "Radio", "Transmit & Recording", "Monitor"};
 // Every page's, so that the window keeps its size from one to the next.
 constexpr float kPageHeight = 25.0F;
 
@@ -56,15 +56,17 @@ void SettingsPanel::listDevices() {
 
 void SettingsPanel::station() {
     if (beginForm("station")) {
-        formLabel("Your callsign");
+        formLabel("Callsign");
         ImGui::SetNextItemWidth(em(12.0F));
         ImGui::InputTextWithHint(
-            "##callsign", "None: only listens", &draft_.callsign,
+            "##callsign", "None (monitor only)", &draft_.callsign,
             ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_CharsNoBlank);
-        formLabel("When a station calls");
+        formLabel("Incoming Calls");
         chooseAnswering(draft_.answering, em(16.0F));
-        formSwitch("Keep a call open", draft_.keep_open, "Both send in turn until one hangs up");
-        formSwitch("Listen first", draft_.listen_first, "Calls once nobody is heard");
+        formSwitch("Keep Connection Open", draft_.keep_open,
+                   "The connection stays open until one station disconnects.");
+        formSwitch("Check Channel Before Calling", draft_.listen_first,
+                   "Calls wait until no signal is heard.");
         formLabel("Bandwidth");
         chooseBand(draft_.band, em(7.0F));
         endForm();
@@ -73,52 +75,48 @@ void SettingsPanel::station() {
 
 void SettingsPanel::audio() {
     if (beginForm("audio")) {
-        formChoice("Input", draft_.capture, devices_.cards.capture, "Choose ...");
-        formLabel("Input channel");
+        formChoice("Input", draft_.capture, devices_.cards.capture, "Select...");
+        formLabel("Input Channel", "Select Left or Right if the radio is on that channel only.");
         chooseInputChannel(draft_.input_channel, em(14.0F));
-        formChoice("Output", draft_.playback, devices_.cards.playback, "Choose ...");
+        formChoice("Output", draft_.playback, devices_.cards.playback, "Select...");
         double level_pct = draft_.tx_level * 100.0;
-        formNumber("Transmit level", level_pct, "%.1f %%");
+        formNumber("TX Level", level_pct, "%.1f %%");
         draft_.tx_level = level_pct / 100.0;
         endForm();
     }
-    if (beginTiming("sound times", sound_times_)) {
+    if (beginAdvanced("sound times", sound_times_)) {
         const CardLatency card = assumedLatency({});
         const auto time = [](const char* text, std::optional<double>& ms, SampleTime assumed) {
-            const double first = static_cast<double>(assumed) / static_cast<double>(kSamplesPerMs);
-            const std::string taken = numberText(first, 0) + " ms if not set";
-            formTime(text, ms, first, taken.c_str());
+            formTime(text, ms, static_cast<double>(assumed) / static_cast<double>(kSamplesPerMs));
         };
-        time("Input latency", draft_.input_latency_ms, card.input);
-        time("Output latency", draft_.output_latency_ms, card.output);
+        time("Input Latency", draft_.input_latency_ms, card.input);
+        time("Output Latency", draft_.output_latency_ms, card.output);
         endForm();
     }
 }
 
 void SettingsPanel::limits() {
     if (beginForm("limits")) {
-        formNumber("Duty measured over", draft_.duty_window_min, "%.0f min");
-        formOptional("Radio's duty limit", draft_.duty_limit_pct, "%.0f %%", 50.0, "None");
-        formOptional("Longest transmission", draft_.duty_longest_s, "%.0f s", 120.0, "No limit");
-        formSwitch("Record", draft_.recording, "All heard and played, 700 MB an hour");
-        if (draft_.recording)
-            formText("Recording's folder", draft_.recording_folder, "A folder's path");
+        formOptional("Duty Cycle Limit", draft_.duty_limit_pct, "%.0f %%", 50.0, "None");
+        formNumber("Averaging Time", draft_.duty_window_min, "%.0f min");
+        formOptional("Max TX Time", draft_.duty_longest_s, "%.0f s", 120.0, "None");
+        formSwitch("Record Audio", draft_.recording,
+                   "Records received and transmitted audio, about 700 MB per hour.");
+        if (draft_.recording) formText("Recording Folder", draft_.recording_folder, "Folder path");
         endForm();
     }
 }
 
 void SettingsPanel::monitor() {
     if (beginForm("monitor")) {
-        formSwitch("Save files heard", draft_.monitor_save, "What others send each other");
+        formSwitch("Auto-Save Files", draft_.monitor_save,
+                   "Saves received files without asking and never opens them.");
         if (draft_.monitor_save) {
-            formText("Their folder", draft_.monitor_folder, "A folder's path");
-            formNumber("At most a day", draft_.monitor_mb_a_day, "%.0f MB");
+            formText("Folder", draft_.monitor_folder, "Folder path");
+            formNumber("Daily Limit", draft_.monitor_mb_a_day, "%.0f MB");
         }
         endForm();
     }
-    quietText(
-        "Files are saved as they are heard, with nobody watching, and never opened. Messages stay "
-        "in the monitor's list, where any file can also be saved by hand.");
 }
 
 void SettingsPanel::fields(Desk& desk) {
@@ -174,7 +172,7 @@ void SettingsPanel::buttons(const PageFaults& faults, Desk& desk) {
         ImGui::CloseCurrentPopup();
     if (page_ != SettingsPage::Audio && page_ != SettingsPage::Radio) return;
     ImGui::SameLine();
-    if (ImGui::Button("List devices again")) listDevices();
+    if (ImGui::Button("Refresh Devices")) listDevices();
 }
 
 void SettingsPanel::draw(Desk& desk) {

@@ -65,22 +65,36 @@ ULTRA_TEST(whatWasHeardOfAStreamIsToldInFull) {
                                        .total = 6026,
                                        .items = 0};
     CHECK(streamText(stream, std::array{a}) ==
-          "VE2ABC sent 6026 bytes: 4396 bytes heard (72 %), 1 gap, 0 items whole");
+          "From VE2ABC: 4396 of 6026 bytes received (72 %), 1 gap, 0 items complete");
+}
+
+// A host program reads these lines: they stay as they are.
+ULTRA_TEST(anUnreadableSignalAndACallsEndAreTold) {
+    const std::array names{named("VE2ABC"), named("W1AW")};
+    monitor::Heard heard = heardFrom(names[0], names[1]);
+    heard.what = monitor::NotReadable{
+        .start = 0,
+        .samples = samplesFromMs(8000),
+        .signal = rx::HeardSignal{
+            .kind = rx::ChannelSignal::Line, .frequency_hz = 1450.0, .over_noise_db = 12.0}};
+    CHECK(whatText(heard) == "on the air for 8 s, not readable: 1450 Hz, 12 dB over the noise");
+    heard.what = monitor::CallEnded{monitor::CallEnd::Disconnected};
+    CHECK(whatText(heard) == "call ended by its Disconnect");
 }
 
 ULTRA_TEST(whatIsOnTheAirIsSaid) {
     monitor::OnAir air;
     CHECK(airText(air).empty());
     air.channel.use = rx::ChannelUse::Clear;
-    CHECK(airText(air) == "nothing heard");
+    CHECK(airText(air) == "No Signal Heard");
     air.channel.use = rx::ChannelUse::Busy;
     air.channel.signal = rx::HeardSignal{
         .kind = rx::ChannelSignal::Line, .frequency_hz = 1450.0, .over_noise_db = 12.0};
-    CHECK(airText(air) == "in use, 1450 Hz, 12 dB over the noise");
+    CHECK(airText(air) == "Channel Busy: 1450 Hz, 12 dB over the noise");
     air.unread_for = samplesFromMs(8000);
-    CHECK(airText(air) == "on the air for 8 s, not readable: 1450 Hz, 12 dB over the noise");
+    CHECK(airText(air) == "Unreadable Signal, 8 s");
     air.reading = true;
-    CHECK(airText(air) == "receiving");
+    CHECK(airText(air) == "Receiving");
 }
 
 ULTRA_TEST(aFrameSentAgainIsSaidSo) {

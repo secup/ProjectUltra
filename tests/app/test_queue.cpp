@@ -103,7 +103,7 @@ ULTRA_TEST(whatACallCarriesIsRefusedUntilItIsHungUp) {
     const std::uint64_t carried = queueText(on.a, "W1AW", "carried");
     CHECK(on.a.call("W1AW", error));
     const std::uint64_t later = queueText(on.a, "W1AW", "later");
-    CHECK(!on.a.remove(Ids{carried}, error) && error.ends_with("hang up first"));
+    CHECK(!on.a.remove(Ids{carried}, error) && error.ends_with("disconnect first"));
     CHECK(!removed(on.a, {later, carried}) && on.a.log().entries().size() == 2);
     CHECK(on.runUntil(100.0,
                       [&] { return on.a.log().entry(carried).progress == Progress::Sending; }));
@@ -133,7 +133,7 @@ ULTRA_TEST(anEarlierDialsEndIsNotTheNextOnes) {
     on.air.run(480);
     on.a.update();
     CHECK(on.a.snapshot().call.phase == CallPhase::Calling);
-    CHECK(!on.a.remove(Ids{instead}, error) && error.ends_with("hang up first"));
+    CHECK(!on.a.remove(Ids{instead}, error) && error.ends_with("disconnect first"));
     CHECK(on.runUntilIdle(400.0));
     CHECK(receivedBy(on.b) == Texts{"instead"});
     CHECK(on.a.log().entries().size() == 1);
@@ -143,11 +143,11 @@ ULTRA_TEST(anEarlierDialsEndIsNotTheNextOnes) {
 ULTRA_TEST(deletingAllThatIsQueuedKeepsWhatACallCarries) {
     SimulatedStations on;
     std::string error;
-    CHECK(!on.a.removeQueued({}, error) && error == "nothing is queued");
+    CHECK(!on.a.removeQueued({}, error) && error == "nothing queued");
     queueText(on.a, "K1ABC", "elsewhere");
     queueText(on.a, "W1AW", "carried");
     CHECK(on.a.call("W1AW", error));
-    CHECK(!on.a.removeQueued("W1AW", error) && error.ends_with("hang up first"));
+    CHECK(!on.a.removeQueued("W1AW", error) && error.ends_with("disconnect first"));
     queueText(on.a, "W1AW", "later");
     queueText(on.a, "N1XYZ", "third station");
     CHECK(on.a.removeQueued("n1xyz", error) && on.a.log().queued("N1XYZ").empty());
@@ -190,9 +190,9 @@ ULTRA_TEST(nothingIsQueuedForTheStationItself) {
     std::string error;
     for (const char* own : {"VE2ABC", "ve2abc"}) {
         CHECK(!on.a.sendText(own, "hello me", error));
-        CHECK(error == "that is this station's own callsign");
+        CHECK(error == "callsign is this station's own");
         CHECK(!on.a.sendFile(own, "log.txt", {1, 2, 3}, error));
-        CHECK(!on.a.call(own, error) && error == "that is this station's own callsign");
+        CHECK(!on.a.call(own, error) && error == "callsign is this station's own");
     }
     CHECK(on.a.log().entries().empty());
 }
@@ -209,12 +209,12 @@ ULTRA_TEST(whatIsNowForTheStationItselfFailsAndLetsTheRestGo) {
     CHECK(on.a.configure(settings, error) && on.a.start(error));
     const LogEntry& refused = on.a.log().entry(own);
     CHECK(refused.progress == Progress::Failed);
-    CHECK(refused.why == "that is this station's own callsign");
+    CHECK(refused.why == "callsign is this station's own");
     CHECK(on.a.notices().back().starts_with("not sent to N1XYZ"));
     callThrough(on, on.a, "W1AW");
     CHECK(on.a.log().entry(other).progress == Progress::Delivered);
     CHECK(receivedBy(on.b) == Texts{"for another"});
-    CHECK(!on.a.sendAgain(own, error) && error == "that is this station's own callsign");
+    CHECK(!on.a.sendAgain(own, error) && error == "callsign is this station's own");
     CHECK(removed(on.a, {own}) && on.a.log().find(own) == nullptr);
 }
 

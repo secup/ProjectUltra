@@ -31,22 +31,6 @@ ImVec4 colourOf(Progress progress) {
     return colour::kWaiting;
 }
 
-// What an entry says, on one line of the cell.
-std::string oneLine(const LogEntry& entry) {
-    const float room = ImGui::GetContentRegionAvail().x;
-    std::size_t limit = kRowBytes;
-    std::string text = summaryText(entry, limit);
-    float wide = ImGui::CalcTextSize(text.c_str()).x;
-    while (wide > room && limit > 1) {
-        const std::size_t shown = std::min(limit, text.size());
-        limit = std::min(shown - 1, static_cast<std::size_t>(static_cast<float>(shown) *
-                                                             std::max(room, 0.0F) / wide));
-        text = summaryText(entry, limit);
-        wide = ImGui::CalcTextSize(text.c_str()).x;
-    }
-    return text;
-}
-
 // What the open entry has under the table, which keeps four entries in sight over it. `said`:
 // whether a file's saving has a result to show.
 float roomBelow(const LogEntry& entry, bool said) {
@@ -69,7 +53,7 @@ void LogPanel::draw(Desk& desk) {
     std::erase_if(chosen_, [&log](std::uint64_t id) { return log.find(id) == nullptr; });
     title(desk);
     if (log.entries().empty()) {
-        quietText("Nothing sent or received yet.");
+        quietText("No messages");
         return;
     }
     float below = 0.0F;
@@ -87,7 +71,7 @@ void LogPanel::draw(Desk& desk) {
 // The panel's name, and what can be done with the whole log.
 void LogPanel::title(Desk& desk) {
     const float right = rightEdge();
-    heading("Messages and files");
+    heading("Messages & Files");
     const ContactLog& log = desk.station().log();
     const std::vector<std::uint64_t> queued = log.queued();
     const std::vector<std::uint64_t> finished = log.finished();
@@ -97,12 +81,12 @@ void LogPanel::title(Desk& desk) {
         finished.empty() ? clear_at : clear_at - width - ImGui::GetStyle().ItemSpacing.x;
     if (!queued.empty()) {
         ImGui::SameLine(remove_at);
-        if (ImGui::Button("Delete all queued", {width, 0.0F}))
+        if (ImGui::Button("Delete All Queued", {width, 0.0F}))
             question_.ask(desk.questionBefore(queued), [&desk] { desk.removeQueued(); });
     }
     if (!finished.empty()) {
         ImGui::SameLine(clear_at);
-        if (ImGui::Button("Clear finished", {width, 0.0F})) remove(desk, finished);
+        if (ImGui::Button("Clear Finished", {width, 0.0F})) remove(desk, finished);
     }
 }
 
@@ -112,12 +96,12 @@ void LogPanel::actions(Desk& desk) {
     if (ImGui::Button("Delete")) remove(desk, ids);
     if (!desk.sentOf(ids).empty()) {
         ImGui::SameLine();
-        if (ImGui::Button("Send again")) desk.sendAgain(ids);
+        if (ImGui::Button("Send Again")) desk.sendAgain(ids);
     }
     if (ids.size() > 1) {
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
-        quietText(std::to_string(ids.size()) + " chosen");
+        quietText(std::to_string(ids.size()) + " selected");
     }
 }
 
@@ -134,9 +118,9 @@ void LogPanel::table(Desk& desk, float height) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC", ImGuiTableColumnFlags_WidthFixed, em(3.2F));
     ImGui::TableSetupColumn("Station", ImGuiTableColumnFlags_WidthFixed, em(7.0F));
-    ImGui::TableSetupColumn("What", ImGuiTableColumnFlags_WidthStretch, 2.0F);
+    ImGui::TableSetupColumn("Content", ImGuiTableColumnFlags_WidthStretch, 2.0F);
     ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, em(5.0F));
-    ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthStretch, 1.0F);
+    ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthStretch, 1.0F);
     ImGui::TableHeadersRow();
     const auto marked = static_cast<int>(chosen_.size());
     const auto entries = static_cast<int>(log.entries().size());
@@ -191,7 +175,7 @@ void LogPanel::row(const LogEntry& entry) {
         quietText("File");
         ImGui::SameLine();
     }
-    ImGui::TextUnformatted(oneLine(entry).c_str());
+    ImGui::TextUnformatted(fittedText(summaryText(entry, kRowBytes)).c_str());
     ImGui::TableNextColumn();
     ImGui::TextUnformatted(sizeText(entry.bytes.size()).c_str());
     ImGui::TableNextColumn();

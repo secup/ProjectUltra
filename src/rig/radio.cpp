@@ -73,8 +73,7 @@ RadioAnswer carryOut(HamlibLink& link, const RadioStep& step) {
 std::string warningOf(const RadioConfig& config) {
     const RadioModel* model = findRadioModel(config.model);
     if (model == nullptr || !holdsRts(*model)) return {};
-    return "The " + model->name +
-           " uses RTS for its handshake, so RTS stays up: its menu must not key it by RTS.";
+    return "The " + model->name + " uses RTS for its handshake: turn off PTT by RTS in its menu.";
 }
 
 // Its reading, while it is keyed, is the radio's and not that of the line that keys it.

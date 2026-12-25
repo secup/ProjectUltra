@@ -85,13 +85,13 @@ rig::RadioState settled(rig::Radio& radio, bool tells_ptt) {
 std::string whatItSays(const rig::RadioState& radio, bool tells_ptt) {
     if (!radio.alarm.empty()) return radio.alarm;
     if (!radio.error.empty()) return sentence(radio.error);
-    std::string text = "It is";
+    std::string text;
     if (tells_ptt)
-        text = radio.receives ? "It says that it receives"
-                              : "It did not say for sure that it receives: watch it. It is";
-    if (radio.frequency_hz) text += " on " + frequencyText(*radio.frequency_hz) + " MHz";
+        text = radio.receives ? "Radio back in receive. "
+                              : "Return to receive not confirmed, check the radio. ";
+    if (radio.frequency_hz) text += frequencyText(*radio.frequency_hz) + " MHz";
     if (!radio.mode.empty()) text += ", " + modeText(radio.mode);
-    return text + ".";
+    return sentence(text);
 }
 
 // Holds a radio just keyed for its moment, and asks it meanwhile whether it transmits; its answers
@@ -114,24 +114,16 @@ std::optional<bool> holdAndAsk(rig::Radio* cat, Clock::time_point until, Over ov
     return says;
 }
 
-std::string howItWent(const RadioPlan& plan, const Radio& radio, std::optional<bool> says) {
-    const bool by_cat = plan.ptt.kind == audio::PttKind::Cat;
-    std::string text =
-        by_cat ? "The radio was keyed and released." : "The line was raised and dropped.";
-    if (says == true)
-        text += " The radio says it transmitted.";
-    else if (says == false)
-        text = std::string(by_cat ? "The radio took the command but"
-                                  : "The line was raised, but the radio") +
-               " says it did not transmit. The usual reasons: its USB SEND or PTT menu, its mode, "
-               "or transmit inhibit.";
-    else if (radio.tellsWhenKeyed())
-        text += " It did not say in time whether it transmitted: watch the radio.";
-    else
-        text += " Only the radio shows whether it transmitted: watch the radio.";
+std::string howItWent(const Radio& radio, std::optional<bool> says) {
+    if (says == false)
+        return "No transmission detected. Check the radio's PTT/USB SEND menu, mode and TX "
+               "inhibit.";
+    std::string text = says == true ? "Transmission confirmed by radio" : "PTT keyed and released";
     if (const std::optional<double> slowest = radio.slowestCommandMs())
-        text += " The slower command took " + numberText(*slowest, 0) + " ms.";
-    return text;
+        text += ", " + numberText(*slowest, 0) + " ms";
+    if (says == true) return text + ".";
+    return text + (radio.tellsWhenKeyed() ? ". Transmission not confirmed, check the radio."
+                                          : ". No TX status from the radio, check it.");
 }
 
 RadioTestResult run(Machine machine, RadioPlan plan, const std::atomic<bool>& cancelled) {
@@ -147,7 +139,7 @@ RadioTestResult run(Machine machine, RadioPlan plan, const std::atomic<bool>& ca
     const std::unique_ptr<Radio> radio = Radio::open(machine, {}, nobody, error);
     if (!radio->connect(machine, plan, [] { return rig::RadioUse::Free; }, {}, error))
         return {.text = sentence(error)};
-    if (cancelled) return {.text = "The test was stopped before the radio was keyed."};
+    if (cancelled) return {.text = "Test cancelled before transmission."};
     edges = 1;
     const auto until = Clock::now() + std::chrono::milliseconds(longest / kSamplesPerMs);
     const auto over = [&] { return cancelled || !radio->fault().empty(); };
@@ -162,10 +154,10 @@ RadioTestResult run(Machine machine, RadioPlan plan, const std::atomic<bool>& ca
     if (keyed && fault.empty()) {
         result.verdict = !radio->tellsWhenKeyed() || says == true ? RadioTestVerdict::Passed
                                                                   : RadioTestVerdict::Unsure;
-        result.text = howItWent(plan, *radio, says);
+        result.text = howItWent(*radio, says);
     } else {
         result.text =
-            sentence(fault.empty() ? "the radio took too long to answer, and was released" : fault);
+            sentence(fault.empty() ? "PTT released: no response from the radio in time" : fault);
     }
     if (rig::Radio* const cat = radio->cat(); cat != nullptr && plan.radio) {
         const rig::RadioModel* const model = rig::findRadioModel(plan.radio->model);

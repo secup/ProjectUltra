@@ -72,35 +72,32 @@ bool holds(const Range& range) {
 bool within(const Range& range, const Refusal& fault) {
     if (!range.used || holds(range)) return true;
     std::ostringstream text;
-    text << range.what << " must be from " << range.low << " to " << range.high << " "
-         << range.unit;
+    text << range.what << " must be " << range.low << " to " << range.high << " " << range.unit;
     return fault.reject({range.name}, text.str());
 }
 
 Range inputChannelOf(const OperatorSettings& s) {
-    return {
-        "input_channel",     "the input channel", static_cast<double>(s.input_channel), 0.0, 32.0,
-        "(0 hears them all)"};
+    return {"input_channel",  "input channel", static_cast<double>(s.input_channel), 0.0, 32.0,
+            "(0 for the mix)"};
 }
 
 bool inRange(const OperatorSettings& s, const Refusal& fault) {
     const bool vox = s.ptt.kind == audio::PttKind::Vox;
     const std::array ranges{
         inputChannelOf(s),
-        Range{"tx_level", "the transmit level", s.tx_level, 1e-3, 1.0, "of full scale"},
-        Range{"vox_attack_ms", "the VOX attack", s.vox_attack_ms, 0.0, 1000.0, "ms", vox},
-        Range{"vox_hang_ms", "the VOX hang", s.vox_hang_ms, 0.0, 2550.0, "ms", vox},
-        Range{"command_latency_ms", "the keying command", s.command_latency_ms, 0.0, 1000.0, "ms",
+        Range{"tx_level", "TX level", s.tx_level, 1e-3, 1.0, "of full scale"},
+        Range{"vox_attack_ms", "VOX delay", s.vox_attack_ms, 0.0, 1000.0, "ms", vox},
+        Range{"vox_hang_ms", "VOX hang", s.vox_hang_ms, 0.0, 2550.0, "ms", vox},
+        Range{"command_latency_ms", "PTT command time", s.command_latency_ms, 0.0, 1000.0, "ms",
               !vox},
-        Range{"tx_delay_ms", "the radio's switching time", s.tx_delay_ms, 0.0, 1000.0, "ms", !vox},
-        Range{"ptt_tail_ms", "the time keyed after the audio", s.ptt_tail_ms, 0.0, 1000.0, "ms",
-              !vox},
-        Range{"rx_recovery_ms", "the receiver's recovery", s.rx_recovery_ms, 0.0, 2550.0, "ms"},
-        Range{"input_latency_ms", "the input latency", s.input_latency_ms, 0.0, 1000.0, "ms"},
-        Range{"output_latency_ms", "the output latency", s.output_latency_ms, 0.0, 1000.0, "ms"},
-        Range{"duty_window_min", "the duty window", s.duty_window_min, 1.0, 60.0, "minutes"},
-        Range{"duty_limit_pct", "the duty limit", s.duty_limit_pct, 1.0, 100.0, "%"},
-        Range{"duty_longest_s", "the longest key-down", s.duty_longest_s, 1.0, 3600.0, "s"},
+        Range{"tx_delay_ms", "PTT delay", s.tx_delay_ms, 0.0, 1000.0, "ms", !vox},
+        Range{"ptt_tail_ms", "PTT tail", s.ptt_tail_ms, 0.0, 1000.0, "ms", !vox},
+        Range{"rx_recovery_ms", "RX recovery", s.rx_recovery_ms, 0.0, 2550.0, "ms"},
+        Range{"input_latency_ms", "input latency", s.input_latency_ms, 0.0, 1000.0, "ms"},
+        Range{"output_latency_ms", "output latency", s.output_latency_ms, 0.0, 1000.0, "ms"},
+        Range{"duty_window_min", "averaging time", s.duty_window_min, 1.0, 60.0, "minutes"},
+        Range{"duty_limit_pct", "duty cycle limit", s.duty_limit_pct, 1.0, 100.0, "%"},
+        Range{"duty_longest_s", "max TX time", s.duty_longest_s, 1.0, 3600.0, "s"},
     };
     return std::ranges::all_of(ranges, [&](const Range& range) { return within(range, fault); });
 }
@@ -156,8 +153,8 @@ const char* refusedOf(const std::string& why) {
 
 // The system's default would send the modem's signal to the loudspeakers: a device is chosen.
 bool cardsChosen(const OperatorSettings& s, const Refusal& fault) {
-    if (s.capture.empty()) return fault.reject({"capture"}, "no audio input is chosen");
-    if (s.playback.empty()) return fault.reject({"playback"}, "no audio output is chosen");
+    if (s.capture.empty()) return fault.reject({"capture"}, "no audio input selected");
+    if (s.playback.empty()) return fault.reject({"playback"}, "no audio output selected");
     return true;
 }
 
@@ -166,11 +163,10 @@ bool cardsChosen(const OperatorSettings& s, const Refusal& fault) {
 bool readKeying(const OperatorSettings& s, RadioPlan& plan, const Refusal& fault) {
     plan.ptt = s.ptt;
     if (keyedByLine(s.ptt.kind) && s.ptt.port.empty())
-        return fault.reject({"keying_port"}, "no serial port is chosen for keying", "keying");
+        return fault.reject({"keying_port"}, "no serial port selected for PTT", "keying");
     if (s.radio.empty()) {
         if (s.ptt.kind == audio::PttKind::Cat)
-            return fault.reject({"radio"}, "no radio is chosen, and CAT needs to know which it is",
-                                "keying");
+            return fault.reject({"radio"}, "no radio model selected for CAT", "keying");
         return true;
     }
     std::string why;
@@ -186,14 +182,14 @@ bool readKeying(const OperatorSettings& s, RadioPlan& plan, const Refusal& fault
     const rig::RadioModel* const model = rig::findRadioModel(plan.radio->model);
     if (model->port != rig::RadioPort::Serial || !plan.radio->port.empty()) return true;
     return fault.reject({"keying_port"},
-                        "no serial port is chosen for the " + rig::radioTitle(*model), "radio");
+                        "no serial port selected for the " + rig::radioTitle(*model), "radio");
 }
 
 // The bound is on the whole path, so point to all of its settings in the file.
 bool timingFits(const engine::StationSettings& station, SampleTime period, const Refusal& fault) {
     const bool vox = station.keying.method == audio::KeyingMethod::Vox;
     if (!engine::withinAnswerEnvelope(station, period)) {
-        const char* why = "the station needs shorter latencies or faster keying to answer in time";
+        const char* why = "audio latency and PTT times too long to answer in time";
         if (vox)
             return fault.reject({"input_latency_ms", "output_latency_ms", "vox_attack_ms"}, why);
         return fault.reject(
@@ -201,8 +197,7 @@ bool timingFits(const engine::StationSettings& station, SampleTime period, const
     }
     if (engine::validStationSettings(station, period)) return true;
     // What the checks above leave is how long the radio is deaf after its own signal.
-    const char* why =
-        "the radio takes longer to hear again after it transmits than the protocol allows";
+    const char* why = "RX recovery too long for the protocol";
     if (vox) return fault.reject({"rx_recovery_ms", "vox_hang_ms"}, why);
     // keyedThrough sets command spread to command latency, so in deafAfterBound the tail plus
     // spread always covers the command less the nonnegative output latency.
@@ -241,8 +236,8 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
     const std::optional<wire::Callsign> callsign = wire::makeCallsign(settings.callsign);
     if (!callsign) {
         fault.reject({"callsign"}, settings.callsign.empty()
-                                       ? "no callsign is set"
-                                       : "\"" + settings.callsign + "\" is not a valid callsign");
+                                       ? "no callsign set"
+                                       : "invalid callsign \"" + settings.callsign + "\"");
         return std::nullopt;
     }
     StationPlan plan{};
@@ -250,7 +245,7 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
         !readKeying(settings, plan, fault))
         return std::nullopt;
     if (settings.recording && settings.recording_folder.empty()) {
-        fault.reject({"recording_folder"}, "no folder is chosen for the recording", "recording");
+        fault.reject({"recording_folder"}, "no recording folder selected", "recording");
         return std::nullopt;
     }
     plan.card.capture = settings.capture;
@@ -294,7 +289,7 @@ std::optional<MonitorPlan> planMonitor(const OperatorSettings& settings, std::st
     if (fields) fields->clear();
     const Refusal fault{source, error, fields};
     if (settings.capture.empty()) {
-        fault.reject({"capture"}, "no audio input is chosen");
+        fault.reject({"capture"}, "no audio input selected");
         return std::nullopt;
     }
     if (!within(inputChannelOf(settings), fault)) return std::nullopt;
@@ -308,12 +303,11 @@ std::optional<MonitorPlan> planMonitor(const OperatorSettings& settings, std::st
         plan.radio = keying->radio;
     if (!settings.monitor_save) return plan;
     if (settings.monitor_folder.empty()) {
-        fault.reject({"monitor_folder"}, "no folder is chosen for the monitor's files",
-                     "monitor_save");
+        fault.reject({"monitor_folder"}, "no folder selected for auto-saved files", "monitor_save");
         return std::nullopt;
     }
     if (!(settings.monitor_mb_a_day >= 1.0 && settings.monitor_mb_a_day <= kMostMbADay)) {
-        fault.reject({"monitor_mb_a_day"}, "the monitor saves 1 to 100000 MB a day");
+        fault.reject({"monitor_mb_a_day"}, "daily limit must be 1 to 100000 MB");
         return std::nullopt;
     }
     plan.save_to = pathOf(settings.monitor_folder);

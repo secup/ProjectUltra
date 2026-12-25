@@ -33,7 +33,7 @@ Word drawCaller(const Caller& caller) {
             if (ImGui::Button("Accept", {em(7.0F), 0.0F})) word = Word::Accept;
         }
         ImGui::SameLine(refuse_at);
-        if (ImGui::Button("Refuse", {em(7.0F), 0.0F})) word = Word::Refuse;
+        if (ImGui::Button("Decline", {em(7.0F), 0.0F})) word = Word::Refuse;
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();

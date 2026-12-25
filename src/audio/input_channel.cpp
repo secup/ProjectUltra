@@ -5,10 +5,9 @@ namespace ultra::audio {
 bool hasInputChannel(std::size_t channel, std::size_t channels, std::string& error) {
     if (channel >= 1 && channel <= channels) return true;
     error = channels == 0
-                ? "the audio input does not tell how many channels it has: hear them all together"
-                : "the audio input has " + std::to_string(channels) +
-                      (channels == 1 ? " channel" : " channels") + ", and channel " +
-                      std::to_string(channel) + " was chosen";
+                ? "unknown number of input channels: select the mix"
+                : "input channel " + std::to_string(channel) + " not available: the device has " +
+                      std::to_string(channels) + (channels == 1 ? " channel" : " channels");
     return false;
 }
 

@@ -80,7 +80,7 @@ ULTRA_TEST(aLineThatIsNoCallsignCostsNoOther) {
     std::ofstream(path, std::ios::binary) << written;
     NamesFile file(path);
     CHECK(file.names().size() == 3);
-    CHECK(file.problem().find("2 lines") != std::string::npos);
+    CHECK(file.problem().find("2 invalid callsigns") != std::string::npos);
     CHECK(file.problem().find("line 2") != std::string::npos);
     std::string error;
     CHECK(file.save(file.names(), error) && file.save(file.names(), error));

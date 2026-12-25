@@ -100,55 +100,49 @@ std::optional<std::string> written(Band value) {
 // Every setting by name, once: what load reads and save writes.
 template <typename Settings, typename Visit>
 void eachSetting(Settings& s, const Visit& visit) {
-    visit("callsign", s.callsign, "Your callsign, with an optional SSID from 1 to 15.");
-    visit("capture", s.capture,
-          "Audio input the radio is connected to: a full name or list number. No station runs "
-          "without.");
+    visit("callsign", s.callsign, "Callsign, with an optional SSID from 1 to 15.");
+    visit("capture", s.capture, "Audio input: a full name or list number. Required.");
     visit("playback", s.playback,
-          "Audio output to the radio, likewise. Use name:2 for a device named 2.");
-    visit("input_channel", s.input_channel,
-          "Input channel the radio is on: 1 is left, 2 is right. 0 hears all of them.");
-    visit("keying", s.ptt.kind, "How the radio transmits. Choose vox, rts, dtr or cat.");
-    visit("keying_port", s.ptt.port,
-          "Serial port for rts, dtr or the radio, or host:port of a network radio.");
-    visit("radio", s.radio,
-          "Radio that CAT reaches, by maker and model or Hamlib's number (2 is a running rigctld). "
-          "Blank for none.");
+          "Audio output: a full name or list number. Use name:2 for a device named 2.");
+    visit("input_channel", s.input_channel, "Input channel: 0 mix, 1 left, 2 right.");
+    visit("keying", s.ptt.kind, "PTT method: vox, rts, dtr or cat.");
+    visit("keying_port", s.ptt.port, "Serial port for PTT, or host:port of a network radio.");
+    visit(
+        "radio", s.radio,
+        "Radio model on CAT, by name or Hamlib number (2 for a running rigctld). Blank for none.");
     visit("cat_port", s.cat_port,
-          "Port of the radio's CAT where rts or dtr of another port keys it. Blank is the same.");
-    visit("keying_baud", s.keying_baud, "Speed of the radio's serial port. Blank is its own.");
+          "CAT port, where rts or dtr uses another port. Blank for the same port.");
+    visit("keying_baud", s.keying_baud, "Baud rate. Blank for the radio model's default.");
     visit("keying_audio", s.keying_audio,
-          "Input a radio keyed by cat sends, where it can choose: data or mic. Blank is data.");
-    visit("cat_lines", s.cat_lines,
-          "Choose low or high for the serial lines that do not key. Blank is low.");
+          "Audio source of a radio keyed by cat: data or mic. Blank for data.");
+    visit("cat_lines", s.cat_lines, "Unused RTS/DTR lines: low or high. Blank for low.");
     visit("command_latency_ms", s.command_latency_ms,
-          "Slowest keying command in ms. Omit for the switch's estimate.", "30");
-    visit("tx_delay_ms", s.tx_delay_ms, "Radio switching time in ms.");
-    visit("ptt_tail_ms", s.ptt_tail_ms, "Time to hold the switch after the audio in ms.");
-    visit("vox_attack_ms", s.vox_attack_ms, "Audio lost while VOX starts transmitting in ms.");
-    visit("vox_hang_ms", s.vox_hang_ms, "Time VOX stays keyed after the audio in ms.");
-    visit("rx_recovery_ms", s.rx_recovery_ms, "Time to hear again after release in ms.");
-    visit("input_latency_ms", s.input_latency_ms,
-          "Input latency in ms. Omit for one card period, the least it can be.", "10");
-    visit("output_latency_ms", s.output_latency_ms,
-          "Output latency in ms. Omit for the card's buffering.", "30");
-    visit("tx_level", s.tx_level, "Peak drive as a fraction of full scale, 0.001 to 1.");
-    visit("bandwidth_hz", s.band, "Choose 500 or 2800 Hz.");
-    visit("answering", s.answering, "Choose off, ask or automatic.");
-    visit("listen_first", s.listen_first,
-          "Set on to hear that the frequency is free before a call, off to call at once.");
-    visit("keep_open", s.keep_open, "Set on to keep the window's calls open, off to hang up.");
-    visit("recording", s.recording, "Choose on or off. Recording requires a folder.");
-    visit("recording_folder", s.recording_folder, "Folder for recordings.");
+          "PTT command time in ms. Omit for the default of the PTT method.", "30");
+    visit("tx_delay_ms", s.tx_delay_ms, "PTT delay in ms: from PTT to audio.");
+    visit("ptt_tail_ms", s.ptt_tail_ms, "PTT tail in ms: from audio end to release.");
+    visit("vox_attack_ms", s.vox_attack_ms, "VOX delay in ms.");
+    visit("vox_hang_ms", s.vox_hang_ms, "VOX hang in ms.");
+    visit("rx_recovery_ms", s.rx_recovery_ms, "RX recovery in ms: from release to reception.");
+    visit("input_latency_ms", s.input_latency_ms, "Input latency in ms. Omit for the default.",
+          "10");
+    visit("output_latency_ms", s.output_latency_ms, "Output latency in ms. Omit for the default.",
+          "30");
+    visit("tx_level", s.tx_level, "TX level as a fraction of full scale, 0.001 to 1.");
+    visit("bandwidth_hz", s.band, "Bandwidth: 500 or 2800 Hz.");
+    visit("answering", s.answering, "Incoming calls: off, ask or automatic.");
+    visit("listen_first", s.listen_first, "Check the channel before calling: on or off.");
+    visit("keep_open", s.keep_open, "Keep the connection open after the last item: on or off.");
+    visit("recording", s.recording, "Record audio: on or off. Requires a folder.");
+    visit("recording_folder", s.recording_folder, "Recording folder.");
     visit("monitor_save", s.monitor_save,
-          "Set on to save the files the monitor reads. This requires a folder.");
-    visit("monitor_folder", s.monitor_folder, "Folder for the monitor's files.");
-    visit("monitor_mb_a_day", s.monitor_mb_a_day, "Most the monitor saves a day, 1 to 100000 MB.");
-    visit("duty_window_min", s.duty_window_min, "Duty meter window in minutes.");
-    visit("duty_limit_pct", s.duty_limit_pct,
-          "Duty limit in percent. Omit for no percentage limit.", "50");
+          "Auto-save files in the monitor: on or off. Requires a folder.");
+    visit("monitor_folder", s.monitor_folder, "Folder for auto-saved files.");
+    visit("monitor_mb_a_day", s.monitor_mb_a_day,
+          "Daily limit for auto-saved files, 1 to 100000 MB.");
+    visit("duty_window_min", s.duty_window_min, "Averaging time of the duty cycle in minutes.");
+    visit("duty_limit_pct", s.duty_limit_pct, "Duty cycle limit in percent. Omit for none.", "50");
     visit("duty_longest_s", s.duty_longest_s,
-          "Longest transmission in seconds. Omit for the duty window.", "60");
+          "Max TX time in seconds. Omit for the averaging time.", "60");
 }
 
 std::string trimmed(std::string_view text) {

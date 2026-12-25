@@ -48,25 +48,24 @@ void CallTracker::noteEnd(const engine::StationEvent& event) {
     // The engine ends one taken back before it came up in the same way.
     const bool placed_only = event.dial != 0 && (!up_ || up_->dial != event.dial);
     if (event.kind == Kind::Disconnected && !placed_only)
-        return notice("the call with " + name + " ended");
+        return notice("disconnected from " + name);
     switch (endOf(event, numberOf(event))) {
         case CallEnd::Crossed:
-            return notice(name + " called at the same time: its call is answered first");
+            return notice("simultaneous call from " + name + " answered first");
         case CallEnd::HungUp:
         case CallEnd::Aborted:
-            return notice("the call to " + name + " was taken back");
+            return notice("call to " + name + " cancelled");
         case CallEnd::FrequencyBusy:
-            return notice("the call to " + name + " was given up: the frequency stayed in use");
+            return notice("call to " + name + " failed: channel busy");
         case CallEnd::NoAudio:
-            return notice("the call to " + name +
-                          " was given up: no sound comes in, check the cable and the sound card");
+            return notice("call to " + name + " failed: no audio input");
         case CallEnd::NotPlaced:
-            return notice(name + " was not called: " +
+            return notice("call to " + name + " failed: " +
                           (placed != nullptr && !placed->left_why.empty()
                                ? placed->left_why
-                               : "another call was under way"));
+                               : "another call in progress"));
         default:
-            return notice(name + " did not take the call");
+            return notice("call to " + name + " failed: no answer");
     }
 }
 
@@ -74,8 +73,8 @@ void CallTracker::neverPlaced(std::uint32_t number, CallEnd end, const std::stri
     const Dial* const placed = dial(number);
     if (placed == nullptr) return;
     const std::string name = placed->name;
-    notice(end == CallEnd::NotPlaced ? name + " was not called: " + why
-                                     : "the call to " + name + " was taken back");
+    notice(end == CallEnd::NotPlaced ? "call to " + name + " failed: " + why
+                                     : "call to " + name + " cancelled");
     feed_.tell({.kind = EventKind::Ended,
                 .call = number,
                 .peer = name,

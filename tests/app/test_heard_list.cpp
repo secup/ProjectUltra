@@ -221,18 +221,18 @@ ULTRA_TEST(whatWasHeardInPartIsListedWithWhatIsWhole) {
     const std::vector<HeardItem> items = heardItems(list);
     CHECK(items.size() == 3);
     if (items.size() != 3) return;
-    CHECK(itemName(items[0], 100) == "photo.jpg" && itemState(items[0]) == "Checked");
+    CHECK(itemName(items[0], 100) == "photo.jpg" && itemState(items[0]) == "Verified");
     CHECK(items[1].from == wire::StationHash{0x654321} && items[1].to == kSender);
-    CHECK(itemSize(items[1]) == "6.0 kB" && itemState(items[1]) == "73 % heard so far");
-    CHECK(itemSize(items[2]) == "300 bytes" && itemName(items[2], 100) == "Under way");
-    CHECK(itemState(items[2]) == "Its size was not heard so far");
+    CHECK(itemSize(items[1]) == "6.0 kB" && itemState(items[1]) == "73 %");
+    CHECK(itemSize(items[2]) == "300 bytes" && itemName(items[2], 100) == "Receiving");
+    CHECK(itemState(items[2]) == "Size unknown");
     CHECK(items[1].id != items[2].id && items[1].id == heardItems(list)[1].id);
     list.close();
-    CHECK(itemState(heardItems(list)[1]) == "73 % heard, not checked");
+    CHECK(itemState(heardItems(list)[1]) == "73 %, unverified");
     const std::string log = heardLog(list);
     CHECK(log.find(" 23:59:30  #123456 to #654321: file photo.jpg, 1.2 kB, SNR 10.0 dB, "
                    "+3.0 Hz off\n") != std::string::npos);
-    CHECK(log.find("0 frames read, 0 missed, nothing more heard\n") != std::string::npos);
+    CHECK(log.find("Signal lost, 0 frames received, 0 missed\n") != std::string::npos);
 }
 
 }  // namespace ultra::app

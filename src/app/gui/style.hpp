@@ -31,6 +31,7 @@ float rightEdge();
 
 void quietText(const std::string& text);  // wrapped
 void wrappedText(const std::string& text);
+std::string fittedText(const std::string& text);  // as much as the room on its line shows
 // A padded panel; no height: as high as what is in it. ImGui::EndChild() ends it either way.
 bool beginPanel(const char* id, float height, float width = 0.0F);
 // A panel's title.

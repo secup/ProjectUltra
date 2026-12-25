@@ -9,8 +9,8 @@ std::optional<std::size_t> onlyMatch(std::span<const std::string> names,
                                      const std::vector<std::size_t>& matches,
                                      const std::string& wanted, std::string& error) {
     if (matches.size() == 1) return matches.front();
-    error = matches.empty() ? "no sound device matches \"" + wanted + "\" (list them with --list)"
-                            : "\"" + wanted + "\" matches several sound devices:";
+    error = matches.empty() ? "no audio device matches \"" + wanted + "\" (list them with --list)"
+                            : "\"" + wanted + "\" matches several audio devices:";
     for (const std::size_t i : matches)
         error += "\n  " + names[i];
     return std::nullopt;

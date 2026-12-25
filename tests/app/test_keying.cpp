@@ -157,13 +157,12 @@ ULTRA_TEST(aRadioThatIsNotReleasedIsSaidAboveAll) {
     };
     CHECK(within(5.0, told));
     CHECK(on.station.snapshot().power == Power::Stopping && on.rig->keyed);
-    CHECK(headlineOf(on.station.snapshot(), session::Answering::Off).state ==
-          StationState::Stopping);
+    CHECK(headlineOf(on.station.snapshot()).state == StationState::Stopping);
     // It answers again: released, and the station goes off with the reason.
     on.rig->answers = true;
     CHECK(within(5.0, [&] { return !told(); }));
     CHECK(!on.rig->keyed && on.station.snapshot().power == Power::Off);
-    CHECK(on.station.snapshot().fault.starts_with("a keying command failed"));
+    CHECK(on.station.snapshot().fault.starts_with("PTT released"));
 }
 
 ULTRA_TEST(aStationCutWhileItsRadioHangsStillSaysSo) {
@@ -187,7 +186,7 @@ ULTRA_TEST(noStationStartsWhileARadioMayTransmit) {
         CHECK(on.station.configure(settings, on.error));
         CHECK(on.station.snapshot().may_transmit);
         CHECK(!on.station.start(on.error));
-        CHECK(on.error == "the radio may still be transmitting: unkey it by hand, then confirm it");
+        CHECK(on.error == "radio may be transmitting, unkey it manually and confirm");
         CHECK(on.station.snapshot().power == Power::Off && on.station.snapshot().may_transmit);
     }
     on.station.radioIsReleased();
@@ -226,9 +225,8 @@ ULTRA_TEST(keyingSettingsThatCannotWorkAreRefused) {
         CHECK(!planStation(settings, error));
         return error;
     };
-    CHECK(refusal({.kind = audio::PttKind::SerialDtr}) == "no serial port is chosen for keying");
-    CHECK(refusal({.kind = audio::PttKind::Cat}) ==
-          "no radio is chosen, and CAT needs to know which it is");
+    CHECK(refusal({.kind = audio::PttKind::SerialDtr}) == "no serial port selected for PTT");
+    CHECK(refusal({.kind = audio::PttKind::Cat}) == "no radio model selected for CAT");
     OperatorSettings settings = operatorOf("VE2ABC");
     settings.ptt.kind = audio::PttKind::Cat;
     settings.radio = "2";

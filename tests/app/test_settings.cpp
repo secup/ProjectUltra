@@ -155,8 +155,7 @@ ULTRA_TEST(aRadioOnCatIsReadFromItsTexts) {
     std::string error;
     OperatorSettings settings = plain();
     settings.radio = "ft891";
-    CHECK(!planStation(settings, error) &&
-          error == "no serial port is chosen for the Yaesu FT-891");
+    CHECK(!planStation(settings, error) && error == "no serial port selected for the Yaesu FT-891");
     settings.ptt.port = "/dev/radio";
     // Keyed by its VOX, and asked by CAT.
     const auto beside = planStation(settings, error);
@@ -173,7 +172,7 @@ ULTRA_TEST(aRadioOnCatIsReadFromItsTexts) {
     CHECK(!planStation(settings, error) && !error.empty());
     settings = plain();
     settings.radio = "no such radio";
-    CHECK(!planStation(settings, error) && error.starts_with("no radio is named"));
+    CHECK(!planStation(settings, error) && error.starts_with("unknown radio model"));
 }
 
 ULTRA_TEST(aRecordingNeedsItsFolderAndIsOffByDefault) {
@@ -187,7 +186,7 @@ ULTRA_TEST(aRecordingNeedsItsFolderAndIsOffByDefault) {
     };
     CHECK(folder().empty());
     settings.recording = true;
-    CHECK(!planStation(settings, error) && error == "no folder is chosen for the recording");
+    CHECK(!planStation(settings, error) && error == "no recording folder selected");
     settings.recording_folder = "recordings";
     CHECK(folder() == pathOf("recordings"));
     settings.recording = false;

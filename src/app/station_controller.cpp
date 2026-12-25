@@ -42,7 +42,7 @@ bool StationController::configure(const OperatorSettings& settings, std::string&
     }
     const bool holds =
         station_ ? planStation(settings, error).has_value() : checkSettings(settings, error);
-    if (!holds || (station_ && !isIdle("changing the station's settings", error))) return false;
+    if (!holds || (station_ && !isIdle("changing settings", error))) return false;
     const bool on = station_ != nullptr;
     // An operator who stopped the station stays unanswering, unless these settings say otherwise.
     session::Answering answers = aside_ ? aside_->answering : answering();
@@ -62,11 +62,9 @@ bool StationController::isIdle(const char* before, std::string& error) {
     if (snapshot_.power == Power::Connecting)
         error = kConnecting;
     else if (snapshot_.power != Power::On || snapshot_.call.phase != CallPhase::Idle)
-        error = std::string("end the call before ") + before;
+        error = std::string("disconnect before ") + before;
     else if (core()->status().ident_owed)
-        error = std::string(
-                    "the station ID is not sent yet: send it, or turn the station off, before ") +
-                before;
+        error = std::string("station ID pending: send it or turn the station off before ") + before;
     else if (!core()->settled())
         error = kStationBusy;
     else
@@ -80,7 +78,7 @@ bool StationController::standAside(std::string& error) {
         error = kBeingTested;
         return false;
     }
-    if (station_ && !isIdle("only listening", error)) return false;
+    if (station_ && !isIdle("starting the monitor", error)) return false;
     const Aside was{.on = station_ != nullptr, .answering = answering()};
     if (was.on) turnOff();
     if (snapshot_.may_transmit) {
@@ -107,7 +105,7 @@ bool StationController::start(std::string& error) {
 bool StationController::open(session::Answering answering, RadioConnection kept,
                              std::string& error) {
     if (station_) {
-        error = "the station is already on";
+        error = "station is already on";
         return false;
     }
     if (snapshot_.power == Power::Testing) {
@@ -162,7 +160,7 @@ bool StationController::sendText(const std::string& to, const std::string& text,
     const std::optional<wire::Callsign> peer = stationNamed(to, error);
     if (!peer) return false;
     if (text.empty()) {
-        error = "the message is empty";
+        error = "message is empty";
         return false;
     }
     LogEntry entry;
@@ -178,7 +176,7 @@ bool StationController::sendFile(const std::string& to, const std::string& name,
     entry.content = {.type = link::ContentType::File, .name = name};
     entry.bytes = std::move(bytes);
     if (!link::encodeMetadata(entry.content)) {
-        error = "\"" + name + "\" cannot be a file's name at the other station";
+        error = "invalid file name \"" + name + "\"";
         return false;
     }
     return outbox_.queue(*peer, std::move(entry), error);
@@ -223,7 +221,7 @@ void StationController::update() {
     // The receiver never hears again, but the card still runs: the other station gets its
     // Disconnect.
     if (station_->core.droppedSamples() != 0) {
-        snapshot_.fault = "this computer fell behind the sound card and can hear no more";
+        snapshot_.fault = "computer too slow to process the audio";
         snapshot_.power = Power::Stopping;
     }
     if (snapshot_.power == Power::Stopping) {
@@ -293,8 +291,7 @@ RadioConnection StationController::turnOff() {
     collect();
     if (std::exchange(keyed_, false)) feed_.tell({.kind = EventKind::Unkeyed});
     if (snapshot_.ident_owed)
-        tracker_.notice(
-            "turned off without sending the station ID: say it by voice if you still can");
+        tracker_.notice("station ID not sent before turn-off: identify by voice");
     // A fault between the last look and the stop still counts.
     if (snapshot_.fault.empty()) snapshot_.fault = radio_->fault();
     snapshot_.power = Power::Off;

@@ -24,7 +24,7 @@ ULTRA_TEST(aFrequencyIsTypedInAnyUnit) {
 }
 
 ULTRA_TEST(aModeIsSaidInWordsAndOnlyAnotherSidebandIsWrong) {
-    CHECK(modeText("PKTUSB") == "USB data" && modeText("USB") == "USB" && modeText("CW") == "CW");
+    CHECK(modeText("PKTUSB") == "USB Data" && modeText("USB") == "USB" && modeText("CW") == "CW");
     CHECK(isUpperSideband("USB") && isUpperSideband("PKTUSB") && isUpperSideband("USBD1"));
     CHECK(isUpperSideband("") && !isUpperSideband("LSB") && !isUpperSideband("PKTLSB"));
 }

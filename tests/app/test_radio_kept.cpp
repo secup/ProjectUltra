@@ -101,14 +101,14 @@ ULTRA_TEST(aCallWaitsForTheRadioAndThenForTheFrequency) {
     rigctld.delay_ms = 50;
     const StationSnapshot& now = on.station.snapshot();
     CHECK(on.station.call("W1AW", on.error) && now.waits_for_radio);
-    CHECK(headlineOf(now, on.station.answering()).detail == "Waiting for the radio");
+    CHECK(headlineOf(now).detail == "Waiting for Radio");
     CHECK(!on.station.callAnyway(on.error));
     CHECK(within(5.0, [&on, &now] {
         on.station.update();
         return !now.waits_for_radio;
     }));
     CHECK(on.hear(10.0, [&now] { return now.frequency && now.frequency->waiting_s >= 2.0; }));
-    CHECK(headlineOf(now, on.station.answering()).detail.starts_with("Waiting: the frequency"));
+    CHECK(headlineOf(now).detail.starts_with("Channel Busy"));
     CHECK(on.station.callAnyway(on.error));
     CHECK(within(5.0, [&on, &now] { return on.hear(0.05, [&now] { return now.transmitting; }); }));
     CHECK(within(5.0, [&rigctld] { return rigctld.keyed.load(); }));
@@ -185,7 +185,7 @@ ULTRA_TEST(aRadioThatTransmitsEndsTheCallThatWaitsForTheFrequency) {
     rigctld.stuck = true;
     CHECK(within(
         10.0, [&] { return on.hear(0.05, [&now] { return now.call.phase == CallPhase::Idle; }); }));
-    CHECK(on.station.takeRefusal().starts_with("W1AW was not called: the radio may still"));
+    CHECK(on.station.takeRefusal().starts_with("call to W1AW failed: radio may be transmitting"));
     CHECK(count(told, EventKind::Ended) == 1 && told->back().end == CallEnd::NotPlaced);
     CHECK(!told->back().why.empty() && !now.transmitting);
 }
@@ -206,7 +206,7 @@ ULTRA_TEST(aCallThatWaitedIsNotPlacedOnARadioThatTransmits) {
         on.station.update();
         return now.call.phase == CallPhase::Idle;
     }));
-    CHECK(on.station.takeRefusal().starts_with("W1AW was not called: the radio may still"));
+    CHECK(on.station.takeRefusal().starts_with("call to W1AW failed: radio may be transmitting"));
     CHECK(now.may_transmit && !on.hear(5.0, [&now] { return now.transmitting; }));
 }
 
@@ -220,7 +220,7 @@ ULTRA_TEST(aCallFoundReadyTooLateIsGivenUpAllTheSame) {
     std::this_thread::sleep_for(std::chrono::milliseconds(3'200));
     on.station.update();
     CHECK(on.station.snapshot().call.phase == CallPhase::Idle);
-    CHECK(on.station.takeRefusal().starts_with("W1AW was not called: the radio did not finish"));
+    CHECK(on.station.takeRefusal().starts_with("call to W1AW failed: no response from the radio"));
     CHECK(count(told, EventKind::Calling) == 1 && count(told, EventKind::Ended) == 1);
     CHECK(told->back().end == CallEnd::NotPlaced && !told->back().why.empty());
 }

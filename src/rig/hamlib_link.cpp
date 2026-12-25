@@ -55,21 +55,21 @@ bool ownsALine(RadioKeying keying) {
 
 // Why `config` cannot work, empty when it can.
 std::string faultOf(const RadioConfig& config, const RadioModel* model) {
-    if (model == nullptr) return "this version of Hamlib does not know the chosen radio";
+    if (model == nullptr) return "radio model unknown to this version of Hamlib";
     const std::string name = radioTitle(*model);
-    if (!model->unusable.empty()) return "the " + name + ": " + model->unusable;
+    if (!model->unusable.empty()) return name + ": " + model->unusable;
     if (config.keying == RadioKeying::Cat && !model->keys_by_cat)
-        return "Hamlib cannot key the " + name + " by CAT: choose RTS, DTR or VOX";
+        return "no PTT by CAT on the " + name + ": use RTS, DTR or VOX";
     if (config.audio != RadioAudio::Unset &&
         (config.keying != RadioKeying::Cat || !model->chooses_audio))
-        return "the audio input cannot be chosen for the " + name +
-               (config.keying == RadioKeying::Cat ? "" : " when CAT does not key it");
+        return "audio source not selectable on the " + name +
+               (config.keying == RadioKeying::Cat ? "" : " without PTT by CAT");
     if (ownsALine(config.keying) && model->port != RadioPort::Serial)
-        return "the " + name + " has no serial port to key by";
+        return "no serial port for PTT on the " + name;
     if (config.keying == RadioKeying::Rts && holdsRts(*model))
-        return "the " + name + " uses RTS for its handshake: choose CAT or DTR";
+        return "the " + name + " uses RTS for its handshake: use CAT or DTR";
     if (model->port == RadioPort::Serial && config.port.empty())
-        return "no serial port is chosen for the " + name;
+        return "no serial port selected for the " + name;
     return {};
 }
 
@@ -130,13 +130,13 @@ bool HamlibLink::open(std::chrono::milliseconds answer) {
     if (!reach()) return false;
     RIG* rig = rig_init(static_cast<rig_model_t>(config_.model));
     if (rig == nullptr) {
-        error_ = "Hamlib cannot set the radio up";
+        error_ = "Hamlib cannot set up the radio";
         return false;
     }
     rig_ = std::make_unique<Handle>(rig);
     if (!configure(answer)) {
         close();
-        error_ = "Hamlib refuses the radio's settings";
+        error_ = "radio settings rejected by Hamlib";
         return false;
     }
     const int code = rig_open(rig);
@@ -158,18 +158,18 @@ std::string HamlibLink::saidOf(int code) const {
     const std::string where = path_.empty() ? "the radio" : "the radio at " + path_;
     switch (-code) {
         case RIG_ETIMEOUT:
-            return where + " does not answer";
+            return "no response from " + where;
         case RIG_EIO:
             return "no connection to " + where;
         case kPortInUse:
-            return path_ + " is in use by another program";
+            return path_ + " in use by another program";
         case RIG_ERJCTED:
-            return "the radio refused the command";
+            return "command rejected by the radio";
         case RIG_ENAVAIL:
         case RIG_ENIMPL:
-            return "Hamlib cannot do this on this radio";
+            return "not supported by Hamlib on this radio";
         case RIG_EPOWER:
-            return "the radio is switched off";
+            return "radio is switched off";
         default:
             return "Hamlib error " + std::to_string(-code) + " from " + where;
     }
@@ -218,7 +218,7 @@ std::optional<bool> HamlibLink::transmitting(std::chrono::milliseconds answer) {
     if (isOpen() && !model_.tells_ptt && !ownsALine(config_.keying)) {
         // Hamlib would answer with what it last sent: that no radio transmits.
         answered_ = true;
-        error_ = "this radio cannot be asked whether it transmits";
+        error_ = "no TX status from this radio";
         return std::nullopt;
     }
     ptt_t ptt = RIG_PTT_OFF;
@@ -254,7 +254,7 @@ bool HamlibLink::setMode(const std::string& name) {
     const rmode_t mode = rig_parse_mode(name.c_str());
     if (mode == RIG_MODE_NONE) {
         answered_ = true;
-        error_ = "Hamlib knows no mode " + name;
+        error_ = "mode " + name + " unknown to Hamlib";
         return false;
     }
     // Hamlib reports a mode as set when a rigctld's mode lock kept it from being sent, and when the
@@ -265,8 +265,8 @@ bool HamlibLink::setMode(const std::string& name) {
     const std::optional<std::string> now = this->mode();
     if (now && rig_parse_mode(now->c_str()) == mode) return true;
     if (!now && !answered_) return false;
-    error_ = !now ? "the radio does not tell its mode: " + name + " was sent and not confirmed"
-                  : "the radio stays in " + *now + " and does not take " + name;
+    error_ = !now ? "mode " + name + " not confirmed by the radio"
+                  : "mode " + name + " not accepted, radio stays in " + *now;
     return false;
 }
 

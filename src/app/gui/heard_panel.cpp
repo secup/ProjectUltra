@@ -34,18 +34,18 @@ void drawBar(const std::optional<double>& peak, const ImVec4& colour) {
 }
 
 std::string peakText(double peak_db) {
-    return "peak " + numberText(peak_db, 0) + " dB of full scale";
+    return " Peak " + numberText(peak_db, 0) + " dBFS";
 }
 
 void drawLevel(const InputLevel& level) {
     const std::optional<double> peak = level.peakDb();
     drawBar(peak, level.clipping() ? colour::kBad : colour::kGood);
     if (level.clipping())
-        ImGui::TextColored(colour::kBad, "Too loud: turn down the radio's audio output");
+        ImGui::TextColored(colour::kBad, "Input overload");
     else if (level.silent())
-        ImGui::TextColored(colour::kWaiting, "No sound at all: check the cable and the sound card");
+        ImGui::TextColored(colour::kWaiting, "No audio input");
     else if (peak)
-        ImGui::TextUnformatted(("Received, " + peakText(*peak)).c_str());
+        ImGui::TextUnformatted(("RX" + peakText(*peak)).c_str());
     else
         ImGui::NewLine();
 }
@@ -53,7 +53,7 @@ void drawLevel(const InputLevel& level) {
 void drawSentLevel(const InputLevel& level) {
     const std::optional<double> peak = level.sentPeakDb();
     drawBar(peak, colour::kSent);
-    ImGui::TextUnformatted(("Sending, " + peakText(peak.value_or(0.0))).c_str());
+    ImGui::TextUnformatted(("TX" + peakText(peak.value_or(0.0))).c_str());
 }
 
 // What the constellation shows, over it and up to `right`. The level's words come first: it is
@@ -77,11 +77,11 @@ void HeardPanel::title(const Desk& desk) {
     ImGui::SameLine(em(10.0F));
     ImGui::AlignTextToFramePadding();
     if (!desk.hears())
-        quietText(desk.inMonitor() ? "Nothing is heard." : "The station is off.");
+        quietText(desk.inMonitor() ? "Monitor stopped" : "Station off");
     else if (desk.spectrum().newest() == Sound::Sent)
         drawSentLevel(desk.level());
     else if (desk.spectrum().newest() == Sound::NotHeard)
-        quietText("The radio does not hear now.");
+        quietText("Radio not receiving");
     else
         drawLevel(desk.level());
     ImGui::SameLine();

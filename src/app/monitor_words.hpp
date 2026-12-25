@@ -22,17 +22,18 @@ std::string heardText(const monitor::Heard& heard, std::span<const wire::Callsig
 // What of it follows the stations: "frame 3, 314 bytes".
 std::string whatText(const monitor::Heard& heard);
 
-// What is on the air now: "receiving", "on the air for 8 s, not readable: 1450 Hz, 12 dB over the
-// noise", or the sensor's word (heardText); empty before there is one.
+// What is on the air now: "Receiving", "Unreadable Signal, 8 s", or the sensor's word
+// (channelText); empty before there is one.
 std::string airText(const monitor::OnAir& air);
 
-// A call and how it went: "VE2ABC to W1AW: 17 frames read, 1 missed, ended by its Disconnect".
+// A call and how it went: "VE2ABC to W1AW: Disconnected, 17 frames received, 1 missed".
 std::string callText(const monitor::CallRecord& call, std::span<const wire::Callsign> names);
-// What of it follows the stations: "17 frames read, 1 missed, ended by its Disconnect".
+// What of it follows the stations: "Disconnected, 17 frames received, 1 missed".
 std::string howText(const monitor::CallRecord& call);
-// "ended by its Disconnect"; "not over" while it goes on.
+// "Disconnected"; "In progress" while it goes on.
 std::string howEnded(const monitor::CallRecord& call);
-// What of a stream was heard: "VE2ABC sent 6026 bytes: 4396 heard (73 %), 1 gap, 0 items whole".
+// What of a stream was heard: "From VE2ABC: 4396 of 6026 bytes received (73 %), 1 gap, 0 items
+// complete".
 std::string streamText(const monitor::StreamRecord& stream, std::span<const wire::Callsign> names);
 
 }  // namespace ultra::app

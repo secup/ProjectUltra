@@ -246,7 +246,7 @@ One `Monitoring` beside its `StationController`, given the callsigns' file, from
 - `heard()`: `lines()` through `heardText`, `calls()` through `callText`, `stations()` through
   `stationText`, each with `names()`. A line changes when a late name comes, and `saved` says where
   its file went or why it did not.
-- `airText(air())`: receiving, on the air and not readable, in use, or nothing heard.
+- `airText(air())`: receiving, an unreadable signal, channel busy, or no signal heard.
 - `filesProblem()` and `lostSeconds()`, shown when there is something to show.
 - `radio()`: where the radio on CAT stands, as the snapshot's `radio` for a station.
 - `takeHeard(block)`: the audio for a waterfall and the level, as the controller gives it.
@@ -264,7 +264,7 @@ More for a frontend that shows the band:
   the window says the same as for a station (`noMemberText`), by the speed of the call on the air
   (`HeardList::rungNow`).
 - `heardItems(heard())`: the messages and files in one list, with what was heard of a turn that is not
-  whole (`itemState`: "Checked", "73 % heard, not checked").
+  whole (`itemState`: "Verified", "73 %, unverified").
 - `markedText`: a name that is only remembered is marked, until its station has given its callsign or
   a checksum has proved it (`HeardList::remembered`). A hash is 24 bits: another station can share it.
 - `heardLog(heard())`: everything as one text. `clearHeard()` empties the list, not the names.
@@ -277,23 +277,23 @@ More for a frontend that shows the band:
 "Station" and "Monitor" stand over each other at the left of the header. The switch is refused in a
 call, with the reason, and the station comes back as it was, answering as it did.
 
-- **At first sight:** "Monitoring: never transmits" with what is on the frequency now; the radio's
+- **At first sight:** "Monitor" with what is on the frequency now; the radio's
   frequency and mode where it is on CAT, to read and not to click; the waterfall and the
   constellation, where they were; the stations heard, the latest first, with their last time, best
-  SNR and last speed; the messages and files, each with whether it is checked.
-- **On demand**, a tab away: the calls, with their length, the frames read and missed, how they ended
-  and, chosen, what was heard of each turn; and everything, a line a transmission, with its SNR and
-  tuning.
+  SNR and last speed; the messages and files, each with whether it is verified.
+- **On demand**, a tab away: the calls, with their duration, the frames received and missed, how
+  they ended and, chosen, what was heard of each turn; and all traffic, a line a transmission, with
+  its SNR and frequency offset.
 - **What is chosen** shows under the table. A message is there in full, a file can be saved, and
   viewed where it is text. A file that a system may run is marked in red. Nothing is ever opened.
 - **The newest line** stays in sight until the operator scrolls away; a button leads back to it.
-- **Save list** writes `heardLog`; **Clear** asks first where something was read that is on no disk.
+- **Save Log** writes `heardLog`; **Clear** asks first where something was read that is on no disk.
 - **When the card fails** the window stays in the monitor with the reason and what was heard, and
-  offers to listen again. The station stays off.
+  offers Start. The station stays off.
 - **Saving files by itself** is on a settings page of its own, off, with its folder and the megabytes
-  a day beside it. The header says which it is.
-- **Without a callsign** the window's lower half offers both ways: a station of one's own, or to
-  listen now. Every setting can be changed and is kept.
+  a day beside it. The header says "Auto-Save On" while it is.
+- **Without a callsign** the window's lower half offers both ways: Set Up Station, or Start
+  Monitor. Every setting can be changed and is kept.
 - **With no input chosen** listening is refused, and the settings open on their Audio page.
 
 ## Slices

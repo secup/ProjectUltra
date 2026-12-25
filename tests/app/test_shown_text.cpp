@@ -41,7 +41,7 @@ ULTRA_TEST(whatCouldDeceiveIsWrittenOut) {
 
 ULTRA_TEST(aLongTextIsCutAndSaysSo) {
     const std::vector<std::uint8_t> text = bytesOf("aaa\xC3\xA9zz");
-    CHECK(shownText(text, 4) == "aaa\n... the first 3 bytes of 7 bytes are shown");
+    CHECK(shownText(text, 4) == "aaa\n... first 3 bytes of 7 bytes shown");
     CHECK(shownText(text, 7) == "aaa\xC3\xA9zz");
 }
 

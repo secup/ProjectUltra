@@ -26,16 +26,16 @@ ULTRA_TEST(whatIsQueuedLeavesItsFieldAndARefusalKeepsIt) {
     desk.form.to = "w1aw";
     desk.queueText();
     CHECK(desk.refusal().empty() && desk.form.text.empty() &&
-          desk.queuedForCall() == "1 item goes with the next call");
+          desk.queuedForCall() == "Queued: 1 for the next call");
 
     const ScratchFile file("ultra_desk_note.txt");
     desk.form.file = pathText(file.path());
     desk.queueFile();
-    CHECK(desk.refusal().starts_with("there is no file at") && !desk.form.file.empty());
+    CHECK(desk.refusal().starts_with("file not found") && !desk.form.file.empty());
     file.write("a note");
     desk.queueFile();
     CHECK(desk.refusal().empty() && desk.form.file.empty() &&
-          desk.queuedForCall() == "2 items go with the next call");
+          desk.queuedForCall() == "Queued: 2 for the next call");
     CHECK(on.a.log().entry(1).content.name == "ultra_desk_note.txt");
     desk.form.to = "VE3XYZ";
     CHECK(desk.queuedForCall().empty());
@@ -52,13 +52,13 @@ ULTRA_TEST(whatOneCallCannotHoldIsSaidToWait) {
     CHECK(station.sendFile("W1AW", "one.bin", file, error));
     CHECK(station.sendFile("W1AW", "two.bin", file, error));
     CHECK(station.sendText("W1AW", "after them", error));
-    CHECK(desk.queuedForCall() == "1 item goes with the next call, 2 with a later one");
+    CHECK(desk.queuedForCall() == "Queued: 1 for the next call, 2 for later");
     // The call carries just that one, and no longer counts it for the next.
     CHECK(station.start(error) && station.call("W1AW", error));
     const std::vector<std::uint64_t> queued = station.log().queued();
     CHECK(station.outbox().underWay(station.log().entry(queued[0])) &&
           !station.outbox().underWay(station.log().entry(queued[1])));
-    CHECK(desk.queuedForCall() == "2 items go with the next call");
+    CHECK(desk.queuedForCall() == "Queued: 2 for the next call");
 }
 
 // A loud input that clips, then the station turned off and on with another, 60 dB quieter:
@@ -103,11 +103,11 @@ ULTRA_TEST(onlyWhatWouldBeLostIsAskedAbout) {
         CHECK(on.a.sendText("W1AW", text, error));
     const std::vector<std::uint64_t> queued = on.a.log().queued();
     CHECK(desk.questionBefore({queued[0]}).empty());
-    CHECK(desk.questionBefore(queued) == "2 queued entries will not be sent.");
+    CHECK(desk.questionBefore(queued) == "2 queued items will not be sent.");
     CHECK(on.a.call("W1AW", error));
     CHECK(desk.questionBefore(queued).empty());  // refused, not asked
     desk.remove(queued);
-    CHECK(desk.refusal().ends_with("hang up first"));
+    CHECK(desk.refusal().ends_with("disconnect first"));
     CHECK(on.runUntilIdle(300.0));
     CHECK(desk.questionBefore(queued).empty() && desk.sentOf(queued) == queued);
     desk.sendAgain(queued);
@@ -119,7 +119,7 @@ ULTRA_TEST(onlyWhatWouldBeLostIsAskedAbout) {
     const Desk other(on.b, {});
     CHECK(other.sentOf(on.b.log().finished()).empty());
     CHECK(other.questionBefore(on.b.log().finished()) ==
-          "2 received entries are lost, but for what you saved.");
+          "2 received items will be deleted. Saved copies are kept.");
 }
 
 ULTRA_TEST(acceptedSettingsAreKeptAndRefusedOnesAreNot) {
@@ -146,7 +146,7 @@ ULTRA_TEST(settingsInUseButNotSavedSaySo) {
     StationController station(operatorOf("VE2ABC"), computer.machine());
     Desk desk(station, file.path() / "station.settings");
     const auto warned = [&desk] {
-        const bool said = desk.refusal().starts_with("the settings are in use but were not saved");
+        const bool said = desk.refusal().starts_with("settings applied but not saved");
         desk.dismiss();
         return said;
     };
@@ -197,7 +197,7 @@ ULTRA_TEST(theMonitorTakesTheStationsPlaceAndGivesItBack) {
     StationController station(OperatorSettings{}, computer.machine());
     Desk desk(station, file.path());
     desk.toMonitor();
-    CHECK(!desk.inMonitor() && desk.refusal() == "no audio input is chosen");
+    CHECK(!desk.inMonitor() && desk.refusal() == "no audio input selected");
     CHECK(desk.takeSoundWanted() && !desk.takeSoundWanted());
     std::string error;
     OperatorSettings settings = station.settings();
@@ -235,14 +235,14 @@ ULTRA_TEST(aStationWithoutSoundDevicesIsLedToThem) {
     StationController station(OperatorSettings{}, computer.machine());
     Desk desk(station, {});
     desk.turnOn();
-    CHECK(desk.refusal() == "no callsign is set" && !desk.takeSoundWanted());
+    CHECK(desk.refusal() == "no callsign set" && !desk.takeSoundWanted());
     OperatorSettings settings = station.settings();
     settings.callsign = "VE2ABC";
     settings.capture = "simulated";
     std::string error;
     CHECK(desk.apply(settings, error));
     desk.turnOn();
-    CHECK(desk.refusal() == "no audio output is chosen" && desk.takeSoundWanted());
+    CHECK(desk.refusal() == "no audio output selected" && desk.takeSoundWanted());
 }
 
 ULTRA_TEST(aStationInACallRefusesTheMonitor) {
@@ -252,7 +252,7 @@ ULTRA_TEST(aStationInACallRefusesTheMonitor) {
     desk.call();
     CHECK(on.runUntil(60.0, [&on] { return on.a.snapshot().call.phase != CallPhase::Idle; }));
     desk.toMonitor();
-    CHECK(!desk.inMonitor() && desk.refusal().starts_with("end the call"));
+    CHECK(!desk.inMonitor() && desk.refusal().starts_with("disconnect before"));
     CHECK(!desk.takeSoundWanted());
     CHECK(on.a.snapshot().power == Power::On);
 }

@@ -16,7 +16,7 @@ namespace ultra::app::gui {
 namespace {
 
 constexpr const char* kPopup = "tune";
-constexpr std::array kModes{std::pair{"", "Leave the mode"}, std::pair{"PKTUSB", "USB data"},
+constexpr std::array kModes{std::pair{"", "Keep Current Mode"}, std::pair{"PKTUSB", "USB Data"},
                             std::pair{"USB", "USB"}};
 
 bool canTune(const StationSnapshot& now) {
@@ -27,17 +27,15 @@ std::string aboutIt(const Desk& desk, const rig::RadioState& radio) {
     const StationSnapshot& now = desk.station().snapshot();
     std::string text;
     if (desk.inMonitor())
-        text = "The monitor only reads the radio: it never keys or sets it.\n";
+        text = "Read-only in Monitor mode.\n";
     else if (now.power == Power::Off)
-        text = "As the radio was when the station was turned off.\n";
+        text = "Last reading before the station was turned off.\n";
     else if (!radio.live && radio.age_s)
-        text = "Read " + numberText(*radio.age_s, 0) + " s ago: not while a call is up.\n";
+        text = "Read " + numberText(*radio.age_s, 0) + " s ago: not updated during a call.\n";
     if (!isUpperSideband(radio.mode))
-        text +=
-            "Other stations expect the upper sideband: set the radio to USB,\n"
-            "or to its data mode on USB.\n";
+        text += "Upper sideband required: set the radio to USB or USB Data.\n";
     if (desk.inMonitor()) return text;
-    return text + (canTune(now) ? "Click to change it." : "Change it while no call is up.");
+    return text + (canTune(now) ? "Click to change." : "Can be changed when no call is active.");
 }
 
 }  // namespace
@@ -68,7 +66,7 @@ void DialPanel::draw(Desk& desk) {
     ImGui::PopStyleColor();
     const bool wrong = !isUpperSideband(radio.mode);
     ImGui::PushStyleColor(ImGuiCol_Text, wrong ? colour::kWaiting : lit);
-    ImGui::TextUnformatted(radio.mode.empty() ? "Mode not known" : modeText(radio.mode).c_str());
+    ImGui::TextUnformatted(radio.mode.empty() ? "Unknown Mode" : modeText(radio.mode).c_str());
     ImGui::PopStyleColor();
     ImGui::EndGroup();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", aboutIt(desk, radio).c_str());
@@ -82,14 +80,14 @@ void DialPanel::draw(Desk& desk) {
 
 void DialPanel::change(Desk& desk) {
     if (!ImGui::BeginPopup(kPopup)) return;
-    fieldLabel("Frequency, in MHz");
+    fieldLabel("Frequency (MHz)");
     ImGui::SetNextItemWidth(em(14.0F));
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
     const bool entered =
         ImGui::InputText("##frequency", &typed_,
                          ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
     const std::optional<std::int64_t> hz = frequencyOf(typed_);
-    quietText(hz ? frequencyText(*hz) + " MHz" : "Such as 7.102 or 7.102.000");
+    quietText(hz ? frequencyText(*hz) + " MHz" : "Example: 7.102 or 7.102.000");
     for (const auto& [mode, text] : kModes)
         if (ImGui::RadioButton(text, mode_ == mode)) mode_ = mode;
     const bool can = hz && canTune(desk.station().snapshot());

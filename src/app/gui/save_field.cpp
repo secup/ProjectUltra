@@ -19,14 +19,14 @@ std::optional<Existing> SaveField::draw() {
     const float button = em(4.0F);
     ImGui::PushID(this);
     ImGui::AlignTextToFramePadding();
-    quietText("Save it as");
+    quietText("Save As");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(-button - ImGui::GetStyle().ItemSpacing.x);
     if (ImGui::InputText("##save", &path_)) offer_replace_ = false;
     ImGui::SameLine();
     if (ImGui::Button("Save", {button, 0.0F})) chosen = Existing::Refuse;
     if (offer_replace_) {
-        if (ImGui::Button("Replace the file there")) chosen = Existing::Replace;
+        if (ImGui::Button("Replace Existing File")) chosen = Existing::Replace;
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
     }

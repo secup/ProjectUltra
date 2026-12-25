@@ -64,7 +64,7 @@ bool listOn(ma_context& context, Listed& listed, std::string& error, Ask ask = {
     ma_uint32 captures = 0;
     if (ma_context_get_devices(&context, &playback, &playbacks, &capture, &captures) !=
         MA_SUCCESS) {
-        error = "cannot list the sound devices";
+        error = "cannot list the audio devices";
         return false;
     }
     const auto sorted = [backend = context.backend](ma_device_info* first, ma_uint32 count,
@@ -129,8 +129,8 @@ bool idOf(ma_backend backend, const Direction& direction, std::optional<ma_devic
         case DefaultOpen::Refused:
             break;
     }
-    error = std::string("the system's default ") + direction.name +
-            " device cannot be told: name it (--list shows the names)";
+    error =
+        std::string("no default ") + direction.name + " device: name one (--list shows the names)";
     return false;
 }
 
@@ -224,13 +224,13 @@ bool openDevice(const SoundCardConfig& config, ma_device_config device, SoundCar
         impl.channel.emplace(config.input_channel, channels, config.period_samples);
     }
     if (ma_device_init(&impl.context, &device, impl.device.get()) != MA_SUCCESS) {
-        error = "cannot open the sound devices at 48 kHz mono";
+        error = "cannot open the audio devices at 48 kHz mono";
         return false;
     }
     impl.device_open = true;
     if (!impl.channel || impl.device->capture.internalChannels == device.capture.channels)
         return true;
-    error = "the audio input opened with another number of channels than it said it has";
+    error = "audio input opened with an unexpected number of channels";
     return false;
 }
 
@@ -336,7 +336,7 @@ SoundCard::~SoundCard() {
 bool SoundCard::start(std::string& error) {
     impl_->stopping.store(false, std::memory_order_release);
     if (ma_device_start(impl_->device.get()) == MA_SUCCESS) return true;
-    error = "cannot start the sound devices";
+    error = "cannot start the audio devices";
     return false;
 }
 

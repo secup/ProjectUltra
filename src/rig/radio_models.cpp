@@ -57,7 +57,7 @@ std::uint16_t tcpPortOf(rig_model_t model) {
 // Reaching a radio in bounded time takes a connection that is accepted or refused.
 std::string whyUnusable(rig_model_t model) {
     if (rig_get_caps_int(model, RIG_CAPS_PORT_TYPE) != RIG_PORT_UDP_NETWORK) return {};
-    return "it is reached by UDP, which does not tell whether anything listens";
+    return "UDP connection not supported";
 }
 
 bool keysByCat(rig_model_t model) {

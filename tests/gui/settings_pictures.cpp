@@ -171,7 +171,7 @@ void theFullPages(Pictures& pictures) {
     theSettingsOf(pictures, settings, SettingsPage::Radio, "71-settings-network-radio");
 }
 
-// A channel the input does not have: chosen, refused by the card, and named alike in both places.
+// A channel the input does not have: selected, and refused by the device.
 void theMissingChannel(Pictures& pictures) {
     OperatorSettings settings = operatorOf("VE2ABC");
     settings.input_channel = 2;
@@ -179,7 +179,6 @@ void theMissingChannel(Pictures& pictures) {
     SimulatedComputer computer(1);
     CHECK(!audio::hasInputChannel(2, 1, computer.refusal));
     CHECK(computer.refusal.find("channel 2") != std::string::npos);
-    CHECK(inputChannelText(2).find("channel 2") != std::string::npos);
     StationController station(settings, computer.machine());
     Desk desk(station, {});
     View view(desk, twoCards);

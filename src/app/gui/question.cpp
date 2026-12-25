@@ -27,7 +27,8 @@ void Question::draw() {
     wrappedText(asked_->text);
     const bool yes = ImGui::Button("Delete", {em(7.0F), 0.0F});
     ImGui::SameLine();
-    const bool no = ImGui::Button("Keep", {em(7.0F), 0.0F}) || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    const bool no =
+        ImGui::Button("Cancel", {em(7.0F), 0.0F}) || ImGui::IsKeyPressed(ImGuiKey_Escape);
     if (yes) asked_->act();
     if (yes || no) {
         asked_.reset();

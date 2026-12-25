@@ -13,22 +13,20 @@ namespace {
 
 constexpr std::array kKinds{audio::PttKind::Vox, audio::PttKind::SerialRts,
                             audio::PttKind::SerialDtr, audio::PttKind::Cat};
-constexpr const char* kQuestion = "Test the radio?";
+constexpr const char* kQuestion = "Test PTT";
 
 void commands(OperatorSettings& draft, const OperatorSettings& usual,
               std::optional<double> slowest_ms) {
-    const double first = firstCommandMs(draft.ptt.kind);
-    const std::string assumed = "Usually " + numberText(first, 0) + " ms";
-    formTime("Keying command takes", draft.command_latency_ms, first, assumed.c_str());
+    formTime("PTT Command Time", draft.command_latency_ms, firstCommandMs(draft.ptt.kind));
     if (slowest_ms) {
         formLabel("");
-        quietText("The slowest one so far took " + numberText(*slowest_ms, 0) + " ms");
+        quietText("Slowest measured: " + numberText(*slowest_ms, 0) + " ms");
     }
-    formTime("Radio's switching time", draft.tx_delay_ms, usual.tx_delay_ms);
-    formTime("Keyed after the audio", draft.ptt_tail_ms, usual.ptt_tail_ms);
+    formTime("PTT Delay", draft.tx_delay_ms, usual.tx_delay_ms);
+    formTime("PTT Tail", draft.ptt_tail_ms, usual.ptt_tail_ms);
 }
 
-// Whether those under Timing are all at their defaults.
+// Whether those under Advanced are all at their defaults.
 bool usualTimes(const OperatorSettings& settings) {
     const OperatorSettings usual;
     const bool keyed = settings.ptt.kind == audio::PttKind::Vox
@@ -42,10 +40,9 @@ bool usualTimes(const OperatorSettings& settings) {
 
 // Why there is nothing to test now; empty: there is.
 std::string whyNoTest(const OperatorSettings& draft, const StationSnapshot& now) {
-    if (draft.ptt.kind == audio::PttKind::Vox)
-        return "Only sound keys a radio on VOX: there is no command to test";
-    if (now.power == Power::Testing) return "A test is under way";
-    if (now.may_transmit) return "See first that the radio does not transmit";
+    if (draft.ptt.kind == audio::PttKind::Vox) return "VOX has no PTT command to test.";
+    if (now.power == Power::Testing) return "Test in progress.";
+    if (now.may_transmit) return "Confirm first that the radio is not transmitting.";
     return {};
 }
 
@@ -70,8 +67,8 @@ void RadioPage::open(const OperatorSettings& settings) {
 }
 
 void RadioPage::keying(OperatorSettings& draft, Desk& desk) {
-    formLabel("Radio keyed by");
-    ImGui::SetNextItemWidth(em(18.0F));
+    formLabel("PTT Method");
+    ImGui::SetNextItemWidth(em(8.0F));
     if (ImGui::BeginCombo("##kind", keyingText(draft.ptt.kind).c_str())) {
         for (const audio::PttKind kind : kKinds)
             if (ImGui::Selectable(keyingText(kind).c_str(), kind == draft.ptt.kind))
@@ -79,11 +76,10 @@ void RadioPage::keying(OperatorSettings& draft, Desk& desk) {
         ImGui::EndCombo();
     }
     ImGui::SameLine();
-    const std::string why = desk.inMonitor()
-                                ? "The monitor never transmits: go back to the station first."
-                                : whyNoTest(draft, desk.station().snapshot());
+    const std::string why = desk.inMonitor() ? "Not available in Monitor mode."
+                                             : whyNoTest(draft, desk.station().snapshot());
     ImGui::BeginDisabled(!why.empty());
-    const bool asked = ImGui::Button("Test");
+    const bool asked = ImGui::Button("Test PTT");
     ImGui::EndDisabled();
     if (!why.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("%s", why.c_str());
@@ -99,8 +95,7 @@ void RadioPage::ask(const OperatorSettings& draft, Desk& desk) {
         return;
     ImGui::PushTextWrapPos(0.0F);
     ImGui::TextUnformatted(
-        "The radio will transmit for a moment: watch it. Is a dummy load or an antenna "
-        "connected?");
+        "The radio will transmit briefly. Is a dummy load or an antenna connected?");
     ImGui::PopTextWrapPos();
     if (ImGui::Button("Transmit", {em(7.0F), 0.0F})) {
         refusal_.clear();
@@ -120,7 +115,7 @@ void RadioPage::test(const OperatorSettings& draft, Desk& desk) {
     std::string text = refusal_;
     ImVec4 as = colour::kBad;
     if (tested_ && station.snapshot().power == Power::Testing) {
-        text = "Testing the radio";
+        text = "Testing PTT";
         as = colour::kWaiting;
     } else if (tested_ && station.testResult()) {
         text = station.testResult()->text;
@@ -135,12 +130,12 @@ void RadioPage::test(const OperatorSettings& draft, Desk& desk) {
 
 void RadioPage::timing(OperatorSettings& draft, std::optional<double> slowest_ms) {
     const OperatorSettings usual;
-    if (!beginTiming("keying times", times_)) return;
+    if (!beginAdvanced("keying times", times_)) return;
     if (draft.ptt.kind == audio::PttKind::Vox)
-        formTime("VOX attack", draft.vox_attack_ms, usual.vox_attack_ms);
+        formTime("VOX Delay", draft.vox_attack_ms, usual.vox_attack_ms);
     else
         commands(draft, usual, slowest_ms);
-    formTime("Receiver's recovery", draft.rx_recovery_ms, usual.rx_recovery_ms);
+    formTime("RX Recovery", draft.rx_recovery_ms, usual.rx_recovery_ms);
     drawCatLines(draft);
     endForm();
 }
@@ -151,7 +146,7 @@ void RadioPage::draw(OperatorSettings& draft, const std::vector<std::string>& po
         test(draft, desk);
         // As the radio's own menu has it, so not among the times left alone.
         if (draft.ptt.kind == audio::PttKind::Vox)
-            formTime("VOX hang", draft.vox_hang_ms, OperatorSettings{}.vox_hang_ms);
+            formTime("VOX Hang", draft.vox_hang_ms, OperatorSettings{}.vox_hang_ms);
         chooser_.draw(draft, ports);
         endForm();
     }
