@@ -136,6 +136,10 @@ row, since a VOX radio may still hang, set `RadioState::alarm`, which a frontend
 else. For a radio it cannot ask Hamlib answers with what it last sent itself: `RadioModel::tells_ptt`
 is false there, no reading is given, and only a release that was taken counts.
 
+**`RadioState::receives`** is the other certainty: the radio said twice in a row that it receives,
+since it was last connected, keyed or released. One reading, or the lack of an alarm, is no word of
+it.
+
 **A release that was not taken** leaves a radio that may be transmitting. The alarm says so until a
 release is taken or two readings in a row say that the radio receives, whatever else it answers in
 between, and no frequency or mode is set before that. The operator's word that the radio is unkeyed

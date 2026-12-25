@@ -152,9 +152,11 @@ std::string FakeRigctld::answerTo(const std::string& line) {
         if (asked > 1 && !knows_inputs) return "RPRT -1\n";
         if (key && refuses_key) return "RPRT -9\n";
         keyed = key;
+        if (key && sticks_at_key) stuck = true;
         ptt = asked;
         return key && dies_at_key ? std::string() : kDone;
     }
+    ptt_reads += line == "t" ? 1 : 0;
     reads += line == "f" || line == "m" || line == "t";
     if (line == "t") return (keyed && !muted) || stuck ? "1\n" : "0\n";
     if (line == "f") return std::to_string(hz.load()) + "\n";

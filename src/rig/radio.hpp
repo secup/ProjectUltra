@@ -36,6 +36,9 @@ struct RadioState {
     // Not empty: the radio transmits though it was released, or may, since a release was not taken.
     // To be shown over everything else.
     std::string alarm{};
+    // It said so twice in a row since it was last keyed, released or connected. False for a radio
+    // that cannot be asked.
+    bool receives = false;
     std::string warning{};  // what this radio's settings ask of its own menu, as long as it is open
 };
 

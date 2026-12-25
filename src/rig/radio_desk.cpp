@@ -184,6 +184,11 @@ void RadioDesk::answer(const RadioStep& step, const RadioAnswer& got, Clock::tim
         wanted_ = {{.kind = Kind::ReadFrequency}, {.kind = Kind::ReadMode}};
 }
 
+void RadioDesk::keying() {
+    const std::scoped_lock lock(mutex_);
+    receives_ = 0;
+}
+
 void RadioDesk::keyed(const KeyOutcome& got) {
     const std::scoped_lock lock(mutex_);
     if (got.opened) openedAgain(true);
@@ -232,6 +237,7 @@ RadioState RadioDesk::state(Clock::time_point now) const {
     const std::scoped_lock lock(mutex_);
     RadioState seen = known_;
     seen.busy = busy();
+    seen.receives = known_.connected && receives_ >= kSure;
     for (const std::string* fault : {&link_fault_, &release_fault_, &wish_fault_, &key_fault_})
         if (seen.error.empty()) seen.error = *fault;
     if (seen.alarm.empty() && !release_fault_.empty()) seen.alarm = kReleaseUnconfirmed;
