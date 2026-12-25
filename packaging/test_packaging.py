@@ -44,6 +44,7 @@ class Packaging(unittest.TestCase):
     def test_every_library_has_its_licence_and_an_unknown_one_is_refused(self):
         bundled = [path.name for path in self.package.glob("*.dll")]
         parts.write(self.package, "1.0", "windows", bundled, "Windows")
+        self.assertIn("MIT License", (self.package / "LICENSE.txt").read_text(encoding="utf-8"))
         for part in map(parts.part_of, bundled):
             for text in part.texts:
                 self.assertGreater((self.package / "licences" / text).stat().st_size, 500)

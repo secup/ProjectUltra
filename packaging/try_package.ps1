@@ -36,7 +36,7 @@ Test-Program 'Yaesu FT-891' 'station_live.exe' '--radios'
 Test-Program '' 'station_live.exe' '--self-test'
 Test-Program '' 'ultra_gui.exe' '--self-test'
 if ($Window) { Test-Program '' 'ultra_gui.exe' '--check-window' }
-foreach ($file in 'GUIDE.txt', 'licences\LGPL-2.1.txt') {
-    if (-not (Test-Path "$package\$file")) { throw "$file is missing" }
+foreach ($file in 'GUIDE.txt', 'LICENSE.txt', 'licences\LGPL-2.1.txt') {
+    if (-not (Get-Content -Raw "$package\$file")) { throw "$file is empty" }
 }
 Write-Output 'The package runs.'

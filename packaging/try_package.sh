@@ -51,6 +51,10 @@ try "" ultra_gui --self-test
 if [ "${2:-}" = --window ]; then
     try "" ultra_gui --check-window
 fi
-test -s "$package/GUIDE.txt"
-test -s "$package/licences/LGPL-2.1.txt"
+for file in GUIDE.txt LICENSE.txt licences/LGPL-2.1.txt; do
+    if [ ! -s "$package/$file" ]; then
+        echo "FAILED  $file is missing or empty"
+        exit 1
+    fi
+done
 echo "The package runs."

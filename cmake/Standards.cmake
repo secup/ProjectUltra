@@ -35,6 +35,10 @@ function(ultra_apply_standards target)
   else()
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion
                                              -Werror)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 13)
+      # gcc 12 takes "text" + std::string for overlapping memory (its bug 105651): only a warning.
+      target_compile_options(${target} PRIVATE -Wno-error=restrict)
+    endif()
     if(ULTRA_HAS_DESIGNATED_FIELD_CHECK)
       target_compile_options(${target} PRIVATE -Wmissing-designated-field-initializers)
     endif()

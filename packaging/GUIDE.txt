@@ -141,4 +141,5 @@ macOS in ProjectUltra.app/Contents/MacOS, started from Terminal.
   station_live --radios      the radios Hamlib knows, with their numbers
   station_live --self-test   a check that needs no radio
 
-PARTS.txt and the licences folder name the work of others in this package.
+ProjectUltra is under the MIT licence (LICENSE.txt). PARTS.txt and the licences
+folder name the work of others in this package.

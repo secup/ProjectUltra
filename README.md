@@ -313,12 +313,11 @@ written ([engine.md](docs/design/engine.md#the-expected-time); Windows); a front
 warning on a large file at a low SNR. The TNC's stream (unknown size, typed text)
 goes in compressed chunks, after a short wait to batch keystrokes (Windows).
 
-- Packages with everything included ([packaging](packaging/README.md)): the macOS one is built and
-  tried. Left: `--window` in the workflow's tries on macOS and Windows once the window knows
-  `--check-window`, the first run of the packages workflow (Windows, Linux, Raspberry Pi and the pinned
-  libraries are untried), a try on an operator's own computer, the host interface's program, CAT in
-  the operator's guide once the window has it, a licence for v2 itself, which it still lacks, and an
-  icon.
+- Packages with everything included ([packaging](packaging/README.md)): those for macOS and Windows
+  are built and tried by the packages workflow. Left: the Linux and Raspberry Pi ones, `--window` in
+  the workflow's tries on macOS and Windows once the window knows `--check-window`, a try on an
+  operator's own computer, the host interface's program, CAT in the operator's guide once the window
+  has it, and an icon.
 - Built: the library every frontend shares (docs/design/app.md): the operator's settings and their
   file, the station's controller, the contact log. Left on it: PTT by CAT or RTS/DTR, an incoming
   caller's name, transfer progress and the expected time.

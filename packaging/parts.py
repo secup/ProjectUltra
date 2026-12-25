@@ -1,4 +1,4 @@
-"""Whose work is in a package: PARTS.txt and licences/."""
+"""Whose work is in a package: PARTS.txt, LICENSE.txt and licences/."""
 
 import shutil
 import zipfile
@@ -73,7 +73,8 @@ def write(package, version, system, bundled, needs):
     used = list(dict.fromkeys([*BUILT_IN, *map(part_of, bundled)]))
     folder = package / "licences"
     folder.mkdir()
-    lines = [f"ProjectUltra {version}, for {needs}.", "", "It contains the work of others:", ""]
+    lines = [f"ProjectUltra {version}, for {needs}.", "",
+             "Its own licence is LICENSE.txt. It contains the work of others:", ""]
     for part in used:
         lines.append(f"- {part.name}: {part.licence} ({', '.join(part.texts)}). {part.source}")
         for text in part.texts:
@@ -83,7 +84,5 @@ def write(package, version, system, bundled, needs):
     if system == "macos":
         lines += ["They are in ProjectUltra.app/Contents/Frameworks. After replacing one, sign again:",
                   "  codesign --force --deep --sign - ProjectUltra.app"]
-    own = ROOT / "LICENSE"
-    if own.is_file():
-        shutil.copy(own, folder / "ProjectUltra.txt")
+    shutil.copy(ROOT / "LICENSE", package / "LICENSE.txt")
     (package / "PARTS.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
