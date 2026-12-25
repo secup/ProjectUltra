@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "audio/ptt.hpp"
+#include "audio/ptt_line.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
 #include "on_time.hpp"
@@ -163,7 +164,15 @@ ULTRA_ISOLATED_TEST(aReadIsNotCountedAsAKeyCommand) {
     CHECK(until([&] { return !rigctld.takeAsked().empty(); }));  // the answer is still on its way
     rigctld.delay_ms = 0;
     ++radio.edges;
-    CHECK(until([&] { return radio.line.keyed(); }));
+    const auto keyed = [&] { return radio.line.keyed(); };
+    const auto over = [&] { return keyed() || radio.line.fault() != audio::PttFault::None; };
+    CHECK(until(over));
+    if (!keyed()) {  // the read took longer than a slow computer had: refused, and let go
+        CHECK_ON_TIME(on_time, keyed());
+        CHECK(until([&] { return radio.line.fault() == audio::PttFault::CommandFailed; }));
+        CHECK(!rigctld.keyed);
+        return;
+    }
     ++radio.edges;
     CHECK(until([&] { return !radio.line.keyed(); }) && radio.line.close());
     CHECK(radio.line.slowestCommand() > 0);

@@ -150,6 +150,22 @@ ULTRA_TEST(theInputIsChosenOnlyWhereTheRadioCan) {
     CHECK(!lines && lines.error.find("CAT does not key") != std::string::npos);
 }
 
+// One slower than a connection first waits for: the release still gets through, by more patience.
+ULTRA_TEST(aSlowFarEndIsReleasedOverANewConnection) {
+    FakeRigctld rigctld;
+    const Opened net(rigctldAt(rigctld.port()));
+    CHECK(static_cast<bool>(net));
+    if (!net) return;
+    rigctld.dies_at_key = true;
+    CHECK(!net.keying().set(true) && rigctld.keyed);
+    rigctld.dies_at_key = false;
+    rigctld.delay_ms = 300;
+    bool released = false;
+    for (int turn = 0; !released && turn < 20; ++turn)
+        released = net.keying().set(false);
+    CHECK(released && !rigctld.keyed);
+}
+
 ULTRA_TEST(aRefusedKeyUpIsReportedAndTheConnectionKept) {
     FakeRigctld rigctld;
     const Opened net(rigctldAt(rigctld.port()));

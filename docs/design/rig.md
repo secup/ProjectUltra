@@ -95,8 +95,10 @@ and what comes of it. The clock is judged only where a sleep of 10 ms ends less 
 through the test (`tests/on_time.hpp`).
 
 **Not bounded by this:** a new connection asks about six things in turn, 200 ms each at most. A
-rigctld that answers each in over 150 ms takes up to 1.3 s to connect again. That happens only after
-a failure, with the warning already standing, and the release follows. A serial port that is no
+rigctld that answers each in over 150 ms takes up to 1.3 s to connect again. One that takes longer
+than 200 ms fails that connection, and each further try to release the radio waits twice as long, up
+to the 1 s an answer that the first connection had (`aSlowFarEndIsReleasedOverANewConnection`). That
+happens only after a failure, with the warning already standing, and the release follows. A serial port that is no
 longer there costs 0.5 s on macOS and Linux, where Hamlib tries it once more, and nothing on
 Windows. One that is there and cannot be opened, as when another program holds it, costs up to 2 s
 on macOS and Linux; on Windows only one that fails between its two openings does. A serial radio's

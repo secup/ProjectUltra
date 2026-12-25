@@ -104,10 +104,11 @@ class RadioSwitch : public audio::PttSwitch {
         const std::scoped_lock lock(radio_->link_mutex_);
         HamlibLink& link = *radio_->link_;
         const auto asked = Clock::now();
-        const bool opened = !link.isOpen() && link.open(kAnswerConnecting);
+        const bool opened = !link.isOpen() && reopen(link, keyed);
         const auto sent = Clock::now();
         const bool done = link.isOpen() && sent - asked < kConnectedInTime && link.key(keyed);
         radio_->key_took_ = Clock::now() - sent;
+        if (done) patience_ = kAnswerConnecting;
         radio_->desk_->keyed({.keyed = keyed,
                               .done = done,
                               .connected = link.isOpen(),
@@ -125,9 +126,18 @@ class RadioSwitch : public audio::PttSwitch {
     }
 
    private:
+    // A release waits longer at each connection that fails, up to what the first one was given: a
+    // far end that slow has to get it all the same, and the warning stands meanwhile.
+    bool reopen(HamlibLink& link, bool keyed) {
+        const bool opened = link.open(keyed ? kAnswerConnecting : patience_);
+        if (!opened && !keyed) patience_ = std::min(2 * patience_, kAnswerAtFirst);
+        return opened;
+    }
+
     std::shared_ptr<Radio> radio_;
     std::unique_ptr<audio::PttSwitch> beside_;
     bool keys_;
+    std::chrono::milliseconds patience_ = kAnswerConnecting;
 };
 
 Radio::Radio(std::unique_ptr<RadioDesk> desk, std::unique_ptr<HamlibLink> link, bool tells_keyed)
