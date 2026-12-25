@@ -117,6 +117,8 @@ const char* kindName(engine::StationEventKind kind) {
             return "DutyCleared";
         case engine::StationEventKind::KeyDownTooLong:
             return "KeyDownTooLong";
+        case engine::StationEventKind::IdentSettled:
+            return "IdentSettled";
     }
     return "?";
 }
@@ -162,6 +164,8 @@ struct Watch {
             std::cout << ": " << event.work.reads << " reads, " << event.work.rereads << " rereads";
         if (event.kind == Kind::DutyExceeded || event.kind == Kind::DutyCleared)
             std::cout << ": duty " << std::lround(event.duty * 100.0) << " % over the window";
+        if (event.kind == Kind::IdentSettled)
+            std::cout << (event.ident_owed ? ": the callsign is still owed" : ": none is owed");
         if (event.kind == Kind::KeyDownTooLong)
             std::cout << ": " << static_cast<double>(event.key_down) / 48000.0 << " s on the air";
         std::cout << "\n" << std::flush;
@@ -244,8 +248,7 @@ int live(const Plan& plan) {
         std::cerr << "station_live: " << error << "\n";
         return 1;
     }
-    if (!plan.station.station.listen_first)
-        std::cout << "Listening before a call is off.\n";
+    if (!plan.station.station.listen_first) std::cout << "Listening before a call is off.\n";
     if (plan.call) (void)station.core.call(*plan.call, 1, plan.keep_open);
     Watch watch;
     const bool ran = runFor(*radio, station.core, watch, plan.seconds);

@@ -203,6 +203,7 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
     }
     flushFiles(from);
     emitCallEvents(from);
+    tellIdentSettled(from);
     publishStatus();
 }
 

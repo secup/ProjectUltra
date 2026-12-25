@@ -104,4 +104,14 @@ struct PeerQueue {
 // behind it wait too.
 inline constexpr SampleTime kHeldJob = std::numeric_limits<SampleTime>::max() / 4;
 
+// The accepted dial's batch: its callsign's first `items` queued, taken only as the caller's setup
+// installs the sender. A dial that ends first leaves them queued, in order. A sender of first
+// bursts leaves `batch` here until it is answered, for the Connect that may follow.
+struct Dialled {
+    wire::Callsign peer;
+    std::size_t items = 0;
+    std::optional<link::PreparedBatch> batch = std::nullopt;
+    std::uint32_t number = 0;  // the frontend's
+};
+
 }  // namespace ultra::engine

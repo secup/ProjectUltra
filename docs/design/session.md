@@ -630,7 +630,8 @@ call addresses and the sequence. The public frame does not authenticate its send
   operator can send it (`sendOwedIdent()`) or name the station by voice or key, and the station's
   next Connect, ConnectAck or Ident clears it as always. Asked for, it is a key-down of its own,
   once the peer hears again and no frame is being heard, both judged as it keys, never into a
-  call; after a minute without its chance, stopped again, or cut short, it stays owed.
+  call; after a minute without its chance, stopped again, or cut short, it stays owed. The
+  station's IdentSettled event tells the frontend which, once the wish is over.
   - **The peer** is told nothing. It frees itself at link lost, 180 s after the last it heard, on
     every band and rung: at most one key-down more (20.5 s) where a burst of its own is on the air
     then. Whatever it still sends meanwhile gets no answer.

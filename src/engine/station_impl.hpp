@@ -125,6 +125,7 @@ struct StationCore::Impl {
     bool leaveCall();
     void abortCall(std::uint32_t cut);
     void keyWishedIdent(SampleTime take_until);
+    void tellIdentSettled(SampleTime at);
     session::CallClose lostCallClose();
     void releaseTeardown(const KeyedJob& job, const audio::KeyDownReport& report);
     void takeReports(SampleTime from);
@@ -246,15 +247,6 @@ struct StationCore::Impl {
     // exactly the bytes it announced, through retries and short-to-long fallback.
     std::optional<link::FileStream> pending_file;
     std::deque<PeerQueue> queues;
-    // The accepted dial's batch: its callsign's first `items` queued, taken only as the caller's
-    // setup installs the sender. A dial that ends first leaves them queued, in order. A sender of
-    // first bursts leaves `batch` here until it is answered, for the Connect that may follow.
-    struct Dialled {
-        wire::Callsign peer;
-        std::size_t items = 0;
-        std::optional<link::PreparedBatch> batch = std::nullopt;
-        std::uint32_t number = 0;  // the frontend's
-    };
     std::optional<Dialled> dialled;
     // The batch of a later turn than the call's first, frozen when that turn began: each attempt
     // of its grant sends it from its start.
@@ -288,6 +280,7 @@ struct StationCore::Impl {
     };
     std::optional<HeldTeardown> held_teardown;
     std::optional<SampleTime> ident_wished_until;  // sendOwedIdent()'s, until it is queued
+    bool ident_asked = false;                      // and until its IdentSettled
     FrequencyWatch watch;
     bool call_anyway = false;       // the operator's word on the call being placed
     std::uint32_t aborted_cut = 0;  // the last abort carried out (Playout::cut)
