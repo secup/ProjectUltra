@@ -75,6 +75,7 @@ int takeModel(const rig_model_t model, rig_ptr_t into) {
          .tcp_port = tcpPortOf(model),
          .unusable = whyUnusable(model),
          .chooses_audio = rig_get_caps_int(model, RIG_CAPS_PTT_TYPE) == RIG_PTT_RIG_MICDATA,
+         .tells_ptt = rig_get_function_ptr(model, RIG_FUNCTION_GET_PTT) != nullptr,
          .keys_by_cat = keysByCat(model)});
     return 1;  // go on to the next
 }

@@ -10,23 +10,18 @@ namespace ultra::app::gui {
 
 namespace {
 
-// What the radio says of itself is more than that it does not answer.
+// The radio's own words where it has some: they say more than that its switch does not answer.
 const char* headingOf(const StationSnapshot& now) {
-    return now.says_it_transmits ? rig::kStuckOnAir : "Unkey the radio by hand";
+    return now.alarm.empty() ? "Unkey the radio by hand" : now.alarm.c_str();
 }
 
-const char* whyOf(const StationSnapshot& now) {
-    if (now.says_it_transmits)
-        return now.power == Power::Off ? "It was released, and says that it still transmits. See "
-                                         "that it does not, then "
-                                         "confirm it here."
-                                       : "It was released, and says that it still transmits.";
-    return now.power == Power::Off
-               ? "It may still be transmitting: it never answered the command that releases it. "
-                 "See "
-                 "that it is not, then confirm it here."
-               : "It may be transmitting: it does not answer the command that releases it. The "
-                 "station goes on trying.";
+std::string whyOf(const StationSnapshot& now) {
+    const bool off = now.power == Power::Off;
+    const std::string then = off ? " See that it does not transmit, then confirm it here."
+                                 : " The station goes on asking it.";
+    return (now.alarm == rig::kStuckOnAir ? "It was released, and says that it still transmits."
+                                          : "It never answered the command that releases it.") +
+           then;
 }
 
 constexpr ImVec4 kUnkeyBack{0.85F, 0.10F, 0.08F, 1.0F};
@@ -53,7 +48,7 @@ void drawKeyedRadio(Desk& desk, const StationSnapshot& now) {
         ImGui::PopFont();
         const bool off = now.power == Power::Off;
         ImGui::PushTextWrapPos(0.0F);
-        ImGui::TextUnformatted(whyOf(now));
+        ImGui::TextUnformatted(whyOf(now).c_str());
         if (off && desk.closing()) ImGui::TextUnformatted("The window stays open until then.");
         ImGui::PopTextWrapPos();
         if (off && ImGui::Button("The radio is not transmitting")) desk.radioIsReleased();

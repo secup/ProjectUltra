@@ -21,7 +21,8 @@ constexpr auto kLongestWait = std::chrono::seconds(3);
 
 bool StationController::reachRadio(const StationPlan& plan, std::function<rig::RadioUse()> use,
                                    std::string& error) {
-    const auto reach = [radio = radio_.get(), machine = machine_, plan, use = std::move(use)] {
+    const auto reach = [radio = radio_.get(), machine = machine_, plan = plan,
+                        use = std::move(use)] {
         std::string why;
         const bool reached = radio->connect(machine, plan, use, why);
         return reached ? std::string{} : why;
@@ -98,15 +99,15 @@ bool StationController::lookAtRadio() {
 
 void StationController::readRadio() {
     snapshot_.radio.reset();
-    if (rig::Radio* const cat = radio_->cat()) snapshot_.radio = cat->state();
-    snapshot_.says_it_transmits = snapshot_.radio && !snapshot_.radio->alarm.empty();
-    snapshot_.may_transmit = radio_->mayTransmit() || snapshot_.says_it_transmits;
+    if (const rig::Radio* const cat = radio_->cat()) snapshot_.radio = cat->state();
+    snapshot_.alarm = snapshot_.radio ? snapshot_.radio->alarm : std::string{};
+    snapshot_.may_transmit = radio_->mayTransmit() || !snapshot_.alarm.empty();
 }
 
 void StationController::radioIsReleased() {
     if (station_) return;
     snapshot_.may_transmit = false;
-    snapshot_.says_it_transmits = false;
+    snapshot_.alarm.clear();
 }
 
 // Once its last command is done, which a call would wait for in the middle of its first answer.
@@ -145,6 +146,8 @@ bool StationController::tuneRadio(std::optional<std::int64_t> frequency_hz, cons
         error = "the radio can be tuned once the station is on";
     else if (cat == nullptr)
         error = "no radio is on CAT";
+    else if (snapshot_.may_transmit)
+        error = "the radio may be transmitting: unkey it by hand first";
     else if (snapshot_.call.phase != CallPhase::Idle || !cat->tune(frequency_hz, mode))
         error = "the radio can be tuned only while no call is up or coming in";
     else {
@@ -181,8 +184,8 @@ void StationController::lookAtTest() {
     if (!result) return;
     test_.reset();
     snapshot_.power = Power::Off;
-    snapshot_.may_transmit = result->may_transmit || result->says_it_transmits;
-    snapshot_.says_it_transmits = result->says_it_transmits;
+    snapshot_.may_transmit = result->may_transmit;
+    snapshot_.alarm = result->alarm;
     test_result_ = std::move(result);
 }
 

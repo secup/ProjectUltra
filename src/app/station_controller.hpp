@@ -51,7 +51,7 @@ struct StationSnapshot {
     // all else. It stands past the station's end: then only the operator's word ends it
     // (radioIsReleased), and no station starts before that.
     bool may_transmit = false;
-    bool says_it_transmits = false;  // and it was released: the radio itself reports so
+    std::string alarm;  // the radio's own words for that, by CAT; empty: its switch alone says it
     // What the radio on CAT says, as it last did; none without one, or before it was reached.
     std::optional<rig::RadioState> radio;
     bool waits_for_radio = false;              // a call, until the radio has finished what it does

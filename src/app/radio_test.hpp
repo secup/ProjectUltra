@@ -21,8 +21,8 @@ inline constexpr SampleTime kLongestTest = samplesFromMs(900);
 struct RadioTestResult {
     std::string text;           // what happened and what the radio says of itself, in sentences
     bool good = false;          // keyed and released
-    bool may_transmit = false;  // no release got through
-    bool says_it_transmits = false;  // released, but the radio reports that it transmits
+    bool may_transmit = false;  // no release got through, or the radio says so
+    std::string alarm{};        // in the radio's own words (rig::RadioState::alarm)
 };
 
 class RadioTest {

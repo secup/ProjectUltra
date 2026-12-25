@@ -19,9 +19,9 @@ const RadioTestResult& finished(StationController& station) {
         station.update();
         return station.snapshot().power == Power::Off;
     }));
-    static const RadioTestResult kNone;
+    static const RadioTestResult none;
     CHECK(station.testResult().has_value());
-    return station.testResult() ? *station.testResult() : kNone;
+    return station.testResult() ? *station.testResult() : none;
 }
 
 bool says(const std::string& text, const char* what) {
@@ -42,7 +42,7 @@ ULTRA_TEST(theTestKeysTheRadioForAMomentAndTellsWhatItSays) {
     CHECK(within(10.0, [&on] { return !on.rigctld.keyed; }));
     CHECK(Clock::now() - keyed < std::chrono::seconds(1));
     const RadioTestResult& result = finished(on.station);
-    CHECK(result.good && !result.may_transmit && !result.says_it_transmits);
+    CHECK(result.good && !result.may_transmit);
     CHECK(says(result.text, "keyed and released") && says(result.text, "7.074.000 MHz"));
     CHECK(!on.rigctld.keyed && on.station.snapshot().power == Power::Off);
     CHECK(on.turnOn());
@@ -53,8 +53,8 @@ ULTRA_TEST(aRadioThatStaysOnTheAirAfterItsTestIsSaid) {
     on.rigctld.stuck = true;
     CHECK(on.station.testRadio(on.station.settings(), on.error));
     const RadioTestResult& result = finished(on.station);
-    CHECK(!result.good && result.says_it_transmits);
-    CHECK(on.station.snapshot().may_transmit && on.station.snapshot().says_it_transmits);
+    CHECK(!result.good && result.alarm == rig::kStuckOnAir);
+    CHECK(on.station.snapshot().may_transmit && !on.station.snapshot().alarm.empty());
     CHECK(!on.station.testRadio(on.station.settings(), on.error));
     on.station.radioIsReleased();
     CHECK(!on.station.snapshot().may_transmit);
@@ -64,10 +64,10 @@ ULTRA_TEST(aTestThatCannotKeySaysWhy) {
     CatStation on;
     on.rigctld.refuses_key = true;
     CHECK(on.station.testRadio(on.station.settings(), on.error));
-    CHECK(!finished(on.station).good && !on.station.testResult()->text.empty());
+    CHECK(!finished(on.station).good && !finished(on.station).text.empty());
     on.rigctld.silent = true;
     CHECK(on.station.testRadio(on.station.settings(), on.error));
-    CHECK(!finished(on.station).good && !on.station.testResult()->text.empty());
+    CHECK(!finished(on.station).good && !finished(on.station).text.empty());
     CHECK(!on.rigctld.keyed);
 }
 
@@ -109,14 +109,14 @@ ULTRA_TEST(hamlibsDummyRadioPassesTheTest) {
 // A serial line cannot tell whether the radio followed it, and the test does not claim so.
 ULTRA_TEST(aLinesTestLeavesTheRadioToTheOperator) {
     struct Line final : audio::PttSwitch {
-        explicit Line(std::atomic<int>& ups) : ups_(ups) {}
+        explicit Line(std::atomic<int>& ups) : count(ups) {}
         bool set(bool keyed) override {
-            ups_ += keyed ? 1 : 0;
-            up_ = keyed;
+            count += keyed ? 1 : 0;
+            up = keyed;
             return true;
         }
-        std::atomic<int>& ups_;
-        bool up_ = false;
+        std::atomic<int>& count;
+        bool up = false;
     };
     std::atomic<int> ups{0};
     SimulatedComputer computer(1);

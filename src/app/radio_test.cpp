@@ -9,6 +9,7 @@
 #include "app/frequency.hpp"
 #include "app/radio.hpp"
 #include "app/words.hpp"
+#include "rig/radio_models.hpp"
 
 namespace ultra::app {
 
@@ -63,10 +64,10 @@ bool lookAt(rig::Radio& radio) {
            waitUntil(until, [&radio] { return !radio.state().busy; });
 }
 
-std::string whatItSays(const rig::RadioState& radio) {
+std::string whatItSays(const rig::RadioState& radio, bool tells_ptt) {
+    if (!radio.alarm.empty()) return radio.alarm;
     if (!radio.error.empty()) return sentence(radio.error);
-    if (!radio.alarm.empty()) return "The radio itself says that it still transmits.";
-    std::string text = "The radio says that it receives";
+    std::string text = tells_ptt ? "It says that it receives" : "It is";
     if (radio.frequency_hz) text += " on " + frequencyText(*radio.frequency_hz) + " MHz";
     if (!radio.mode.empty()) text += ", " + modeText(radio.mode);
     return text + ".";
@@ -108,24 +109,27 @@ RadioTestResult run(Machine machine, StationPlan plan, const std::atomic<bool>& 
     else
         result.text =
             sentence(fault.empty() ? "the radio took too long to answer, and was released" : fault);
-    // Twice: one answer that it transmits may still be of the moment before.
-    if (rig::Radio* const cat = radio->cat(); cat != nullptr && !radio->mayTransmit()) {
+    if (rig::Radio* const cat = radio->cat(); cat != nullptr && plan.radio) {
+        // Twice: one answer that it transmits may still be of the moment before.
         if (lookAt(*cat) && !cat->state().alarm.empty()) (void)lookAt(*cat);
         const rig::RadioState says = cat->state();
-        result.text += " " + whatItSays(says);
-        result.says_it_transmits = !says.alarm.empty();
+        const rig::RadioModel* const model = rig::findRadioModel(plan.radio->model);
+        if (says.frequency_hz || !says.alarm.empty() || !says.error.empty())
+            result.text += " " + whatItSays(says, model != nullptr && model->tells_ptt);
+        result.alarm = says.alarm;
     }
     radio->stop();
-    result.may_transmit = radio->mayTransmit();
-    result.good = result.good && !result.may_transmit && !result.says_it_transmits;
+    result.may_transmit = radio->mayTransmit() || !result.alarm.empty();
+    result.good = result.good && !result.may_transmit;
     return result;
 }
 
 }  // namespace
 
 RadioTest::RadioTest(const Machine& machine, const StationPlan& plan)
-    : running_(std::async(std::launch::async,
-                          [this, machine, plan] { return run(machine, plan, cancelled_); })) {}
+    : running_(std::async(std::launch::async, [this, machine = machine, plan = plan] {
+          return run(machine, plan, cancelled_);
+      })) {}
 
 RadioTest::~RadioTest() {
     cancel();

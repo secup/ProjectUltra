@@ -206,10 +206,12 @@ that come into use. Every value must still parse when the file is read.
   nothing else ends it, neither other settings nor closing the window again, which stays open and
   says why. No station starts before that, on this radio or another. A start that fails says the
   same of a switch that did not answer.
-- **A radio that says it transmits though it was released** (`rig::RadioState::alarm`) raises the same
-  warning, with `says_it_transmits` and in the radio's own words. Its switch answers, so the station
-  stays on, but places no call; the warning ends when the radio says that it receives. Once the
-  station is off, only the operator's word ends it, as above.
+- **A radio on CAT warns by itself too** (`rig::RadioState::alarm`): it says that it transmits though
+  it was released, or it did not take a release. That raises the same `may_transmit`, with the radio's
+  words in `alarm`, and ends when the radio has shown otherwise. As long as its switch answers, the
+  station stays on, but places no call and does not tune. Once it is off, only the operator's word
+  ends the warning, as above. A radio that cannot be asked whether it transmits can only warn of a
+  release it did not take: its page says so, and to set the radio's time-out timer.
 - **Any other fault** of the switch turns the station off, as a card's does, with the reason: the
   radio was released.
 - **How long a command takes** is assumed until measured: `slowest_command_ms` is the longest so far,

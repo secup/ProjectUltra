@@ -160,7 +160,7 @@ bool StationController::call(const std::string& to, std::string& error) {
     else if (snapshot_.call.phase != CallPhase::Idle)
         error = "a call is already up";
     else if (snapshot_.may_transmit)
-        error = "the radio is transmitting: unkey it by hand first";
+        error = "the radio may be transmitting: unkey it by hand first";
     else if (const std::string refused = outbox_.refusalOf(callsignText(*peer)); !refused.empty())
         error = refused;
     else

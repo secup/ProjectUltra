@@ -80,7 +80,7 @@ ULTRA_TEST(aRadioThatSaysItTransmitsIsShownUntilItDoesNot) {
     CHECK(on.turnOn());
     const auto says = [&on] {
         on.station.update();
-        return on.station.snapshot().says_it_transmits;
+        return !on.station.snapshot().alarm.empty();
     };
     CHECK(within(20.0, says));
     CHECK(on.station.snapshot().may_transmit && on.station.snapshot().power == Power::On);
@@ -94,7 +94,46 @@ ULTRA_TEST(aRadioThatSaysItTransmitsIsShownUntilItDoesNot) {
     CHECK(on.station.snapshot().power == Power::Off && on.station.snapshot().may_transmit);
     CHECK(!on.station.start(on.error));
     on.station.radioIsReleased();
-    CHECK(!on.station.snapshot().may_transmit && !on.station.snapshot().says_it_transmits);
+    CHECK(!on.station.snapshot().may_transmit && on.station.snapshot().alarm.empty());
+}
+
+namespace {
+
+// The radio falls silent on the air: its own alarm and its switch say so.
+void fallSilentOnTheAir(CatStation& on) {
+    CHECK(on.turnOn() && on.station.call("W1AW", on.error) && on.runUntilKeyed(true));
+    on.rigctld.silent = true;
+    CHECK(within(20.0, [&on] {
+        on.period();
+        return on.station.snapshot().alarm == rig::kReleaseUnconfirmed;
+    }));
+    CHECK(on.station.snapshot().may_transmit);
+    CHECK(!on.station.tuneRadio(7'103'000, "", on.error));
+}
+
+}  // namespace
+
+ULTRA_TEST(aReleaseThatWasNotTakenWarnsUntilOneIs) {
+    CatStation on;
+    fallSilentOnTheAir(on);
+    on.rigctld.silent = false;
+    CHECK(within(60.0, [&on] {
+        on.period();
+        return on.station.snapshot().power == Power::Off;
+    }));
+    CHECK(!on.station.snapshot().may_transmit && on.station.snapshot().alarm.empty());
+    CHECK(!on.rigctld.keyed);
+}
+
+ULTRA_TEST(aReleaseNeverTakenWarnsUntilTheOperatorSaysSo) {
+    CatStation on;
+    fallSilentOnTheAir(on);
+    on.station.stopAtOnce();
+    CHECK(on.station.snapshot().power == Power::Off && on.station.snapshot().may_transmit);
+    CHECK(!on.station.start(on.error) && on.station.configure(on.station.settings(), on.error));
+    CHECK(on.station.snapshot().may_transmit);
+    on.station.radioIsReleased();
+    CHECK(!on.station.snapshot().may_transmit && on.station.snapshot().alarm.empty());
 }
 
 ULTRA_TEST(aRadioThatFallsSilentIsShownWithItsLastFrequency) {
@@ -106,7 +145,8 @@ ULTRA_TEST(aRadioThatFallsSilentIsShownWithItsLastFrequency) {
         const auto& radio = on.station.snapshot().radio;
         return radio && !radio->error.empty() && !radio->live;
     }));
-    CHECK(on.station.snapshot().radio->frequency_hz == 7'074'000);
+    const auto& last = on.station.snapshot().radio;
+    CHECK(last && last->frequency_hz == 7'074'000);
     CHECK(!on.station.snapshot().may_transmit && on.station.snapshot().power == Power::On);
 }
 

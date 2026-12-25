@@ -8,6 +8,7 @@
 #include "app/gui/settings_faults.hpp"
 #include "app/gui/style.hpp"
 #include "pictures.hpp"
+#include "rig/radio_models.hpp"
 
 namespace ultra::app::gui {
 
@@ -139,6 +140,13 @@ void theFullPages(Pictures& pictures) {
     settings.command_latency_ms = 5000.0;
     theSettingsOf(pictures, settings, SettingsPage::Radio, "65-settings-radio-wrong");
     settings.command_latency_ms.reset();
+    // One that cannot be asked whether it transmits, with every row there is.
+    for (const rig::RadioModel& model : rig::radioModels())
+        if (model.port == rig::RadioPort::Serial && model.unusable.empty() && model.keys_by_cat &&
+            !model.tells_ptt)
+            settings.radio = std::to_string(model.number);
+    CHECK(!rig::findRadioModel(std::stoi(settings.radio))->tells_ptt);
+    theSettingsOf(pictures, settings, SettingsPage::Radio, "72-settings-cannot-tell");
     settings.radio = "2";
     settings.ptt.port = "shack:4532";
     settings.cat_lines.clear();

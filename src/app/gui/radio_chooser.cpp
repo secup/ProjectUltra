@@ -164,6 +164,10 @@ void RadioChooser::draw(OperatorSettings& draft, const std::vector<std::string>&
         case rig::RadioPort::None:
             break;
     }
+    if (draft.ptt.kind == audio::PttKind::Cat && !radio->tells_ptt) {
+        formLabel("");
+        quietText("It cannot say whether it transmits: set its own time-out timer.");
+    }
     if (draft.ptt.kind == audio::PttKind::Cat && radio->chooses_audio)
         choose("Sends sound from", draft.keying_audio, kInputs, rig::kKeyingAudioHelp);
 }

@@ -29,6 +29,7 @@ struct RadioModel {
     std::uint16_t tcp_port = 0;  // where a network radio's server usually listens
     std::string unusable{};      // why this program cannot use it, empty when it can
     bool chooses_audio = false;  // CAT can key it on its data input or its microphone
+    bool tells_ptt = false;      // it can be asked whether it transmits
     bool keys_by_cat = false;    // by a command: a few models key by a line of the port instead
 };
 

@@ -12,6 +12,11 @@ namespace ultra::app::gui {
 
 namespace {
 
+// Text heights in pixels between two frames, where em() leaves the display's scale out.
+float heights(float n) {
+    return n * ImGui::GetStyle().FontSizeBase * ImGui::GetStyle().FontScaleDpi;
+}
+
 bool popupIsOpen() {
     return ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
 }
@@ -53,8 +58,9 @@ class Shown {
         if (settings == nullptr) return;
         const ImVec2 at = settings->Pos;
         const ImGuiContext& all = *ImGui::GetCurrentContext();
-        for (; y < 20.0F && all.OpenPopupStack.Size <= open; y += 0.5F)
-            click({at.x + em(x), at.y + em(y)});
+        constexpr int kSteps = 24;
+        for (int k = 0; k < kSteps && all.OpenPopupStack.Size <= open; ++k)
+            click({at.x + heights(x), at.y + heights(y + 0.5F * static_cast<float>(k))});
         CHECK(all.OpenPopupStack.Size > open);
     }
     void press(ImGuiKey key) {
@@ -94,7 +100,7 @@ void theDial(Pictures& pictures) {
     const ImGuiWindow* const header = windowNamed("/state_");
     CHECK(header != nullptr);
     if (header == nullptr) return;
-    window.click({header->Pos.x + header->Size.x - em(33.0F), header->Pos.y + em(1.8F)});
+    window.click({header->Pos.x + header->Size.x - heights(33.0F), header->Pos.y + heights(1.8F)});
     CHECK(popupIsOpen());
     window.type("14.105");
     window.take("82-tuning");
@@ -126,7 +132,7 @@ void theRadioThatTransmits(Pictures& pictures) {
     Desk desk(on.station, {});
     Shown window(pictures, desk);
     desk.turnOn();
-    window.wait([](const StationSnapshot& now) { return now.says_it_transmits; });
+    window.wait([](const StationSnapshot& now) { return !now.alarm.empty(); });
     window.take("86-radio-says-it-transmits");
     desk.stopAtOnce();
     window.take("87-and-the-station-is-off");
@@ -149,7 +155,8 @@ void theTest(Pictures& pictures) {
     const ImGuiWindow* const question = windowNamed("Test the radio?");
     CHECK(question != nullptr);
     if (question == nullptr) return;
-    window.click({question->Pos.x + em(4.0F), question->Pos.y + question->Size.y - em(1.8F)});
+    window.click(
+        {question->Pos.x + heights(4.0F), question->Pos.y + question->Size.y - heights(1.8F)});
     window.wait([](const StationSnapshot& now) { return now.power == Power::Off; });
     CHECK(on.station.testResult() && on.station.testResult()->good);
     window.take("91-test-passed");

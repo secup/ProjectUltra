@@ -23,13 +23,13 @@ bool canTune(const StationSnapshot& now) {
     return now.power == Power::On && now.call.phase == CallPhase::Idle && !now.transmitting;
 }
 
-std::string aboutIt(const StationSnapshot& now) {
+std::string aboutIt(const StationSnapshot& now, const rig::RadioState& radio) {
     std::string text;
     if (now.power == Power::Off)
         text = "As the radio was when the station was turned off.\n";
-    else if (!now.radio->live && now.radio->age_s)
-        text = "Read " + numberText(*now.radio->age_s, 0) + " s ago: not while a call is up.\n";
-    if (!isUpperSideband(now.radio->mode))
+    else if (!radio.live && radio.age_s)
+        text = "Read " + numberText(*radio.age_s, 0) + " s ago: not while a call is up.\n";
+    if (!isUpperSideband(radio.mode))
         text +=
             "Other stations expect the upper sideband: set the radio to USB,\n"
             "or to its data mode on USB.\n";
@@ -45,14 +45,16 @@ bool DialPanel::shown(const Desk& desk) {
 
 void DialPanel::draw(Desk& desk) {
     const StationSnapshot& now = desk.station().snapshot();
+    if (!now.radio || !now.radio->frequency_hz) return;
     const rig::RadioState& radio = *now.radio;
+    const std::string digits = frequencyText(*radio.frequency_hz);
     const ImVec4 usual = ImGui::GetStyleColorVec4(ImGuiCol_Text);
     const ImVec4 lit = radio.live ? usual : colour::kQuiet;
     ImGui::BeginGroup();
     ImGui::PushStyleColor(ImGuiCol_Text, lit);
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.9F);
     const float line = ImGui::GetTextLineHeight();
-    ImGui::TextUnformatted(frequencyText(*radio.frequency_hz).c_str());
+    ImGui::TextUnformatted(digits.c_str());
     ImGui::PopFont();
     ImGui::SameLine(0.0F, em(0.3F));
     // On the digits' line of writing.
@@ -64,9 +66,9 @@ void DialPanel::draw(Desk& desk) {
     ImGui::TextUnformatted(radio.mode.empty() ? "Mode not known" : modeText(radio.mode).c_str());
     ImGui::PopStyleColor();
     ImGui::EndGroup();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", aboutIt(now).c_str());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", aboutIt(now, radio).c_str());
     if (ImGui::IsItemClicked() && canTune(now)) {
-        typed_ = frequencyText(*radio.frequency_hz);
+        typed_ = digits;
         mode_.clear();
         ImGui::OpenPopup(kPopup);
     }
@@ -85,9 +87,10 @@ void DialPanel::change(Desk& desk) {
     quietText(hz ? frequencyText(*hz) + " MHz" : "Such as 7.102 or 7.102.000");
     for (const auto& [mode, text] : kModes)
         if (ImGui::RadioButton(text, mode_ == mode)) mode_ = mode;
-    ImGui::BeginDisabled(!hz || !canTune(desk.station().snapshot()));
-    if (ImGui::Button("Set", {em(6.5F), 0.0F}) ||
-        (entered && hz && canTune(desk.station().snapshot()))) {
+    const bool can = hz && canTune(desk.station().snapshot());
+    ImGui::BeginDisabled(!can);
+    const bool set = ImGui::Button("Set", {em(6.5F), 0.0F}) || entered;
+    if (hz && can && set) {
         desk.tune(*hz, mode_);
         ImGui::CloseCurrentPopup();
     }

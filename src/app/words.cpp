@@ -70,7 +70,7 @@ Headline headlineOf(const StationSnapshot& snapshot, session::Answering answerin
         return {StationState::Stopping, "Stopping", "Ending the call and its last transmission"};
     if (call.phase == CallPhase::Calling)
         return {StationState::Calling, with,
-                snapshot.waits_for_radio ? "Waiting for the radio to finish its last command" : ""};
+                snapshot.waits_for_radio ? "Waiting for the radio" : ""};
     if (call.phase == CallPhase::Connected) return {StationState::InContact, with, {}};
     return {StationState::Listening, "Listening", whenCalled(answering)};
 }
