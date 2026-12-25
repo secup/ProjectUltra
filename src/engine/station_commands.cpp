@@ -20,10 +20,11 @@ bool StationCore::Impl::command(Command given) {
 
 // The owed Ident a frontend asked for, or one the frequency was in use for, once it can key at once
 // and nothing is heard (a frame, where the station does not listen first): until then it stays a
-// wish, which runs out and which a stop takes back.
+// wish, which runs out and which a stop takes back. What is owed is known once every key-down's
+// report is read: one cut short may be what owes it.
 void StationCore::Impl::keyWishedIdent(SampleTime take_until) {
     if (!ident_wished_until) return;
-    if (step_from > *ident_wished_until || !calls->owesIdent()) {
+    if (step_from > *ident_wished_until || (keyed.empty() && !calls->owesIdent())) {
         ident_wished_until.reset();
     } else if (!closing && mayKey(take_until) &&
                keysNow(std::max(calls->airFreeAt(), turn_held_until), take_until) &&
@@ -35,7 +36,7 @@ void StationCore::Impl::keyWishedIdent(SampleTime take_until) {
 
 // The frontend's word on the Ident it asked for, once nothing of it is pending.
 void StationCore::Impl::tellIdentSettled(SampleTime at) {
-    if (!ident_asked || ident_wished_until) return;
+    if (!ident_asked || ident_wished_until || !keyed.empty()) return;
     const std::optional<bool> owed = calls->identSettled();
     if (!owed) return;
     ident_asked = false;
