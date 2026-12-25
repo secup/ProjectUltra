@@ -39,7 +39,8 @@ class Ear {
     Band band() const { return band_; }
     void push(std::span<const float> audio, std::vector<rx::RxEvent>& frames,
               std::vector<rx::AckEvent>& acks);
-    void finish(std::vector<rx::RxEvent>& frames);
+    // Every frame that starts before it had its events.
+    SampleTime decidedThrough() const { return receiver_.decidedThrough(); }
     std::vector<std::vector<std::uint8_t>> takeSettled() { return judge_.takeSettled(); }
 
     // DATA from `sender` in a burst whose chirp starts at `start`: another sender's sound card is

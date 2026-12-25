@@ -69,10 +69,6 @@ void Ear::push(std::span<const float> audio, std::vector<rx::RxEvent>& frames,
     receiver_.push(audio, frames);
 }
 
-void Ear::finish(std::vector<rx::RxEvent>& frames) {
-    receiver_.finish(frames);
-}
-
 void Ear::noteSender(wire::StationHash sender, SampleTime start) {
     if (sender == sender_) return;
     if (sender_ != wire::kNoStation) receiver_.restartClock(start);

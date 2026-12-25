@@ -30,7 +30,7 @@ class Monitor {
 
     // The next received audio at 48 kHz; appends what it told to `heard`.
     void push(std::span<const float> audio, std::vector<Heard>& heard);
-    // The stream ended: decides what is still pending, a key's search included (up to seconds).
+    // The stream ended: hears quiet until all of it is decided, and ends a key's search (seconds).
     void finish(std::vector<Heard>& heard);
 
     // Callsigns heard on other days: a call to one of them opens from any of its frames.

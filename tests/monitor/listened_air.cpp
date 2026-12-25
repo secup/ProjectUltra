@@ -211,8 +211,11 @@ std::set<Frame> readWithKeys(const Air& air, Band band) {
         ear.push(audio.subspan(at, std::min(kStep, audio.size() - at)), frames, acks);
         take();
     }
-    ear.finish(frames);
-    take();
+    const std::vector<float> quiet(kStep);
+    while (ear.decidedThrough() < static_cast<SampleTime>(audio.size())) {
+        ear.push(quiet, frames, acks);
+        take();
+    }
     return read;
 }
 

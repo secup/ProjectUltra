@@ -1,6 +1,7 @@
 #include "monitor/monitor.hpp"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <utility>
 #include <variant>
@@ -75,11 +76,11 @@ void Monitor::endStep(std::vector<Heard>& heard) {
 }
 
 void Monitor::finish(std::vector<Heard>& heard) {
-    for (Side& side : sides_) {
-        frames_.clear();
-        side.ear->finish(frames_);
-        takeFrames(side, frames_, heard);
-    }
+    const std::array<float, rx::RobustReceiver::kStepSamples> quiet{};
+    const SampleTime end = now_;
+    while (
+        std::ranges::any_of(sides_, [end](const Side& s) { return s.ear->decidedThrough() < end; }))
+        push(quiet, heard);
     while (callees_.busy())
         tryCallees(heard);
 }
