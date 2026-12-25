@@ -178,6 +178,12 @@ std::string memberText(const engine::MemberPoints& member) {
     return text + (member.decoded ? ", decoded" : ", not decoded");
 }
 
+std::string noMemberText(const CallStatus& call, bool hears) {
+    const Rung* const rung = call.rung ? rungOfCode(*call.rung) : nullptr;
+    if (rung != nullptr && isOfdm(*rung)) return "Nothing\nreceived now";
+    return hears ? "Not OFDM" : "";
+}
+
 std::string soundText(const StationSnapshot& snapshot) {
     if (snapshot.capture == snapshot.playback) return snapshot.capture;
     return "In: " + snapshot.capture + "\nOut: " + snapshot.playback;

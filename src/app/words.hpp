@@ -54,6 +54,9 @@ std::string rungText(RungCode rung);
 // An OFDM member as it was received: "16QAM, error -18 dB, decoded". The error is its symbols'
 // power off their ideal points against those points' own; left out where it was not measured.
 std::string memberText(const engine::MemberPoints& member);
+// What stands in the constellation's place while there is no member to show; `hears`: the radio
+// does now. Short lines, for a small square; empty: nothing to say.
+std::string noMemberText(const CallStatus& call, bool hears);
 // The sound cards in use, each on a line of its own where they are two.
 std::string soundText(const StationSnapshot& snapshot);
 // "820 bytes", "14.2 kB".
