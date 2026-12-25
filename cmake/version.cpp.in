@@ -1,0 +1,9 @@
+#include "app/version.hpp"
+
+namespace ultra::app {
+
+std::string_view version() {
+    return "@ULTRA_VERSION@";
+}
+
+}  // namespace ultra::app

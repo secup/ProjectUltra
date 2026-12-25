@@ -1,0 +1,114 @@
+name: packages
+
+# The packages an operator downloads, as artifacts of a run started by hand; nothing is released or
+# tagged. ci.yml calls this one too: GitHub starts by hand only a workflow it has seen, which is
+# one that has run or is on the default branch.
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.package }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest systems hosted: a Linux program runs on its C library or a newer one. That of
+        # 22.04 (2.35) covers Raspberry Pi OS 12, Debian 12 and Ubuntu 22.04.
+        include:
+          - package: windows-x86_64
+            os: windows-2022
+          - package: macos-arm64
+            os: macos-15
+          - package: linux-x86_64
+            os: ubuntu-22.04
+          - package: linux-arm64
+            os: ubuntu-22.04-arm
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the version is git describe's
+      - name: Install the compiler and SDL2's headers (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-12 pkg-config libx11-dev libxext-dev libxrandr-dev \
+            libxcursor-dev libxfixes-dev libxi-dev libxss-dev libwayland-dev wayland-protocols \
+            libxkbcommon-dev libdecor-0-dev libegl-dev libgles-dev libgl-dev libdrm-dev libgbm-dev
+          echo "CXX=g++-12" >> "$GITHUB_ENV"
+      - name: Build SDL2 and Hamlib
+        if: runner.os != 'Windows'
+        run: python3 packaging/libraries.py "$RUNNER_TEMP/libraries" --jobs 4
+      - name: Install SDL2 (Windows)
+        if: runner.os == 'Windows'
+        run: vcpkg install sdl2:x64-windows-static
+      - name: Package
+        if: runner.os != 'Windows'
+        env:
+          MAKEFLAGS: -k  # one run shows every file that does not compile, as MSBuild's does
+        run: python3 packaging/package.py --libraries "$RUNNER_TEMP/libraries" --jobs 4
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        run: python packaging/package.py --libraries C:/vcpkg/installed/x64-windows-static --jobs 4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ProjectUltra-${{ matrix.package }}
+          path: |
+            build-package/package/*.zip
+            build-package/package/*.tar.gz
+          if-no-files-found: error
+
+  # On a machine that never had the build tools: a plain container, and for macOS a fresh runner
+  # with Homebrew out of reach (try_package.sh).
+  try:
+    name: try (${{ matrix.package }}, ${{ matrix.where }})
+    needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {package: linux-x86_64, os: ubuntu-24.04, where: "debian:12-slim"}
+          - {package: linux-x86_64, os: ubuntu-24.04, where: "ubuntu:24.04"}
+          - {package: linux-arm64, os: ubuntu-24.04-arm, where: "debian:12-slim"}
+          - {package: macos-arm64, os: macos-15, where: a fresh runner}
+          - {package: windows-x86_64, os: windows-2022, where: "mcr.microsoft.com/windows/server:ltsc2022"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ProjectUltra-${{ matrix.package }}
+          path: package
+      - name: Try it (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          tar -xzf package/*.tar.gz -C package
+          docker run --rm --network none -v "$PWD:/here:ro" "${{ matrix.where }}" \
+            sh -c 'sh /here/packaging/try_package.sh /here/package/ProjectUltra-*/'
+      - name: Try it (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ditto -x -k package/*.zip package
+          sh packaging/try_package.sh package/ProjectUltra-*/ --window
+      - name: Try it (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          Expand-Archive (Get-Item package/*.zip) package
+          $folder = (Get-ChildItem package -Directory).Name
+          docker run --rm -v "${PWD}:C:\here" "${{ matrix.where }}" powershell -ExecutionPolicy Bypass `
+            -File C:\here\packaging\try_package.ps1 "C:\here\package\$folder"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # A container has no screen, and the runner has one.
+      - name: Try its window (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          $folder = (Get-ChildItem package -Directory).Name
+          powershell -ExecutionPolicy Bypass -File packaging\try_package.ps1 "package\$folder" -Window
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

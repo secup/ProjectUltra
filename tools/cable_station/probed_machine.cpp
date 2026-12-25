@@ -1,0 +1,96 @@
+#include "cable_station/probed_machine.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <utility>
+
+namespace ultra::cable {
+
+namespace {
+
+double milliseconds(std::chrono::steady_clock::duration time) {
+    return std::chrono::duration<double, std::milli>(time).count();
+}
+
+// One thread writes.
+void raise(std::atomic<double>& most, double value) {
+    if (value > most.load(std::memory_order_relaxed)) most.store(value, std::memory_order_relaxed);
+}
+
+// The computer's card and the probe it calls, which goes after it.
+class ProbedCard final : public app::Card {
+   public:
+    explicit ProbedCard(std::unique_ptr<Probe> probe) : probe_(std::move(probe)) {}
+    bool open(const app::Machine& machine, const audio::SoundCardConfig& config,
+              std::string& error) {
+        card_ = machine.open(config, *probe_, error);
+        return card_ != nullptr;
+    }
+
+    bool start(std::string& error) override { return card_->start(error); }
+    void stop() override { card_->stop(); }
+    std::string fault() override { return card_->fault(); }
+    std::uint64_t pttEdges() const override { return card_->pttEdges(); }
+    std::uint64_t periods() const override { return card_->periods(); }
+    SampleTime stallBound() const override { return card_->stallBound(); }
+    std::string captureName() const override { return card_->captureName(); }
+    std::string playbackName() const override { return card_->playbackName(); }
+
+   private:
+    std::unique_ptr<Probe> probe_;
+    std::unique_ptr<app::Card> card_;
+};
+
+}  // namespace
+
+Probe::Probe(audio::CardCallback& station, CardTiming& timing,
+             const std::optional<InputNoise>& noise)
+    : station_(station), timing_(timing) {
+    if (noise) {
+        sigma_ = noise->sigma;
+        random_.emplace(noise->seed);
+    }
+    timing_.samples = 0;
+    timing_.longest_gap_ms = 0.0;
+    timing_.longest_station_ms = 0.0;
+    timing_.elapsed_s = 0.0;
+    timing_.loudest = 0.0;
+}
+
+bool Probe::period(std::span<const float> heard, std::span<float> played) {
+    const Clock::time_point begin = Clock::now();
+    if (first_)
+        raise(timing_.longest_gap_ms, milliseconds(begin - last_));
+    else
+        first_ = begin;
+    last_ = begin;
+    timing_.elapsed_s.store(milliseconds(begin - *first_) / 1000.0, std::memory_order_relaxed);
+    for (const float sample : heard)
+        raise(timing_.loudest, std::abs(static_cast<double>(sample)));
+    if (random_) {
+        noisy_.resize(heard.size());
+        std::ranges::transform(heard, noisy_.begin(), [this](float sample) {
+            return sample + static_cast<float>(sigma_ * random_->gaussian());
+        });
+        heard = noisy_;
+    }
+    const bool keyed = station_.period(heard, played);
+    timing_.samples.fetch_add(heard.size(), std::memory_order_relaxed);
+    raise(timing_.longest_station_ms, milliseconds(Clock::now() - begin));
+    return keyed;
+}
+
+app::Machine probedMachine(CardTiming& timing, std::optional<InputNoise> noise) {
+    app::Machine machine = app::thisMachine();
+    machine.open = [plain = machine, &timing, noise](
+                       const audio::SoundCardConfig& config, audio::CardCallback& station,
+                       std::string& error) -> std::unique_ptr<app::Card> {
+        auto card = std::make_unique<ProbedCard>(std::make_unique<Probe>(station, timing, noise));
+        if (!card->open(plain, config, error)) return nullptr;
+        return card;
+    };
+    return machine;
+}
+
+}  // namespace ultra::cable

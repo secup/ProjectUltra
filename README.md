@@ -4,6 +4,8 @@ A half-duplex HF data modem for SSB radios, rebuilt from an empty tree with one 
 thing. `docs/SPEC.md` is the contract: scope, standards, architecture, proof rules, build order
 and the targets v2 must meet before it replaces v1 (branch `main`).
 
+The source is under the MIT licence (`LICENSE`); the libraries in `thirdparty` keep their own.
+
 ## Build and test
 
 ```sh
@@ -12,9 +14,9 @@ cmake --build build --parallel 4
 ctest --test-dir build --output-on-failure
 ```
 
-Radio control (module `rig`) needs Hamlib: `brew install hamlib` on macOS, `libhamlib-dev` on
-Debian and Ubuntu; Windows takes the package in `thirdparty`. Without it everything but that module
-is built.
+The programs an operator runs need Hamlib (radio control) and SDL2 (the window): `brew install
+hamlib sdl2` on macOS, `libhamlib-dev libsdl2-dev` on Debian and Ubuntu; Windows takes Hamlib from
+`thirdparty`. Without Hamlib modules `rig` and `app` are left out, without SDL2 the window alone.
 
 CI (`.github/workflows/ci.yml`) builds and tests on Linux, macOS and Windows, runs ASan/UBSan and
 TSan builds, and lints: `tools/check_standards.py`, clang-format and clang-tidy over `src`, `tests`
@@ -30,6 +32,7 @@ widths.
 | `tests/<module>/` | That module's tests, one executable per module (`tests/check.hpp` is the harness) |
 | `tools/` | The standards checker and measurement tools |
 | `thirdparty/` | PocketFFT, miniaudio, Dear ImGui, [miniz](thirdparty/miniz/) and Hamlib for Windows, each under its own licence |
+| `packaging/` | The package an operator downloads, for each system ([how](packaging/README.md)) |
 | `docs/SPEC.md` | The specification |
 | `docs/design/<module>.md` | One design note per module |
 | `docs/decisions.md` | One line per decision, with its measurement |
@@ -317,6 +320,10 @@ written ([engine.md](docs/design/engine.md#the-expected-time); Windows); a front
 warning on a large file at a low SNR. The TNC's stream (unknown size, typed text)
 goes in compressed chunks, after a short wait to batch keystrokes (Windows).
 
+- Packages with everything included ([packaging](packaging/README.md)): those for macOS and Windows
+  are built and tried by the packages workflow. Left: the Linux and Raspberry Pi ones, the first
+  hosted run of its window tries (macOS and Windows), a try on an operator's own computer, the host interface's program, CAT in the operator's guide once the window
+  has it, and an icon.
 - Built: the library every frontend shares (docs/design/app.md): the operator's settings and their
   file, the station's controller, the contact log. Left on it: PTT by CAT or RTS/DTR, an incoming
   caller's name, transfer progress and the expected time.

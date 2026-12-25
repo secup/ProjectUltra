@@ -1,7 +1,9 @@
 // station_live: one StationCore, Threads, on a real sound card and radio - a v2 CONNECT on the
 // air (docs/design/tools.md). It prints the station's events as they come.
 //
-//   station_live --list
+//   station_live --version
+//   station_live --list        the sound cards and serial ports, none opened
+//   station_live --radios      the radios Hamlib knows, by number and name
 //   station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--seconds 120]
 //                [--take-calls 0|1] [--peak 0.5] [--vox-attack-ms 30] [--vox-hang-ms 500]
 //                [--keying vox|rts|dtr|cat] [--radio NAME] [--keying-port PORT|HOST:PORT]
@@ -34,10 +36,13 @@
 
 #include "app/card.hpp"
 #include "app/radio.hpp"
+#include "app/version.hpp"
 #include "audio/ptt.hpp"
 #include "audio/sound_card.hpp"
 #include "base/sample_time.hpp"
 #include "engine/station_core.hpp"
+#include "rig/radio_models.hpp"
+#include "rig/radio_settings.hpp"
 #include "rig/radio_use.hpp"
 #include "station_live/plan.hpp"
 #include "sweep_common/end_name.hpp"
@@ -71,6 +76,13 @@ int list() {
     std::cout << "serial ports:\n";
     for (const std::string& name : audio::listSerialPorts())
         std::cout << "  " << name << "\n";
+    return 0;
+}
+
+int radios() {
+    for (const rig::RadioModel& model : rig::radioModels())
+        std::cout << model.number << "  " << rig::radioTitle(model) << "  (" << model.status
+                  << ")\n";
     return 0;
 }
 
@@ -216,11 +228,11 @@ bool runFor(app::Radio& radio, engine::StationCore& core, Watch& watch, double s
 
 // Stops answering and hangs up; a call that was up gets its Disconnect on the air. True when the
 // station settled - the hang-up carried out, its Disconnect played out, the radio released -
-// within 20 s; false at once when the card stops running the station's periods.
+// within two minutes; false at once when the card stops running the station's periods.
 bool drain(engine::StationCore& core, Watch& watch, app::Radio& radio) {
     (void)core.takeCalls(session::Answering::Off);
     (void)core.hangUp();
-    const auto until = Clock::now() + std::chrono::seconds(20);
+    const auto until = Clock::now() + std::chrono::seconds(120);
     while (Clock::now() < until) {
         std::this_thread::sleep_for(kPoll);
         watch.poll(core);
@@ -306,6 +318,11 @@ int main(int argc, char** argv) {
             return 2;
         }
         if (plan->self_test) return ultra::live::selfTest() == 0 ? 0 : 1;
+        if (plan->version) {
+            std::cout << "station_live " << ultra::app::version() << "\n";
+            return 0;
+        }
+        if (plan->radios) return ultra::live::radios();
         if (plan->list) return ultra::live::list();
         return ultra::live::live(*plan);
     } catch (const std::exception& error) {  // a failed allocation

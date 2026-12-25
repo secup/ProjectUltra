@@ -44,4 +44,5 @@ if(sdl2)
   target_compile_definitions(ultra_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
   target_link_libraries(ultra_imgui PUBLIC ${sdl2})
 endif()
+
 include(hamlib.cmake)
