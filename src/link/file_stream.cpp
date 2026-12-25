@@ -17,6 +17,7 @@
 #include "link/callsign_item.hpp"
 #include "link/item_header.hpp"
 #include "link/item_metadata.hpp"
+#include "link/item_record.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::link {
@@ -24,15 +25,6 @@ namespace ultra::link {
 namespace {
 
 constexpr auto kSaturated = std::numeric_limits<std::uint16_t>::max();
-constexpr std::size_t kMaxMetadataBytes = 2 + std::numeric_limits<std::uint8_t>::max();
-constexpr std::uint32_t kCompressed = std::uint32_t{1} << 31;
-constexpr std::uint32_t kLengthMask = wire::kStreamLimit - 1;
-constexpr std::size_t kOriginalBytes = sizeof(std::uint32_t);
-constexpr std::size_t kCompressedHeader = kFileHeaderBytes + kOriginalBytes;
-
-// A DEFLATE match represents at most 258 bytes and needs a length code and a distance
-// code of at least one bit each. The item limit bounds the allocation independently.
-constexpr std::size_t kMaxExpansion = 258 * item::kByteBits / 2;
 
 struct Trial {
     std::span<std::uint8_t> remaining;
@@ -52,22 +44,12 @@ mz_bool append(const void* data, int count, void* context) {
     return MZ_TRUE;
 }
 
-bool inflateExact(std::span<const std::uint8_t> source, std::span<std::uint8_t> target) {
-    tinfl_decompressor state{};
-    tinfl_init(&state);
-    std::size_t consumed = source.size();
-    std::size_t produced = target.size();
-    const auto status =
-        tinfl_decompress(&state, source.data(), &consumed, target.data(), target.data(), &produced,
-                         TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
-    return status == TINFL_STATUS_DONE && consumed == source.size() && produced == target.size();
-}
-
 }  // namespace
 
 std::size_t FileStream::headerBytes() const {
     assert(bytes.size() >= kFileHeaderBytes);
-    return (item::readBigEndian(bytes) & kCompressed) != 0 ? kCompressedHeader : kFileHeaderBytes;
+    return (item::readBigEndian(bytes) & kCompressedItem) != 0 ? kCompressedHeader
+                                                               : kFileHeaderBytes;
 }
 
 std::optional<FileStream> encodeFile(std::span<const std::uint8_t> file) {
@@ -89,7 +71,7 @@ std::optional<FileStream> encodeFile(std::span<const std::uint8_t> file) {
     }
     if (!compressed) std::ranges::copy(file, bytes.subspan(kFileHeaderBytes).begin());
     const auto content = bytes.subspan(compressed ? kCompressedHeader : kFileHeaderBytes);
-    const auto flags = compressed ? kCompressed : std::uint32_t{0};
+    const auto flags = compressed ? kCompressedItem : std::uint32_t{0};
     item::seal(bytes, flags, content);
     stream.bytes.resize(bytes.size());
     stream.original_bytes = file.size();
@@ -209,19 +191,14 @@ bool FileAssembler::settleContent(std::size_t covered) {
     status_ = Status::Receiving;
     while (covered - cursor_ >= kFileHeaderBytes) {
         const auto rest = std::span<const std::uint8_t>(stream_).subspan(cursor_);
-        const auto word = item::readBigEndian(rest);
-        const auto flags = word & ~kLengthMask;
-        const auto stored = word & kLengthMask;
-        const bool metadata = flags == item::kMetadataKind;
-        if (metadata && (metadata_ || stored < 2 || stored > kMaxMetadataBytes)) return false;
-        if (!metadata && flags != 0 && flags != kCompressed) return false;
-        if (flags == kCompressed && stored == 0) return false;
-        const auto size = (flags == kCompressed ? kCompressedHeader : kFileHeaderBytes) + stored;
-        const auto end = cursor_ + size;
+        const std::optional<ItemHead> head = readItemHead(rest);
+        if (!head || (head->metadata() && metadata_)) return false;
+        const bool metadata = head->metadata();
+        const auto end = cursor_ + head->size;
         if (end > limit() || (metadata && limit() - end < kFileHeaderBytes)) return false;
         if (single() && !metadata && stream_.size() > end) return false;
         if (end > covered) break;
-        if (!accept(rest.first(size), flags)) return false;
+        if (!accept(rest.first(head->size), *head)) return false;
         cursor_ = end;
     }
     const bool boundary =
@@ -234,30 +211,17 @@ bool FileAssembler::settleContent(std::size_t covered) {
     return true;
 }
 
-bool FileAssembler::accept(std::span<const std::uint8_t> record, std::uint32_t flags) {
-    const bool compressed = flags == kCompressed;
-    const auto content = record.subspan(compressed ? kCompressedHeader : kFileHeaderBytes);
-    if (!item::crcMatches(record, content)) return false;
-    if (flags == item::kMetadataKind) {
-        metadata_ = decodeMetadata(content);
+bool FileAssembler::accept(std::span<const std::uint8_t> record, const ItemHead& head) {
+    if (!recordChecks(record, head)) return false;
+    if (head.metadata()) {
+        metadata_ = decodeMetadata(record.subspan(head.header));
         return metadata_.has_value();
     }
-    const std::size_t original =
-        compressed ? item::readBigEndian(record.subspan(kFileHeaderBytes)) : content.size();
-    if (original > kMaxFileBytes || original > wire::kStreamLimit - original_bytes_) return false;
-    std::vector<std::uint8_t> bytes;
-    if (compressed) {
-        if (original <= content.size() + kOriginalBytes ||
-            original > static_cast<std::uint64_t>(content.size()) * kMaxExpansion)
-            return false;
-        bytes.resize(original);
-        if (!inflateExact(content, bytes)) return false;
-    } else {
-        bytes.assign(content.begin(), content.end());
-    }
-    original_bytes_ += original;
+    auto bytes = openRecord(record, head, wire::kStreamLimit - original_bytes_);
+    if (!bytes) return false;
+    original_bytes_ += bytes->size();
     pending_.push_back({.metadata = metadata_.value_or(ItemMetadata{}),
-                        .bytes = std::move(bytes),
+                        .bytes = std::move(*bytes),
                         .end = static_cast<std::uint32_t>(cursor_ + record.size())});
     metadata_.reset();
     return true;

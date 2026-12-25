@@ -13,14 +13,12 @@
 
 #include "link/item_header.hpp"
 #include "link/item_metadata.hpp"
+#include "link/item_record.hpp"
 #include "link/stream_piece.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::link {
-
-// The largest file a stream carries: the offset field's reach less the header.
-inline constexpr std::size_t kMaxFileBytes = wire::kStreamLimit - kFileHeaderBytes;
 
 struct FileStream {
     std::vector<std::uint8_t> bytes;  // header included, ready to cut at the negotiated capacity
@@ -95,7 +93,7 @@ class FileAssembler {
     // mismatch.
     bool place(std::size_t offset, std::span<const std::uint8_t> bytes);
     void settle();
-    bool accept(std::span<const std::uint8_t> record, std::uint32_t flags);
+    bool accept(std::span<const std::uint8_t> record, const ItemHead& head);
     bool settleContent(std::size_t covered);
     std::size_t limit() const;
 

@@ -1146,6 +1146,14 @@ Rules:
     chunk progress separately from the final receipt for the logical content. Keep the expansion
     limit across turns. An empty queue and a turn yield produce no user bytes.
 
+**Read in part.** A listener misses frames and cannot ask again (monitor.md), so `ItemSearch` gives
+each item whose bytes are whole, wherever it lies. At a known boundary (the stream's start, an
+item's end) the header there is believed, and one still incomplete ends the search, so nothing
+inside a file is taken for an item. Behind a hole every byte is tried as a header until its length
+fits what is held and the content's CRC-32C passes; an empty item is taken only at a boundary, since
+eight zero bytes are one. A stream stored inside a file whose beginning was missed cannot be told
+from items of the call. `FileAssembler` and `ItemSearch` share one parser (`item_record.hpp`).
+
 ### The first rung (M5)
 
 The callee reads the caller's `payload_bytes`, the compressed stream with its headers.
