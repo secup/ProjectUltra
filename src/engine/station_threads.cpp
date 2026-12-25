@@ -49,7 +49,7 @@ bool StationCore::Impl::periodThreads(std::span<const float> heard, std::span<fl
         const std::size_t n = std::min(kMaskBlock, heard.size() - from);
         for (std::size_t i = 0; i < n; ++i) {
             const SampleTime at = start + static_cast<SampleTime>(from + i);
-            block[i] = playout.deaf(airOf(at)) ? 0.0F : heard[from + i];
+            block[i] = hears(at) ? heard[from + i] : 0.0F;
         }
         shown.noteHeard(std::span<const float>(block.data(), n));
         const std::size_t pushed = heard_ring.pushSome(std::span<const float>(block.data(), n));

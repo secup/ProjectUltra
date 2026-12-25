@@ -59,9 +59,10 @@ class CallControl {
     void retimeDisconnect(SampleTime not_before);
     // The held Disconnect answers the Grant that `turns` just heard.
     void answerWithDisconnect(SampleTime not_before, const TurnKeeper& turns);
-    // The queued Disconnect is not needed (the peer's own Disconnect ended its call, or the peer
-    // gave it up): it goes, and with it its Ident, so this station identifies alone if it owes it.
-    void dropDisconnect(SampleTime start_by = kNoLatest);
+    // The queued Disconnect is not needed (`peer_ended`, by the peer's own Disconnect or new call,
+    // or the peer gave the call up): its Ident goes alone if this station still owes one. A call
+    // begun and cancelled since does not change whom it names, or its band.
+    void dropDisconnect(bool peer_ended, SampleTime start_by = kNoLatest);
     // A key-down of the engine's (DATA, an ACK) reached the air: it carried no callsign.
     void keyedWithoutCallsign(SampleTime frame_end) { naming_.keyed(false, frame_end); }
     // The DATA's sender in a long call (CallNaming): whether its Ident goes before the burst due at
@@ -74,7 +75,7 @@ class CallControl {
     // Two ends that both lost the call (link.md): the grantee's place for its closing Ident,
     // counted from the Grant heard at `heard`, and what the other station adds to its own wait for
     // it.
-    SampleTime closingIdentBy(SampleTime heard, SampleTime waited) const;
+    SampleTime closingIdentBy(Band band, SampleTime heard, SampleTime waited) const;
     SampleTime closingIdentRoom(SampleTime waited) const;
     SampleTime namingOver() const { return naming_.over(); }
     // Air still owed to a previous turn, even across a redial to another station.
@@ -269,6 +270,8 @@ class CallControl {
     sync::ChirpLength nameDataChirp(RungCode rung, PeerReading reading) const;
     // The call ended: this station identifies, no earlier than `not_before`, if it keyed since
     // its callsign was last on the air and no Ident is already queued to do it.
+    bool identOwed() const;
+    static QueuedJob identBehind(const QueuedJob& disconnect, bool answerable);
     void identifyAtEnd(SampleTime not_before, SampleTime start_by = kNoLatest);
     // The short call (call_short.cpp).
     void sendCallSignature(SampleTime not_before);
@@ -374,7 +377,9 @@ class CallControl {
     RungCode first_rung_{1};  // the first DATA rung agreed during setup
     sync::ChirpLength first_chirp_ = sync::ChirpLength::Full;  // and its first burst's anchor
     std::deque<QueuedJob> jobs_;                               // to take
-    std::deque<TakenJob> taken_;                               // taken, awaiting their report
+    // The last call\'s, encoded for its peer, until another call has something on the air.
+    std::optional<QueuedJob> closing_ident_;
+    std::deque<TakenJob> taken_;  // taken, awaiting their report
     std::deque<CallEvent> events_;
     bool keep_open_ = false;                // this call's caller, its operator's wish
     TurnKeeper turns_{DataRole::Receiver};  // the call's, from its first setup on

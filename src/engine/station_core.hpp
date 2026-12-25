@@ -201,6 +201,10 @@ class StationCore {
     // alike (the announced deaf-after is derived from it). heard[i] was captured at card position
     // now() + i, and left the air keying.input_latency earlier.
     bool period(std::span<const float> heard, std::span<float> played);
+    // The callback's thread, before period(): whether the radio could hear when it gave the card
+    // sample `at`, now() + i for heard[i]. Not while it transmits, nor until it hears again. The
+    // station reads silence there, and a display should show none of it.
+    bool hears(SampleTime at) const;
 
     // Threads only: starts and stops the receiver and control threads. If the system refuses a
     // thread, start() throws with neither running; stop() is safe at any point.

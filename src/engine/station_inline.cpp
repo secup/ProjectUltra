@@ -18,7 +18,7 @@ void StationCore::Impl::receiveInline(SampleTime at, std::span<const float> hear
     // the air at airOf(j); rx keeps stream positions, session and Playout read air times.
     masked.assign(heard.begin(), heard.end());
     for (std::size_t i = 0; i < masked.size(); ++i)
-        if (playout.deaf(airOf(at + static_cast<SampleTime>(i)))) masked[i] = 0.0F;
+        if (!hears(at + static_cast<SampleTime>(i))) masked[i] = 0.0F;
     shown.noteHeard(masked);
     // Control sees them once decoded, as a threaded receiver's would come.
     const SampleTime end = at + static_cast<SampleTime>(heard.size());

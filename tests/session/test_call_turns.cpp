@@ -179,6 +179,35 @@ ULTRA_TEST(aSkippedDisconnectHoldsTheRedial) {
     CHECK(call.b.control.nextJobAt().value_or(0) >= missed + TurnKeeper::kMaxAttempts * fence);
 }
 
+// B's Disconnect is held, and a call to another station begins and is cancelled behind it, before
+// or after the held one turns out not to be needed, or missed its place. B names itself to the call
+// it was in, not to the one it never made.
+ULTRA_TEST(aCancelledRedialLeavesTheClosingIdentItsCall) {
+    enum class Order : std::uint8_t { CancelFirst, DropFirst, Skipped };
+    for (const Order order : {Order::CancelFirst, Order::DropFirst, Order::Skipped}) {
+        OpenCall call;
+        CallControl& b = call.b.control;
+        call.a.control.queueWord(wire::TurnWord::Grant, kAsked);
+        const OnAir grant = call.pass(call.a, call.b);
+        b.keyedWithoutCallsign(call.now);
+        b.hangUp({.ending = CallClose::Ending::Receiving});
+        if (order == Order::Skipped) CHECK(b.takeJob());
+        CHECK(b.call(callsignOf("K1ABC")));
+        if (order == Order::CancelFirst) b.hangUp();
+        if (order == Order::Skipped)
+            b.sent(
+                {.frame_end = call.now, .hears_again = call.now, .whole = false, .skipped = true});
+        else
+            b.dropDisconnect(true);
+        if (order != Order::CancelFirst) b.hangUp();
+        const OnAir named = call.pass(call.b, call.a, false);
+        const auto* ident = std::get_if<wire::Ident>(&named.frame.body);
+        CHECK(ident && ident->peer == callsignOf("VE2ABC"));
+        CHECK(named.frame.to == call.a.hash && named.frame.seq == grant.frame.seq);
+        CHECK(named.idents_behind.empty() && !b.nextJobAt());
+    }
+}
+
 // The full exchange proves both callsigns, which a turn either way needs.
 ULTRA_TEST(aCallKeptOpenNamesBothStations) {
     CallSettings settings = settingsFor("VE2ABC", 1);

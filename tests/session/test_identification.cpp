@@ -263,7 +263,7 @@ ULTRA_TEST(aRedialQueuedOwesNoClosingIdent) {
     c.b.control.keyedWithoutCallsign(c.ack.end);
     c.b.control.hangUp();
     c.b.control.call(callsignOf("VE2ABC"));
-    c.b.control.dropDisconnect();
+    c.b.control.dropDisconnect(true);
     const auto next = c.b.control.nextJob();
     CHECK(next && next->kind == ControlJob::Connect);
     CHECK(c.b.control.takeJob().has_value());

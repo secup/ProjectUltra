@@ -195,24 +195,32 @@ ULTRA_TEST(aHangUpDuringAGrantedBurstWaitsForItsAnswer) {
     }
 }
 
-// A reads neither of B's bursts, and B hangs up once its span is over: silent until A grants the
-// turn again, it answers that Grant with its Disconnect, and a redial goes after it.
+// A reads neither of B's bursts, and B hangs up once both answer windows are over: silent until it
+// hears A grant the turn again (the next Grant, or the one after if that is lost), it answers with
+// its Disconnect, and a redial goes after it.
 ULTRA_TEST(aHangUpBehindUnreadBurstsWaitsForTheNextGrant) {
-    Pair p;
-    CHECK(p.b.core.queueItem(p.of_a, {}, fileOf(60, 2)) && p.a.core.call(p.of_b, 23, true));
-    CHECK(p.until(120.0, [&] { return !p.b.taken.empty(); }));
-    p.a.deaf_to_peer = true;
-    const int before = p.b.sent;
-    const auto granted = controls(p.a, session::ControlJob::TurnOver);
-    CHECK(p.until(120.0, [&] { return p.b.sent == before + 2; }));
-    CHECK(p.b.core.hangUp() && p.b.core.call(callsignOf("K1ABC"), 24));
-    CHECK(p.until(120.0,
-                  [&] { return controls(p.a, session::ControlJob::TurnOver) == granted + 1; }));
-    CHECK(p.b.sent == before + 2);
-    p.a.deaf_to_peer = false;
-    CHECK(p.until(60.0, [&] { return controls(p.b, session::ControlJob::Connect) == 1; }));
-    CHECK(controls(p.b, session::ControlJob::Disconnect) == 1 && p.a.saw(Kind::Disconnected));
-    CHECK(simultaneous(p.a, p.b) == 0 && p.b.failed_why.size() == 1);
+    for (const int lost : {0, 1}) {
+        Pair p;
+        CHECK(p.b.core.queueItem(p.of_a, {}, fileOf(60, 2)) && p.a.core.call(p.of_b, 23, true));
+        CHECK(p.until(120.0, [&] { return !p.b.taken.empty(); }));
+        p.a.deaf_to_peer = true;
+        const int before = p.b.sent;
+        const auto grants = [&] { return controls(p.a, session::ControlJob::TurnOver); };
+        const auto granted = grants();
+        const auto windows = [&] { return std::ranges::count(p.b.events, Kind::AckHeard); };
+        CHECK(p.until(120.0, [&] { return windows() == 2; }));
+        CHECK(p.b.sent == before + 2 && grants() == granted);
+        CHECK(p.b.core.hangUp() && p.b.core.call(callsignOf("K1ABC"), 24));
+        p.b.deaf_to_peer = lost == 1;
+        CHECK(p.until(120.0, [&] { return grants() == granted + 1; }));
+        p.b.deaf_to_peer = false;
+        CHECK(p.until(120.0, [&] { return grants() == granted + 1 + lost; }));
+        CHECK(p.b.sent == before + 2);
+        p.a.deaf_to_peer = false;
+        CHECK(p.until(60.0, [&] { return controls(p.b, session::ControlJob::Connect) == 1; }));
+        CHECK(controls(p.b, session::ControlJob::Disconnect) == 1 && p.a.saw(Kind::Disconnected));
+        CHECK(simultaneous(p.a, p.b) == 0 && p.b.failed_why.size() == 1);
+    }
 }
 
 // Short messages both ways, each batch one burst: no second burst for an Ident to go ahead of, yet

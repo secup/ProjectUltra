@@ -101,7 +101,7 @@ bool StationCore::Impl::closingHeard(const session::Heard& heard) {
     if (request && closing_peer.value_or(request->caller) != request->caller) return false;
     const bool connect = request != nullptr;
     if (connect && frame.seq != closing_seq) {
-        calls->dropDisconnect();
+        calls->dropDisconnect(true);
         endClosing();
         return false;
     }
@@ -120,7 +120,7 @@ bool StationCore::Impl::closingHeard(const session::Heard& heard) {
     // The peer's Ident follows its Disconnect on the same key-down.
     const SampleTime heard_end =
         session::CallControl::disconnectKeyDownEnd(heard.band, heard_until);
-    calls->dropDisconnect();
+    calls->dropDisconnect(true);
     calls->holdJobsUntil(link::replyNotBefore(heard_end, closing_timing.peer_deaf_after));
     endClosing();
     return true;
@@ -134,8 +134,9 @@ bool StationCore::Impl::closingHolds(SampleTime decided_through) {
     if (!closing) return false;
     if (decided_through > closing_until && acks_due.empty() && keyed.empty()) {
         // A sender's Ident has its place, as after any lost call (lostCallClose).
-        calls->dropDisconnect(data_tx ? calls->closingIdentBy(last_evidence, kLinkLostSamples)
-                                      : session::kNoLatest);
+        calls->dropDisconnect(
+            false, data_tx ? calls->closingIdentBy(data_band, last_evidence, kLinkLostSamples)
+                           : session::kNoLatest);
         endClosing();
     }
     return true;

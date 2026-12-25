@@ -171,13 +171,19 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
 void StationCore::Impl::closingAnswered(const rx::AckEvent& event, std::uint32_t turn,
                                         SampleTime at) {
     StationEvent heard = ackHeard(event, data_peer, at);
-    const bool closed = DataSender::closedBy(event);
+    const bool late = event.decoded && airOf(event.start) > closing_until;
+    const bool closed = !late && DataSender::closedBy(event);
     const SampleTime latest = data_tx->peerFreeBound();
-    const bool answered = !closed && data_tx->answered(event, settings.keying.input_latency);
+    const bool answered =
+        !late && !closed && data_tx->answered(event, settings.keying.input_latency);
     heard.ack_answered = answered;
-    traceAnswer(turn, at, closed ? TraceDisposition::Closed : data_tx->lastDisposition(), event);
+    traceAnswer(turn, at,
+                late     ? TraceDisposition::Expired
+                : closed ? TraceDisposition::Closed
+                         : data_tx->lastDisposition(),
+                event);
     emit(heard);
-    if ((!closed && !answered) || airOf(event.start) > closing_until) return;
+    if (!closed && !answered) return;
     calls->retimeDisconnect(closed ? latest : data_tx->peerFreeAt());
     endClosing();
 }
