@@ -215,11 +215,11 @@ bool runFor(app::Radio& radio, engine::StationCore& core, Watch& watch, double s
 
 // Stops answering and hangs up; a call that was up gets its Disconnect on the air. True when the
 // station settled - the hang-up carried out, its Disconnect played out, the radio released -
-// within 20 s; false at once when the card stops running the station's periods.
+// within two minutes; false at once when the card stops running the station's periods.
 bool drain(engine::StationCore& core, Watch& watch, app::Radio& radio) {
     (void)core.takeCalls(session::Answering::Off);
     (void)core.hangUp();
-    const auto until = Clock::now() + std::chrono::seconds(20);
+    const auto until = Clock::now() + std::chrono::seconds(120);
     while (Clock::now() < until) {
         std::this_thread::sleep_for(kPoll);
         watch.poll(core);

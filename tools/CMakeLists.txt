@@ -451,6 +451,16 @@ if(TARGET ultra_app)
   set_tests_properties(station_live_version PROPERTIES PASS_REGULAR_EXPRESSION "station_live [0-9a-z]")
 endif()
 
+# cable_station: one station on a virtual sound cable, for cable_calls.py. CI has no cable.
+if(TARGET ultra_app)
+  add_executable(cable_station cable_station/main.cpp cable_station/probed_machine.cpp
+                               cable_station/teller.cpp)
+  target_include_directories(cable_station PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(cable_station PRIVATE sweep_common ultra_app ultra_audio ultra_engine
+                        ultra_sim)
+  ultra_apply_standards(cable_station)
+endif()
+
 # ofdm_peak_probe: tx's OFDM peak control measured on phy's frames, before any channel.
 add_executable(ofdm_peak_probe ofdm_peak_probe/main.cpp ofdm_peak_probe/measure.cpp)
 target_include_directories(ofdm_peak_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

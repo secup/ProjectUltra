@@ -1885,7 +1885,7 @@ station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--sec
   receiver never hears again): the tool says so the moment its poll sees it, then ends as below
   and exits 1.
 - **The end.** It stops answering (`StationCore::takeCalls(false)`), hangs up, and waits up to
-  20 s for the station to settle (`StationCore::settled()`): every command carried out, nothing
+  two minutes for the station to settle (`StationCore::settled()`): every command carried out, nothing
   left to send that can still go on the air (a call that was up has had its Disconnect; an
   answerer's hang-up holds one that never keys, link.md, Close), and the card past the radio's
   last release plus the output latency, so the last frame has left the card before it stops. It
@@ -1894,6 +1894,28 @@ station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--sec
 - **Limits** are checked in samples as the station will use them: a VOX hang and recovery that
   sum to 2550 ms can round to one sample over.
 - **In CI** (no sound card): `--self-test`, the command line's checks.
+
+## cable_station
+
+One station on a virtual sound cable, driven by `app::StationController` as the window's is. Two
+of them, each a process of its own, make a call through the operating system's real sound path,
+which no simulated card shows: real callback times, two starts, devices opened again and again.
+
+```
+cable_station --me N0AAA --capture "BlackHole 2ch" --playback "BlackHole 16ch"
+              [--snr-db DB] [--seed N]
+```
+
+- **A cable or nothing.** Both names must be whole and a BlackHole cable's; anything else exits 2
+  before a device opens. It is keyed by VOX: no port opens, and no radio can be keyed.
+- **Commands,** a line each on stdin: `start`, `stop`, `abort`, `band wide|narrow` (while off),
+  `text TO HEX`, `file TO NAME HEX`, `call TO`, `hangup`, `clock`, `quit`. The end of stdin quits.
+- **It tells** a line a fact on stdout: `power`, `call`, `keyed`, `released`, `item ID ...`,
+  `received FROM NAME HEX`, `notice`, `underruns`, `fault`, `refused`. It writes no file.
+- **`clock`** gives the audio heard and the time that passed since the card's first period, the
+  longest gap between two periods, the station's longest work in one, and the loudest sample.
+- **`--snr-db`** adds the simulator's white noise at the card's input, for a peer playing at this
+  station's level: the cable itself has none.
 
 ## chirp_probe
 
