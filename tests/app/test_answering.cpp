@@ -48,6 +48,24 @@ ULTRA_TEST(aCallerIsShownAndAnsweredOnceAccepted) {
     CHECK(on.a.log().entries().front().progress == Progress::Delivered);
 }
 
+// From its answer until the call is up the other station has no call to show, and can take the
+// answer back.
+ULTRA_TEST(anAnswerCanBeTakenBack) {
+    SimulatedStations on;
+    std::string error;
+    const EventFeed::Reader told = on.b.events();
+    CHECK(on.a.sendText("W1AW", "hello", error) && on.a.call("W1AW", error));
+    CHECK(on.runUntil(60.0, [&on] { return on.b.snapshot().call.answers; }));
+    CHECK(on.b.snapshot().call.phase == CallPhase::Idle);
+    CHECK(headlineOf(on.b.snapshot(), on.b.answering()).state != StationState::Listening);
+    CHECK(on.b.hangUp(error) && on.b.setAnswering(session::Answering::Off, error));
+    CHECK(!on.runUntil(5.0, [] { return false; }) && !on.b.snapshot().call.answers);
+    CHECK(on.runUntil(400.0, [&on] { return on.a.snapshot().call.phase == CallPhase::Idle; }));
+    CHECK(on.b.log().entries().empty() && on.a.log().queued().size() == 1);
+    CHECK(std::ranges::count(*told, EventKind::Connected, &Event::kind) == 0);
+    CHECK(std::ranges::count(*told, EventKind::Ended, &Event::kind) == 0);
+}
+
 ULTRA_TEST(aRefusedCallerIsNotAnsweredNorShownAgain) {
     Asked asked;
     SimulatedStations& on = asked.on;

@@ -56,23 +56,23 @@ ULTRA_TEST(aTimeAheadReadsInRoundWords) {
 ULTRA_TEST(aCallsSpeedIsNeverTheOneBefores) {
     SimulatedStations on;
     std::string error;
-    const auto sendFile = [&on, &error] {
+    const auto send = [&on, &error] {
         CHECK(on.a.sendFile("W1AW", "log.bin", incompressible(24'000), error));
         CHECK(on.a.call("W1AW", error));
     };
-    sendFile();
+    send();
     CHECK(on.runUntil(300.0, [&on] { return on.b.snapshot().speed.measured_bps.has_value(); }));
     // B's frontend looks no more until the second call is up.
-    const auto runBlind = [&on](CallPhase until) {
+    const auto unseen = [&on](CallPhase until) {
         for (int k = 0; k < 6000 && on.a.snapshot().call.phase != until; ++k) {
             on.air.run(samplesFromMs(50));
             on.a.update();
         }
         CHECK(on.a.snapshot().call.phase == until);
     };
-    runBlind(CallPhase::Idle);
-    sendFile();
-    runBlind(CallPhase::Connected);
+    unseen(CallPhase::Idle);
+    send();
+    unseen(CallPhase::Connected);
     on.b.update();
     CHECK(on.b.snapshot().call.phase == CallPhase::Connected);
     CHECK(!on.b.snapshot().speed.measured_bps);

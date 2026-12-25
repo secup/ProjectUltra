@@ -256,7 +256,8 @@ void View::call() {
         drawTransfer(desk_);
         const float half =
             (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2.0F;
-        const bool idle = now.power == Power::On && now.call.phase == CallPhase::Idle;
+        const bool idle =
+            now.power == Power::On && now.call.phase == CallPhase::Idle && !now.call.answers;
         if (now.call.phase == CallPhase::Calling && now.frequency && now.frequency->waiting_s) {
             if (ImGui::Button("Call anyway", {half, 0.0F})) desk_.callAnyway();
             ImGui::SetItemTooltip("This call goes out now, whoever is on the frequency.");
@@ -266,7 +267,8 @@ void View::call() {
             ImGui::EndDisabled();
         }
         ImGui::SameLine();
-        ImGui::BeginDisabled(now.power != Power::On || now.call.phase == CallPhase::Idle);
+        const bool in_call = now.call.phase != CallPhase::Idle || now.call.answers;
+        ImGui::BeginDisabled(now.power != Power::On || !in_call);
         if (ImGui::Button("Hang up", {half, 0.0F})) desk_.hangUp();
         ImGui::EndDisabled();
         ImGui::BeginDisabled(now.power == Power::Off);

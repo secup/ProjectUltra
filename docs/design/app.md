@@ -211,6 +211,10 @@ caller is answered at its next call, and stays listed until then. The operator's
 engine with the call's seq and band, so it never answers a later call of the same station. A refused
 caller is not shown again while it goes on calling.
 
+From this station's answer until the call is up there is no call to tell of: the phase stays Idle and
+`CallStatus::answers` says so. The window then reads "Answering a call", and `hangUp()` takes the
+answer back.
+
 `answering()` is what a call gets now, from the engine's own state. After an abort that is Off while
 the setting stands; `setAnswering(settings().answering)` puts it back.
 

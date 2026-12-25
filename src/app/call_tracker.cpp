@@ -287,6 +287,7 @@ std::optional<double> CallTracker::heardSnrDb(const std::string& peer) const {
 }
 
 void CallTracker::look(const engine::StationStatus& now) {
+    status_.answers = status_.phase == CallPhase::Idle && now.call == session::CallState::Answered;
     if (now.call == session::CallState::Idle) return;
     if (now.heard_snr_db) snr_db_[now.peer.value] = *now.heard_snr_db;
     const Dial* const placed = calling();
@@ -330,6 +331,7 @@ void CallTracker::stationGone() {
     dials_.clear();
     up_.reset();
     status_.duty_exceeded = false;
+    status_.answers = false;
     showCall();
 }
 

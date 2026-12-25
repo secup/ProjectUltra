@@ -74,6 +74,7 @@ Headline headlineOf(const StationSnapshot& snapshot, session::Answering answerin
     if (snapshot.power == Power::Off) return {StationState::Off, "Off", {}};
     std::string with;
     if (call.phase == CallPhase::Calling) with = onLine("Calling ", call.peer);
+    if (call.answers) with = "Answering a call";
     if (call.phase == CallPhase::Connected) with = onLine("In contact with ", call.peer);
     const bool stopping = snapshot.power == Power::Stopping;
     if (snapshot.transmitting)
@@ -84,6 +85,7 @@ Headline headlineOf(const StationSnapshot& snapshot, session::Answering answerin
     const std::string waiting = waitingText(snapshot);
     if (call.phase == CallPhase::Calling) return {StationState::Calling, with, waiting};
     if (call.phase == CallPhase::Connected) return {StationState::InContact, with, {}};
+    if (call.answers) return {StationState::Calling, with, {}};
     if (!waiting.empty()) return {StationState::Listening, "Listening", waiting};
     std::string detail = whenCalled(answering);
     if (snapshot.frequency)

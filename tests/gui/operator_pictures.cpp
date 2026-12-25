@@ -28,6 +28,9 @@ void theAsked(Pictures& pictures) {
     pictures.take(view, "40-asked-to-answer");
     desk.accept("VE2ABC");
     pictures.take(view, "41-accepted");
+    CHECK(watch(on, desk, 60.0,
+                [&on] { return on.b.snapshot().call.answers && !on.b.snapshot().transmitting; }));
+    pictures.take(view, "42-answering");
     CHECK(watch(on, desk, 120.0, [&on] { return !on.b.log().entries().empty(); }));
 }
 
