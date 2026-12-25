@@ -1,9 +1,8 @@
 #pragma once
 
 // How the radio is keyed besides its VOX (docs/design/audio.md, PTT): a serial port's RTS or DTR
-// line, CAT through a running rigctld, or CAT through Hamlib (module rig). A PttSwitch is one such
-// command path; PttLine (ptt_line.hpp) drives it from the station's PTT and drops it on every
-// fault.
+// line, or CAT through Hamlib (module rig). A PttSwitch is one such command path; PttLine
+// (ptt_line.hpp) drives it from the station's PTT and drops it on every fault.
 
 #include <cstdint>
 #include <memory>
@@ -15,7 +14,7 @@
 
 namespace ultra::audio {
 
-enum class PttKind : std::uint8_t { Vox, SerialRts, SerialDtr, Rigctld, Cat };
+enum class PttKind : std::uint8_t { Vox, SerialRts, SerialDtr, Cat };
 
 // The station's keying method follows from the operator's choice; there is no second setting.
 constexpr KeyingMethod keyingMethodOf(PttKind kind) {
@@ -24,9 +23,7 @@ constexpr KeyingMethod keyingMethodOf(PttKind kind) {
 
 struct PttConfig {
     PttKind kind = PttKind::Vox;
-    std::string port{};              // serial: as listSerialPorts names it
-    std::string host = "127.0.0.1";  // rigctld's
-    std::uint16_t tcp_port = 4532;
+    std::string port{};  // serial: as listSerialPorts names it
 };
 
 // Whether `config` and `timing` can key one radio: both VOX, or neither.
@@ -53,7 +50,6 @@ constexpr SampleTime firstCommandLatency(PttKind kind) {
         case PttKind::SerialRts:
         case PttKind::SerialDtr:
             return samplesFromMs(20);
-        case PttKind::Rigctld:
         case PttKind::Cat:
             return samplesFromMs(200);
     }

@@ -1,11 +1,11 @@
 #pragma once
 
-// One TCP connection exchanging lines of text, every wait on it bounded: rigctld's transport.
+// Whether something accepts a TCP connection, asked within a limit: a library whose own connect has
+// none is only sent where this one succeeded (rig.md, How long a command takes).
 
 #include <chrono>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <string>
 
 namespace ultra::audio {
@@ -22,11 +22,6 @@ class TcpClient {
     ~TcpClient();
     TcpClient(const TcpClient&) = delete;
     TcpClient& operator=(const TcpClient&) = delete;
-
-    // Sends `line` and returns the answer's first line, without its end; none when either fails
-    // or `limit` passes. The connection is then of no more use: a late answer would be taken for
-    // the next one's.
-    std::optional<std::string> ask(const std::string& line, std::chrono::milliseconds limit);
 
     // The peer's numeric address: what reaches it again with no look-up.
     std::string address() const;

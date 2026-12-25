@@ -105,7 +105,7 @@ Samples rise from audio to rx as events, and jobs fall from control to tx. The l
 | Module | Owns | Never does |
 | --- | --- | --- |
 | `rig` | The radio through Hamlib: PTT by CAT, frequency and mode, the list of radios | Deciding when to key |
-| `audio` | Sound device I/O, PTT (rigctld, RTS/DTR, VOX) and its fail-safe line, the sample clock, TX release timing | Any DSP or protocol decision |
+| `audio` | Sound device I/O, PTT (RTS/DTR, VOX) and its fail-safe line, the sample clock, TX release timing | Any DSP or protocol decision |
 | `tx` | One path from frame bits to air samples: modulate, in-band filter (one FIR factory), peak control, level | Choosing what to send |
 | `sync` | Chirp detection, LTS/structure acquisition, `CfoTracker`, `ClockTracker` (sound-card drift) | Decoding bits |
 | `phy` | Waveforms `spread` (MSK-DSSS), `dpsk` (DQPSK), `ofdm`: geometry, modulator, demodulator, channel estimate, equaliser, LLRs, frame measurements | Holding session state |
