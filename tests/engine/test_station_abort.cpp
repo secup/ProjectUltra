@@ -160,6 +160,27 @@ ULTRA_TEST(aStoppedStationAnswersNoCall) {
     CHECK(b.core.status().answering == session::Answering::Automatic);
 }
 
+// Stopped in the first key-down of a station that owed nothing, and asked for its callsign before
+// that key-down's report is read: the request waits for the report, and the Ident goes.
+ULTRA_TEST(anIdentAskedForBehindACutWaitsForItsReport) {
+    for (const bool answers : {false, true}) {
+        Station a(settingsFor("VE2ABC", 7));
+        Station b(settingsFor("W1AW", 8));
+        Air air{0, 11, 22};
+        CHECK(a.core.call(callsignOf("W1AW")));
+        Station& stopped = answers ? b : a;
+        untilKeying(stopped, a, b, air, 0);
+        CHECK(!stopped.core.status().ident_owed);
+        CHECK(stopped.core.abort() && stopped.core.sendOwedIdent());
+        CHECK(runUntil(a, b, air, 90.0,
+                       [&] { return stopped.saw(StationEventKind::IdentSettled); }) > 0.0);
+        CHECK(!stopped.controls_sent.empty() &&
+              stopped.controls_sent.back().control == session::ControlJob::Ident);
+        CHECK(!stopped.core.status().ident_owed);
+        CHECK(stopped.count(StationEventKind::IdentSettled) == 1);
+    }
+}
+
 ULTRA_TEST(aStopTakesBackTheIdentAskedForBeforeIt) {
     // Both words read in one step, then the second while a frame holds the first.
     for (const bool in_one_step : {true, false}) {

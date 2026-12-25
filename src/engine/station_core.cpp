@@ -176,7 +176,7 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
         if (item.ack) deliverAck(*item.ack, item.ack_turn, item.at);
         if (!item.event && !item.ack) {
             receiving = item.receiving;
-            watch.note(item.channel, item.receiving);
+            noteChannel(item);
             calls->advance(item.decided_through);
             turn_decided = item.decided_through;
             checkLinkLost(item.decided_through);
@@ -317,7 +317,7 @@ void StationCore::Impl::receiveStep(std::span<const float> samples, SampleTime a
     // the receive thread never allocates for them (test_signature_work); moving would hand it away.
     step.push_back(RxItem{std::nullopt, std::nullopt, airOf(receiver.decidedThrough()), at,
                           rx_consumed, 0, receiver.work(), receiver.frameUnderWay(),
-                          sense ? sense->reading() : rx::ChannelReading{}});
+                          sense ? sense->reading() : rx::ChannelReading{}, sensed_from});
 }
 
 StationCore::StationCore(const StationSettings& settings)

@@ -24,9 +24,13 @@ the radio. It makes no DSP or protocol decision.
 
 - **`audio/sound_card.hpp`:** a real card, duplex at 48 kHz mono float, on miniaudio (SPEC 17;
   `thirdparty/miniaudio`, device I/O only, no other part of it compiled in).
-  - `SoundCard::open(config, callback)`: capture and playback by name (`pickCardDevice`: the exact
-    name, else the one name holding it; several (two devices may share a name) or none refuse, naming the candidates, since on a
-    VOX radio playing to the wrong device transmits; empty for the system default), `period_samples` and the buffering `periods`.
+  - `SoundCard::open(config, callback)`: capture and playback by their whole names
+    (`cardDeviceNamed`; empty for the system default), `period_samples` and the buffering
+    `periods`. A missing card stops the start: no other is taken for it, since on a VOX radio
+    playing to the wrong device transmits. Two devices of one name refuse too. A name as typed is
+    resolved once before (`pickCardDevice`: the whole name, else the one name holding it; none or
+    several refuse, naming the candidates).
+    `capture_only` opens no playback device, for a station that only listens.
     A direction the operator did not name opens by an id: the backend's default by its id,
     listed or not (the backends find a device by id at open), else the enumerator's lone flag
     where its flags speak for the direction (ALSA's `default` PCM; ALSA is never queried, nor is a

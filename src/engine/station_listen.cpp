@@ -8,18 +8,31 @@
 
 namespace ultra::engine {
 
-// The stream's next samples, parted where the radio stops hearing or hears again.
+// The stream's next samples, parted where the radio stops hearing or hears again. What was on the
+// air before a change of frequency counts for nothing.
 void StationCore::Impl::senseChannel(std::span<const float> samples) {
     if (!sense) return;
+    if (const SampleTime from = frequency_from.load(std::memory_order_acquire);
+        from != sensed_from) {
+        sense.emplace(settings.band);
+        sensed_from = from;
+    }
+    const auto counts = [this](SampleTime at) { return airOf(at) >= sensed_from && hears(at); };
     std::size_t from = 0;
     while (from < samples.size()) {
-        const bool heard = hears(rx_consumed + static_cast<SampleTime>(from));
+        const bool heard = counts(rx_consumed + static_cast<SampleTime>(from));
         std::size_t to = from + 1;
-        while (to < samples.size() && hears(rx_consumed + static_cast<SampleTime>(to)) == heard)
+        while (to < samples.size() && counts(rx_consumed + static_cast<SampleTime>(to)) == heard)
             ++to;
         sense->push(samples.subspan(from, to - from), heard);
         from = to;
     }
+}
+
+// A reading of the frequency the radio has left is none.
+void StationCore::Impl::noteChannel(const RxItem& progress) {
+    const bool current = progress.sensed_from == frequency_from.load(std::memory_order_acquire);
+    watch.note(current ? progress.channel : rx::ChannelReading{}, progress.receiving);
 }
 
 // Whether session's next job may key now. One that may not stays session's, except: a call that
@@ -39,6 +52,12 @@ bool StationCore::Impl::mayUseAir(const session::ControlJobInfo& job) {
         calls->giveUp(why);
     }
     return false;
+}
+
+// The command's place in the queue parts the calls asked for before from those after.
+bool StationCore::frequencyChanged() {
+    impl_->frequency_from.store(now(), std::memory_order_release);
+    return impl_->command({.kind = Command::Kind::FrequencyChanged});
 }
 
 bool StationCore::callAnyway() {

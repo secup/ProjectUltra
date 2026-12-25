@@ -226,13 +226,28 @@ bool drain(engine::StationCore& core, Watch& watch, app::Radio& radio) {
     return false;
 }
 
+// A card typed in part becomes the one name that holds it: the station opens whole names.
+bool nameCards(audio::SoundCardConfig& card, std::string& error) {
+    if (card.capture.empty() && card.playback.empty()) return true;
+    const std::optional<audio::CardDevices> devices = audio::listCardDevices(error);
+    if (!devices) return false;
+    const auto whole = [&error](std::string& name, const std::vector<std::string>& names) {
+        if (name.empty()) return true;
+        const std::optional<std::size_t> at = audio::pickCardDevice(names, name, error);
+        if (at) name = names[*at];
+        return at.has_value();
+    };
+    return whole(card.capture, devices->capture) && whole(card.playback, devices->playback);
+}
+
 int live(const Plan& plan) {
     const app::Machine machine = app::thisMachine();
     app::StationPlan opened = plan.station;
     opened.station.seed = machine.seed();
     Station station(opened.station);
     std::string error;
-    const std::unique_ptr<app::Radio> radio = app::Radio::open(machine, opened, station, error);
+    std::unique_ptr<app::Radio> radio;
+    if (nameCards(opened.card, error)) radio = app::Radio::open(machine, opened, station, error);
     if (!radio) {
         std::cerr << "station_live: " << error << "\n";
         return 1;
