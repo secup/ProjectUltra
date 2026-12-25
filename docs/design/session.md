@@ -671,20 +671,20 @@ the frequency is in use. It is written; the engine does not ask it yet. What it 
   window is short, and the peer's own signal is what the sensor would hear.
   Not keying over a peer's frame still on the air inside a call (Retries, above) is a separate
   question, for the receiver, which knows its peer's frames.
-- **A first transmission** needs `Clear` for 3 s: the longest it read Clear inside a voice was 2.6 s.
-  A station that has been running for 3 s has already listened, so on a free frequency the operator
-  waits for nothing.
+- **A first transmission** needs `clear_for` of at least `ChannelSense::clearSamples(band)`: 3 s
+  wide, 5 s at 500 Hz. rx.md gives the chance of keying into a voice for other times. A station that
+  has been running for as long has already listened, so on a free frequency the operator waits for
+  nothing.
 - **One sent again** needs `Clear` alone, whatever its age. After our own key-down the sensor is
   Unknown for 1.39 s of hearing, on both bands, inside the 1.5 s of `L` that every caller waits
   anyway: the earliest key-up after an unheard Connect is a long frame and 2.55 s past `D`, after an
   unheard signature a short frame and 2.55 s. So a retry on a free frequency is never delayed. If the
-  missed answer was on the air, Busy ends up to 1.5 s after it, inside the 2.55 s. Only after a lost
+  missed answer was on the air, Busy ends up to 2.35 s after it, inside the 2.55 s. Only after a lost
   frame 3 or 4, whose wait ends on the peer's announced deaf-after, can the sensor hold the next
-  Connect: by up to 1.4 s, when that frame was sent as late as the protocol allows.
-- **When it was Busy**, wait for it to be clear, then a random number of slots, still listening,
-  and start again on Busy. Else all who waited key together. A slot is 0.8 s, 90 % of chirps being
-  heard within 0.64 s down to -9 dB on AWGN and -3 dB on Good, plus the sensor's block of 0.17 s;
-  the station's own key-up comes on top. With eight slots two waiting stations meet in 1 of 8 when
+  Connect: by up to 2.3 s, when that frame was sent as late as the protocol allows.
+- **When it was Busy**, wait for it to be clear as above, then a random number of slots, still
+  listening, and start again on Busy. Else all who waited key together. A slot is 0.8 s: of the
+  chirps heard, 90 % are heard within that down to -9 dB on AWGN and -3 dB on Good; the station's own key-up comes on top. With eight slots two waiting stations meet in 1 of 8 when
   their slots line up, in at most 15 of 64 when they do not, for 2.8 s of waiting on average. Drawn
   from the station's back-off generator; a station that found the frequency clear draws nothing.
 - **The operator decides.** Show Unknown as "listening", Busy with what was heard and where ("in use:
