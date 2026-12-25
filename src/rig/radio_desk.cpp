@@ -115,6 +115,10 @@ void RadioDesk::noteTransmitting(bool on_air, Clock::time_point now) {
         counted_at_ = now;
     }
     known_.alarm = on_air_ >= kSure ? kStuckOnAir : "";
+    if (on_air_ == 1 && looks_owed_ == 0) {
+        looks_owed_ = 1;
+        if (!release_owed_) check_due_ = now + kSettles;
+    }
     if (receives_ >= kSure) releaseConfirmed();
 }
 
@@ -228,7 +232,9 @@ bool RadioDesk::ask(std::deque<RadioStep> steps) {
 
 bool RadioDesk::holdForCall(Clock::time_point now) {
     const std::scoped_lock lock(mutex_);
-    if (under_way_ || !wanted_.empty()) return false;
+    // It said that it transmits, and is asked again: a call would go out unheard, or over itself.
+    const bool in_doubt = known_.connected && on_air_ > 0 && looks_owed_ > 0;
+    if (under_way_ || !wanted_.empty() || in_doubt) return false;
     held_until_ = now + kHold;
     return true;
 }

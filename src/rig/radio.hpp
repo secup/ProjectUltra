@@ -72,9 +72,9 @@ class Radio {
     // The same for setting them: a frequency, a mode by Hamlib's name, or both. Read back after.
     // False too while a release is not confirmed.
     bool tune(std::optional<std::int64_t> frequency_hz, const std::string& mode);
-    // Before StationCore::call: true once no command is under way and the operator's last wish is
-    // done or refused, and then none starts for a second. A frontend asks again until it is true,
-    // then calls.
+    // Before StationCore::call: true once no command is under way, the operator's last wish is done
+    // or refused, and an answer that it transmits is followed by a second; then none starts for a
+    // second. A frontend asks again until it is true, looks at `alarm`, then calls.
     bool readyToCall();
     // Asks the radio, keyed as it may be, whether it transmits. For the test of its keying alone: a
     // release asked for meanwhile waits for the answer. With one that never comes the release can
