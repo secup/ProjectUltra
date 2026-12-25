@@ -24,7 +24,7 @@ enum class Far : std::uint8_t { Answers, Silent, Gone };
 
 struct Asked {
     explicit Asked(bool keys = true) : desk([this] { return use; }, keys, {}) {
-        desk.keyed(true, false, {});
+        desk.keyed({.done = true, .connected = true});
     }
 
     // Carries out every step of `span`, each in `takes`; the reads among them. An opening succeeds.
@@ -37,15 +37,18 @@ struct Asked {
             const bool opens = step->kind == Kind::Connect;
             const bool releases = step->kind == Kind::Release;
             reads += !opens && !releases;
-            const bool done = far == Far::Answers || opens;
+            const bool done = opens || (far == Far::Answers && !(releases && deaf_to_release));
             now += takes;
             RadioAnswer got{.done = done,
                             .answered = done,
-                            .connected = done || far == Far::Silent,
+                            .connected = done || far != Far::Gone,
                             .error = done ? "" : "no answer",
                             .took = takes};
             if (done && step->kind == Kind::ReadFrequency) got.frequency_hz = 7'074'000;
-            if (done && step->kind == Kind::ReadPtt) got.transmitting = on_air;
+            if (done && step->kind == Kind::ReadPtt) {
+                got.done = can_tell;
+                if (can_tell) got.transmitting = on_air;
+            }
             desk.answer(*step, got, now);
         }
         return reads;
@@ -61,6 +64,8 @@ struct Asked {
     };
     std::vector<Sent> sent;
     bool on_air = false;
+    bool deaf_to_release = false;
+    bool can_tell = true;  // whether it transmits
     RadioUse use = RadioUse::Soon;
     RadioDesk::Clock::time_point now{1h};
     RadioDesk desk;
@@ -166,11 +171,68 @@ ULTRA_TEST(theReleaseAfterAnOpeningIsRepeatedUntilItIsTaken) {
     CHECK(radio.count(Kind::Release) == 4 && radio.desk.state(radio.now).error.empty());
 }
 
+// Nothing else the radio does well says that it was released.
+ULTRA_TEST(anUnconfirmedReleaseIsToldUntilItIsConfirmed) {
+    for (const bool by_looks : {false, true}) {
+        Asked radio;
+        radio.use = RadioUse::Free;
+        CHECK(radio.readsIn(100ms, 620ms, Far::Gone) == 1);
+        radio.deaf_to_release = true;
+        radio.can_tell = by_looks;
+        radio.on_air = true;
+        CHECK(radio.desk.ask({{.kind = Kind::SetFrequency, .frequency_hz = 3'590'000}}));
+        const auto told = [&radio] {
+            const RadioState now = radio.desk.state(radio.now);
+            return !now.alarm.empty() && !now.error.empty();
+        };
+        (void)radio.readsIn(100ms, 20ms, Far::Answers);
+        CHECK(radio.count(Kind::Release) == 1 && told());
+        (void)radio.readsIn(3s, 20ms, Far::Answers);
+        CHECK(radio.count(Kind::ReadFrequency) > 1 && radio.count(Kind::Release) == 1 && told());
+        CHECK(radio.count(Kind::SetFrequency) == 0 && !radio.desk.state(radio.now).busy);
+        CHECK(!radio.desk.ask({{.kind = Kind::SetFrequency, .frequency_hz = 3'590'000}}));
+        (by_looks ? radio.on_air : radio.deaf_to_release) = false;
+        (void)radio.readsIn(6s, 20ms, Far::Answers);
+        CHECK(radio.desk.state(radio.now).alarm.empty());
+        CHECK(radio.desk.ask({{.kind = Kind::SetFrequency, .frequency_hz = 3'590'000}}));
+        (void)radio.readsIn(100ms, 20ms, Far::Answers);
+        CHECK(radio.count(Kind::SetFrequency) == 1 && radio.desk.state(radio.now).error.empty());
+    }
+}
+
+// What the reads say is no answer to a key command, nor one key command's to the other.
+ULTRA_TEST(aFailedKeyCommandIsToldUntilOneLikeItWorks) {
+    Asked radio;
+    const auto told = [&radio] { return !radio.desk.state(radio.now).error.empty(); };
+    radio.desk.keyed({.keyed = true, .connected = true, .error = "refused"});
+    radio.desk.keyed({.done = true, .connected = true});
+    (void)radio.readsIn(3s, 20ms, Far::Answers);
+    CHECK(told() && radio.desk.state(radio.now).alarm.empty());
+    radio.desk.keyed({.keyed = true, .done = true, .connected = true});
+    CHECK(!told());
+    radio.desk.keyed({.connected = true, .error = "refused"});
+    CHECK(told() && radio.desk.state(radio.now).alarm == kReleaseUnconfirmed);
+    radio.desk.keyed({.done = true, .connected = true});
+    CHECK(!told() && radio.desk.state(radio.now).alarm.empty());
+}
+
+// A radio that cannot be asked is taken neither for released nor for silent.
+ULTRA_TEST(aRadioThatCannotTellConfirmsNothing) {
+    Asked radio;
+    radio.use = RadioUse::Free;
+    radio.can_tell = false;
+    CHECK(radio.readsIn(100ms, 620ms, Far::Gone) == 1);
+    radio.deaf_to_release = true;
+    (void)radio.readsIn(30s, 20ms, Far::Answers);
+    CHECK(radio.count(Kind::ReadPtt) > 2 && radio.count(Kind::Release) > 3);
+    CHECK(radio.desk.state(radio.now).alarm == kReleaseUnconfirmed);
+}
+
 // The line releases what a key command opened; whether it worked is looked at all the same.
 ULTRA_TEST(aConnectionAKeyCommandOpenedIsLookedAt) {
     Asked radio;
     CHECK(radio.readsIn(5s, 400ms, Far::Silent) == 1);
-    radio.desk.keyed(true, true, {});
+    radio.desk.keyed({.done = true, .connected = true, .opened = true});
     radio.on_air = true;
     CHECK(radio.readsIn(5s, 20ms, Far::Answers) == 2 && radio.count(Kind::Release) == 0);
     CHECK(radio.desk.state(radio.now).alarm == kStuckOnAir);

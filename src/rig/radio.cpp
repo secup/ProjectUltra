@@ -92,7 +92,11 @@ class RadioSwitch : public audio::PttSwitch {
         const bool opened = !link_->isOpen() && link_->open(kAnswerConnecting);
         const bool done =
             link_->isOpen() && Clock::now() - sent < kConnectedInTime && link_->key(keyed);
-        radio_->desk_->keyed(link_->isOpen(), opened, link_->error());
+        radio_->desk_->keyed({.keyed = keyed,
+                              .done = done,
+                              .connected = link_->isOpen(),
+                              .opened = opened,
+                              .error = done ? std::string() : link_->error()});
         return done;
     }
 
@@ -147,7 +151,7 @@ std::optional<OpenedRadio> Radio::open(const RadioConfig& config, std::function<
     }
     const std::shared_ptr<Radio> radio(
         new Radio(std::make_unique<RadioDesk>(std::move(use), keys, warningOf(config))));
-    radio->desk_->keyed(true, false, {});
+    radio->desk_->keyed({.done = true, .connected = true});
     const auto read = [&](Kind kind) {
         const RadioStep step{.kind = kind};
         if (link->isOpen()) radio->desk_->answer(step, carryOut(*link, step), Clock::now());

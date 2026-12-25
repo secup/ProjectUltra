@@ -131,7 +131,13 @@ asked.
 **The alarm** catches a stuck transmitter whatever its cause: at the opening and in turn with the
 other reads the radio is asked whether it transmits, always after it was released. Two readings in a
 row, since a VOX radio may still hang, set `RadioState::alarm`, which a frontend shows over all
-else. A driver that cannot ask says that it does not transmit.
+else. For a radio it cannot ask Hamlib answers with what it last sent itself: `RadioModel::tells_ptt`
+is false there, no reading is given, and only a release that was taken counts.
+
+**A release that was not taken** leaves a radio that may be transmitting. The alarm says so until a
+release is taken or two readings in a row say that the radio receives, whatever else it answers in
+between, and no frequency or mode is set before that. The operator's word that the radio is unkeyed
+is the app's to ask for and to keep: here only what the radio did counts.
 
 **Before the first connection** the operator:
 
@@ -173,6 +179,9 @@ from the detector's verdict on it, 0.28 s and 0.13 s were left.
   second wish is taken before the first one's last answer.
 - **Placing a call** is a key-up out of idleness: a frontend waits for `readyToCall()` first,
   true once no wish is left and nothing is under way; only then is the radio held for the call.
+- **A fault ends by a success of its own kind.** Silence ends with an answer, a release that was not
+  taken as said above, a failed key-up with one that works, a wish's with the next wish. A good
+  reading hides none of the others. The error shows them in that order.
 - **`RadioState::connected`** says that the connection is open. An error beside it is a radio that
   did not answer the last time; it goes with the next answer.
 - **A lost connection** that keys the radio is tried again at once and then every five seconds while

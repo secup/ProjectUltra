@@ -1,5 +1,6 @@
 #include "rig/radio_desk.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <deque>
@@ -25,8 +26,8 @@ using Kind = RadioStep::Kind;
 // The dial is what an operator watches.
 constexpr std::array kReadsInTurn{Kind::ReadPtt, Kind::ReadFrequency, Kind::ReadMode,
                                   Kind::ReadFrequency};
-// One reading may still see a VOX radio's hang after the station's last sound.
-constexpr int kSureOnAir = 2;
+// One reading may still see a VOX radio's hang after the station's last sound, or a line's pulse.
+constexpr int kSure = 2;
 // A read may take half the room a caller's answer leaves. One that fails takes more, and is over in
 // time by a little: it is not risked again soon.
 constexpr std::chrono::milliseconds kReadFits = kAnswerRoom / 2;
@@ -38,6 +39,10 @@ constexpr std::chrono::milliseconds kSilentLong(audio::kLongestCommand / kSample
 
 bool isRead(Kind kind) {
     return kind == Kind::ReadPtt || kind == Kind::ReadFrequency || kind == Kind::ReadMode;
+}
+
+bool sets(const RadioStep& step) {
+    return step.kind == Kind::SetFrequency || step.kind == Kind::SetMode;
 }
 
 }  // namespace
@@ -97,8 +102,26 @@ std::optional<RadioStep> RadioDesk::choose(RadioUse allowed, Clock::time_point n
 
 void RadioDesk::openedAgain(bool released) {
     release_owed_ = keys_radio_ && !released;
-    looks_owed_ = kSureOnAir;
+    looks_owed_ = kSure;
+    receives_ = 0;
     check_due_ = {};
+}
+
+void RadioDesk::noteTransmitting(bool on_air) {
+    on_air_ = on_air ? on_air_ + 1 : 0;
+    receives_ = on_air ? 0 : receives_ + 1;
+    known_.alarm = on_air_ >= kSure ? kStuckOnAir : "";
+    if (receives_ >= kSure) releaseConfirmed();
+}
+
+void RadioDesk::releaseConfirmed() {
+    release_owed_ = false;
+    release_fault_.clear();
+}
+
+void RadioDesk::releaseFailed(const std::string& error) {
+    release_fault_ = "the radio did not take its release: " + error;
+    receives_ = 0;
 }
 
 // A tune cut in two leaves the radio on the one half: the state names the other.
@@ -133,7 +156,7 @@ void RadioDesk::answer(const RadioStep& step, const RadioAnswer& got, Clock::tim
     if (got.mode) known_.mode = *got.mode;
     if (step.kind == Kind::Connect && got.done) openedAgain(false);
     if (step.kind == Kind::Release) {
-        release_owed_ = !got.done;
+        got.done ? releaseConfirmed() : releaseFailed(got.error);
         check_due_ = got.done ? now : now + kConnectEvery;
     }
     if (looking_) {
@@ -143,32 +166,38 @@ void RadioDesk::answer(const RadioStep& step, const RadioAnswer& got, Clock::tim
     const bool bad = !got.answered || got.took > kReadFits;
     // A look ends no pause: a radio that comes and goes would be read again after each opening.
     if (isRead(step.kind) && (bad || !looking_)) paused_until_ = bad ? now + kPause : now;
-    if (got.transmitting) {
-        on_air_ = *got.transmitting ? on_air_ + 1 : 0;
-        known_.alarm = on_air_ >= kSureOnAir ? kStuckOnAir : "";
-    }
+    if (got.transmitting) noteTransmitting(*got.transmitting);
     if (got.done) {
         link_fault_.clear();
         return;
     }
-    if (!got.answered || step.kind == Kind::Release) link_fault_ = got.error;
-    const bool set = step.kind == Kind::SetFrequency || step.kind == Kind::SetMode;
+    if (!got.answered) link_fault_ = got.error;
     // The wish this was a step of ends here, or cannot begin. One that only waited goes on, and a
     // radio that has no such reading is not at fault.
     const bool opens = step.kind == Kind::Connect || step.kind == Kind::Release;
-    const bool ends = operators_ ? set || !got.answered : opens && !got.answered;
+    const bool ends = operators_ ? sets(step) || !got.answered : opens;
     if (!ends || (!operators_ && wanted_.empty())) return;
-    wish_fault_ = got.answered ? got.error : "not carried out: " + got.error;
+    wish_fault_ = operators_ && got.answered ? got.error : "not carried out: " + got.error;
     wanted_.clear();
     // What the radio now stands at is worth a look all the same.
-    if (got.answered) wanted_ = {{.kind = Kind::ReadFrequency}, {.kind = Kind::ReadMode}};
+    if (operators_ && got.answered)
+        wanted_ = {{.kind = Kind::ReadFrequency}, {.kind = Kind::ReadMode}};
 }
 
-void RadioDesk::keyed(bool connected, bool opened, const std::string& error) {
+void RadioDesk::keyed(const KeyOutcome& got) {
     const std::scoped_lock lock(mutex_);
-    if (opened) openedAgain(true);
-    known_.connected = connected;
-    link_fault_ = error;
+    if (got.opened) openedAgain(true);
+    known_.connected = got.connected;
+    if (got.done || got.opened) link_fault_.clear();
+    if (!got.connected) link_fault_ = got.error;
+    if (got.done)
+        got.keyed ? key_fault_.clear() : releaseConfirmed();
+    else if (got.error.empty())
+        return;  // the opening took its time: the line sends the command again
+    else if (got.keyed)
+        key_fault_ = "the radio was not keyed: " + got.error;
+    else
+        releaseFailed(got.error);
 }
 
 void RadioDesk::closed() {
@@ -180,6 +209,8 @@ void RadioDesk::closed() {
 bool RadioDesk::ask(std::deque<RadioStep> steps) {
     const std::scoped_lock lock(mutex_);
     if (busy() || use_() == RadioUse::Station) return false;
+    // A radio that may be transmitting is not moved to another frequency.
+    if (!release_fault_.empty() && std::ranges::any_of(steps, sets)) return false;
     wish_fault_.clear();
     wanted_ = std::move(steps);
     look_at_ = {};
@@ -201,7 +232,9 @@ RadioState RadioDesk::state(Clock::time_point now) const {
     const std::scoped_lock lock(mutex_);
     RadioState seen = known_;
     seen.busy = busy();
-    seen.error = link_fault_.empty() ? wish_fault_ : link_fault_;
+    for (const std::string* fault : {&link_fault_, &release_fault_, &wish_fault_, &key_fault_})
+        if (seen.error.empty()) seen.error = *fault;
+    if (seen.alarm.empty() && !release_fault_.empty()) seen.alarm = kReleaseUnconfirmed;
     if (read_at_) seen.age_s = std::chrono::duration<double>(now - *read_at_).count();
     seen.live = seen.connected && read_at_ && now - *read_at_ < kLive;
     // Nothing takes the connection from a command inside Hamlib: a key-up waits for it.

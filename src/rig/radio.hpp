@@ -21,6 +21,8 @@ namespace ultra::rig {
 inline constexpr std::chrono::milliseconds kReadEvery{500};
 
 inline constexpr const char* kStuckOnAir = "The radio is transmitting. Unkey it by hand.";
+inline constexpr const char* kReleaseUnconfirmed =
+    "The radio may be transmitting: it did not take its release. Unkey it by hand.";
 
 struct RadioState {
     bool connected = false;  // open: with an error beside it the radio did not answer the last time
@@ -30,7 +32,8 @@ struct RadioState {
     bool live = false;                           // read just now: else show it grey, with its age
     bool busy = false;                           // something the operator asked is under way
     std::string error{};                         // plain words, empty while all is well
-    // Not empty: the radio transmits though it was released. To be shown over everything else.
+    // Not empty: the radio transmits though it was released, or may, since a release was not taken.
+    // To be shown over everything else.
     std::string alarm{};
     std::string warning{};  // what this radio's settings ask of its own menu, as long as it is open
 };
@@ -58,6 +61,7 @@ class Radio {
     // call keeps from being done is dropped, and named in the state's error until the next wish.
     bool refresh();
     // The same for setting them: a frequency, a mode by Hamlib's name, or both. Read back after.
+    // False too while a release is not confirmed.
     bool tune(std::optional<std::int64_t> frequency_hz, const std::string& mode);
     // Before StationCore::call: true once no command is under way and the operator's last wish is
     // done or refused, and then none starts for a second. A frontend asks again until it is true,

@@ -51,6 +51,12 @@ ULTRA_TEST(everyRadioOfHamlibIsListedWithHowItIsReached) {
     CHECK(std::ranges::any_of(models,
                               [](const RadioModel& m) { return m.port == RadioPort::Serial; }));
     CHECK(findRadioModel(-5) == nullptr);
+    // Hamlib answers for a radio it cannot ask: that has to be known from the list.
+    CHECK(dummy != nullptr && dummy->tells_ptt && net != nullptr && net->tells_ptt);
+    const auto mute = std::ranges::count_if(
+        models, [](const RadioModel& m) { return m.keys_by_cat && !m.tells_ptt; });
+    std::printf("  %d radios are keyed by CAT and cannot be asked\n", static_cast<int>(mute));
+    CHECK(mute > 0);
 }
 
 ULTRA_TEST(settingsThatCannotWorkAreRefusedInPlainWords) {
