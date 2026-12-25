@@ -12,7 +12,7 @@ python3 packaging/package.py          # the result: build-package/package/Projec
 | macOS arm64 | zip with `ProjectUltra.app` | Hamlib and SDL2 as built here, in `Contents/Frameworks` |
 | Linux x86_64 and arm64 (Raspberry Pi) | tar.gz | Hamlib in `lib/`; SDL2 is linked in |
 
-Every package holds `ultra_gui`, `station_live`, `GUIDE.txt` for the operator, `LICENSE.txt`,
+Every package holds `ultra_gui`, `ultra_tnc`, `station_live`, `GUIDE.txt` for the operator, `LICENSE.txt`,
 `PARTS.txt` and the licences of others' work. A new program joins with
 `ultra_operator_program(name)` in its CMake file, as the host interface will. It must know
 `--version`.

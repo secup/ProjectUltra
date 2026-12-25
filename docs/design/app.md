@@ -32,7 +32,7 @@ one library, so a change here reaches all of them. It holds no modem logic and n
   `name:2` names a card called 2. Only settings the station acts on appear in the file.
 - **`app/station_controller.hpp`:** `StationController` owns the settings, the sound card and the
   `StationCore`. Commands: `configure`, `start`, `stop`, `stopAtOnce`, `sendText`, `sendFile`,
-  `call`, `hangUp`, `abort`, `sendOwedIdent`, `setAnswering`, `acceptCall`, `refuseCall`. `update()` takes what the station
+  `sendData`, `call`, `hangUp`, `abort`, `sendOwedIdent`, `setAnswering`, `acceptCall`, `refuseCall`. `update()` takes what the station
   did; `snapshot()`, `callers()`, `log()` and `notices()` show it.
 - **`app/event_feed.hpp`:** `EventFeed`, what the station did as one stream, in order
   (`StationController::events()`).
@@ -395,6 +395,77 @@ time limit: the operator's `stopAtOnce()` cuts it. A card fault turns the statio
 nothing more can go out. A receiver that dropped samples hears no more but still transmits, so the
 call is closed first.
 
+## The TNC
+
+`src/app/tnc`: the program `ultra_tnc`, the operator's station for a host program that speaks the
+VARA HF command interface over TCP. It runs the same `StationController`, settings file and
+`Monitoring` as the window, and holds what a host says and hears and nothing of the modem. What each
+command must do is the table in [tests/tnc](../../tests/tnc/README.md); this is what the station
+makes of it.
+
+- **Parts:** `LineReader` and `readCommand` turn bytes into commands. `Session` carries them out and
+  tells the host what the station did, from `EventFeed` and the snapshot; it knows no socket and no
+  clock. `Outgoing` is the host's stream. `Server` moves bytes between a `Session` and two TCP ports
+  and knows no command. `main.cpp` runs them, one thread, a look every 20 ms at the longest.
+- **Settings:** all in the one file. `host_address` (127.0.0.1) and `host_port` (8300, data on the
+  next port), `ident_after_abort` (on), `received_folder` (empty: files from the air are not kept).
+  `planHost` checks the first two for the TNC alone, so a wrong one never keeps the window from
+  starting. The host's MYCALL and BW change the running station, not the file. Two settings are the
+  interface's own: a call this station places is always kept open, and nobody is answered before
+  LISTEN. The program refuses to start on a setting no station can run on, naming its line; only the
+  callsign may be missing, for the host to give. Where there is no file it writes the commented
+  defaults and ends.
+- **One host at a time.** A new command connection takes the place of the last, and both connections
+  of that one are closed. A data connection counts only beside a command connection, and stands
+  through any number of calls. There is no password: an address other than this computer's lets
+  anyone who reaches it transmit, and the program says so.
+- **A host that vanishes** (its command connection ends, or it leaves 1 MiB unread) takes its call
+  with it: the call is hung up in good order, unsent bytes are dropped, nobody is answered any more
+  and the monitor is left. A radio must not go on working for nobody. The hang-up is the orderly
+  one, not an abort, so that the other station is told and hears the callsign.
+- **OK means done.** MYCALL and BW restart the station and are answered once it runs, which behind a
+  radio on CAT can take seconds; a station that then does not run is WRONG. A command that finds the
+  station busy for a moment is tried for 4 s. What a WRONG was about is in the program's own output.
+- **ABORT:** `BUFFER 0` if bytes waited, then DISCONNECTED. The station answers nobody until its ID
+  has gone out (`ident_after_abort`) or was given up, within a minute, and then as the last LISTEN
+  said. The window's red button never sends by itself: there an operator has just stopped the
+  transmitter by hand.
+- **PENDING** comes once the station answers a call, or on ACCEPT; then CONNECTED, once the caller's
+  callsign is proven, or CANCELPENDING. ACCEPT and REJECT are for the call that was shown and for no
+  later one of the same station (`Offer`). A crossed call is DISCONNECTED, then PENDING and
+  CONNECTED for the other station's.
+- **Reports:** PTT from the station's own keying, SN and BITRATE as they change in a call, BUSY from
+  the channel sense while `listen_first` is on, BUFFER, and IAMALIVE every 60 s. STATS says `none`
+  for the frame counts, which the station does not keep.
+- **The end:** Ctrl+C hangs up and lets the last frame out, a second one stops at once. SIGTERM,
+  SIGHUP and a closed Windows console stop at once: the system may not wait. The program ends by
+  itself, with the reason and a failure code, when its station does; a radio that does not answer
+  its release keeps it running and trying, and saying so.
+
+**The stream.** The host's bytes go as contents with no name (link.md, metadata type 2) through the
+outbox, 4096 bytes at most in each, which needs nothing new on the wire. They wait until the host has
+written nothing for 0.5 s, or 2 s since the first, for one line written in pieces would else cost a
+turn each. At most 64 KiB are taken and not yet confirmed; more stays in the host's connection.
+`Outgoing` is the only place that knows this: a live stream in the engine (engine.md) takes its place
+there.
+
+- **Order, no loss, no duplicate:** the outbox keeps the order across turns, and the receiver takes
+  each content once, whole. A content that fails ends the call in the engine, so no byte follows a
+  hole. Messages and files keep their place between the bytes.
+- **BUFFER** counts the host's own bytes until the other station has confirmed them, so 0 in a call
+  means that all arrived. When a call ends otherwise, DISCONNECTED comes first and `BUFFER 0`, for
+  an emptied queue, behind it.
+- **What cannot be known:** when a call ends before a confirmation is heard, the last bytes may have
+  arrived or not. The program says how many. Nothing is sent again in another call: that is the
+  host's to decide.
+- **DISCONNECT** lets everything written before it arrive first, and half a second more for bytes
+  still between the two connections. ABORT cuts that short.
+- **Not carried:** an end-of-stream mark. A host sees the end of the call only.
+
+**The monitor.** MONITOR ON gives the card to `Monitoring`; each line is `MONITOR`, the time in UTC
+and the words of the window's list. MONITOR SAVE needs a folder that a file can be made in: that is
+tried.
+
 ## The window
 
 `src/app/gui`, over the controller like any frontend; `app` itself never sees SDL or ImGui, and
@@ -531,6 +602,8 @@ four times as long.
 
 ## Open
 
+- The TNC has not run against a real host program, on Windows, or on a real radio. CONNECT through a
+  relay (VIA) and more than one callsign are refused.
 - A test of the radio's switch: its button has its place in the settings, and does nothing yet.
 - `station_live` cannot ask its operator about a caller: it answers all or none.
 
@@ -542,6 +615,9 @@ refused for another call, a hang-up mid-transfer, what is deleted during a call,
 a lost card, refused commands, a file whose receiver raises the speed, the constellation a file
 comes on; the settings' refusals and their file. `thisMachine()` opens real devices and is not run in
 a test.
+`tests/tnc`: the TNC's lines and commands, whole calls between two hosts over the simulated card,
+the TCP connections on this computer's own address, and the driver of a host's transcripts against
+`tnc_pair`, two such stations in one program.
 `test_keying`: a switch of the test's own, that fails and hangs. `test_cat`: a radio on CAT, by rig's
 fake rigctld. `test_recording`: a folder written
 to, and one that cannot be. `test_outbox`: a core that answers late, spoken for by the test.

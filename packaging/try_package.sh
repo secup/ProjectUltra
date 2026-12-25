@@ -48,6 +48,7 @@ try "playback" station_live --list
 try "Yaesu FT-891" station_live --radios
 try "" station_live --self-test
 try "" ultra_gui --self-test
+try "playback" ultra_tnc --list
 if [ "${2:-}" = --window ]; then
     try "" ultra_gui --check-window
 fi

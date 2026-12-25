@@ -293,8 +293,7 @@ contact is written: both stations name themselves at least every ten minutes, wi
 hand-over, so both stations send within one call the caller keeps open, is written
 ([link.md](docs/design/link.md#turn-hand-over-m7-both-stations-send-within-one-call),
 [engine.md](docs/design/engine.md#a-call-kept-open); Windows), and a turn carries every item
-queued for it. Left of it: the option in the GUI,
-CLI and TNC, the poll's intervals measured, and runs on fading channels. Resume: an interrupted transfer continues in a
+queued for it. Left of it: the poll's intervals measured, and runs on fading channels. Resume: an interrupted transfer continues in a
 later call from the pieces the receiver holds (Windows). The give-up time scales with the payload's
 expected time (Windows). From session.md, Open: a hang-up
 while the answer is on the air; the connect time against SPEC's 11.0 s (user decides whether the
@@ -318,13 +317,15 @@ Before the first connection. A recording of all a station hears and plays, off b
 Gate: the TNC compatibility suite and a GUI smoke run. GUI, TNC API and CLI on `engine` only; the
 operator's setup note on the radio's IF filter (link.md, Open). The expected time of a send is
 written ([engine.md](docs/design/engine.md#the-expected-time); Windows); a frontend shows it, with a
-warning on a large file at a low SNR. The TNC's stream (unknown size, typed text)
-goes in compressed chunks, after a short wait to batch keystrokes (Windows).
+warning on a large file at a low SNR. The TNC, `ultra_tnc`,
+is written ([app.md](docs/design/app.md#the-tnc); Mac): the host's commands and its byte stream, in
+compressed pieces after a short wait to batch keystrokes, pass the transcripts between two simulated
+stations. Left: a real host program, a radio, Windows, aliases, and the engine's live stream in place of the
+pieces.
 
 - Packages with everything included ([packaging](packaging/README.md)): those for macOS and Windows
   are built and tried by the packages workflow. Left: the Linux and Raspberry Pi ones, the first
-  hosted run of its window tries (macOS and Windows), a try on an operator's own computer, the host interface's program and an
-  icon.
+  hosted run of its window tries (macOS and Windows), a try on an operator's own computer, and an icon.
 - Built: calls between two stations through the operating system's sound path, over virtual cables
   ([cable_calls](docs/design/tools.md#cable_calls)). Left: a run of hours, and two real sound cards,
   whose clocks differ.

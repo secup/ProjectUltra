@@ -25,7 +25,7 @@ from system import Fault, run
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 BUILD = ROOT / "build-package"
-REQUIRED = {"ultra_gui", "station_live"}
+REQUIRED = {"ultra_gui", "ultra_tnc", "station_live"}
 
 
 def this_system():

@@ -458,7 +458,41 @@ To remove the program, delete its folder (or the application) and that settings
 folder. It puts nothing else on the computer.
 
 
-9. THE COMMAND LINE
+9. OTHER PROGRAMS: THE TNC
+
+ultra_tnc runs your station for another program, such as a mail or chat program
+that can use a modem with the VARA HF interface. It has no window. It is in the
+same folder; on macOS in ProjectUltra.app/Contents/MacOS, started from Terminal.
+
+  1. Set everything up in the window first and test it there (parts 2 to 4): the
+     TNC uses the same settings file. Without a window, start ultra_tnc once: it
+     writes that file and says where. Fill it in with any text editor.
+     ultra_tnc --list shows the names of your sound devices and ports.
+  2. CLOSE THE WINDOW'S STATION. The window and the TNC cannot both have the
+     radio and the sound device at the same time.
+  3. Start ultra_tnc. It says which ports it listens on. If a setting is wrong it
+     says which line of the file, and does not start.
+  4. In the other program choose a VARA HF modem at address 127.0.0.1, port 8300.
+     Data uses the next port, 8301. Do not let that program start a modem or key
+     the radio by itself: ultra_tnc keys it, as the window does.
+
+  Its own lines in the file:
+
+  host_port = 8300           change it if another program has that port.
+  host_address = 127.0.0.1   this computer alone. With another address anyone
+                             who reaches it can transmit with your radio: there
+                             is no password.
+  ident_after_abort = on     after the other program stops a contact at once,
+                             your callsign still goes out by itself.
+  received_folder =          where files sent to you go. Empty: they are lost.
+
+  The callsign and bandwidth that the other program gives count until ultra_tnc
+  ends. Nobody is answered before that program says so. If it is closed or
+  crashes in a contact, the contact is ended.
+  Ctrl+C ends ultra_tnc in good order. Press it again to go off the air at once.
+
+
+10. THE COMMAND LINE
 
 station_live runs one station without the window. It is in the same folder; on
 macOS in ProjectUltra.app/Contents/MacOS, started from Terminal.
