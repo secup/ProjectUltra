@@ -2425,6 +2425,112 @@ AWGN, the floor (uniform; and at the first and the last start from -13 to -11 dB
   2,376 as before. Release on an Apple M4 laptop under other jobs' load, 6 s of audio in 480-sample
   pieces around one window: 17.0 ms against 15.2 ms (median of 32 windows), 0.3 % of real time.
 
+## Is the frequency in use
+
+`rx/channel_sense.hpp`. `ChannelSense` tells a station whether others are on its frequency before it
+transmits unasked. One per station, on the control thread, for the band it would send in. The engine
+gives it every received sample in order, and whether the radio could hear then
+(`StationCore::hears`). `reading()` is `Unknown` (not yet 1.39 s heard, `listeningSamples()`, since
+the start or since this station's own transmission), `Clear` or `Busy`, with `clear_for`, the
+samples heard since the last sign of a signal, and what made it Busy: the kind, and for a line or
+a hump its audio frequency and its power over the noise.
+
+**How it decides.** The audio becomes 43 ms Hann spectra, one every 21 ms, 94-2906 Hz (at 500 Hz the
+1250-1750 Hz that the filter passes), and from the same spectra the band's complex baseband, each
+sample over its own magnitude. Eight spectra are a block (0.17 s), the shortest look; eight blocks
+(1.37 s) are the longest, so that it fits a caller's 1.5 s answer wait. After each block, eight
+tests:
+
+- **Line** (a block, and the last eight): each spectrum over its own mean, so a crash or a gain step
+  weighs as one spectrum; each bin against the greater of its two sides' medians, 3 to 10 bins off,
+  so that a filter's edge or slope is not a line. Hears carriers, CW, tones, and a voice's pitch.
+- **Change**: the block over the seven before it, bin by bin, the rises summed. Hears a voice, which
+  is spread over dozens of bins. Bins more than 6 dB under the band's median are past the filter's
+  edges and left out.
+- **Hump** (wide only): the medians of 187.5 Hz groups against the third lowest, over 6 dB, what a
+  passband may do by itself.
+- **Chirp, spread, OFDM**: this modem's own structure. The chirp's sweep turned into a line; the
+  spread signal's square, which has two lines a chip rate apart; OFDM's cyclic prefix, summed over
+  the symbol period.
+- **Rise**: the whole band's level, a lower quartile of the last two blocks, 3 dB over the noise's
+  highest median of the last 11 s and over the two blocks before. The only test that uses the past.
+  An AGC creeping back passes neither: a slow one is no step, a fast one is back before the 11 s
+  end. After 30 s, longer than any key-down, a rise is the band's new noise.
+
+All but the last compare the band with itself within 1.4 s, so a signal there from the first sample
+is found, and no test reads an absolute level. The thresholds come from the noise's law (Gamma and
+order statistics; Chernoff's bound for Change) at one false alarm an hour, shared by the eight.
+Lines get 3 dB more, for a filter's ripple. Digital silence is nothing heard.
+
+**The receiver's own signals.** A line or hump unbroken for a minute, whose power moves only as the
+noise on it does, is the receiver's (a birdie, hum, its filter's shape) and stops counting until it
+has been gone for a minute. Keying, speech and fading keep a station's signal from being taken for
+one. A station that sends an unmodulated, unfading carrier for over a minute is.
+
+**After our own transmission** the state is Unknown and the spectra start again; only Rise's memory
+of the noise is kept. It is safe: it only ever asks whether the band is louder than before we keyed,
+and an AGC coming back from 30 dB down (0.3, 1 and 3 s) approaches that level from below.
+
+**Measured** (`tests/rx/test_channel_sense*.cpp`, seeds 81301-81316, 7.3 Hz dial offset; SNR is peak
+envelope power over noise in 3 kHz). Every other-mode signal is made up in the test, voice and
+Morse included: no recording was used. The lowest level, in 3 dB steps from -15 to 15, from which
+at least 15 of 16 were heard: from the signal's *middle*, in the shortest listening of 1.39 s, and
+from its *start*, within its 4 s (an ACK or a chirp in its own length); and the delay from the start
+to Busy, median / 90 %. A dash: not up to 15 dB.
+
+| Band | Signal | AWGN middle | AWGN start | Good middle | Good start | Delay, AWGN 0 dB | AWGN 9 dB | Good 9 dB |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| wide | carrier | -12 | -12 | -6 | -9 | 0.13 / 0.13 | 0.13 / 0.13 | 0.13 / 0.13 |
+| wide | CW, 20 wpm | -9 | -9 | 0 | -3 | 0.30 / 0.47 | 0.13 / 0.13 | 0.13 / 0.30 |
+| wide | SSB voice | 12 | 6 | 12 | 6 | - | 0.30 / 0.81 | 0.47 / 1.32 |
+| wide | RTTY, 170 Hz | -6 | -9 | 3 | -3 | 0.30 / 0.47 | 0.13 / 0.13 | 0.13 / 0.30 |
+| wide | PSK31 | -9 | -9 | -3 | -6 | 0.13 / 0.30 | 0.13 / 0.13 | 0.13 / 0.30 |
+| wide | 8 tones, 50 Hz | -9 | -12 | -3 | -6 | 0.13 / 0.13 | 0.13 / 0.13 | 0.13 / 0.13 |
+| wide | flat, 500 Hz | 12 | 6 | - | 12 | - | 0.30 / 0.30 | - |
+| wide | flat, 2.4 kHz | - | 12 | - | 15 | - | - | - |
+| wide | tone ACK | 3 | -3 | 3 | 0 | 0.13 / 0.13 | 0.13 / 0.13 | 0.13 / 0.13 |
+| wide | our chirp | -9 | -9 | -6 | -6 | 0.13 / 0.13 | 0.13 / 0.13 | 0.13 / 0.13 |
+| wide | our spread | -3 | -3 | 6 | 3 | 0.47 / 0.64 | 0.13 / 0.13 | 0.13 / 0.13 |
+| wide | our OFDM | 0 | 0 | 3 | 3 | 1.15 / 1.32 | 0.30 / 0.30 | 0.30 / 0.64 |
+| 500 Hz | carrier | -9 | -12 | 0 | -3 | 0.30 / 0.30 | 0.13 / 0.13 | 0.13 / 0.30 |
+| 500 Hz | CW, 20 wpm | -3 | -6 | 6 | 0 | 0.47 / 0.98 | 0.30 / 0.64 | 0.30 / 0.98 |
+| 500 Hz | SSB voice | - | - | - | - | - | - | - |
+| 500 Hz | RTTY, 170 Hz | -6 | -9 | 3 | 0 | 0.30 / 0.30 | 0.30 / 0.30 | 0.30 / 0.30 |
+| 500 Hz | PSK31 | -9 | -9 | 3 | -3 | 0.30 / 0.30 | 0.13 / 0.30 | 0.30 / 0.30 |
+| 500 Hz | 8 tones, 50 Hz | -9 | -12 | 0 | -3 | 0.13 / 0.30 | 0.13 / 0.13 | 0.13 / 0.30 |
+| 500 Hz | flat, 500 Hz | - | 9 | - | 15 | - | 0.47 / 0.47 | - |
+| 500 Hz | flat, 2.4 kHz | - | 15 | - | - | - | - | - |
+| 500 Hz | tone ACK | 3 | -6 | 9 | 3 | 0.30 / 0.30 | 0.30 / 0.30 | 0.30 / 0.30 |
+| 500 Hz | our chirp | -9 | -9 | 3 | 0 | 0.30 / 0.30 | 0.13 / 0.30 | 0.30 / 0.30 |
+| 500 Hz | our spread | -6 | -6 | 6 | 0 | 0.30 / 0.30 | 0.30 / 0.30 | 0.30 / 0.30 |
+| 500 Hz | our OFDM | 0 | -3 | 9 | 6 | 0.30 / 1.15 | 0.30 / 0.30 | 0.30 / 1.32 |
+
+Our chirp's delay is 0.30 / 0.47 s at -9 dB on wide AWGN, 0.30 / 0.47 s at -6 dB on wide Good,
+0.30 / 0.64 s at -9 dB on 500 Hz AWGN and 0.30 / 0.64 s at -3 dB on 500 Hz Good. The signals all
+began at one place in the sensor's block; another place adds up to 0.17 s. The tests check the
+levels in this table; the sweep that found them ran the same cells at every level.
+
+- False alarms: none in 10 hours of white noise on either band (the test repeats two). Set to be wrong once in 100 looks,
+  each test is wrong at most half as often as it claims. Ten minutes each through an IF filter,
+  through one tilted by 6 dB, with the noise swinging 12 dB in 20 s: none. With 400 static
+  crashes of 10 to 30 dB and 400 clicks in ten minutes, bare and through an AGC of 0.3, 1 and 3 s:
+  wide one block (0.2 s) each, 500 Hz none.
+- After a signal's end Busy lasts up to 1.5 s (the window), through a filter and an AGC of 1 s.
+- Inside a minute of our own signals, CW, RTTY or PSK31 at 6 dB and up it never read Clear. Inside
+  voice, whose made-up pauses last up to 1 s, up to 2.6 s wide at 6 dB, 1.0 s at 12 dB;
+  at 500 Hz up to 8.9 s at 12 dB.
+- Cost: 0.80 ms a second of audio wide, 0.62 ms at 500 Hz (Release, Apple M4 under other load).
+  Memory is fixed; the vendored FFT still allocates scratch inside each transform (README, an allocation-free
+  FFT).
+
+**Limits.** Another modem's signal that fills the band evenly and has a structure we do not know can
+only be found by its start. One already running is not heard at any level; nor is one whose
+receiver AGC holds noise and signal at the same loudness (none was, up to 20 dB, with the AGC's
+ceiling at the noise's peaks). At 500 Hz the same goes for any flat 500 Hz signal, and voice is
+heard on half the trials at 12 to 15 dB. The robust modes decode below what the sensor hears: a call
+under about -9 dB can go unheard. The operator's ear and the waterfall stay the last judge. Not
+verified: real recordings, a real receiver's AGC and noise blanker, a Pi 5's cost.
+
 ## Measured (sim, Release, Apple M-series)
 
 One frame of each robust modulation (160 information bits; 648 air bits, 656 for DQPSK) at a
