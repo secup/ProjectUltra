@@ -131,6 +131,12 @@ struct StationSettings {
     // The session's back-off and seq draws: a simulated run replays exactly. A real station seeds
     // it from its clock: a restart on the same seed repeats its calls' seqs, and so their ACK keys.
     std::uint64_t seed = 0;
+    // Listen before keying what no station waits for, a call or a lone Ident (engine.md, Listening
+    // first). Off, the default, it keys at once: a simulated air has no others, and its digital
+    // silence never reads clear. A real station's frontend sets it.
+    bool listen_first = false;
+    // The longest a call waits for the frequency, in all, before it fails; unset, no bound.
+    std::optional<SampleTime> longest_wait = std::nullopt;
     // The operator's band (session::CallSettings::band): this station calls on it (engine.md, The
     // call's band).
     Band band = Band::Wide;

@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/listening_station.hpp"
 #include "app/scratch.hpp"
 #include "pictures.hpp"
 
@@ -27,6 +28,9 @@ void theAsked(Pictures& pictures) {
     pictures.take(view, "40-asked-to-answer");
     desk.accept("VE2ABC");
     pictures.take(view, "41-accepted");
+    CHECK(watch(on, desk, 60.0,
+                [&on] { return on.b.snapshot().call.answers && !on.b.snapshot().transmitting; }));
+    pictures.take(view, "42-answering");
     CHECK(watch(on, desk, 120.0, [&on] { return !on.b.log().entries().empty(); }));
 }
 
@@ -45,6 +49,30 @@ void theStopped(Pictures& pictures) {
     desk.abort();
     CHECK(watch(on, desk, 5.0, [&on] { return on.a.snapshot().ident_owed; }));
     pictures.take(view, "55-stopped");
+}
+
+// A station that listens first: what it hears at rest, and a call it holds back.
+void theListener(Pictures& pictures) {
+    ListeningStation on;
+    Desk desk(on.station, {});
+    View view(desk, twoCards);
+    const auto hear = [&on, &desk](double seconds) {
+        on.hear(seconds, [&desk] {
+            desk.update();
+            return false;
+        });
+    };
+    hear(3.0);
+    pictures.take(view, "56-nothing-heard");
+    on.air = ListeningStation::Air::Carrier;
+    hear(5.0);
+    desk.form.to = "W1AW";
+    desk.call();
+    hear(8.0);
+    CHECK(!on.station.snapshot().transmitting && on.station.snapshot().frequency);
+    pictures.take(view, "57-waits-for-the-frequency");
+    desk.callAnyway();
+    CHECK(on.hear(1.0, [&on] { return on.station.snapshot().transmitting; }));
 }
 
 // A transmit switch that keys and then answers nothing.
@@ -128,6 +156,7 @@ void theRecording(Pictures& pictures) {
 void theOperatorsPart(Pictures& pictures) {
     theAsked(pictures);
     theStopped(pictures);
+    theListener(pictures);
     theStuckRadio(pictures);
     theRecording(pictures);
 }

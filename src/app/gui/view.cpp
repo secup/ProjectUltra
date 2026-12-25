@@ -82,8 +82,18 @@ constexpr float kUnderPictures = 18.0F;
 // Text on one line, as large as `most` times the usual size and no wider than `room`.
 void fitted(const std::string& text, float most, float room) {
     const float usual = ImGui::GetStyle().FontSizeBase;
-    const float wide = ImGui::CalcTextSize(text.c_str()).x;
-    ImGui::PushFont(nullptr, usual * std::min(most, room / std::max(wide, 1.0F)));
+    const auto wide = [&text](float size) {
+        ImGui::PushFont(nullptr, size);
+        const float width = ImGui::CalcTextSize(text.c_str()).x;
+        ImGui::PopFont();
+        return width;
+    };
+    // Letters are a whole number of pixels wide: a little smaller may be no narrower.
+    constexpr float kLeast = 0.5F;
+    float size = usual * most;
+    while (size > usual * kLeast && wide(size) > room)
+        size -= 0.5F;
+    ImGui::PushFont(nullptr, size);
     ImGui::TextUnformatted(text.c_str());
     ImGui::PopFont();
 }
@@ -231,6 +241,13 @@ void View::call() {
     const StationSnapshot& now = desk_.station().snapshot();
     if (beginPanel("call", 0.0F)) {
         heading("Call");
+        if (!desk_.station().settings().listen_first) {
+            ImGui::SameLine();
+            ImGui::TextColored(colour::kWaiting, "Listen first: off");
+            ImGui::SetItemTooltip(
+                "A call goes out whoever is on the frequency.\n"
+                "It is a setting of the station's.");
+        }
         ImGui::SetNextItemWidth(-1.0F);
         const bool entered = ImGui::InputTextWithHint(
             "##to", "The station's callsign", &desk_.form.to,
@@ -239,12 +256,19 @@ void View::call() {
         drawTransfer(desk_);
         const float half =
             (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2.0F;
-        const bool idle = now.power == Power::On && now.call.phase == CallPhase::Idle;
-        ImGui::BeginDisabled(!idle);
-        if (ImGui::Button("Call", {half, 0.0F}) || (entered && idle)) desk_.call();
-        ImGui::EndDisabled();
+        const bool idle =
+            now.power == Power::On && now.call.phase == CallPhase::Idle && !now.call.answers;
+        if (now.call.phase == CallPhase::Calling && now.frequency && now.frequency->waiting_s) {
+            if (ImGui::Button("Call anyway", {half, 0.0F})) desk_.callAnyway();
+            ImGui::SetItemTooltip("This call goes out now, whoever is on the frequency.");
+        } else {
+            ImGui::BeginDisabled(!idle);
+            if (ImGui::Button("Call", {half, 0.0F}) || (entered && idle)) desk_.call();
+            ImGui::EndDisabled();
+        }
         ImGui::SameLine();
-        ImGui::BeginDisabled(now.power != Power::On || now.call.phase == CallPhase::Idle);
+        const bool in_call = now.call.phase != CallPhase::Idle || now.call.answers;
+        ImGui::BeginDisabled(now.power != Power::On || !in_call);
         if (ImGui::Button("Hang up", {half, 0.0F})) desk_.hangUp();
         ImGui::EndDisabled();
         ImGui::BeginDisabled(now.power == Power::Off);

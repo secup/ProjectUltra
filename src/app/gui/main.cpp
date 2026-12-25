@@ -1,7 +1,8 @@
 // ultra_gui: the operator's window on one station (docs/design/app.md, The window).
 //
 //   ultra_gui
-//   ultra_gui --self-test    draws a few frames in memory over a computer with no sound card
+//   ultra_gui --self-test       draws a few frames in memory over a computer with no sound card
+//   ultra_gui --check-window    opens the window for a moment and checks what its renderer draws
 
 #include <exception>
 #include <filesystem>
@@ -14,6 +15,7 @@
 
 #include "app/card.hpp"
 #include "app/files.hpp"
+#include "app/gui/checks.hpp"
 #include "app/gui/desk.hpp"
 #include "app/gui/view.hpp"
 #include "app/gui/window.hpp"
@@ -54,38 +56,6 @@ int run() {
     return 0;
 }
 
-int selfTest() {
-    Machine no_card{.threading = engine::Threading::Inline,
-                    .open = [](const audio::SoundCardConfig&, audio::CardCallback&,
-                               std::string& error) -> std::unique_ptr<Card> {
-                        error = "there is no sound card";
-                        return nullptr;
-                    },
-                    .seed = [] { return std::uint64_t{1}; }};
-    OperatorSettings settings;
-    settings.callsign = "N0CALL";
-    StationController station(settings, std::move(no_card));
-    Desk desk(station, {});
-    std::string error;
-    const std::unique_ptr<Window> window = Window::open(Canvas{}, error);
-    if (!window) {
-        std::cerr << "ultra_gui: " << error << "\n";
-        return 1;
-    }
-    View view(desk, [](std::string&) { return std::optional(Devices{}); });
-    desk.turnOn();
-    const bool refused = desk.refusal() == "there is no sound card";
-    constexpr int kFrames = 5;
-    for (int k = 0; k < kFrames; ++k) {
-        if (k == 2) view.openSettings();
-        static_cast<void>(window->listen(view));
-        desk.update();
-        window->draw(view);
-    }
-    desk.close();
-    return refused && desk.closed() ? 0 : 1;
-}
-
 }  // namespace
 
 }  // namespace ultra::app::gui
@@ -95,7 +65,9 @@ int main(int argc, char** argv) {
         if (argc == 1) return ultra::app::gui::run();
         if (argc == 2 && std::string_view(argv[1]) == "--self-test")
             return ultra::app::gui::selfTest();
-        std::cerr << "usage: ultra_gui [--self-test]\n";
+        if (argc == 2 && std::string_view(argv[1]) == "--check-window")
+            return ultra::app::gui::checkWindow();
+        std::cerr << "usage: ultra_gui [--self-test | --check-window]\n";
         return 2;
     } catch (const std::exception& failure) {
         std::cerr << "ultra_gui: " << failure.what() << "\n";

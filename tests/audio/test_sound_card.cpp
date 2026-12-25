@@ -29,6 +29,18 @@ ULTRA_TEST(aDeviceNameMustMeanOneDevice) {
                                          "USB Audio CODEC"};
     error.clear();
     CHECK(!pickCardDevice(twins, "USB Audio CODEC", error) && !error.empty());
+    error.clear();
+    CHECK(!cardDeviceNamed(twins, "USB Audio CODEC", error) && !error.empty());
+}
+
+// The card opens by the whole name alone: with the radio's card unplugged, another whose name
+// holds it is not taken.
+ULTRA_TEST(aMissingCardIsNotReplacedByALikeNamedOne) {
+    const std::vector<std::string> names{"Speakers (USB Audio CODEC)", "Speakers (Realtek)"};
+    std::string error;
+    CHECK(cardDeviceNamed(names, "Speakers (Realtek)", error) == 1U && error.empty());
+    CHECK(!cardDeviceNamed(names, "USB Audio CODEC", error));
+    CHECK(error.find("USB Audio CODEC") != std::string::npos);
 }
 
 // CoreAudio flags a duplex output default as a default input too, so A (duplex, the output default)
@@ -101,6 +113,25 @@ class Station : public CardCallback {
 };
 
 }  // namespace
+
+// Opened for capture alone, a card hands on every sample; a gap or a loss ends it as ever.
+ULTRA_TEST(aCardForCaptureAloneHearsUntilItsFirstGap) {
+    Station station;
+    CardPeriods periods(station, 480);
+    const std::array<float, 480> heard{};
+    periods.listen(heard);
+    periods.listen(heard);
+    CHECK(station.samples == 960 && periods.delivered() == 2 && periods.badPeriods() == 0);
+    periods.listen(std::span(heard).first(479));
+    periods.listen(heard);
+    CHECK(station.samples == 960 && periods.badPeriods() == 2);
+    LosingStation lost;
+    CardPeriods gone(lost, 480);
+    lost.periods = &gone;
+    gone.listen(heard);
+    gone.listen(heard);
+    CHECK(lost.calls == 1);
+}
 
 ULTRA_TEST(aShortPeriodEndsReceptionInsteadOfBridgingTheGap) {
     Station station;

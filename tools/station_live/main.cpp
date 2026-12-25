@@ -7,6 +7,7 @@
 //                [--keying vox|rts|dtr|rigctld] [--keying-port NAME] [--rigctld-host 127.0.0.1]
 //                [--rigctld-port 4532] [--command-latency-ms M] [--tx-delay-ms 30]
 //                [--ptt-tail-ms 20] [--recording-folder FOLDER] [--keep-open 0|1]
+//                [--listen-first 1|0]
 //                [--rx-recovery-ms 20] [--input-latency-ms M] [--output-latency-ms M]
 //   station_live --self-test
 //
@@ -116,6 +117,8 @@ const char* kindName(engine::StationEventKind kind) {
             return "DutyCleared";
         case engine::StationEventKind::KeyDownTooLong:
             return "KeyDownTooLong";
+        case engine::StationEventKind::IdentSettled:
+            return "IdentSettled";
     }
     return "?";
 }
@@ -151,12 +154,18 @@ struct Watch {
                       << event.evidence.channel_snr_db << " dB, CFO " << event.evidence.cfo_hz
                       << " Hz";
         }
+        if (event.call_failure == session::CallFailure::FrequencyBusy)
+            std::cout << ": the frequency stayed in use";
+        if (event.call_failure == session::CallFailure::NoAudio)
+            std::cout << ": no audio comes in, so the frequency cannot be judged";
         if (event.kind == Kind::TransferFailed)
             std::cout << " (" << sweep::endName(event.transfer_end) << ")";
         if (event.kind == Kind::DecodeWork)
             std::cout << ": " << event.work.reads << " reads, " << event.work.rereads << " rereads";
         if (event.kind == Kind::DutyExceeded || event.kind == Kind::DutyCleared)
             std::cout << ": duty " << std::lround(event.duty * 100.0) << " % over the window";
+        if (event.kind == Kind::IdentSettled)
+            std::cout << (event.ident_owed ? ": the callsign is still owed" : ": none is owed");
         if (event.kind == Kind::KeyDownTooLong)
             std::cout << ": " << static_cast<double>(event.key_down) / 48000.0 << " s on the air";
         std::cout << "\n" << std::flush;
@@ -217,13 +226,28 @@ bool drain(engine::StationCore& core, Watch& watch, app::Radio& radio) {
     return false;
 }
 
+// A card typed in part becomes the one name that holds it: the station opens whole names.
+bool nameCards(audio::SoundCardConfig& card, std::string& error) {
+    if (card.capture.empty() && card.playback.empty()) return true;
+    const std::optional<audio::CardDevices> devices = audio::listCardDevices(error);
+    if (!devices) return false;
+    const auto whole = [&error](std::string& name, const std::vector<std::string>& names) {
+        if (name.empty()) return true;
+        const std::optional<std::size_t> at = audio::pickCardDevice(names, name, error);
+        if (at) name = names[*at];
+        return at.has_value();
+    };
+    return whole(card.capture, devices->capture) && whole(card.playback, devices->playback);
+}
+
 int live(const Plan& plan) {
     const app::Machine machine = app::thisMachine();
     app::StationPlan opened = plan.station;
     opened.station.seed = machine.seed();
     Station station(opened.station);
     std::string error;
-    const std::unique_ptr<app::Radio> radio = app::Radio::open(machine, opened, station, error);
+    std::unique_ptr<app::Radio> radio;
+    if (nameCards(opened.card, error)) radio = app::Radio::open(machine, opened, station, error);
     if (!radio) {
         std::cerr << "station_live: " << error << "\n";
         return 1;
@@ -239,6 +263,7 @@ int live(const Plan& plan) {
         std::cerr << "station_live: " << error << "\n";
         return 1;
     }
+    if (!plan.station.station.listen_first) std::cout << "Listening before a call is off.\n";
     if (plan.call) (void)station.core.call(*plan.call, 1, plan.keep_open);
     Watch watch;
     const bool ran = runFor(*radio, station.core, watch, plan.seconds);

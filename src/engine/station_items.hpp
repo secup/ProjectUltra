@@ -16,6 +16,7 @@
 #include "link/file_stream.hpp"
 #include "link/queued_content.hpp"
 #include "rx/ack_receiver.hpp"
+#include "rx/channel_sense.hpp"
 #include "rx/decode_work.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
@@ -30,8 +31,8 @@ namespace ultra::engine {
 // that starts at t (its input period [t, t + P) already buffered, the card's contract) delivers
 // what is stamped at or before t + P. Control then decides at that callback's start, t.
 struct RxItem {
-    std::optional<rx::RxEvent> event{};
-    std::optional<rx::AckEvent> ack{};  // an ACK window's outcome
+    std::optional<rx::RxEvent> event = std::nullopt;
+    std::optional<rx::AckEvent> ack = std::nullopt;  // an ACK window's outcome
     SampleTime decided_through = 0;
     SampleTime at = 0;
     // The progress item's alone: queued after its push's events, it proves they all reached
@@ -44,6 +45,8 @@ struct RxItem {
     // was under way behind it.
     rx::DecodeWork work{};
     bool receiving = false;
+    rx::ChannelReading channel{};  // and the sensor's reading at its end,
+    SampleTime sensed_from = 0;    // which rests on what was on the air from here on
 };
 
 // A key-down handed to Playout, in order: whose report it is. A data or ACK key-down of another
@@ -73,6 +76,8 @@ struct Command {
         Call,
         HangUp,
         Abort,
+        CallAnyway,
+        FrequencyChanged,
         SendOwedIdent,
         TakeCalls,
         AcceptCall,
@@ -100,5 +105,15 @@ struct PeerQueue {
 // A held Disconnect's time until the engine sets it: never, in any call's span. Jobs queued
 // behind it wait too.
 inline constexpr SampleTime kHeldJob = std::numeric_limits<SampleTime>::max() / 4;
+
+// The accepted dial's batch: its callsign's first `items` queued, taken only as the caller's setup
+// installs the sender. A dial that ends first leaves them queued, in order. A sender of first
+// bursts leaves `batch` here until it is answered, for the Connect that may follow.
+struct Dialled {
+    wire::Callsign peer;
+    std::size_t items = 0;
+    std::optional<link::PreparedBatch> batch = std::nullopt;
+    std::uint32_t number = 0;  // the frontend's
+};
 
 }  // namespace ultra::engine

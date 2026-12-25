@@ -11,6 +11,7 @@
 
 #include "base/band.hpp"
 #include "base/rung.hpp"
+#include "rx/channel_sense.hpp"
 #include "session/call_control.hpp"
 #include "wire/station.hpp"
 
@@ -27,12 +28,20 @@ struct TransferProgress {
     friend bool operator==(const TransferProgress&, const TransferProgress&) = default;
 };
 
+// What the station hears of others on its frequency. Clear means that nothing was heard: some
+// signals the sensor cannot hear (rx.md, Is the frequency in use).
+struct FrequencyStatus {
+    rx::ChannelReading reading;
+    std::optional<SampleTime> waiting_since;  // a call or an Ident waits for it to be clear
+};
+
 struct StationStatus {
     session::CallState call = session::CallState::Idle;
     // A frame's chirp was heard and the frame is not decided yet, in a call or out of one.
     bool receiving = false;
     // What an incoming call gets now: the settings' until takeCalls(), Off after abort().
     session::Answering answering = session::Answering::Off;
+    std::optional<FrequencyStatus> frequency;  // of a station that listens first
     // This station keyed without its callsign, and nothing will name it by itself: after abort(),
     // or a closing Ident that missed its place. sendOwedIdent(), or the operator by voice.
     bool ident_owed = false;

@@ -1865,7 +1865,7 @@ station_live --me VE2ABC [--call W1AW] [--capture NAME] [--playback NAME] [--sec
              [--take-calls 0|1] [--peak 0.5] [--vox-attack-ms 30] [--vox-hang-ms 500]
              [--keying vox|rts|dtr|rigctld] [--keying-port NAME] [--rigctld-host 127.0.0.1]
              [--rigctld-port 4532] [--command-latency-ms M] [--tx-delay-ms 30] [--ptt-tail-ms 20]
-             [--recording-folder FOLDER] [--keep-open 0|1]
+             [--recording-folder FOLDER] [--keep-open 0|1] [--listen-first 1|0]
              [--rx-recovery-ms 20] [--input-latency-ms M] [--output-latency-ms M]
 station_live --self-test
 ```
@@ -1879,6 +1879,8 @@ station_live --self-test
   (`engine::withinAnswerEnvelope`) exit 2. A device name must be exact or held by one device
   only.
 - **Answering is opt-in:** the station answers a call only with `--take-calls 1`.
+- **It listens first** (engine.md, Listening first). `--listen-first 0` turns that off, as two
+  stations on a virtual cable need: its digital silence is no audio, and the call would fail.
 - **Latency.** Unset, each latency is the card's buffering (3 periods of 10 ms): an estimate.
   The radio's own (its IF filter, its USB codec) is unknown to the station, as on any rig, and
   the protocol's guard absorbs it.

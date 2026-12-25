@@ -89,8 +89,10 @@ StationCore::Impl::Impl(const StationSettings& s)
       receiver(listeningOf(s), session::ControlCheck(session::Acceptance::None, me, me,
                                                      std::nullopt, session::CallKeys{})),
       render_cache(s.peak),
+      watch(s.seed ^ me.value, rx::ChannelSense::clearSamples(s.band)),
       duty_meter(s.duty_window) {
     assert(validStationSettings(s));
+    if (s.listen_first) sense.emplace(s.band);
     if (s.trace_capacity > 0)
         traces = std::make_unique<audio::SpscQueue<CallTrace>>(s.trace_capacity);
     if (s.record_to) recorder = std::make_unique<audio::Recorder>(*s.record_to);
@@ -174,6 +176,7 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
         if (item.ack) deliverAck(*item.ack, item.ack_turn, item.at);
         if (!item.event && !item.ack) {
             receiving = item.receiving;
+            noteChannel(item);
             calls->advance(item.decided_through);
             turn_decided = item.decided_through;
             checkLinkLost(item.decided_through);
@@ -194,9 +197,12 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
     submitJobs(take_until);
     installSetups(from);  // the answerer's, published as its ConnectAck was taken
     // An abandoned dial never hands its stream to a later peer; what never went out stays queued.
-    if (calls->state() != session::CallState::Calling) abandonDial(from);
-    flushFiles(from);
+    if (calls->state() != session::CallState::Calling) {
+        abandonDial(from);
+        call_anyway = false;
+    }
     emitCallEvents(from);
+    tellIdentSettled(from);
     publishStatus();
 }
 
@@ -214,6 +220,7 @@ void StationCore::Impl::emitCallEvents(SampleTime at) {
         event.short_call = call_event->short_code.has_value() || call_event->by_burst;
         event.incoming = call_event->incoming;
         event.dial = call_event->dial;
+        event.call_failure = call_event->failure;
         emit(event);
     }
 }
@@ -270,6 +277,7 @@ void StationCore::Impl::submitJobs(SampleTime take_until) {
         const std::optional<SampleTime> due = calls->nextJobAt();
         if (!due || !keysNow(std::max(*due, turn_held_until), take_until)) break;
         const std::optional<session::ControlJobInfo> info = calls->nextJob();
+        if (info && !mayUseAir(*info)) break;
         std::optional<tx::TxJob> job = calls->takeJob();
         if (!job) break;
         audio::KeyDown key_down = keyDownAt(std::max(job->not_before, turn_held_until), take_until);
@@ -281,6 +289,7 @@ void StationCore::Impl::submitJobs(SampleTime take_until) {
         (void)queued;
         keyed.push_back(KeyedJob{.kind = KeyedJob::Kind::Control, .control = info});
     }
+    watch.endStep();
     submitData(take_until - period_size, take_until);
 }
 
@@ -295,6 +304,7 @@ void StationCore::Impl::receiveStep(std::span<const float> samples, SampleTime a
             receiver.noteAck(ack);
     fresh.clear();
     receiver.push(samples, fresh);
+    senseChannel(samples);
     rx_consumed += static_cast<SampleTime>(samples.size());
     step.clear();
     for (rx::RxEvent& event : fresh) {
@@ -306,7 +316,8 @@ void StationCore::Impl::receiveStep(std::span<const float> samples, SampleTime a
     // The work is a copy, not a move: rx keeps its readings' reserved capacity across pushes so
     // the receive thread never allocates for them (test_signature_work); moving would hand it away.
     step.push_back(RxItem{std::nullopt, std::nullopt, airOf(receiver.decidedThrough()), at,
-                          rx_consumed, 0, receiver.work(), receiver.frameUnderWay()});
+                          rx_consumed, 0, receiver.work(), receiver.frameUnderWay(),
+                          sense ? sense->reading() : rx::ChannelReading{}, sensed_from});
 }
 
 StationCore::StationCore(const StationSettings& settings)
@@ -360,6 +371,8 @@ bool StationCore::settled() const {
 }
 
 std::size_t StationCore::poll(std::span<StationEvent> events) {
+    // Nothing else retries once control has stopped.
+    if (impl_->stopping.load(std::memory_order_acquire)) impl_->events_out.flush();
     return impl_->events_out.poll(events);
 }
 

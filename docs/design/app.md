@@ -14,6 +14,8 @@ one library, so a change here reaches all of them. It holds no modem logic and n
   the settings behind the first refusal, including every active term in a joint timing limit.
   These names match the settings file even when the operator entered a value in the window.
   On success the list is empty.
+  A station made here listens before it calls (engine.md, Listening first) unless `listen_first` is
+  off, and every frontend says so for as long as it is off.
 - **`app/settings_file.hpp`** reads one `name = value` per line. Blank lines and lines starting
   with `#` after whitespace are ignored. A value can contain `#` and `=`. An unknown or repeated
   name or an unreadable value fails the file. `SettingsSource` keeps the original line for each
@@ -59,6 +61,10 @@ entry only on the core's word:
 - **A batch** is what one call's stream has room for (`link::BatchRoom`, the engine's own rule), on
   each item's encoded size, which is worked out once, when it is queued.
 - A station turned off takes its core's queue with it; the next one is handed the entries anew.
+- **An entry that can never go** is refused when it is queued, with the reason: for this station
+  itself, too large, or a file whose name cannot be sent. Only the first can come true later, when
+  the operator takes another callsign: the entry then fails, with that reason, and the others go on.
+  A full command queue is no reason: the entry waits for the next look.
 
 Deleting and sending again:
 
@@ -84,8 +90,9 @@ placed has a number of this side's own, never used twice, and every event names 
   number. Each of its entries has one outcome: delivered, in order, or failed with the reason, and
   that may follow the end of its call. One call can carry several batches, from either station.
 - A failed entry may still have arrived: only the receipt was lost.
-- **Names.** A caller's callsign comes from the engine once it is proven, with the item received or
-  the station's status. Until then the state names nobody, and "connected to" is not said.
+- **Names.** A caller's callsign comes from the engine once it is proven, in an event of its own
+  that is kept however late it is read. Until then the state names nobody, and "connected to" is not
+  said.
 
 ## Events
 
@@ -100,10 +107,15 @@ frontend that looks away for a minute reads the same story as one that looks all
 - **`Connected`** says whether this station placed the call. The callsign of one that came in may
   not be known yet: `Named` follows once it is.
 - **Items.** `Turn` starts this station's batch, and `Item` gives each entry's way: Sending, then
-  Delivered or Failed. A failure can follow the end of its call. `Received` comes before that end.
+  Delivered or Failed. A failure can follow the end of its call. `Received` comes before that end,
+  however many waited for a frontend that did not look. Each is booked to the call it names itself, by its station and seq, so neither a late
+  look nor a missing event puts it in another call.
 - **An offer** is a caller, its call's seq and its band. It ends in one `OfferGone`, or in its
   caller's `Connected`. `acceptCall` and `refuseCall` take the offer itself, so that a late word
   never answers a later call.
+- **`IdentSettled`** answers `sendOwedIdent()`, once for all asked for until then and behind the end of
+  the call it is owed for: the ID is on the air whole, or none was owed; with `ident_owed`, it did not
+  go out.
 - **`Keyed` and `Unkeyed`** come from the card's own thread (`KeyEdges`), which notes each edge with
   its time; the frontend's thread puts it in its place among the engine's events. They are the
   station's own transmission, not the radio's: whether that followed is `may_transmit`. Keyed by VOX,
@@ -172,6 +184,19 @@ the direction. A sender's stays at 0 until the other station's first receipt, an
 for one: a bar there would show a guess. A receiver has no whole to compare with when the turn
 announced no size, and no bar.
 
+Three numbers for a host interface, each with its source:
+
+- **SNR:** `CallStatus::snr_db`, the last decoded frame's, in dB over the noise in 3 kHz. It is how
+  this station hears the other, never how that one hears it.
+- **`Speed::rung_bps`:** what the call's present rung carries with nothing lost, turnarounds
+  counted. It moves with the rung, before anything is received.
+- **`Speed::measured_bps`:** what was received whole, over the time since the transfer first showed.
+  It moves at each receipt, and stands between two transfers of a call; another call
+  (`CallStatus::number`) starts from nothing, however long nobody looked.
+
+Both speeds count bits of the encoded stream, compressed: a text moves faster than they say. Outside
+a call there is neither.
+
 `forecast(to)` is how long the next call to a station should take with what waits for it
 (`engine::expectedSend`), at the SNR that station was last heard at, in a call or calling. Never
 heard, the time is not known, and the words say so. It reads the sizes the items were encoded to when
@@ -188,8 +213,30 @@ caller is answered at its next call, and stays listed until then. The operator's
 engine with the call's seq and band, so it never answers a later call of the same station. A refused
 caller is not shown again while it goes on calling.
 
+From this station's answer until the call is up there is no call to tell of: the phase stays Idle and
+`CallStatus::answers` says so. The window then reads "Answering a call", and `hangUp()` takes the
+answer back.
+
 `answering()` is what a call gets now, from the engine's own state. After an abort that is Off while
 the setting stands; `setAnswering(settings().answering)` puts it back.
+
+## Listening before a call
+
+A station listens before it calls (engine.md, Listening first) unless the operator turned that off.
+`StationSnapshot::frequency` is the engine's reading and, while a call or the station ID waits, for
+how long; it is absent while listening is off.
+
+- **The words** (`heardText`, `waitingText`): "Waiting: the frequency is in use, 1450 Hz, 12 dB over
+  the noise, for 8 s". A signal that fills the band has no frequency, and is named by its kind. Clear
+  reads "nothing heard", never that the frequency is free: some signals the sensor cannot hear.
+- **`hangUp()`** takes a waiting call back with nothing sent. **`callAnyway()`** lets the one being
+  placed go, its retries too, whatever is heard; the next call listens again. In the window it has
+  Call's place while the call waits.
+- **There is no bound** on a wait: the operator sees it and ends it. After 10 s of digital silence the
+  call ends by itself, `CallEnd::NoAudio`, and the notice points to the cable and the sound card, not to
+  the other station.
+- **"Listen first: off"** stands over the call, in amber, as long as it is off, also while the station
+  is.
 
 ## New settings
 
@@ -197,6 +244,11 @@ the setting stands; `setAnswering(settings().answering)` puts it back.
 the new settings, sound card and all, and answers as it did, also when its operator had stopped it.
 It is refused during a call, while anything is still going out, and while the station owes its ID,
 which it would forget.
+
+An operator who will not transmit any more, with the antenna gone or on a wrong frequency, is never
+held by an owed ID: `stop()` turns the station off without sending it, also when it was asked for
+and still waits, and new settings are then free. The refusal names that way out, and a notice says
+that the ID was not sent.
 
 A station has one callsign. Answering under a second one is not possible yet: the engine and the
 session take one (`StationSettings::callsign`), whose key checks every frame to this station, which
@@ -249,7 +301,8 @@ calls decides; one that is called takes part in either case.
 `abort()` is the operator's stop, the window's red button: off the air by the card's next period, in
 the middle of whatever is sent (engine.md, Abort). The call ends without a word to the other
 station. The station stays on and listens, answers nobody, and may owe its ID: the window says both,
-each with a button (`setAnswering`, `sendOwedIdent`). Whatever happens, it ends the transmission:
+each with a button (`setAnswering`, `sendOwedIdent`). `sendOwedIdent` may follow an abort at
+once: it is refused only when the engine did not take it. Whatever happens, it ends the transmission:
 
 - **The control thread is behind:** the card's own thread cuts the transmission and does not wait.
 - **The command queue is full:** the station is turned off.
@@ -351,6 +404,24 @@ it, or on anything computed for it.
   double click there undoes that. The height is not kept past the window. The header over it has one
   height in every state, so the picture never moves by itself.
 
+## The window on the screen
+
+SDL's own first choice on Windows, Direct3D 9, left the window black on a real computer, where
+Direct3D 11, OpenGL and the software renderer drew it. So the window asks for Direct3D 11, and where
+there is none takes any other but Direct3D 9, the software renderer last. `SDL_RENDER_DRIVER` in the
+environment goes before that; the other systems keep SDL's choice.
+
+`ultra_gui --check-window` tells whether a computer's renderer draws the window. It opens the real one for a
+moment, with default settings and the station off, reads back what the renderer drew and compares
+the mean colours of 24 x 18 areas with the same window drawn in memory by the software renderer. It
+prints the renderer, the size, the scale and the verdict, and ends with 0 or 1. No sound card and no
+port is opened, and no settings are read or saved. On Windows the program has no console: send what
+it says to a file (`ultra_gui --check-window > check.txt`). CTest runs it on SDL's dummy display.
+
+It does not see the screen. The picture is read before it is presented, and Direct3D 9 draws the
+right one and loses it after that. So the check fails on that renderer by its name, and on any other
+only a look at the window tells that the picture arrives.
+
 ## What a look costs
 
 On the frontend's thread, an Apple M4, Release, 25 frames a second, without the renderer:
@@ -391,5 +462,6 @@ of both, and the received picture untouched.
 constellation, one on a fading path, one at 500 Hz and a member that did not decode, at its usual
 and its least size and at two pixels a point, drags the waterfall's edge and double-clicks it back,
 and leaves its pictures in a folder when given one; `ultra_gui --self-test` draws a few frames over
-a computer with no sound card. `gui_clicks` marks and deletes log entries by mouse and key, with no
+a computer with no sound card. `test_frame`: a black window, a missing panel and swapped colours
+are no picture; a softer letter is. `gui_clicks` marks and deletes log entries by mouse and key, with no
 window.

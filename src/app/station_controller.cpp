@@ -9,11 +9,18 @@
 
 #include "app/key_edges.hpp"
 #include "audio/playout.hpp"
+#include "engine/data_geometry.hpp"
 #include "link/item_metadata.hpp"
 
 namespace ultra::app {
 
 namespace {
+
+// From the end of the station's own signal until it hears again.
+SampleTime deafAfter(const StationPlan& plan) {
+    return audio::deafAfterBound(plan.station.keying,
+                                 static_cast<SampleTime>(plan.card.period_samples));
+}
 
 // Two seconds of the card's periods.
 constexpr std::size_t kHeardBlocks = 200;
@@ -55,7 +62,9 @@ class StationController::Station final : public audio::CardCallback {
 };
 
 StationController::StationController(OperatorSettings settings, Machine machine)
-    : settings_(std::move(settings)), machine_(std::move(machine)), heard_(kHeardBlocks) {}
+    : settings_(std::move(settings)), machine_(std::move(machine)), heard_(kHeardBlocks) {
+    outbox_.setOwn(settings_.callsign);
+}
 
 // The card goes first and stops calling the station (the members' order).
 StationController::~StationController() = default;
@@ -71,6 +80,7 @@ bool StationController::configure(const OperatorSettings& settings, std::string&
     if (aside_) aside_->answering = answers;
     if (on) turnOff();
     settings_ = settings;
+    outbox_.setOwn(settings_.callsign);
     worked_ = {};
     return !on || open(answers, error);
 }
@@ -80,7 +90,9 @@ bool StationController::isIdle(const char* before, std::string& error) {
     if (snapshot_.power != Power::On || snapshot_.call.phase != CallPhase::Idle)
         error = std::string("end the call before ") + before;
     else if (core()->status().ident_owed)
-        error = std::string("send the station ID before ") + before;
+        error = std::string(
+                    "the station ID is not sent yet: send it, or turn the station off, before ") +
+                before;
     else if (!core()->settled())
         error = kStationBusy;
     else
@@ -128,6 +140,7 @@ bool StationController::open(session::Answering answering, std::string& error) {
     plan->station.threading = machine_.threading;
     plan->station.seed = machine_.seed();
     plan->station.answering = answering;
+    deaf_after_ = deafAfter(*plan);
     station_ = std::make_unique<Station>(*plan, heard_);
     radio_ = Radio::open(machine_, *plan, *station_, error);
     bool runs = radio_ != nullptr;
@@ -220,8 +233,7 @@ Forecast StationController::forecast(const std::string& to) {
     std::string ignored;
     const std::optional<StationPlan> plan = planStation(settings_, ignored);
     if (!snr_db || !plan) return worked_.forecast;
-    const SampleTime deaf_after = audio::deafAfterBound(
-        plan->station.keying, static_cast<SampleTime>(plan->card.period_samples));
+    const SampleTime deaf_after = deafAfter(*plan);
     worked_.forecast.time =
         engine::expectedSend(settings_.band, *snr_db, bytes,
                              {.my_deaf_after = deaf_after, .peer_deaf_after = deaf_after});
@@ -274,7 +286,6 @@ void StationController::collect() {
     engine::StationCore& core = station_->core;
     std::array<engine::StationEvent, 64> events{};
     std::size_t count = core.poll(events);
-    tracker_.meet(core.status());
     for (; count != 0; count = core.poll(events))
         for (const engine::StationEvent& event : std::span(events).first(count)) {
             tellKeying(event.at);
@@ -283,7 +294,6 @@ void StationController::collect() {
     tellKeying(core.now());
     tracker_.look(core.status());
     callers_.look(core.now());
-    takeItems();
     if (engine::MemberPoints points; core.takeConstellation(points))
         constellation_.add(points, core.now());
     constellation_.advance(core.now());
@@ -296,17 +306,16 @@ void StationController::take(const engine::StationEvent& event) {
     else if (event.kind == Kind::ItemsDropped)
         outbox_.dropped(event.items);
     else if (event.kind == Kind::FileReceived)
-        takeItems();  // here, ahead of its call's end
+        takeItem();  // one for each such event, whose place it takes
     else
         tracker_.take(event);
     if (const std::string call = callers_.take(event); !call.empty()) tracker_.notice(call);
     constellation_.heard(event);
 }
 
-void StationController::takeItems() {
+void StationController::takeItem() {
     engine::ReceivedItem item;
-    while (station_->core.takeItem(item))
-        tracker_.received(std::move(item));
+    if (station_->core.takeItem(item)) tracker_.received(std::move(item));
 }
 
 void StationController::tellKeying(SampleTime latest) {
@@ -322,7 +331,9 @@ void StationController::turnOff() {
     station_->core.stop();
     collect();
     if (std::exchange(keyed_, false)) feed_.tell({.kind = EventKind::Unkeyed});
-    if (snapshot_.ident_owed) tracker_.notice("the station was turned off without sending its ID");
+    if (snapshot_.ident_owed)
+        tracker_.notice(
+            "turned off without sending the station ID: say it by voice if you still can");
     // A fault between the last look and the stop still counts.
     if (snapshot_.fault.empty()) snapshot_.fault = radio_->fault();
     snapshot_.power = Power::Off;
@@ -337,6 +348,18 @@ void StationController::turnOff() {
     tracker_.stationGone();
     constellation_.clear();
     snapshot_.call = tracker_.status();
+    snapshot_.speed = {};
+    snapshot_.frequency.reset();
+}
+
+void StationController::measure(SampleTime now) {
+    const CallStatus& call = snapshot_.call;
+    transfer_speed_.look(call.number, call.transfer, now);
+    snapshot_.speed.measured_bps = transfer_speed_.bitsPerSecond();
+    snapshot_.speed.rung_bps.reset();
+    if (call.rung)
+        snapshot_.speed.rung_bps =
+            8.0 * engine::fullRate(settings_.band, *call.rung, deaf_after_, deaf_after_);
 }
 
 void StationController::refresh() {
@@ -344,7 +367,17 @@ void StationController::refresh() {
     const engine::StationStatus now = core.status();
     answering_ = now.answering;
     snapshot_.ident_owed = now.ident_owed;
+    snapshot_.frequency.reset();
+    if (now.frequency) {
+        const std::optional<SampleTime> since = now.frequency->waiting_since;
+        Frequency frequency{.reading = now.frequency->reading};
+        // The engine shows a wait for one step more once it is over.
+        if (since && !core.transmitting())
+            frequency.waiting_s = secondsFromSamples(core.now() - *since);
+        snapshot_.frequency = frequency;
+    }
     snapshot_.call = tracker_.status();
+    measure(core.now());
     snapshot_.transmitting = core.transmitting();
     snapshot_.duty = core.duty();
     snapshot_.underruns = core.underruns();

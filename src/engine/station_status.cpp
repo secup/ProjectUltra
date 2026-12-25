@@ -55,6 +55,7 @@ void StationCore::Impl::publishStatus() {
     next.call = calls->state();
     next.receiving = receiving;
     next.answering = calls->answering();
+    if (sense) next.frequency = FrequencyStatus{watch.reading(), watch.waitingSince()};
     next.ident_owed = !closing && calls->owesIdent();
     if (next.call != session::CallState::Idle) {
         next.peer = calls->peer();

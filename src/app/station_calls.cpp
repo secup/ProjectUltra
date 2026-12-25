@@ -13,8 +13,8 @@ bool StationController::call(const std::string& to, std::string& error) {
         error = "the station is off";
     else if (snapshot_.call.phase != CallPhase::Idle)
         error = "a call is already up";
-    else if (*peer == wire::makeCallsign(settings_.callsign))
-        error = "that is this station's own callsign";
+    else if (const std::string refused = outbox_.refusalOf(callsignText(*peer)); !refused.empty())
+        error = refused;
     else {
         const std::string name = callsignText(*peer);
         std::vector<std::uint64_t> batch = outbox_.nextBatch(name);
@@ -65,12 +65,22 @@ bool StationController::abort(std::string& error) {
 bool StationController::sendOwedIdent(std::string& error) {
     if (snapshot_.power != Power::On)
         error = "the station is off";
-    else if (!snapshot_.ident_owed)
-        error = "the station owes no ID";
     else if (!core()->sendOwedIdent())
         error = kStationBusy;
     else {
-        tracker_.notice("the station ID goes out once nobody is heard");
+        tracker_.notice("the station ID goes out, if it is owed, once nobody is heard");
+        return true;
+    }
+    return false;
+}
+
+bool StationController::callAnyway(std::string& error) {
+    if (snapshot_.call.phase != CallPhase::Calling)
+        error = "no call is being placed";
+    else if (!core()->callAnyway())
+        error = kStationBusy;
+    else {
+        tracker_.notice("calling whatever is heard on the frequency");
         return true;
     }
     return false;

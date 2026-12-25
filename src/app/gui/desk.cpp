@@ -78,6 +78,11 @@ void Desk::hangUp() {
     took(station_.hangUp(error), error);
 }
 
+void Desk::callAnyway() {
+    std::string error;
+    took(station_.callAnyway(error), error);
+}
+
 void Desk::setAnswering(session::Answering answering) {
     std::string error;
     if (took(station_.setAnswering(answering, error), error)) keepSettings();

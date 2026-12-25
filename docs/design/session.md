@@ -630,7 +630,8 @@ call addresses and the sequence. The public frame does not authenticate its send
   operator can send it (`sendOwedIdent()`) or name the station by voice or key, and the station's
   next Connect, ConnectAck or Ident clears it as always. Asked for, it is a key-down of its own,
   once the peer hears again and no frame is being heard, both judged as it keys, never into a
-  call; after a minute without its chance, stopped again, or cut short, it stays owed.
+  call; after a minute without its chance, stopped again, or cut short, it stays owed. The
+  station's IdentSettled event tells the frontend which, once the wish is over.
   - **The peer** is told nothing. It frees itself at link lost, 180 s after the last it heard, on
     every band and rung: at most one key-down more (20.5 s) where a burst of its own is on the air
     then. Whatever it still sends meanwhile gets no answer.
@@ -673,7 +674,25 @@ deadline can need at most one long frame to read. The short-call detector's `max
 fits within that read. The remaining decision and output costs fit the answer envelope and
 the maximum deaf-after already allowed after that frame exceeds the envelope. A stalled
 receiver can advance its decision cursor arbitrarily late. These timing rules cannot bound
-such a stall or detect an unrelated transmission. Carrier sense remains to be implemented.
+such a stall or detect an unrelated transmission; the channel sensor does the latter (next).
+
+**Listening before transmitting.** Before it keys what no other station waits for, a call's first
+Connect or signature, each one sent again, or a lone Ident, a station that listens first asks whether
+the frequency is in use: engine.md, Listening first. Session marks each job with its `AirUse`
+(`Expected`, `Opens`, `Repeats`), and its deadlines count from the frame's report, so a wait costs an
+attempt nothing. Never asked: an answer, an ACK, a DATA burst, a turn, a Disconnect with its Ident,
+and an Ident in a place the peer keeps free for it (behind the peer's Disconnect, at the end of a
+short call this station answered, by a grantee's `start_by`): the peer's own signal is what would be
+heard, and the place would be lost. Not keying over a peer's frame still on the air inside a call
+(Retries, above) is a separate question, for the receiver, which knows its peer's frames.
+
+**A retry is not delayed.** One sent again needs `Clear` alone, whatever its age. After our own
+key-down the sensor is Unknown for 1.39 s of hearing, on both bands, inside the 1.5 s of `L` that every caller waits
+anyway: the earliest key-up after an unheard Connect is a long frame and 2.55 s past `D`, after an
+unheard signature a short frame and 2.55 s. So a retry on a free frequency is never delayed. If the
+missed answer was on the air, Busy ends up to 2.35 s after it, inside the 2.55 s. Only after a lost
+frame 3 or 4, whose wait ends on the peer's announced deaf-after, can the sensor hold the next
+Connect: by up to 2.3 s, when that frame was sent as late as the protocol allows.
 
 Why the closer's Ident rides its Disconnect: the Disconnect is sent once and never acknowledged,
 so the two frames cost one transmission, and the station that heard it identifies alone after it;

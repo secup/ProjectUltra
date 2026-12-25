@@ -28,7 +28,7 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   - `ControlSent`: one per control frame on the air, with its `session::ControlJob` kind. Frames
     3 and 4 carry the short code they went at. A retried Connect and a re-keyed Ident each get
     their own.
-  - `PeerIdentified`: once per call, when the peer's callsign is accepted, with the call's seq.
+  - `PeerIdentified`: once per call, when the peer's callsign is accepted, with it and the call's seq.
     A renewed call emits it ahead of the old call's Disconnected. Match events by seq.
   - `FrameHeard`: the code rx read the frame at. A decoded answer signature or ShortConnect also
     carries the code it names for the next frame, and a decoded call or answer signature its
@@ -935,9 +935,9 @@ when that prefix reaches the entire encoded stream, including any callsign item.
 uses the actual length even if the announced size was capped. An ACK naming an earlier epoch
 can finish the batch while the sender still has re-cut copies queued. It sends no further burst.
 At the receiver the entire burst must pass before any new item
-is released. `FileReceived` accompanies each insertion into the frontend queue. If that queue
-fills, control keeps the remaining accepted items in order. An ACK confirms acceptance even
-when the frontend has yet to read the content. Match the two events by call seq and `item_end`,
+is released. Each `FileReceived` comes with its item within reach, ahead of its call's end. Items
+nobody has taken wait in order, without a limit and past `stop()`: their ACK confirmed them to the
+sender. Match the two events by call seq and `item_end`,
 the exclusive stream offset. `takeItem` returns the content, metadata, offset, seq,
 the peer and the callsign it proved, which holds after the call has ended.
 `takeFile` consumes the same oldest item and returns only its bytes.
@@ -1118,6 +1118,38 @@ pass the span, a reply past its place, an ACK past the answer envelope. Playout 
 keys, so a control thread that stalled between its decision and the card puts nothing on the air.
 Such a key-down is no frame sent and owes no callsign. Nothing else is handed to Playout before the
 last key-down's report is read: a redial may have to wait for what that one was.
+
+## Listening first
+
+With `StationSettings::listen_first` a station keys nothing over others that they
+do not wait for. The engine's default is off, for a simulated air has no others and its silence is
+digital; a frontend sets it, and shows it while it is off.
+
+- The receiving side feeds `rx::ChannelSense` (rx.md, Is the frequency in use), on the band this
+  station calls on, every sample with whether the radio could hear it. Its reading reaches control
+  with the receiver's progress. `FrequencyWatch` decides, in each step such a key-down is due.
+- **A call's first key-down and a lone Ident** (`AirUse::Opens`) need `Clear` for
+  `ChannelSense::clearSamples(band)`, 3 s wide and 5 s at 500 Hz: a voice reads clear in its pauses,
+  and a weak one between its louder words (rx.md has the odds). A station that has been running has listened already, so on a free frequency nobody
+  waits. **A call's again** (`Repeats`) needs `Clear` alone: the sensor's verdict after this station's
+  own signal comes inside the reply wait. The whole series of an unanswered call keys at the same
+  moments as without listening (test_station_listen). A frame under way (`receiving`) holds back
+  both: the receiver hears below what the sensor does.
+- **Behind a signal** the station also draws 0 to 7 slots of 0.8 s, still listening, from its seed and
+  address: else all that waited for one signal's end would key together. Another signal starts the
+  wait again.
+- **Its end.** A call has no bound of its own; `longest_wait` sets one, over all its waits. The call
+  then fails with `CallFailure::FrequencyBusy`. After 10 s without any verdict it fails with
+  `NoAudio`, bound or not: nothing is received, so the sound card or the radio is set wrong. A lone
+  Ident goes back to being owed and is asked for again in every step for a minute, like the
+  operator's (`sendOwedIdent`); so it is in no answer's way when a call comes. Then it stays owed.
+- **Another frequency.** The frontend calls `frequencyChanged()` when the radio was tuned. The sensor
+  starts anew on what is on the air from then on, readings still on their way to control count for
+  nothing, and a call asked for afterwards listens its whole time. A call that is up goes on.
+- **The operator.** `callAnyway()` keys the call being placed and its retries whatever is heard;
+  `hangUp()` and `abort()` take a waiting call back, nothing keyed. `StationStatus::frequency` has the
+  reading, with what is heard and where, and since when a key-down waits. `Clear` is to be shown as
+  "nothing heard": some signals the sensor cannot hear (rx.md, Limits).
 
 ## Duty
 

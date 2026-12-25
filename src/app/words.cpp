@@ -45,6 +45,23 @@ const char* whenCalled(session::Answering answering) {
     return "";
 }
 
+// A signal with no frequency of its own.
+const char* signalText(rx::ChannelSignal kind) {
+    switch (kind) {
+        case rx::ChannelSignal::Ofdm:
+        case rx::ChannelSignal::Spread:
+        case rx::ChannelSignal::Chirp:
+            return "another modem like this one";
+        case rx::ChannelSignal::Change:
+            return "a voice or keying";
+        case rx::ChannelSignal::Line:
+        case rx::ChannelSignal::Hump:
+        case rx::ChannelSignal::Rise:
+            break;
+    }
+    return "a signal over the noise";
+}
+
 // A byte inside a UTF-8 character, not its first.
 bool continues(char byte) {
     return (static_cast<unsigned char>(byte) & 0xC0U) == 0x80U;
@@ -57,6 +74,7 @@ Headline headlineOf(const StationSnapshot& snapshot, session::Answering answerin
     if (snapshot.power == Power::Off) return {StationState::Off, "Off", {}};
     std::string with;
     if (call.phase == CallPhase::Calling) with = onLine("Calling ", call.peer);
+    if (call.answers) with = "Answering a call";
     if (call.phase == CallPhase::Connected) with = onLine("In contact with ", call.peer);
     const bool stopping = snapshot.power == Power::Stopping;
     if (snapshot.transmitting)
@@ -64,9 +82,38 @@ Headline headlineOf(const StationSnapshot& snapshot, session::Answering answerin
                 stopping ? "The station stops after its last transmission" : with};
     if (stopping)
         return {StationState::Stopping, "Stopping", "Ending the call and its last transmission"};
-    if (call.phase == CallPhase::Calling) return {StationState::Calling, with, {}};
+    const std::string waiting = waitingText(snapshot);
+    if (call.phase == CallPhase::Calling) return {StationState::Calling, with, waiting};
     if (call.phase == CallPhase::Connected) return {StationState::InContact, with, {}};
-    return {StationState::Listening, "Listening", whenCalled(answering)};
+    if (call.answers) return {StationState::Calling, with, {}};
+    if (!waiting.empty()) return {StationState::Listening, "Listening", waiting};
+    std::string detail = whenCalled(answering);
+    if (snapshot.frequency)
+        if (const std::string heard = heardText(snapshot.frequency->reading); !heard.empty())
+            detail += ". The frequency: " + heard;
+    return {StationState::Listening, "Listening", detail};
+}
+
+std::string heardText(const rx::ChannelReading& reading) {
+    if (reading.use == rx::ChannelUse::Clear) return "nothing heard";
+    if (reading.use == rx::ChannelUse::Unknown) return {};
+    std::string text = "in use";
+    if (!reading.signal) return text;
+    if (!reading.signal->frequency_hz) return text + ", " + signalText(reading.signal->kind);
+    text += ", " + numberText(*reading.signal->frequency_hz, 0) + " Hz";
+    if (reading.signal->over_noise_db)
+        text += ", " + numberText(*reading.signal->over_noise_db, 0) + " dB over the noise";
+    return text;
+}
+
+std::string waitingText(const StationSnapshot& snapshot) {
+    if (!snapshot.frequency || !snapshot.frequency->waiting_s) return {};
+    const rx::ChannelReading& reading = snapshot.frequency->reading;
+    const std::string what =
+        snapshot.call.phase == CallPhase::Idle ? "The station ID waits: " : "Waiting: ";
+    if (reading.use != rx::ChannelUse::Busy) return what + "it listens a moment longer";
+    return what + "the frequency is " + heardText(reading) + ", for " +
+           numberText(*snapshot.frequency->waiting_s, 0) + " s";
 }
 
 std::string answeringText(session::Answering answering) {

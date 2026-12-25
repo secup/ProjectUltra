@@ -7,6 +7,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "app/contact_log.hpp"
@@ -21,6 +22,10 @@ enum class CallPhase : std::uint8_t { Idle, Calling, Connected };
 
 struct CallStatus {
     CallPhase phase = CallPhase::Idle;
+    std::uint32_t number = 0;  // the call's, as in its events; 0: no call
+    // Idle, and answering a station that calls: nobody is told of that call before it is up.
+    // hangUp() takes the answer back.
+    bool answers = false;
     std::string peer;  // the call's other station; empty until its callsign is proven
     // The last decoded frame's: its channel SNR (dB in 3 kHz) and how far up it was heard, that
     // of this call's alone (tuning.hpp says what it means to the operator).
@@ -51,10 +56,9 @@ class CallTracker {
     void take(const engine::StationEvent& event);
     // A call's sender took these entries (ItemsTaken): each has one outcome from here.
     void taken(const engine::StationEvent& event, std::vector<std::uint64_t> entries);
-    // The other station's name, if the engine shows it: before the events, which then name it too.
-    void meet(const engine::StationStatus& now);
     // What the engine shows between events. It may be a step older or newer than they are.
     void look(const engine::StationStatus& now);
+    // Booked to the call the item names, up or over.
     void received(engine::ReceivedItem item);
     void notice(const std::string& text) { notices_.push_back(text); }
     // The station is no more, and gives no more events: whatever is still open ends here.
@@ -100,11 +104,15 @@ class CallTracker {
 
     const Dial* dial(std::uint32_t number) const;
     const Dial* calling() const;
+    std::string shownStation(const engine::StationEvent& event) const;
     std::uint32_t numberOf(const engine::StationEvent& event) const;
+    CallEnd endOf(const engine::StationEvent& event, std::uint32_t number) const;
     void tellEnd(const engine::StationEvent& event);
+    void noteEnd(const engine::StationEvent& event);
     void progress(std::uint64_t id, std::uint32_t call, Progress now, const std::string& why = {});
     std::vector<Batch>::iterator batchOf(const engine::StationEvent& event);
     void observe(const engine::StationEvent& event);
+    void identified(const engine::StationEvent& event);
     void connected(const engine::StationEvent& event);
     void ended(const engine::StationEvent& event);
     void itemSent(const engine::StationEvent& event);
@@ -127,6 +135,8 @@ class CallTracker {
     std::string failed_why_;
     std::map<std::uint32_t, std::string> names_;  // callsigns dialled or proven, by their hash
     std::map<std::uint32_t, double> snr_db_;      // by the same
+    // The number of each call that came up, by its station's hash and its seq.
+    std::map<std::pair<std::uint32_t, std::uint16_t>, std::uint32_t> calls_;
 };
 
 }  // namespace ultra::app

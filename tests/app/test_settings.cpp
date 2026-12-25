@@ -44,7 +44,7 @@ ULTRA_TEST(aCallsignAloneMakesAStationThatAnswersNobody) {
     CHECK(plan.has_value());
     if (!plan) return;
     CHECK(plan->station.answering == session::Answering::Off && !plan->station.duty_limit);
-    CHECK(plan->station.band == Band::Wide);
+    CHECK(plan->station.band == Band::Wide && plan->station.listen_first);
     CHECK(plan->station.keying.vox_hang == samplesFromMs(500));
     // Unset latencies are the card's own buffering.
     CHECK(plan->station.keying.input_latency ==
@@ -77,6 +77,7 @@ ULTRA_TEST(settingsComeBackFromTheirFileAsTheyWere) {
     settings.command_latency_ms = 35.0;
     settings.tx_delay_ms = 15.0;
     settings.ptt_tail_ms = 5.0;
+    settings.listen_first = false;
     settings.keep_open = true;
     settings.recording = true;
     settings.recording_folder = "/recordings here";

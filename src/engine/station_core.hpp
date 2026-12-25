@@ -97,6 +97,9 @@ enum class StationEventKind : std::uint8_t {
     // With a duty limit set: a key-down's audio (`key_down` samples, `at` its end) was on the air
     // longer than the limit's longest.
     KeyDownTooLong,
+    // The Ident sendOwedIdent() asked for is settled, once for all asked for until then: it left
+    // the air whole, or it stays owed (`ident_owed`).
+    IdentSettled,
 };
 
 // Why a transfer failed (TransferFailed's transfer_end; None on every other event), each end its
@@ -128,8 +131,9 @@ struct StationEvent {
     // decodes (rx::AckEvent's early and attempts).
     bool ack_early;
     std::uint32_t ack_attempts;
-    TransferEnd transfer_end;  // TransferFailed's
-    fec::CodeSpec code;        // FrameHeard's: the code rx read it at, decoded or not
+    TransferEnd transfer_end;           // TransferFailed's
+    session::CallFailure call_failure;  // CallFailed's
+    fec::CodeSpec code;                 // FrameHeard's: the code rx read it at, decoded or not
     // FrameHeard's, a decoded short-call frame that names the next one's code: the answer
     // signature names frame 3's, frame 3 names frame 4's. Empty otherwise.
     std::optional<wire::ControlCode> named;
@@ -154,6 +158,7 @@ struct StationEvent {
     rx::DecodeWork work;  // DecodeWork's
     double duty;          // DutyExceeded's and DutyCleared's: the duty over the window
     SampleTime key_down;  // KeyDownTooLong's
+    bool ident_owed;      // IdentSettled's
     // FileSent and FileReceived: exclusive stream end of this item in the call named by seq.
     std::uint32_t item_end = 0;
     std::uint32_t items = 0;  // ItemsTaken's and ItemsDropped's
@@ -167,6 +172,8 @@ struct StationEvent {
     // the caller's first. A call kept open has one ItemsTaken for each batch this station sends,
     // on either side of it, and seq and turn name that batch.
     std::uint16_t turn = 0;
+    // PeerIdentified's: the callsign proven.
+    std::optional<wire::Callsign> callsign = std::nullopt;
 };
 
 struct ReceivedItem {
@@ -225,8 +232,15 @@ class StationCore {
     // (StationStatus::answering), and a callsign it still owes the air waits for sendOwedIdent
     // (StationStatus::ident_owed).
     bool abort();
-    // Keys that Ident once the air it may still owe a peer is over and no frame is being heard,
-    // never into a call; after a minute without its chance it stays owed.
+    // A station that listens first (StationSettings::listen_first): the call it is placing keys
+    // whatever is on the frequency, this time and every later one. Nothing for any other call.
+    bool callAnyway();
+    // The radio was just tuned elsewhere: what was heard until now says nothing of the frequency it
+    // is on, and a call asked for after this listens anew. Nothing for a call that is up.
+    bool frequencyChanged();
+    // Keys that Ident once the air it may still owe a peer is over and nothing is being heard (a
+    // frame; with listen_first, the frequency in use), never into a call; after a minute without
+    // its chance it stays owed. IdentSettled tells which.
     bool sendOwedIdent();
     // What an incoming call gets (StationSettings::answering, until changed or abort()).
     bool takeCalls(session::Answering answering);
@@ -271,7 +285,8 @@ class StationCore {
 
     // Frontend, one thread: moves the events since the last poll into `events`; returns how many.
     // Control retries call and item results on later steps if the frontend falls behind.
-    // Monitoring events can be lost when the queue fills.
+    // Monitoring events can be lost when the queue fills. After stop() it goes on giving what is
+    // left, as takeItem does: poll until it returns 0.
     std::size_t poll(std::span<StationEvent> events);
 
     // The call trace (StationSettings::trace_capacity), frontend thread: moves the records since
