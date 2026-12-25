@@ -91,19 +91,29 @@ the net under both.
 
 ## The lines of the CAT port
 
-Hamlib raises DTR and RTS as it opens a serial port (Windows: its `FillDCB`; elsewhere the driver
-does) and lowers only a line that is its PTT. Many radios' menus can key by either line, and such a
-radio would transmit from the moment of connecting, with no CAT release to end it. So `linkSettings`
-holds every line that does not key: low, or high by `cat_lines` for an interface that takes its
-power from them (`kCatLinesHelp` is the setting's text). One line cannot be held: RTS of a radio
-with hardware handshake, 54 of Hamlib's models, the FT-891 and FT-991 among them. Hamlib refuses the
-setting there, and `RadioState::warning` says that its menu must not key by RTS.
+Many radios' menus can key by DTR or RTS. A line left up on such a radio would transmit from the
+moment of connecting, with no CAT release to end it. So `linkSettings` holds every line that does
+not key: low, or high by `cat_lines` for an interface that takes its power from them
+(`kCatLinesHelp` is the setting's text). What it does by system, read in Hamlib 4.7.1's source and
+tried on no port:
 
-**The pulse at opening** cannot be avoided from outside. Hamlib sleeps 50 ms between opening the
-port and setting the lines, and 100 ms more before it lowers one that is its PTT: a line is up for
-50 ms at least, the PTT line for 150 ms, at every connection. Holding the port first does not help:
-Windows lets nobody else open it then, and Linux raises the lines again at a second opening and at
-the change of speed. On closing, the lines stay as they were last set.
+| | macOS, Linux (`serial.c`) | Windows (`termios.c`) |
+| --- | --- | --- |
+| At the opening | The system's driver raises both lines on Linux, as Hamlib's own comment has it; taken to be so on macOS | Hamlib's `SetCommState` lowers both by itself |
+| Unless told, Hamlib then | lowers the line that is its PTT, and leaves the others up | leaves them low |
+| What our settings do | lower the others | nothing more with `low`; `high` raises them |
+
+One line cannot be held: RTS of a radio with hardware handshake, 54 of Hamlib's models, the FT-891
+and FT-991 among them. The port moves it by itself on every system, and Hamlib refuses the setting.
+`RadioState::warning` says that its menu must not key by RTS.
+
+**The pulse at opening** cannot be avoided from outside, and comes at every connection. On macOS and
+Linux Hamlib sleeps 50 ms between opening the port and setting the lines, and 100 ms more after
+setting one, before it lowers its PTT: a line is up for 50 ms at least, the PTT line for up to
+150 ms. Holding the port first does not help on Linux, which raises the lines again at the second
+opening. On Windows a pulse, if the driver makes one, lies between the opening and the first
+`SetCommState`: short, and no setting reaches it. On closing, macOS and Linux are told to leave the
+lines as they are (`HUPCL` off).
 
 **The alarm** catches a stuck transmitter whatever its cause: at the opening and in turn with the
 other reads the radio is asked whether it transmits, always after it was released. Two readings in a
@@ -157,8 +167,9 @@ from the detector's verdict on it, 0.28 s and 0.13 s were left.
 
 - A rigctld whose radio has no PTT command still answers that it keyed it. Only a test
   transmission shows that.
-- On Windows Hamlib's port settings keep DTR raised: a driver that sets the port up again while it
-  is open may raise it for that moment.
+- Setting an open port up again lowers both lines on Windows, and so would unkey a radio keyed by one.
+  Nothing here sets an open port up again, and a lost one is opened again only to release the radio
+  or while it is released.
 - The input can be chosen by CAT on the 13 models whose driver has both PTT commands and through a
   rigctld (`RadioModel::chooses_audio`). There the data input is the default. All others, the
   FT-891, FT-991 and IC-7300 among them, get the plain PTT: which input they send is their own

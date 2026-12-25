@@ -37,8 +37,8 @@ std::vector<LinkSetting> linkSettings(const RadioConfig& config, const RadioMode
     if (model.port == RadioPort::Serial) {
         if (config.baud > 0)
             settings.push_back({.name = "serial_speed", .value = std::to_string(config.baud)});
-        // Hamlib raises both as it opens the port and leaves them so unless told: a radio whose
-        // menu keys it by either would transmit from then on, whatever CAT says.
+        // Outside Windows the system raises both as the port opens, and Hamlib leaves them so
+        // unless told: a radio whose menu keys it by either would transmit, whatever CAT says.
         const char* idle = config.cat_lines == CatLines::High ? "ON" : "OFF";
         if (config.keying != RadioKeying::Rts && !holdsRts(model))
             settings.push_back({.name = "rts_state", .value = idle});
