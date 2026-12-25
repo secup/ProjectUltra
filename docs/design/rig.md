@@ -255,6 +255,8 @@ its tests on it. Read in its source and compared with 4.7.1's list of radios:
 
 - It cannot say that another program has the serial port: the operator reads "no connection to" it. It
   tries a port that does not open for 2 s, also one that is no longer there.
+- It asks a rigctld eight questions at a new connection, 4.7.1 five. With answers slower than some
+  110 ms each, a reconnection takes longer than the second a command may.
 - It knows 263 radios and 4.7.1 311, and cannot key the Icom IC-703 by CAT.
 
 ## Tests

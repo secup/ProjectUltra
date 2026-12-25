@@ -21,8 +21,11 @@ namespace ultra::rig {
 namespace {
 
 constexpr std::chrono::milliseconds kLongest(audio::kLongestCommand / kSamplesPerMs);
-// The most Hamlib asks a rigctld before a new connection's first command.
+// The most Hamlib asks a rigctld before a new connection's first command: 4.7 asks five questions
+// and waits some 170 ms by itself (kReopening); 4.5.5 asks eight and waits 50 ms.
 constexpr int kAskedAtOpening = 5;
+constexpr int kAskedAtOpeningBefore = 8;
+constexpr std::chrono::milliseconds kReopeningBefore{100};
 
 // What one turn of the line asked, and the time that takes a computer that adds none: each answer's
 // delay, and the whole of `answer` for one that does not come. The goodbye is not waited for.
@@ -60,8 +63,9 @@ void oneCommand(const Opened& net, FakeRigctld* rigctld, test::OnTime& on_time,
         rigctld != nullptr ? askedOf(*rigctld, open ? kAnswer : kAnswerConnecting) : Asked{};
     std::printf("  %-34s %4.0f ms, %s, %d asked\n", command.what, ms, done ? "done" : "failed",
                 asked.questions);
-    CHECK(asked.key_commands <= 1 && asked.questions <= 1 + (open ? 0 : kAskedAtOpening));
-    CHECK(asked.given + (open ? kClosing : kReopening) < kLongest);
+    CHECK(asked.key_commands <= 1 && asked.questions <= 1 + (open ? 0 : kAskedAtOpeningBefore));
+    const auto reopening = asked.questions > 1 + kAskedAtOpening ? kReopeningBefore : kReopening;
+    CHECK(asked.given + (open ? kClosing : reopening) < kLongest);
     CHECK(command.expected || !done);
     CHECK_ON_TIME(on_time, done == command.expected && ms < kLongest.count());
     // A slow computer may not get to the command in the turn that connects.
