@@ -66,6 +66,32 @@ ULTRA_TEST(aLateNameGoesToItsOwnItem) {
     CHECK(list.takeItems().empty());
 }
 
+ULTRA_TEST(theSpeedOnTheAirIsTheLatestCallsUntilItEnds) {
+    HeardList list;
+    const auto record = [](monitor::CallNumber number, double last) {
+        return monitor::CallRecord{.number = number,
+                                   .band = Band::Wide,
+                                   .caller = kSender,
+                                   .callee = wire::StationHash{0x654321},
+                                   .first = samplesFromSeconds(80.0),
+                                   .last = samplesFromSeconds(last)};
+    };
+    list.add(record(1, 90.0), kClock);
+    CHECK(!list.rungNow());  // no data yet
+    list.add(heardAt(90.0, monitor::BurstHeard{.rung = RungCode{5}, .members = 2}), kClock);
+    list.add(heardAt(91.0, monitor::Unread{}), kClock);
+    CHECK(list.rungNow() == RungCode{5});
+    list.add(record(2, 95.0), kClock);
+    list.add(heardAt(95.0, monitor::BurstHeard{.rung = RungCode{7}, .members = 2}, 2), kClock);
+    CHECK(list.rungNow() == RungCode{7});
+    monitor::CallRecord ended = record(2, 96.0);
+    ended.end = monitor::CallEnd::Disconnected;
+    list.add(ended, kClock);
+    CHECK(list.rungNow() == RungCode{5});
+    list.close();
+    CHECK(!list.rungNow());
+}
+
 ULTRA_TEST(whatIsHeardHasItsTimeAndItsStation) {
     HeardList list;
     list.add(heardAt(90.0, monitor::Unread{}), kClock);

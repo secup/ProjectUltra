@@ -80,6 +80,9 @@ class HeardList {
     const std::deque<Call>& calls() const { return calls_; }            // in the order first heard
     const std::vector<Station>& stations() const { return stations_; }  // the latest heard last
     std::span<const wire::Callsign> names() const { return names_; }
+    // The speed of the latest data of the call on the air; none without a call that goes on, or
+    // before its first data.
+    std::optional<RungCode> rungNow() const;
     // Whether the station's name is only remembered from another day: nothing heard since has said
     // it, and another station's hash may be the same.
     bool remembered(wire::StationHash station) const { return !said_.contains(station.value); }

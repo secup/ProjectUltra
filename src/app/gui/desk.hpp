@@ -110,6 +110,9 @@ class Desk {
     const ReceivedConstellation& constellation() const {
         return in_monitor_ ? monitoring_.constellation() : station_.constellation();
     }
+    // The station's call; in the monitor the one on the air between others, of which only the speed
+    // is given.
+    CallStatus callStatus() const;
     const Spectrum& spectrum() const { return spectrum_; }
     const InputLevel& level() const { return level_; }
 

@@ -104,7 +104,8 @@ void HeardPanel::draw(const Desk& desk, SDL_Renderer* renderer) {
     waterfall_.draw(desk, room, renderer);
     if (!both) return;
     ImGui::SameLine();
-    constellation_.draw(desk.constellation(), desk.spectrum().newest() == Sound::Received, side,
+    const bool hears = desk.hears() && desk.spectrum().newest() == Sound::Received;
+    constellation_.draw(desk.constellation(), noMemberText(desk.callStatus(), hears), side,
                         renderer);
 }
 

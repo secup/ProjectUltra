@@ -204,6 +204,10 @@ void theOthersCall(Pictures& pictures) {
     CHECK(until(60.0, idle));
     CHECK(air.b.sendFile("VE2ABC", "antenna.jpg", incompressible(14'000), error));
     CHECK(air.b.call("VE2ABC", error));
+    // Its first burst is announced, and no member of it is read yet.
+    CHECK(until(200.0, [&] { return desk.callStatus().rung.has_value(); }));
+    CHECK(desk.constellation().latest() == nullptr);
+    pictures.take(view, "97-monitor-nothing-received");
     CHECK(until(200.0, [&] {
         const auto items = heardItems(desk.monitoring().heard());
         return !items.empty() && items.back().going_on && items.back().part->held > 4000 &&

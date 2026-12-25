@@ -260,7 +260,9 @@ at once where nothing the monitor uses is another.
 
 More for a frontend that shows the band:
 
-- `constellation()`: whoever's OFDM is received, as the controller gives its own.
+- `constellation()`: whoever's OFDM is received, as the controller gives its own. Between its members
+  the window says the same as for a station (`noMemberText`), by the speed of the call on the air
+  (`HeardList::rungNow`).
 - `heardItems(heard())`: the messages and files in one list, with what was heard of a turn that is not
   whole (`itemState`: "Checked", "73 % heard, not checked").
 - `markedText`: a name that is only remembered is marked, until its station has given its callsign or

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
+#include <ranges>
 #include <utility>
 #include <variant>
 
@@ -12,6 +14,13 @@ namespace {
 std::size_t itemBytes(const HeardList::Line& line) {
     const auto* read = std::get_if<monitor::ItemRead>(&line.heard.what);
     return read != nullptr ? read->item.bytes.size() : 0;
+}
+
+// Of the data it is part of, where it says so.
+std::optional<RungCode> rungOf(const monitor::Heard& heard) {
+    if (const auto* burst = std::get_if<monitor::BurstHeard>(&heard.what)) return burst->rung;
+    if (const auto* data = std::get_if<monitor::DataHeard>(&heard.what)) return data->rung;
+    return {};
 }
 
 }  // namespace
@@ -102,6 +111,17 @@ HeardList::Line* HeardList::find(std::uint64_t id) {
     return line != lines_.end() ? &*line : nullptr;
 }
 
+std::optional<RungCode> HeardList::rungNow() const {
+    const Call* now = nullptr;
+    for (const Call& call : calls_)
+        if (!call.record.end && (now == nullptr || call.last >= now->last)) now = &call;
+    if (now == nullptr) return {};
+    for (const Line& line : std::views::reverse(lines_))
+        if (line.heard.call == now->record.number)
+            if (const std::optional<RungCode> rung = rungOf(line.heard)) return rung;
+    return {};
+}
+
 void HeardList::noteStation(const Line& line) {
     const monitor::Heard& heard = line.heard;
     if (!heard.proven || heard.from == wire::kNoStation) return;
@@ -111,10 +131,7 @@ void HeardList::noteStation(const Line& line) {
                     .snr_db = heard.snr_db,
                     .cfo_hz = heard.cfo_hz,
                     .best_snr_db = heard.snr_db,
-                    .rung = {}};
-    if (const auto* burst = std::get_if<monitor::BurstHeard>(&heard.what))
-        station.rung = burst->rung;
-    if (const auto* data = std::get_if<monitor::DataHeard>(&heard.what)) station.rung = data->rung;
+                    .rung = rungOf(heard)};
     const auto known = std::ranges::find(stations_, heard.from, &Station::hash);
     if (known != stations_.end()) {
         if (!std::isfinite(station.snr_db)) station.snr_db = known->snr_db;

@@ -38,6 +38,13 @@ Desk::Desk(StationController& station, std::filesystem::path settings_file)
       monitoring_(station, station.machine(), besideSettings(settings_file_)),
       spectrum_(station.settings().band) {}
 
+CallStatus Desk::callStatus() const {
+    if (!in_monitor_) return station_.snapshot().call;
+    CallStatus heard;
+    heard.rung = monitoring_.heard().rungNow();
+    return heard;
+}
+
 void Desk::update() {
     station_.update();
     monitoring_.update();
