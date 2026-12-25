@@ -20,12 +20,12 @@
 
 namespace ultra::app {
 
-// The system's request to end, as it reaches a program.
-inline void requestStop() {
+// Ctrl+C, as it reaches a program.
+inline void pressCtrlC() {
 #if defined(_WIN32)
     askToStop();  // a console's event would reach the test's runner too
 #else
-    CHECK(std::raise(SIGTERM) == 0);
+    CHECK(std::raise(SIGINT) == 0);
 #endif
 }
 

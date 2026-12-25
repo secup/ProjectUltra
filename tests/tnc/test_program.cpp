@@ -52,7 +52,7 @@ struct Calling {
 
 ULTRA_TEST(theFirstSignalLetsTheTransmissionOutAndEndsTheProgram) {
     Calling on;
-    requestStop();
+    pressCtrlC();
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     CHECK(on.rig->keyed);
     CHECK(on.endsWithin(120.0));
@@ -62,9 +62,19 @@ ULTRA_TEST(theFirstSignalLetsTheTransmissionOutAndEndsTheProgram) {
 
 ULTRA_TEST(theSecondSignalCutsItAndReleasesTheProgramsRadio) {
     Calling on;
-    requestStop();
-    requestStop();
+    pressCtrlC();
+    pressCtrlC();
     CHECK(on.endsWithin(5.0));
+    CHECK(on.run.get().empty());
+    CHECK(!on.rig->keyed && on.rig->key_ups == 1);
+}
+
+// The call's frame would take some seconds more.
+ULTRA_TEST(aClosedConsoleCutsTheTransmissionInTime) {
+    Calling on;
+    askToStop(kConsoleWaits);
+    CHECK(!on.endsWithin(2.0) && on.rig->keyed);
+    CHECK(on.endsWithin(2.5));
     CHECK(on.run.get().empty());
     CHECK(!on.rig->keyed && on.rig->key_ups == 1);
 }

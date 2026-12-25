@@ -515,6 +515,8 @@ same folder; on macOS in ProjectUltra.app/Contents/MacOS, started from Terminal.
   ends. Nobody is answered before that program says so. If it is closed or
   crashes in a contact, the contact is ended.
   Ctrl+C ends ultra_tnc in good order. Press it again to go off the air at once.
+  If you close its window or the system ends it, it goes off the air by itself
+  after 15 seconds at most, on Windows after 3.
 
 
 10. THE COMMAND LINE

@@ -1,6 +1,7 @@
 // station_live asked to end while it transmits: what reaches its radio's transmit switch.
 
 #include <chrono>
+#include <csignal>
 #include <future>
 #include <memory>
 
@@ -40,7 +41,7 @@ struct Calling {
 
 ULTRA_TEST(theFirstSignalLetsTheTransmissionOutAndEnds) {
     Calling on;
-    app::requestStop();
+    app::pressCtrlC();
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     CHECK(on.rig->keyed);
     CHECK(on.endsWithin(125.0));  // the drain's two minutes and the release
@@ -51,11 +52,25 @@ ULTRA_TEST(theFirstSignalLetsTheTransmissionOutAndEnds) {
 
 ULTRA_TEST(theSecondSignalCutsItAndReleasesTheRadio) {
     Calling on;
-    app::requestStop();
-    app::requestStop();
+    app::pressCtrlC();
+    app::pressCtrlC();
     CHECK(on.endsWithin(5.0));
     CHECK(on.run.get() == 1);  // cut off
     CHECK(!on.rig->keyed && on.rig->key_ups == 1);
 }
+
+#if !defined(_WIN32)
+// A service manager kills what is still there after 20 s.
+ULTRA_TEST(aRequestOfTheSystemsIsOverBeforeItsPatienceIs) {
+    for (const int signal : {SIGTERM, SIGHUP}) {
+        Calling on;
+        CHECK(std::raise(signal) == 0);
+        CHECK(!on.endsWithin(14.0));  // in good order until then
+        CHECK(on.endsWithin(5.5));
+        CHECK(on.run.get() == 1);
+        CHECK(!on.rig->keyed && on.rig->key_ups == 1);
+    }
+}
+#endif
 
 }  // namespace ultra::live

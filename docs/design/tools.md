@@ -1895,7 +1895,8 @@ station_live --me VE2ABC --capture NAME --playback NAME [--call W1AW] [--seconds
   that never keys, link.md, Close), and the card past the radio's last release plus the output
   latency, so the last frame has left the card before it stops. It reports whether it ended cleanly
   and what the card or the receiver lost (bad periods, dropped samples), and exits 0 only when
-  nothing was. A second signal cuts what is on the air, releases the radio, and exits 1.
+  nothing was. A second signal cuts what is on the air, releases the radio, and exits 1; so does 15
+  s after a SIGTERM or SIGHUP, and 2.5 s after a closed Windows console.
 - **Limits** are checked in samples as the station will use them: a VOX hang and recovery that
   sum to 2550 ms can round to one sample over.
 - **In CI** (no sound card): `--self-test`, the command line's checks, and `test_station_live`, a

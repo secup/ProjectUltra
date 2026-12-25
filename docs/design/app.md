@@ -466,9 +466,11 @@ makes of it.
   by a thread of its own: a terminal that is stopped or a log nobody reads costs the oldest lines, and
   a reader that is gone is no signal that ends the program. The end waits a second for it at most.
 - **The end** (`app/stop_signals.hpp`, for `station_live` too)**:** the first signal hangs up and lets
-  the last frame out, a second one stops at once; both leave the radio released. Ctrl+C, SIGTERM and
-  SIGHUP are alike. Windows ends a program some 5 s after its console is closed, so that counts as
-  the first signal and, 2.5 s later, as the second. The program ends by itself, with the reason and a failure code, when its station does; a radio that does not answer
+  the last frame out, a second one stops at once; both leave the radio released. After
+  Ctrl+C the second is the operator's to give. A first signal nobody at a keyboard gave counts as the
+  second after a fixed time, for the system then kills the program, and a radio keyed by CAT would
+  stay keyed: 15 s for SIGTERM and SIGHUP (a service manager may wait only 20 s), 2.5 s for a closed
+  Windows console (some 5 s). The program ends by itself, with the reason and a failure code, when its station does; a radio that does not answer
   its release keeps it running and trying, and saying so.
 
 **The stream.** The host's bytes go as contents with no name (link.md, metadata type 2) through the
