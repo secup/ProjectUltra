@@ -77,7 +77,8 @@ std::vector<const RadioModel*> modelsWritten(Written as, std::string_view text,
     std::vector<const RadioModel*> found;
     if (wanted.empty()) return found;
     for (const RadioModel& model : among)
-        if (as(radioTitle(model)) == wanted) return {&model};
+        if (as(radioTitle(model)) == wanted) found.push_back(&model);
+    if (!found.empty()) return found;
     for (const RadioModel& model : among)
         if (as(model.name) == wanted) found.push_back(&model);
     return found;

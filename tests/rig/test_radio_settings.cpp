@@ -72,6 +72,20 @@ ULTRA_TEST(aNameOfSeveralRadiosIsNotGuessed) {
     CHECK(radioNamed("TX7+", error, models) == &models[2]);
 }
 
+// Titles that differ only in their blanks and dashes: as listed each is its own radio, written
+// otherwise it is either, and the order of the list decides nothing.
+ULTRA_TEST(aTitleOfSeveralRadiosIsNotGuessed) {
+    const std::vector<RadioModel> models{{.number = 1, .maker = "North", .name = "TX-71"},
+                                         {.number = 2, .maker = "North", .name = "TX-7 1"},
+                                         {.number = 3, .maker = "Far", .name = "North TX71"}};
+    std::string error;
+    CHECK(radioNamed("north tx-71", error, models) == &models[0]);
+    CHECK(radioNamed("North TX-7 1", error, models) == &models[1]);
+    CHECK(radioNamed("North TX71", error, models) == &models[2]);
+    CHECK(radioNamed("north-tx71", error, models) == nullptr);
+    CHECK(holds(error, "several") && holds(error, "North TX-71, North TX-7 1"));
+}
+
 ULTRA_TEST(theSettingsTextsMakeARadio) {
     std::string error;
     const auto serial = radioConfigOf({.radio = "FT-891",
