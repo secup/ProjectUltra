@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "app/call_tracker.hpp"
+#include "app/contact_log.hpp"
 #include "app/event_feed.hpp"
 #include "app/station_controller.hpp"
 #include "check.hpp"
@@ -117,6 +119,115 @@ ULTRA_TEST(aFrontendThatLooksAwayMissesNothing) {
     CHECK(place(b, EventKind::Received) < place(b, EventKind::Ended));
     on.a.update();
     CHECK(drain(told.a).empty());
+}
+
+namespace {
+
+// Item by item, whatever came in while nobody looked: the text, and the call it came in.
+void checkReceived(const SimulatedStations& on, const Events& events,
+                   const std::vector<std::vector<std::string>>& calls) {
+    std::vector<std::uint32_t> numbers;
+    for (const Event& event : events)
+        if (event.kind == EventKind::Connected) numbers.push_back(event.call);
+    CHECK(numbers.size() == calls.size());
+    std::vector<std::vector<std::string>> texts(numbers.size());
+    for (const Event& event : events) {
+        if (event.kind != EventKind::Received) continue;
+        const auto call = std::ranges::find(numbers, event.call);
+        CHECK(call != numbers.end() && event.peer == "VE2ABC");
+        if (call == numbers.end()) continue;
+        const std::vector<std::uint8_t>& bytes = on.b.log().entry(event.entry).bytes;
+        texts.at(static_cast<std::size_t>(call - numbers.begin()))
+            .emplace_back(bytes.begin(), bytes.end());
+    }
+    CHECK(texts == calls);
+}
+
+// A sends each call's texts, and B's frontend does not look.
+void sendUnseen(Told& told, const std::vector<std::vector<std::string>>& calls) {
+    SimulatedStations& on = told.on;
+    for (const std::vector<std::string>& texts : calls) {
+        for (const std::string& text : texts)
+            CHECK(on.a.sendText("W1AW", text, told.error));
+        CHECK(on.a.call("W1AW", told.error));
+        for (int look = 0; look < 6000 && on.a.snapshot().call.phase != CallPhase::Idle; ++look) {
+            on.air.run(samplesFromMs(50));
+            on.a.update();
+        }
+        CHECK(on.a.snapshot().call.phase == CallPhase::Idle);
+        on.air.run(samplesFromSeconds(40.0));  // B ends its side, and signs
+        on.a.update();
+    }
+}
+
+}  // namespace
+
+ULTRA_TEST(whatTwoCallsBroughtUnseenIsBookedToEach) {
+    Told told;
+    const std::vector<std::vector<std::string>> calls{{"one"}, {"two"}};
+    sendUnseen(told, calls);
+    told.on.b.update();
+    const Events b = drain(told.b);
+    checkWhole(b);
+    checkReceived(told.on, b, calls);
+    // Each before its own call's end.
+    std::uint32_t received = 0;
+    for (const Event& event : b) {
+        if (event.kind == EventKind::Received) received = event.call;
+        CHECK(event.kind != EventKind::Ended || received == event.call);
+    }
+}
+
+// More than the engine hands over at once: the rest comes after both calls have ended.
+ULTRA_TEST(itemsHandedOverLateStillBelongToTheirCall) {
+    Told told;
+    const std::vector<std::vector<std::string>> calls{{"1", "2", "3", "4", "5", "6"}, {"7", "8"}};
+    sendUnseen(told, calls);
+    CHECK(!told.on.runUntil(2.0, [] { return false; }));
+    const Events b = drain(told.b);
+    checkWhole(b);
+    checkReceived(told.on, b, calls);
+}
+
+// Its event is gone, or late: the item names its call itself.
+ULTRA_TEST(anItemIsBookedByItsOwnCall) {
+    ContactLog log;
+    EventFeed feed;
+    const EventFeed::Reader reader = feed.open();
+    CallTracker tracker(log, feed);
+    const wire::Callsign from = wire::makeCallsign("VE2ABC").value_or(wire::Callsign{});
+    const auto tell = [&](engine::StationEventKind kind, std::uint16_t seq) {
+        engine::StationEvent event{};
+        event.kind = kind;
+        event.peer = wire::hashCallsign(from);
+        event.seq = seq;
+        tracker.take(event);
+    };
+    const auto booked = [&](std::uint16_t seq) {
+        tracker.received({.peer = wire::hashCallsign(from), .seq = seq, .from = from});
+        return reader->back().call;
+    };
+    tell(engine::StationEventKind::Connected, 11);
+    const std::uint32_t first = reader->back().call;
+    tell(engine::StationEventKind::Disconnected, 11);
+    tell(engine::StationEventKind::Connected, 12);
+    const std::uint32_t second = reader->back().call;
+    CHECK(first != second && booked(11) == first && booked(12) == second);
+    CHECK(booked(13) == 0 && reader->back().peer == "VE2ABC" && log.entries().size() == 3);
+}
+
+// The caller proves its name after the call is up, and the call is over at the first look.
+ULTRA_TEST(aCallersNameIsToldHoweverLateTheLook) {
+    Told told;
+    sendUnseen(told, {{"hello"}});
+    told.on.b.update();
+    const Events b = drain(told.b);
+    CHECK(only(b, EventKind::Ended).peer == "VE2ABC");
+    if (only(b, EventKind::Connected).peer.empty()) {
+        CHECK(only(b, EventKind::Named).peer == "VE2ABC");
+        CHECK(place(b, EventKind::Connected) < place(b, EventKind::Named));
+        CHECK(place(b, EventKind::Named) < place(b, EventKind::Ended));
+    }
 }
 
 ULTRA_TEST(everyReaderHasTheWholeStreamFromItsOpening) {

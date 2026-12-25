@@ -28,7 +28,7 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   - `ControlSent`: one per control frame on the air, with its `session::ControlJob` kind. Frames
     3 and 4 carry the short code they went at. A retried Connect and a re-keyed Ident each get
     their own.
-  - `PeerIdentified`: once per call, when the peer's callsign is accepted, with the call's seq.
+  - `PeerIdentified`: once per call, when the peer's callsign is accepted, with it and the call's seq.
     A renewed call emits it ahead of the old call's Disconnected. Match events by seq.
   - `FrameHeard`: the code rx read the frame at. A decoded answer signature or ShortConnect also
     carries the code it names for the next frame, and a decoded call or answer signature its

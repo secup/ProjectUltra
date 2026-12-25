@@ -255,7 +255,6 @@ void StationController::collect() {
     engine::StationCore& core = station_->core;
     std::array<engine::StationEvent, 64> events{};
     std::size_t count = core.poll(events);
-    tracker_.meet(core.status());
     for (; count != 0; count = core.poll(events))
         for (const engine::StationEvent& event : std::span(events).first(count)) {
             tellKeying(event.at);
@@ -264,7 +263,6 @@ void StationController::collect() {
     tellKeying(core.now());
     tracker_.look(core.status());
     callers_.look(core.now());
-    takeItems();
     if (engine::MemberPoints points; core.takeConstellation(points))
         constellation_.add(points, core.now());
     constellation_.advance(core.now());
@@ -277,17 +275,18 @@ void StationController::take(const engine::StationEvent& event) {
     else if (event.kind == Kind::ItemsDropped)
         outbox_.dropped(event.items);
     else if (event.kind == Kind::FileReceived)
-        takeItems();  // here, ahead of its call's end
+        takeItem();  // one for each such event, whose place it takes
     else
         tracker_.take(event);
     if (const std::string call = callers_.take(event); !call.empty()) tracker_.notice(call);
     constellation_.heard(event);
 }
 
-void StationController::takeItems() {
+bool StationController::takeItem() {
     engine::ReceivedItem item;
-    while (station_->core.takeItem(item))
-        tracker_.received(std::move(item));
+    if (!station_->core.takeItem(item)) return false;
+    tracker_.received(std::move(item));
+    return true;
 }
 
 void StationController::tellKeying(SampleTime latest) {
@@ -302,6 +301,8 @@ void StationController::turnOff() {
     snapshot_.may_transmit = radio_->mayTransmit();
     station_->core.stop();
     collect();
+    while (takeItem()) {
+    }  // one whose event the engine still held
     if (std::exchange(keyed_, false)) feed_.tell({.kind = EventKind::Unkeyed});
     if (snapshot_.ident_owed)
         tracker_.notice(

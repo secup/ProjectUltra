@@ -210,6 +210,7 @@ void StationCore::Impl::emitIdentification(std::uint32_t before, SampleTime at) 
     event.at = at;
     event.peer = calls->peer();
     event.seq = calls->callSeq();
+    event.callsign = calls->peerCallsign();
     emit(event);
 }
 

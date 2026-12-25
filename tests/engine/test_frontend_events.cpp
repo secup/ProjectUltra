@@ -73,13 +73,16 @@ ULTRA_TEST(aFullEventQueueRetainsEveryReceiptBeforeTheCallEnds) {
 ULTRA_TEST(aReceiveNotificationSurvivesMonitoringOverflow) {
     FrontendEvents events(1);
     events.emit(result(Kind::FrameHeard));
-    events.emit(result(Kind::PeerIdentified));
+    StationEvent identified = result(Kind::PeerIdentified);
+    identified.callsign = wire::makeCallsign("VE2ABC");
+    events.emit(std::move(identified));
     events.emit(result(Kind::FileReceived, 65'536));
     events.emit(result(Kind::FrameHeard));
     std::array<StationEvent, 1> got{};
     CHECK(events.poll(got) == 1 && got.front().kind == Kind::FrameHeard);
     events.flush();
     CHECK(events.poll(got) == 1 && got.front().kind == Kind::PeerIdentified);
+    CHECK(got.front().callsign == wire::makeCallsign("VE2ABC"));
     events.flush();
     CHECK(events.poll(got) == 1 && got.front().kind == Kind::FileReceived);
     CHECK(got.front().item_end == 65'536 && got.front().at == 127);

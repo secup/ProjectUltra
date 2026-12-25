@@ -106,6 +106,9 @@ void CallTracker::take(const engine::StationEvent& event) {
                 dial.begun = dial.begun || dial.number == event.dial;
             showCall();
             break;
+        case Kind::PeerIdentified:
+            identified(event);
+            break;
         case Kind::Connected:
             connected(event);
             break;
@@ -152,13 +155,26 @@ void CallTracker::observe(const engine::StationEvent& event) {
     }
 }
 
-// A caller may prove its callsign only with its first data: look() tells of the call then.
+// Before its call is up, Connected names it.
+void CallTracker::identified(const engine::StationEvent& event) {
+    if (!event.callsign) return;
+    const std::string name = callsignText(*event.callsign);
+    names_[event.peer.value] = name;
+    if (!up_ || up_->peer != event.peer || !up_->name.empty()) return;
+    up_->name = name;
+    feed_.tell({.kind = EventKind::Named, .call = up_->number, .peer = name});
+    notice("connected to " + name);
+    showCall();
+}
+
+// A caller may prove its callsign only with its first data: identified() tells of the call then.
 void CallTracker::connected(const engine::StationEvent& event) {
     up_ = Up{.dial = event.dial,
              .number = event.dial != 0 ? event.dial : newNumber(),
              .peer = event.peer,
              .name = stationOf(event)};
     if (const Dial* const placed = dial(event.dial)) up_->left = placed->left;
+    calls_[{event.peer.value, event.seq}] = up_->number;
     feed_.tell({.kind = EventKind::Connected,
                 .call = up_->number,
                 .peer = up_->name,
@@ -310,21 +326,9 @@ std::optional<double> CallTracker::heardSnrDb(const std::string& peer) const {
     return heard == snr_db_.end() ? std::nullopt : std::optional(heard->second);
 }
 
-void CallTracker::meet(const engine::StationStatus& now) {
-    if (now.call == session::CallState::Idle || !now.callsign) return;
-    const std::string name = callsignText(*now.callsign);
-    names_[now.peer.value] = name;
-    if (!up_ || up_->peer != now.peer || !up_->name.empty()) return;
-    up_->name = name;
-    feed_.tell({.kind = EventKind::Named, .call = up_->number, .peer = name});
-    notice("connected to " + name);
-    showCall();
-}
-
 void CallTracker::look(const engine::StationStatus& now) {
     if (now.call == session::CallState::Idle) return;
     if (now.heard_snr_db) snr_db_[now.peer.value] = *now.heard_snr_db;
-    meet(now);
     const Dial* const placed = calling();
     const bool ours = up_ ? up_->peer == now.peer : placed != nullptr && placed->to == now.peer;
     if (!ours) return;
@@ -340,8 +344,9 @@ void CallTracker::received(engine::ReceivedItem item) {
     entry.bytes = std::move(item.content.bytes);
     entry.progress = Progress::Delivered;
     const std::string peer = entry.peer;
+    const auto call = calls_.find({item.peer.value, item.seq});
     feed_.tell({.kind = EventKind::Received,
-                .call = up_ ? up_->number : 0,
+                .call = call == calls_.end() ? 0 : call->second,
                 .peer = peer,
                 .entry = log_.add(std::move(entry)),
                 .progress = Progress::Delivered});

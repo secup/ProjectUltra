@@ -66,7 +66,8 @@ class FrontendEvents {
               items(e.items),
               incoming(e.incoming),
               dial(e.dial),
-              turn(e.turn) {}
+              turn(e.turn),
+              callsign(e.callsign) {}
 
         StationEvent event() const {
             StationEvent e{};
@@ -83,6 +84,7 @@ class FrontendEvents {
             e.incoming = incoming;
             e.dial = dial;
             e.turn = turn;
+            e.callsign = callsign;
             return e;
         }
 
@@ -99,6 +101,7 @@ class FrontendEvents {
         std::optional<session::IncomingCall> incoming;
         std::uint32_t dial;
         std::uint16_t turn;
+        std::optional<wire::Callsign> callsign;
     };
 
     audio::SpscQueue<StationEvent> ready_;

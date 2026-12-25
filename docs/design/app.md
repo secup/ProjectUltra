@@ -82,8 +82,9 @@ placed has a number of this side's own, never used twice, and every event names 
   number. Each of its entries has one outcome: delivered, in order, or failed with the reason, and
   that may follow the end of its call. One call can carry several batches, from either station.
 - A failed entry may still have arrived: only the receipt was lost.
-- **Names.** A caller's callsign comes from the engine once it is proven, with the item received or
-  the station's status. Until then the state names nobody, and "connected to" is not said.
+- **Names.** A caller's callsign comes from the engine once it is proven, in an event of its own
+  that is kept however late it is read. Until then the state names nobody, and "connected to" is not
+  said.
 
 ## Events
 
@@ -98,7 +99,10 @@ frontend that looks away for a minute reads the same story as one that looks all
 - **`Connected`** says whether this station placed the call. The callsign of one that came in may
   not be known yet: `Named` follows once it is.
 - **Items.** `Turn` starts this station's batch, and `Item` gives each entry's way: Sending, then
-  Delivered or Failed. A failure can follow the end of its call. `Received` comes before that end.
+  Delivered or Failed. A failure can follow the end of its call. `Received` comes before that end,
+  unless more than four items waited for a frontend that did not look: the fifth and later ones can
+  follow it. Each is booked to the call it names itself, by its station and seq, so neither a late
+  look nor a missing event puts it in another call.
 - **An offer** is a caller, its call's seq and its band. It ends in one `OfferGone`, or in its
   caller's `Connected`. `acceptCall` and `refuseCall` take the offer itself, so that a late word
   never answers a later call.

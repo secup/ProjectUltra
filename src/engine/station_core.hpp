@@ -167,6 +167,8 @@ struct StationEvent {
     // the caller's first. A call kept open has one ItemsTaken for each batch this station sends,
     // on either side of it, and seq and turn name that batch.
     std::uint16_t turn = 0;
+    // PeerIdentified's: the callsign proven.
+    std::optional<wire::Callsign> callsign = std::nullopt;
 };
 
 struct ReceivedItem {
