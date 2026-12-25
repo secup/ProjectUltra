@@ -232,7 +232,7 @@ One `Monitoring` beside its `StationController`, given the callsigns' file, from
 
 The settings are the shared file's: `capture`, `monitor_save` (off unless set), `monitor_folder`,
 `monitor_mb_a_day`. `planMonitor` checks them, and `start` calls it: it asks for no callsign, output
-or keying. `StationController::configure` does, so a listener without a callsign cannot change
+or keying, and refuses an empty input, so no device is opened that nobody chose. `StationController::configure` does, so a listener without a callsign cannot change
 settings through it yet.
 
 ## Slices

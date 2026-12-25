@@ -95,6 +95,8 @@ inline OperatorSettings operatorOf(const std::string& callsign, Band band = Band
     OperatorSettings settings;
     settings.band = band;
     settings.callsign = callsign;
+    settings.capture = "simulated";
+    settings.playback = "simulated";
     settings.answering = session::Answering::Automatic;
     settings.listen_first = false;     // the simulated air is digital silence, which is no audio
     settings.input_latency_ms = 20.0;  // the simulated card's two periods
