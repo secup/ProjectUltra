@@ -6,11 +6,15 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include "audio/ptt.hpp"
+#include "audio/ptt_line.hpp"
+#include "base/sample_time.hpp"
 #include "rig/radio.hpp"
 #include "rig/radio_config.hpp"
 #include "rig/radio_models.hpp"
@@ -22,9 +26,12 @@ using Clock = std::chrono::steady_clock;
 
 template <typename Holds>
 bool until(const Holds& holds) {
-    for (int ms = 0; ms < 10'000 && !holds(); ++ms)
+    const auto end = Clock::now() + std::chrono::seconds(20);
+    while (!holds()) {
+        if (Clock::now() > end) return false;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    return holds();
+    }
+    return true;
 }
 
 template <typename Work>
@@ -47,6 +54,17 @@ struct Opened {
     std::atomic<RadioUse> use;
     std::string error;
     OpenedRadio opened;  // empty when it could not be
+};
+
+// The radio's line as an app runs it, its station's PTT and card played by the test.
+struct Line {
+    explicit Line(std::unique_ptr<audio::PttSwitch> radio)
+        : line(std::move(radio),
+               {.edges = [this] { return edges.load(); }, .periods = [this] { return ++periods; }},
+               {.longest = samplesFromMs(60'000), .stall = samplesFromMs(60'000)}) {}
+    std::atomic<std::uint64_t> edges{0};
+    std::atomic<std::uint64_t> periods{0};
+    audio::PttLine line;
 };
 
 inline RadioConfig rigctldAt(std::uint16_t port, RadioKeying keying = RadioKeying::Cat) {

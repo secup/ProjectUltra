@@ -10,13 +10,16 @@
 namespace ultra::app {
 
 ULTRA_TEST(aSlowRadioIsReachedWithoutHoldingUpTheFrontend) {
+    CHECK(CatStation().turnOn());  // the first station of a program computes its tables
     CatStation on;
-    on.rigctld.delay_ms = 100;
-    CHECK(planStation(on.settingsOf(), on.error));  // Hamlib's list of radios is read, once
+    constexpr int kAnswersAfterMs = 1500;  // far longer than a start computes
+    on.rigctld.delay_ms = kAnswersAfterMs;
     const auto asked = std::chrono::steady_clock::now();
     CHECK(on.station.start(on.error));
-    CHECK(std::chrono::steady_clock::now() - asked < std::chrono::milliseconds(90));
+    const auto took = std::chrono::steady_clock::now() - asked;
+    CHECK(took < std::chrono::milliseconds(kAnswersAfterMs));
     CHECK(on.station.snapshot().power == Power::Connecting);
+    on.rigctld.delay_ms = 100;
     CHECK(!on.station.call("W1AW", on.error) && !on.station.start(on.error));
     CHECK(!on.station.configure(on.station.settings(), on.error));
     // Chosen meanwhile, and what the station has once it runs.
@@ -104,6 +107,9 @@ namespace {
 void fallSilentOnTheAir(CatStation& on) {
     CHECK(on.turnOn() && on.station.call("W1AW", on.error) && on.runUntilKeyed(true));
     on.rigctld.silent = true;
+    // To the burst's end first: only what the radio does then takes real time.
+    for (int k = 0; k < 3000 && on.period(); ++k) {
+    }
     CHECK(within(20.0, [&on] {
         on.period();
         return on.station.snapshot().alarm == rig::kReleaseUnconfirmed;

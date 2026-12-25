@@ -69,9 +69,24 @@ bool holds(const Range& range) {
     return !range.value || (*range.value >= range.low && *range.value <= range.high);
 }
 
+bool within(const Range& range, const Refusal& fault) {
+    if (!range.used || holds(range)) return true;
+    std::ostringstream text;
+    text << range.what << " must be from " << range.low << " to " << range.high << " "
+         << range.unit;
+    return fault.reject({range.name}, text.str());
+}
+
+Range inputChannelOf(const OperatorSettings& s) {
+    return {
+        "input_channel",     "the input channel", static_cast<double>(s.input_channel), 0.0, 32.0,
+        "(0 hears them all)"};
+}
+
 bool inRange(const OperatorSettings& s, const Refusal& fault) {
     const bool vox = s.ptt.kind == audio::PttKind::Vox;
     const std::array ranges{
+        inputChannelOf(s),
         Range{"tx_level", "the transmit level", s.tx_level, 1e-3, 1.0, "of full scale"},
         Range{"vox_attack_ms", "the VOX attack", s.vox_attack_ms, 0.0, 1000.0, "ms", vox},
         Range{"vox_hang_ms", "the VOX hang", s.vox_hang_ms, 0.0, 2550.0, "ms", vox},
@@ -87,14 +102,7 @@ bool inRange(const OperatorSettings& s, const Refusal& fault) {
         Range{"duty_limit_pct", "the duty limit", s.duty_limit_pct, 1.0, 100.0, "%"},
         Range{"duty_longest_s", "the longest key-down", s.duty_longest_s, 1.0, 3600.0, "s"},
     };
-    for (const Range& range : ranges) {
-        if (!range.used || holds(range)) continue;
-        std::ostringstream text;
-        text << range.what << " must be from " << range.low << " to " << range.high << " "
-             << range.unit;
-        return fault.reject({range.name}, text.str());
-    }
-    return true;
+    return std::ranges::all_of(ranges, [&](const Range& range) { return within(range, fault); });
 }
 
 SampleTime samplesOfMs(double ms) {
@@ -104,8 +112,9 @@ SampleTime samplesOfMs(double ms) {
 }  // namespace
 
 // The output's is the card's buffering, an estimate, and the input's the least it can be: a sample
-// waits for its period to fill. Taken longer than it is, this station would hear signals end before
-// they do and answer too early, where no window looks; taken shorter, it answers late by the
+// waits for its period to fill. The output's may be next to nothing: all of it is spread
+// (audio::KeyingTiming). The input's taken longer than it is, this station would hear signals end
+// before they do and answer too early, where no window looks; taken shorter, it answers late by the
 // difference. The radio adds its own to both (its IF filter, its USB codec), which no operator
 // knows and the protocol's guard absorbs.
 CardLatency assumedLatency(const audio::SoundCardConfig& card) {
@@ -134,6 +143,7 @@ audio::KeyingTiming keyingOf(const OperatorSettings& s, const audio::SoundCardCo
     keying.rx_recovery = samplesOfMs(s.rx_recovery_ms);
     keying.input_latency = latency(s.input_latency_ms, assumed.input);
     keying.output_latency = latency(s.output_latency_ms, assumed.output);
+    if (!s.output_latency_ms) keying.output_spread = assumed.output;
     return keying;
 }
 
@@ -244,6 +254,7 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
         return std::nullopt;
     }
     plan.card.capture = settings.capture;
+    plan.card.input_channel = static_cast<std::size_t>(settings.input_channel);
     plan.card.playback = settings.playback;
     engine::StationSettings& station = plan.station;
     station.callsign = *callsign;
@@ -286,8 +297,10 @@ std::optional<MonitorPlan> planMonitor(const OperatorSettings& settings, std::st
         fault.reject({"capture"}, "no sound card input is chosen");
         return std::nullopt;
     }
+    if (!within(inputChannelOf(settings), fault)) return std::nullopt;
     MonitorPlan plan{};
     plan.card.capture = settings.capture;
+    plan.card.input_channel = static_cast<std::size_t>(settings.input_channel);
     plan.card.capture_only = true;
     // Keying that is not all set yet keeps nobody from listening: the frequency is not shown then.
     std::string unset;

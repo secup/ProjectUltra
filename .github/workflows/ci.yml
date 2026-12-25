@@ -34,9 +34,19 @@ jobs:
         build: [Debug]
         # Debug runs its tests in two jobs, each the alternate test numbers (ctest -I 1,,2 and
         # -I 2,,2), so every test runs in exactly one, and a fixture's setup test in each that
-        # needs it: in one job, Windows Debug reached GitHub's 6 h job limit (cut24's run).
+        # needs it.
         part: [1, 2]
+        # Windows Debug runs whole calls some 45 times slower than Release and reached GitHub's 6 h
+        # job limit in two parts. It leaves the simulated calls (`skip`) to Windows Release, which
+        # runs every test, and to the Debug jobs of the other systems, which keep the asserts.
+        exclude:
+          - os: windows-2022
         include:
+          - os: windows-2022
+            build: Debug
+            skip: '^(engine|app|rx|tx)_[0-9]+$'
+          - os: windows-2022
+            build: Release
           # Release drops asserts and optimises: what ships, and what an assert-only variable or
           # an optimiser-exposed bug breaks.
           - os: ubuntu-24.04
@@ -68,6 +78,7 @@ jobs:
         run: >-
           ctest --test-dir build -C ${{ matrix.build }} --output-on-failure --parallel 3
           ${{ matrix.part && format('-I "{0},,2"', matrix.part) || '' }}
+          ${{ matrix.skip && format('-E "{0}"', matrix.skip) || '' }}
 
   sanitize:
     if: ${{ !inputs.packages }}

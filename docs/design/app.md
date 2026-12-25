@@ -246,6 +246,13 @@ how long; it is absent while listening is off.
 - **"Listen first: off"** stands over the call, in amber, as long as it is off, also while the station
   is.
 
+## The sound input's channel
+
+`input_channel` names the one the radio is on, from 1; 0 hears them all, averaged. Averaged with a
+channel that carries nothing of it, the radio has half its level and the other's noise. The Sound
+page offers all together, left and right; a higher one, of an interface with more, is set in the
+file. The monitor hears by the same setting.
+
 ## New settings
 
 `configure` works on a station that is on, if it is idle: the station is closed and opened again on
@@ -312,12 +319,12 @@ shown with its error and its last frequency, and the station goes on: what canno
   took and what the radio reads after. VOX has nothing to test. While the monitor has the station's
   place it is refused, and no monitor starts during a test.
 - **While the test keys it, the radio is asked whether it transmits** (`rig::Radio::transmitsNow`),
-  again until it says so or the 0.4 s are over. An answer that takes longer is waited for within the
-  0.9 s, and one that hangs keeps no release from its time (rig.md, The test of the keying). A radio
-  that took the command and says that it did not transmit is `RadioTestVerdict::Unsure`, shown
-  amber, with the usual reasons: its USB SEND menu, its mode, transmit inhibit. Of a radio that
-  cannot be asked, and of a line of the CAT port, whose state might pass for the radio's, the
-  operator is told to watch the radio.
+  again until it says so or the 0.4 s are over, and twice at least before a no is believed. An
+  answer that takes longer is waited for within the 0.9 s, and one that hangs keeps no release from
+  its time (rig.md, The test of the keying). A radio that took the command and says that it did not
+  transmit is `RadioTestVerdict::Unsure`, shown amber, with the usual reasons: its USB SEND menu,
+  its mode, transmit inhibit. Of a radio that cannot be asked, and of a line of the CAT port, whose
+  state might pass for the radio's, the operator is told to watch the radio.
 - **After its release it is asked until it is sure** (`RadioState::receives`, or its alarm): one good
   answer may be of the moment before. A radio that stays unsure is `Unsure`, and to be watched.
 
@@ -328,10 +335,9 @@ that come into use. Every value must still parse when the file is read.
 
 **The card's latency** enters every reply's timing, and no program can read it. Unset, the input's is
 one period of the card, 10 ms, the least it can be, and the output's the card's own buffering, 30 ms.
-A station that takes them longer than they are hears a signal end before it does. It then answers too
-early, and the caller refuses what starts before its window: past 10 ms, a round trip's guard, a
-short call's answer, and past 19 ms every ACK, on the clearest channel. Taken shorter, the reply is
-only late by as much. Over two virtual cables on a Mac a round trip took 107 to 143 ms, a value of
+The output's may be next to nothing, so all of it is spread (audio.md, Playout).
+A station that takes them longer than they are answers too early, perhaps while the caller is still
+deaf. Taken shorter, the reply is only late by as much. Over two virtual cables on a Mac a round trip took 107 to 143 ms, a value of
 its own each time the cards opened; at 30 ms each way the stations had counted on 120.
 
 - **A radio that does not answer its release** may be transmitting: `may_transmit` stands and every

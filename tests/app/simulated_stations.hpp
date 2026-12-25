@@ -47,10 +47,13 @@ class SimulatedComputer final : public sim::CardClient {
                         error = "no sound card is named missing";
                         return nullptr;
                     }
+                    opened = config;
                     return std::make_unique<Connector>(*this, callback);
                 },
                 .seed = [this] { return seed_++; },
-                .utc = [this] { return utc(); }};
+                .utc = [this] { return utc(); },
+                // Room for a slow computer: what the test of the keying says is then the radio's.
+                .longest_radio_test = samplesFromMs(10'000)};
     }
 
     // Simulated: an evening that begins with the card's first period.
@@ -59,8 +62,9 @@ class SimulatedComputer final : public sim::CardClient {
         return sys_days{days{20000}} + hours{20} + milliseconds{10 * periods_.load()};
     }
 
-    std::string fault;    // what the card says is wrong with it
-    std::string refusal;  // why it does not start
+    std::string fault;              // what the card says is wrong with it
+    std::string refusal;            // why it does not start
+    audio::SoundCardConfig opened;  // what the card was last opened with
 
    private:
     class Connector final : public Card {

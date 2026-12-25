@@ -251,7 +251,7 @@ One `Monitoring` beside its `StationController`, given the callsigns' file, from
 - `radio()`: where the radio on CAT stands, as the snapshot's `radio` for a station.
 - `takeHeard(block)`: the audio for a waterfall and the level, as the controller gives it.
 
-The settings are the shared file's: `capture`, `monitor_save` (off unless set), `monitor_folder`,
+The settings are the shared file's: `capture`, `input_channel`, `monitor_save` (off unless set), `monitor_folder`,
 `monitor_mb_a_day`. `planMonitor` checks them, and `start` calls it: it asks for no callsign, output
 or keying, and refuses an empty input, so no device is opened that nobody chose.
 `StationController::configure` takes any settings without a callsign too, as long as the station is

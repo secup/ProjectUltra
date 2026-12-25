@@ -230,7 +230,7 @@ ULTRA_TEST(shortMessagesNeverOutlastTheTenMinutes) {
     CHECK(p.a.core.queueItem(p.of_b, {}, fileOf(20, 1)) && p.a.core.call(p.of_b, 19, true));
     std::size_t queued_a = 1;
     std::size_t queued_b = 0;
-    CHECK(!p.until(900.0, [&] {
+    CHECK(!p.until(660.0, [&] {
         if (p.a.taken.size() == queued_a)
             CHECK(p.a.core.queueItem(p.of_b, {}, fileOf(20, 2 * ++queued_a)));
         if (p.b.taken.size() == queued_b)

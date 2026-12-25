@@ -112,15 +112,22 @@ int selfTest() {
     expect(refused({"--me", "VE2ABC", "--seconds", "5", "--seconds", "6"}), "an option twice");
     expect(refused({"--call", "W1AW"}), "no --me");
     expect(refused({"--me", "VE2ABC", "--vox-attack-ms", "-20"}), "a negative VOX attack");
-    expect(refused({"--me", "VE2ABC", "--vox-hang-ms", "2540", "--rx-recovery-ms", "20"}),
-           "a deaf-after past 2550 ms");
-    expect(given({"--me", "VE2ABC", "--vox-hang-ms", "2530", "--rx-recovery-ms", "20"}, error)
+    // Unset, all of the output latency's 30 ms counts as deaf too.
+    expect(refused({"--me", "VE2ABC", "--vox-hang-ms", "2510", "--rx-recovery-ms", "20"}),
+           "a deaf-after past 2550 ms with no output latency set");
+    expect(given({"--me", "VE2ABC", "--vox-hang-ms", "2500", "--rx-recovery-ms", "20"}, error)
                .has_value(),
-           "a deaf-after of 2550 ms");
+           "a deaf-after of 2550 ms with no output latency set");
+    const auto deaf_for = [](const char* hang_ms, const char* recovery_ms) {
+        return std::vector<std::string>{
+            "--me",          "VE2ABC", "--output-latency-ms", "30",
+            "--vox-hang-ms", hang_ms,  "--rx-recovery-ms",    recovery_ms};
+    };
+    expect(refused(deaf_for("2540", "20")), "a deaf-after past 2550 ms");
+    expect(given(deaf_for("2530", "20"), error).has_value(), "a deaf-after of 2550 ms");
     // 2530.03125 + 19.96875 = 2550 ms, but 121441.5 and 958.5 samples each round up: one over.
-    expect(
-        refused({"--me", "VE2ABC", "--vox-hang-ms", "2530.03125", "--rx-recovery-ms", "19.96875"}),
-        "a deaf-after past 2550 ms once rounded to samples");
+    expect(refused(deaf_for("2530.03125", "19.96875")),
+           "a deaf-after past 2550 ms once rounded to samples");
     expect(refused({"--me", "VE2ABC", "--input-latency-ms", "nan"}), "a non-finite latency");
     expect(refused({"--me", "VE2ABC", "--seconds", " 5"}), "a number with a leading space");
     expect(refused({"--me", "VE2ABC", "--seconds", "5s"}), "a number with a unit");

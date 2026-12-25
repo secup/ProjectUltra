@@ -217,6 +217,19 @@ bool StationCore::Impl::senderEnded(SampleTime at) {
     return true;
 }
 
+namespace {
+
+// An ACK window opens where this station hears again (before that its stream is silence): a peer
+// whose sound path is quicker than its settings say answers before link's window, and the word's
+// key says whose answer it is.
+void openFromHearing(rx::AckWindow& window, const audio::KeyDownReport& report,
+                     SampleTime input_latency) {
+    const SampleTime hears = report.planned_end + report.hears_again - report.frame_end;
+    window.from = std::min(window.from, tx::ackSyncOfAudioStart(hears) + input_latency);
+}
+
+}  // namespace
+
 // Every reported DATA burst owns a turn. Only a live sender opens an ACK window.
 void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownReport& report) {
     const auto turn = ++ack_turn;
@@ -233,6 +246,7 @@ void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownRepo
     // where its descriptor said it ends.
     if (report.first_missing || report.frame_end != report.planned_end) data_tx->partlyAired();
     next.window = data_tx->sent(report.planned_end, settings.keying.input_latency, data_cfo_hz);
+    openFromHearing(next.window, report, settings.keying.input_latency);
     turn_held_until = std::max(turn_held_until, report.planned_end);
     open_turn = turn;
     next.turn = turn;
@@ -254,6 +268,7 @@ void StationCore::Impl::reportAsk(const audio::KeyDownReport& report) {
     ReceiverRequest next{};
     next.kind = ReceiverRequest::Kind::AckWindow;
     next.window = data_tx->asked(report.planned_end, settings.keying.input_latency, data_cfo_hz);
+    openFromHearing(next.window, report, settings.keying.input_latency);
     next.turn = *open_turn;
     request(std::move(next));
 }

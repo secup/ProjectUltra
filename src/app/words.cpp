@@ -127,6 +127,13 @@ std::string waitingText(const StationSnapshot& snapshot) {
            numberText(*snapshot.frequency->waiting_s, 0) + " s";
 }
 
+std::string inputChannelText(int channel) {
+    if (channel == 0) return "All together";
+    if (channel == 1) return "Left (channel 1)";
+    if (channel == 2) return "Right (channel 2)";
+    return "Channel " + std::to_string(channel);
+}
+
 std::string answeringText(session::Answering answering) {
     switch (answering) {
         case session::Answering::Off:

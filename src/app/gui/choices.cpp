@@ -3,6 +3,7 @@
 #include <array>
 #include <imgui.h>
 #include <string>
+#include <vector>
 
 #include "app/words.hpp"
 
@@ -35,6 +36,12 @@ bool chooseBand(Band& band, float width) {
 
 bool chooseAnswering(session::Answering& answering, float width) {
     return choose("##answering", answering, kAnswering, width, answeringText);
+}
+
+bool chooseInputChannel(int& channel, float width) {
+    std::vector<int> offered{0, 1, 2};
+    if (channel > 2) offered.push_back(channel);
+    return choose("##input channel", channel, offered, width, inputChannelText);
 }
 
 }  // namespace ultra::app::gui

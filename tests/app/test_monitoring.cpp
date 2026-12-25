@@ -158,6 +158,18 @@ ULTRA_TEST(aCardThatFailsEndsTheListeningAndTheStationStaysOff) {
     CHECK(station.start(error));  // the operator's to turn on again
 }
 
+ULTRA_TEST(anotherChannelIsHeardAtOnce) {
+    SimulatedComputer computer{1};
+    StationController station{operatorOf("K1ABC"), computer.machine()};
+    Monitoring monitoring{station, computer.machine(), {}};
+    std::string error;
+    CHECK(monitoring.start(error) && computer.opened.input_channel == 0);
+    OperatorSettings settings = station.settings();
+    settings.input_channel = 2;
+    CHECK(station.configure(settings, error) && monitoring.takeSettings(error));
+    CHECK(monitoring.on() && computer.opened.input_channel == 2 && computer.opened.capture_only);
+}
+
 // Its operator listens on another card, which does not open: neither listens nor transmits.
 ULTRA_TEST(anotherInputThatDoesNotOpenEndsTheListening) {
     SimulatedComputer computer{1};

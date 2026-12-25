@@ -1876,7 +1876,7 @@ station_live --me VE2ABC --capture NAME --playback NAME [--call W1AW] [--seconds
   answer its release is said on stderr, and the run exits 1.
 - **Checked before any device opens.** An unknown, repeated or valueless option, a number that
   does not parse whole or lies outside its range, a VOX hang plus recovery past the wire's
-  2550 ms, or latencies that would answer later than the protocol's envelope
+  2550 ms (with no output latency set, its 30 ms count too), or latencies that would answer later than the protocol's envelope
   (`engine::withinAnswerEnvelope`) exit 2. Both sound devices are named
   in full, as `--list` writes them: neither is guessed from a part, nor taken from the system.
 - **Answering is opt-in:** the station answers a call only with `--take-calls 1`.

@@ -26,21 +26,6 @@
 
 namespace ultra::rig {
 
-namespace {
-
-// The radio's line as an app runs it, its station's PTT and card played by the test.
-struct Line {
-    explicit Line(std::unique_ptr<audio::PttSwitch> radio)
-        : line(std::move(radio),
-               {.edges = [this] { return edges.load(); }, .periods = [this] { return ++periods; }},
-               {.longest = samplesFromMs(60'000), .stall = samplesFromMs(60'000)}) {}
-    std::atomic<std::uint64_t> edges{0};
-    std::atomic<std::uint64_t> periods{0};
-    audio::PttLine line;
-};
-
-}  // namespace
-
 ULTRA_TEST(everyRadioOfHamlibIsListedWithHowItIsReached) {
     const auto& models = radioModels();
     CHECK(models.size() > 200);
@@ -174,92 +159,6 @@ ULTRA_TEST(aRefusedKeyUpIsReportedAndTheConnectionKept) {
     CHECK(!net.keying().set(true));
     CHECK(net.radio().state().connected && !net.radio().state().error.empty());
     CHECK(net.keying().set(false));
-}
-
-// The bound audio::PttSwitch promises, whatever the other end does, in what each case takes here.
-ULTRA_ISOLATED_TEST(noCommandTakesASecond) {
-    auto rigctld = std::make_unique<FakeRigctld>();
-    const std::uint16_t port = rigctld->port();
-    Opened net(rigctldAt(port));
-    CHECK(static_cast<bool>(net));
-    if (!net) return;
-    const auto within = [&](const char* what, bool keyed, bool expected) {
-        bool done = false;
-        const double ms = msOf([&] { done = net.keying().set(keyed); });
-        std::printf("  %-34s %4.0f ms, %s\n", what, ms, done ? "done" : "failed");
-        CHECK(done == expected && ms < 1000.0 * secondsFromSamples(audio::kLongestCommand));
-    };
-    within("answers", true, true);
-    rigctld->delay_ms = 150;
-    within("answers after 150 ms", false, true);
-    rigctld->delay_ms = 0;
-    rigctld->silent = true;
-    within("silent, connected", true, false);
-    within("silent, connecting again", false, false);
-    rigctld->silent = false;
-    within("answers again", false, true);
-    rigctld->silent = true;
-    within("silent again", true, false);
-    rigctld->silent = false;
-    rigctld->delay_ms = 100;  // the connection takes the turn, the command goes in the next
-    within("connecting, 100 ms an answer", false, false);
-    within("connected so", false, true);
-    rigctld->delay_ms = 0;
-    rigctld->dies_at_key = true;
-    within("dies at the command", true, false);
-    CHECK(rigctld->keyed);  // it took the command: the radio is up
-    rigctld->dies_at_key = false;
-    within("the release, connecting again", false, true);
-    CHECK(!rigctld->keyed);
-    CHECK(net.keying().set(true));
-    rigctld.reset();
-    within("gone, connected", false, false);
-    within("gone, connecting again", false, false);
-    rigctld = std::make_unique<FakeRigctld>(port);
-    rigctld->keyed = true;
-    within("back", false, true);
-    CHECK(!rigctld->keyed);
-}
-
-ULTRA_ISOLATED_TEST(settingTheModeTakesUnderASecond) {
-    FakeRigctld rigctld;
-    const Opened net(rigctldAt(rigctld.port()));
-    CHECK(static_cast<bool>(net));
-    if (!net) return;
-    const auto within = [&net](const char* what, const char* mode) {
-        CHECK(net.radio().tune(std::nullopt, mode));
-        const double ms = msOf([&net] { net.keying().rest(); });
-        std::printf("  %-34s %4.0f ms\n", what, ms);
-        CHECK(ms < 1000.0 * secondsFromSamples(audio::kLongestCommand));
-        while (net.radio().state().busy)
-            net.keying().rest();
-    };
-    rigctld.delay_ms = 50;
-    within("50 ms an answer", "LSB");
-    rigctld.delay_ms = 0;
-    rigctld.knows_lock = false;
-    within("its lock unknown", "USB");
-    rigctld.silent = true;
-    within("silent", "LSB");
-}
-
-// The time a read takes is not a command's: the timing an app sets by slowestCommand would pay for
-// it at every turn.
-ULTRA_ISOLATED_TEST(aReadIsNotCountedAsAKeyCommand) {
-    FakeRigctld rigctld;
-    Opened net(rigctldAt(rigctld.port()));
-    CHECK(static_cast<bool>(net));
-    if (!net) return;
-    rigctld.delay_ms = 300;
-    const int before = rigctld.reads;
-    Line radio(std::move(net.opened.keying));
-    CHECK(until([&] { return rigctld.reads > before; }));  // the answer is still on its way
-    rigctld.delay_ms = 0;
-    ++radio.edges;
-    CHECK(until([&] { return radio.line.keyed(); }));
-    ++radio.edges;
-    CHECK(until([&] { return !radio.line.keyed(); }) && radio.line.close());
-    CHECK(radio.line.slowestCommand() > 0 && radio.line.slowestCommand() < samplesFromMs(250));
 }
 
 // Through PttLine: a rigctld that dies while the radio is keyed. The fault stands until a release

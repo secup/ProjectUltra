@@ -35,6 +35,21 @@ ULTRA_TEST(theMonitorNeedsOnlyACardToHear) {
     CHECK(fields == std::vector<std::string>{"monitor_mb_a_day"});
 }
 
+ULTRA_TEST(theMonitorHearsTheChosenChannel) {
+    std::string error;
+    std::vector<std::string> fields;
+    OperatorSettings settings;
+    settings.capture = "the radio";
+    settings.input_channel = 2;
+    const auto plan = planMonitor(settings, error);
+    CHECK(plan && plan->card.input_channel == 2);
+    for (const int none : {-1, 33}) {
+        settings.input_channel = none;
+        CHECK(!planMonitor(settings, error, {}, &fields));
+        CHECK(fields == std::vector<std::string>{"input_channel"});
+    }
+}
+
 // Its radio on CAT is read where the settings name one; keying not all set yet is no fault here.
 ULTRA_TEST(theMonitorReadsTheRadioTheSettingsName) {
     std::string error;

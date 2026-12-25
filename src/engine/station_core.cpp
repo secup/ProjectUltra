@@ -256,11 +256,7 @@ void StationCore::Impl::followAcceptance(SampleTime from) {
 // where a hang-up or an answer still revokes it.
 bool StationCore::Impl::keysNow(SampleTime not_before, SampleTime end) const {
     const audio::KeyingTiming& k = settings.keying;
-    const bool vox = k.method == audio::KeyingMethod::Vox;
-    const SampleTime key_lead =
-        vox ? 0 : std::max<SampleTime>(0, k.command_latency + k.tx_delay - k.output_latency);
-    const SampleTime wanted = not_before - k.output_latency - leadInOf(k);
-    return end + key_lead > wanted;
+    return end + audio::keyLead(k) > not_before - k.soonestOutput() - leadInOf(k);
 }
 
 // Playout is free and its last key-down's report is read: what became of that one may hold back the

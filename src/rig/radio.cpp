@@ -156,15 +156,15 @@ bool Radio::readyToCall() {
     return desk_->holdForCall(Clock::now());
 }
 
-// Its answer takes about what the key command's did. Twice that, or it is not asked: on a network
-// connection an answer given up costs the connection.
+// Its answer takes about what the key command's did. With less than twice that left it is not
+// asked: on a network connection an answer given up costs the connection.
 std::optional<bool> Radio::transmitsNow(std::chrono::milliseconds within) {
     const auto asked = Clock::now();
     const std::scoped_lock lock(link_mutex_);
     if (!tells_keyed_ || !link_ || !link_->isOpen()) return std::nullopt;
     const auto left = within - link_->recovery() - (Clock::now() - asked);
     const auto answer = std::min(kAnswer, std::chrono::floor<std::chrono::milliseconds>(left));
-    if (answer < kWorthAsking || answer < 2 * key_took_) return std::nullopt;
+    if (answer < kWorthAsking || left < 2 * key_took_) return std::nullopt;
     return link_->transmitting(answer);
 }
 

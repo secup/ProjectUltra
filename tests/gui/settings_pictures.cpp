@@ -7,6 +7,8 @@
 
 #include "app/gui/settings_faults.hpp"
 #include "app/gui/style.hpp"
+#include "app/words.hpp"
+#include "audio/input_channel.hpp"
 #include "pictures.hpp"
 #include "rig/radio_models.hpp"
 
@@ -169,6 +171,31 @@ void theFullPages(Pictures& pictures) {
     theSettingsOf(pictures, settings, SettingsPage::Radio, "71-settings-network-radio");
 }
 
+// A channel the input does not have: chosen, refused by the card, and named alike in both places.
+void theMissingChannel(Pictures& pictures) {
+    OperatorSettings settings = operatorOf("VE2ABC");
+    settings.input_channel = 2;
+    theSettingsOf(pictures, settings, SettingsPage::Sound, "98-settings-right-channel");
+    SimulatedComputer computer(1);
+    CHECK(!audio::hasInputChannel(2, 1, computer.refusal));
+    CHECK(computer.refusal.find("channel 2") != std::string::npos);
+    CHECK(inputChannelText(2).find("channel 2") != std::string::npos);
+    StationController station(settings, computer.machine());
+    Desk desk(station, {});
+    View view(desk, twoCards);
+    // The settings of the picture before are still open.
+    for (const bool down : {true, false}) {
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, down);
+        pictures.settle(view);
+    }
+    CHECK(ImGui::GetTopMostPopupModal() == nullptr);
+    desk.turnOn();
+    CHECK(desk.refusal() == computer.refusal);
+    pictures.take(view, "99-channel-refused");
+    desk.toMonitor();
+    CHECK(!desk.inMonitor() && desk.refusal() == computer.refusal);
+}
+
 // What a new operator sees: only what they must set.
 void theFirstPages(Pictures& pictures) {
     theSettingsOf(pictures, {}, SettingsPage::Station, "66-settings-first");
@@ -184,6 +211,7 @@ void theSettings(Pictures& pictures) {
     theSaving(pictures);
     theFullPages(pictures);
     theFirstPages(pictures);
+    theMissingChannel(pictures);
 }
 
 }  // namespace ultra::app::gui

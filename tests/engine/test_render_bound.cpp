@@ -254,4 +254,13 @@ ULTRA_TEST(shortOfdmBurstsMeetTheReplyWindowAtTheLongestVoxLead) {
     }
 }
 
+// The output cannot be quicker than at once.
+ULTRA_TEST(theOutputsSpreadIsWithinItsLatency) {
+    StationSettings spread = station_pair::settingsFor("W1AW", 1);
+    spread.keying.output_spread = spread.keying.output_latency;
+    CHECK(validStationSettings(spread, station_pair::kPeriod));
+    spread.keying.output_spread += 1;
+    CHECK(!validStationSettings(spread, station_pair::kPeriod));
+}
+
 }  // namespace ultra::engine

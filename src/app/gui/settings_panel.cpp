@@ -74,6 +74,8 @@ void SettingsPanel::station() {
 void SettingsPanel::sound() {
     if (beginForm("sound")) {
         formChoice("Sound from the radio", draft_.capture, devices_.cards.capture, "Choose ...");
+        formLabel("Hear");
+        chooseInputChannel(draft_.input_channel, em(14.0F));
         formChoice("Sound to the radio", draft_.playback, devices_.cards.playback, "Choose ...");
         double level_pct = draft_.tx_level * 100.0;
         formNumber("Transmit level", level_pct, "%.1f %%");

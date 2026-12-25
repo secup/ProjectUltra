@@ -32,6 +32,9 @@ struct OperatorSettings {
     // default is the computer's own microphone and loudspeakers.
     std::string capture;
     std::string playback;
+    // The input's channel that carries the radio, from 1; 0: all of them, averaged. Averaged with
+    // one that carries nothing of it, the radio has half its level, and the other's noise.
+    int input_channel = 0;
     // What keys the radio: its VOX, a serial port's line, or the radio's own command (CAT). `port`
     // is the serial port, or a network radio's host:port.
     audio::PttConfig ptt;

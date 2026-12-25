@@ -52,6 +52,9 @@ struct Machine {
     std::function<std::uint64_t()> seed;
     // The time of day a monitor gives what it heard.
     std::function<std::chrono::system_clock::time_point()> utc = std::chrono::system_clock::now;
+    // The longest the test of the keying asks for the radio to be up, its answers and the release
+    // included (radio_test.hpp). The line cuts it there by itself.
+    SampleTime longest_radio_test = samplesFromMs(900);
 };
 
 // Whether a card opened the devices it was told to, by their names as it says them; else `error`.

@@ -25,12 +25,13 @@ the radio. It makes no DSP or protocol decision.
 - **`audio/sound_card.hpp`:** a real card, duplex at 48 kHz mono float, on miniaudio (SPEC 17;
   `thirdparty/miniaudio`, device I/O only, no other part of it compiled in).
   - `SoundCard::open(config, callback)`: capture and playback by their whole names
-    (`cardDeviceNamed`; empty for the system default), `period_samples` and the buffering
+    (`card_choice.hpp`, `cardDeviceNamed`; empty for the system default), `period_samples` and the buffering
     `periods`. A missing card stops the start: no other is taken for it, since on a VOX radio
     playing to the wrong device transmits. Two devices of one name refuse too. A name as typed is
     resolved once before (`pickCardDevice`: the whole name, else the one name holding it; none or
     several refuse, naming the candidates).
     `capture_only` opens no playback device, for a station that only listens.
+    `input_channel` hears one of the input's channels, below.
     A direction the operator did not name opens by an id: the backend's default by its id,
     listed or not (the backends find a device by id at open), else the enumerator's lone flag
     where its flags speak for the direction (ALSA's `default` PCM; ALSA is never queried, nor is a
@@ -53,7 +54,23 @@ the radio. It makes no DSP or protocol decision.
   - `listCardDevices()`: the names, the default first when it is known (`capture_default`,
     `playback_default`).
 
+- **`audio/input_channel.hpp`:** one channel of the input, below.
 - **`audio/ptt.hpp`, `audio/ptt_line.hpp`:** the radio's transmit switch, below.
+
+## One channel of the input
+
+`SoundCardConfig::input_channel` is 0 for all of the input's channels, or one of them, from 1.
+
+- **All of them** is miniaudio's own mix to one channel, their plain average. Measured on a virtual
+  cable: a level on one channel of 2 comes in at a half, on one of 16 at a sixteenth. Where the
+  system mixes before miniaudio does (ALSA, PulseAudio), the mix is the system's.
+- **One of them** opens the input with all the channels it has and copies that one out on the audio
+  thread (`InputChannel`), which allocates nothing there. A period of another length gives no samples
+  and so stays a bad period.
+- **A channel the input lacks** refuses the start, naming how many it has (`hasInputChannel`):
+  asked for more channels than there are, miniaudio makes them up. An input that does not tell
+  refuses too, as an ALSA device that converts to any number does; PulseAudio, tried before ALSA,
+  tells. So does one that opens with another number than it told.
 
 ## PTT
 
@@ -123,7 +140,9 @@ and replayed afterwards. Off unless `engine::StationSettings::record_to` names a
 
 ## Playout
 
-- **Air time.** A sample written at card position p reaches the radio at p + output latency.
+- **Air time.** A sample written at card position p reaches the radio at p + output latency, or up
+  to `output_spread` sooner where the latency is only a bound. A frame that must not start early
+  (and the PTT ahead of it) is timed by the soonest, a key-down's end by the latest.
   Every time Playout reports is an air time on the station's clock, and `not_before` is one too.
   `period(now, ...)` handles the card positions from `now`: the callback for period p runs at card
   time p, whatever the wall clock says.
@@ -143,7 +162,8 @@ and replayed afterwards. Off unless `engine::StationSettings::record_to` names a
   difference as its deaf-after and times replies from the peer's; it has no VOX or PTT case.
 - **The announced deaf-after** is `deafAfterBound(timing, period)`: the largest
   hears_again - frame_end any report can give (PTT: `max(ptt_tail + command_spread,
-  command_latency - output_latency) + period - 1`; VOX: `vox_hang`; plus `rx_recovery`). A station announces it before its first
+  command_latency - output_latency) + period - 1`; VOX: `vox_hang`; plus `rx_recovery` and
+  `output_spread`, since the peer may have heard the end that much sooner). A station announces it before its first
   report; a test sweeps latencies, tails and frame lengths against it.
 - **Deafness** runs from the radio keying until it hears again. With VOX it starts at the
   lead-in's first sample on the air, before the radio keys: conservative by up to `vox_attack`,
@@ -217,13 +237,17 @@ key, zero for a key-down handed over on time (`aKeyDownHandedOverLateReportsItsL
 ## The sound path's round trip
 
 An answer reaches the caller after both stations' output, both receivers' input and the path twice.
-What a call stands, two simulated stations on the application's unset values (VOX, 40 ms of card
-latency assumed each), no noise, true round trip (cards, radios and path together):
+An answer counts from the end of the caller's own transmission, however early: the short call's
+from its frame's end, an ACK from where the caller hears again. With the output's spread in the
+announced deaf-after, two stations on the application's unset values open short and take every ACK
+down to a round trip of 20 ms, one card period each way, on VOX and both bands
+(`aCallNeedsNoLatencySetOnTheQuickestCards`). Until then the short opening needed 72 ms and ACKs 62.
+The longest, two simulated stations on the unset values (VOX, 40 ms of card latency assumed each),
+no noise, true round trip (cards, radios and path together), measured before the spread added its
+30 ms to each deaf-after:
 
 | | wideband | 500 Hz |
 |---|---|---|
-| shortest at which the short opening is accepted | 72 ms | 72 ms |
-| shortest at which ACKs are accepted | 62 ms | 55 ms |
 | longest, opening and ACKs | 1.87 s | 1.88 s |
 | longest with a PTT command of 450 ms, every ACK accepted | 1.70 s | 1.70 s |
 
@@ -249,8 +273,8 @@ The last row was stepped by 100 ms; at 1.76 and 1.79 s ACKs are refused and call
   ([QST, April 2015](https://www.flexradio.com/wp-content/uploads/assets/QST-April2015-FLEX-6700-FLEX-6300-Review.pdf)).
 
 The slowest cards and radios above at both ends, over the longest path, come to about 1.1 s: the
-deadline holds. The short side does not:
-two quick USB cards are near 45 ms by the macOS figure, before the card's third period.
+deadline holds. Two quick USB cards are near 45 ms by the macOS figure, before the card's third
+period.
 
 **Assumed values a radio can exceed**, none of which the deadline covers:
 
@@ -279,8 +303,6 @@ then `x` is the true round trip less what both stations assumed. A peer that is 
 - **Warned:** on the margin, which needs no assumption: `x + G` on the early side,
   `kMaxAnswerLateness + kRoundTrip + G - x` on the late one. Under 10 ms early: "answers arrive almost
   too early: set a shorter card latency". This station's own setting moves `x`, so either end can cure it.
-- **Needed first:** an answer that is too early must be heard to be measured. Today it is refused, and
-  the search for an ACK starts at the window; both must open at this station's own end of transmission.
 
 ## Invariants
 

@@ -8,6 +8,7 @@
 #include "app/settings_file.hpp"
 #include "check.hpp"
 #include "scratch.hpp"
+#include "simulated_stations.hpp"
 
 namespace ultra::app {
 
@@ -80,6 +81,18 @@ ULTRA_TEST(noStationRunsOnASoundDeviceNobodyChose) {
     CHECK(planStation(*settings, error));
 }
 
+ULTRA_TEST(theCardIsOpenedOnTheChosenChannel) {
+    SimulatedComputer computer(1);
+    OperatorSettings settings = operatorOf("VE2ABC");
+    std::string error;
+    for (const int channel : {0, 1, 2, 5}) {
+        settings.input_channel = channel;
+        StationController station(settings, computer.machine());
+        CHECK(station.start(error));
+        CHECK(computer.opened.input_channel == static_cast<std::size_t>(channel));
+    }
+}
+
 ULTRA_TEST(aCardThatOpensOtherDevicesThanItWasToldIsRefused) {
     std::string error;
     audio::SoundCardConfig named{.capture = "Rig in", .playback = "Rig out"};
@@ -127,6 +140,21 @@ ULTRA_TEST(onlyTheSelectedKeyingSetsTheRadiosTiming) {
             CHECK(k.vox_attack == 0 && k.vox_hang == 0);
         settings.ptt.kind = vox ? audio::PttKind::SerialRts : audio::PttKind::Vox;
         CHECK(!planStation(settings, error) && !error.empty());
+    }
+}
+
+ULTRA_TEST(theTransmitLevelIncludesBothLimits) {
+    const ScratchFile file("ultra_settings_level.txt");
+    std::string error;
+    SettingsSource source;
+    for (const char* level : {"0.001", "1.0"}) {
+        file.write("callsign = ALPHA\ncapture = in\nplayback = out\ntx_level = " +
+                   std::string(level));
+        const auto settings = loadSettings(file.path(), error, &source);
+        CHECK(settings && planStation(*settings, error, source));
+        if (!settings) return;
+        CHECK(saveSettings(*settings, file.path(), error));
+        CHECK(loadSettings(file.path(), error) == settings);
     }
 }
 

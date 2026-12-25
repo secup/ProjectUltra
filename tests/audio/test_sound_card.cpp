@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "audio/card_choice.hpp"
 #include "audio/sound_card.hpp"
 #include "check.hpp"
 

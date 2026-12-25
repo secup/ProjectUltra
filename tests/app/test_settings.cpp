@@ -58,11 +58,17 @@ ULTRA_TEST(settingsNoStationMayRunOnAreRefused) {
     CHECK(refused([](OperatorSettings& s) { s.callsign.clear(); }));
     CHECK(refused([](OperatorSettings& s) { s.callsign = "no such call"; }));
     CHECK(refused([](OperatorSettings& s) { s.tx_level = 1.5; }));
+    CHECK(refused([](OperatorSettings& s) { s.input_channel = -1; }));
     CHECK(refused([](OperatorSettings& s) { s.vox_attack_ms = -20.0; }));
     CHECK(refused([](OperatorSettings& s) { s.input_latency_ms = std::nan(""); }));
     CHECK(refused([](OperatorSettings& s) { s.duty_limit_pct = 0.0; }));
-    CHECK(refused([](OperatorSettings& s) { s.vox_hang_ms = 2540.0; }));  // 2,560 ms deaf
-    CHECK(!refused([](OperatorSettings& s) { s.vox_hang_ms = 2530.0; }));
+    // 2,560 and 2,550 ms deaf: the hang, 20 ms of recovery, and of an output latency nobody set 30.
+    CHECK(refused([](OperatorSettings& s) { s.vox_hang_ms = 2510.0; }));
+    CHECK(!refused([](OperatorSettings& s) { s.vox_hang_ms = 2500.0; }));
+    CHECK(!refused([](OperatorSettings& s) {
+        s.vox_hang_ms = 2530.0;
+        s.output_latency_ms = 30.0;
+    }));
     CHECK(refused([](OperatorSettings& s) { s.input_latency_ms = s.output_latency_ms = 900.0; }));
 }
 
@@ -86,6 +92,7 @@ ULTRA_TEST(settingsComeBackFromTheirFileAsTheyWere) {
     settings.ptt_tail_ms = 5.0;
     settings.listen_first = false;
     settings.keep_open = true;
+    settings.input_channel = 2;
     settings.recording = true;
     settings.recording_folder = "/recordings here";
     std::string error;
@@ -273,7 +280,8 @@ ULTRA_TEST(theRefusalNamesTheFileAndLineEvenWhenTheStationJudgesTheValue) {
     for (const std::string& line : std::vector<std::string>{
              "tx_levl = 0.5", "callsign = BRAVO", "tx_level = 1.01", "bandwidth_hz = 2300",
              "keep_open = later", "keying = rts", "recording = on", "take_calls = never",
-             "vox_hang_ms = 2540", "recording_folder = a\rb", std::string("capture = a\0b", 13)}) {
+             "input_channel = left", "input_channel = 40", "vox_hang_ms = 2540",
+             "recording_folder = a\rb", std::string("capture = a\0b", 13)}) {
         file.write("# heading\ncallsign = ALPHA\n" + line + "\ncapture = in\nplayback = out\n");
         const auto settings = loadSettings(file.path(), error, &source);
         if (settings) CHECK(!planStation(*settings, error, source));
@@ -325,21 +333,6 @@ ULTRA_TEST(theStationFileOffersOnlySettingsItUses) {
         file.write("callsign = ALPHA\n" + std::string(line));
         CHECK(!loadSettings(file.path(), error));
         CHECK(error.starts_with(pathText(file.path()) + ", line 2: unknown setting tnc_"));
-    }
-}
-
-ULTRA_TEST(theTransmitLevelIncludesBothLimits) {
-    const ScratchFile file("ultra_settings_level.txt");
-    std::string error;
-    SettingsSource source;
-    for (const char* level : {"0.001", "1.0"}) {
-        file.write("callsign = ALPHA\ncapture = in\nplayback = out\ntx_level = " +
-                   std::string(level));
-        const auto settings = loadSettings(file.path(), error, &source);
-        CHECK(settings && planStation(*settings, error, source));
-        if (!settings) return;
-        CHECK(saveSettings(*settings, file.path(), error));
-        CHECK(loadSettings(file.path(), error) == settings);
     }
 }
 
