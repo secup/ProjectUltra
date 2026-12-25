@@ -45,10 +45,6 @@ struct RadioAnswer {
     std::chrono::steady_clock::duration took{};
 };
 
-// Between the two looks at whether a radio just opened transmits: the line pulse of the opening is
-// over by then.
-inline constexpr std::chrono::milliseconds kSettles{300};
-
 // How a key command ended.
 struct KeyOutcome {
     bool keyed = false;  // what it asked for
@@ -83,7 +79,7 @@ class RadioDesk {
 
    private:
     void openedAgain(bool released);
-    void noteTransmitting(bool on_air);
+    void noteTransmitting(bool on_air, Clock::time_point now);
     void releaseConfirmed();
     void releaseFailed(const std::string& error);
     std::optional<RadioStep> choose(RadioUse allowed, Clock::time_point now);
@@ -107,6 +103,7 @@ class RadioDesk {
     bool looking_ = false;       // the step out is one of these
     int on_air_ = 0;             // readings in a row of a released radio that transmits
     int receives_ = 0;  // and of one that does not, since it was last opened, keyed or released
+    Clock::time_point counted_at_{};  // the last reading that either of the two counts has
     RadioState known_;
     std::optional<Clock::time_point> read_at_;  // the frequency's last reading
     Clock::time_point asked_at_{};              // when the step under way went out

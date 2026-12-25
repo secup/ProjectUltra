@@ -107,9 +107,13 @@ void RadioDesk::openedAgain(bool released) {
     check_due_ = {};
 }
 
-void RadioDesk::noteTransmitting(bool on_air) {
-    on_air_ = on_air ? on_air_ + 1 : 0;
-    receives_ = on_air ? 0 : receives_ + 1;
+void RadioDesk::noteTransmitting(bool on_air, Clock::time_point now) {
+    int& row = on_air ? on_air_ : receives_;
+    (on_air ? receives_ : on_air_) = 0;
+    if (row == 0 || now - counted_at_ >= kSettles) {
+        ++row;
+        counted_at_ = now;
+    }
     known_.alarm = on_air_ >= kSure ? kStuckOnAir : "";
     if (receives_ >= kSure) releaseConfirmed();
 }
@@ -166,7 +170,7 @@ void RadioDesk::answer(const RadioStep& step, const RadioAnswer& got, Clock::tim
     const bool bad = !got.answered || got.took > kReadFits;
     // A look ends no pause: a radio that comes and goes would be read again after each opening.
     if (isRead(step.kind) && (bad || !looking_)) paused_until_ = bad ? now + kPause : now;
-    if (got.transmitting) noteTransmitting(*got.transmitting);
+    if (got.transmitting) noteTransmitting(*got.transmitting, now);
     if (got.done) {
         link_fault_.clear();
         return;

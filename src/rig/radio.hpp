@@ -21,6 +21,10 @@ namespace ultra::rig {
 // Between two of the reads the radio is asked by itself.
 inline constexpr std::chrono::milliseconds kReadEvery{500};
 
+// Between two readings of whether the radio transmits that are to count as two: a line's pulse, or
+// a relay that falls late, is over by then.
+inline constexpr std::chrono::milliseconds kSettles{300};
+
 inline constexpr const char* kStuckOnAir = "The radio is transmitting. Unkey it by hand.";
 inline constexpr const char* kReleaseUnconfirmed =
     "The radio may be transmitting: it did not take its release. Unkey it by hand.";
@@ -36,8 +40,8 @@ struct RadioState {
     // Not empty: the radio transmits though it was released, or may, since a release was not taken.
     // To be shown over everything else.
     std::string alarm{};
-    // It said so twice in a row since it was last keyed, released or connected. False for a radio
-    // that cannot be asked.
+    // It said so twice in a row, kSettles apart, since it was last keyed, released or connected.
+    // False for a radio that cannot be asked.
     bool receives = false;
     std::string warning{};  // what this radio's settings ask of its own menu, as long as it is open
 };

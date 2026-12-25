@@ -151,6 +151,7 @@ std::string FakeRigctld::answerTo(const std::string& line) {
         ++key_commands;
         if (asked > 1 && !knows_inputs) return "RPRT -1\n";
         if (key && refuses_key) return "RPRT -9\n";
+        if (keyed && !key) released_ = std::chrono::steady_clock::now();
         keyed = key;
         if (key && sticks_at_key) stuck = true;
         ptt = asked;
@@ -158,7 +159,11 @@ std::string FakeRigctld::answerTo(const std::string& line) {
     }
     ptt_reads += line == "t" ? 1 : 0;
     reads += line == "f" || line == "m" || line == "t";
-    if (line == "t") return (keyed && !muted) || stuck ? "1\n" : "0\n";
+    if (line == "t") {
+        const bool lingers = std::chrono::steady_clock::now() - released_ <
+                             std::chrono::milliseconds(lingers_ms.load());
+        return (keyed && !muted) || stuck || lingers ? "1\n" : "0\n";
+    }
     if (line == "f") return std::to_string(hz.load()) + "\n";
     if (line == "m" && !tells_mode) return "RPRT -11\n";
     if (line == "m") return std::string(lsb ? "LSB" : "USB") + "\n2400\n";
