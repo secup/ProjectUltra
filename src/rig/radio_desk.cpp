@@ -108,8 +108,12 @@ void RadioDesk::drop() {
     for (const RadioStep& step : wanted_) {
         if (step.kind == Kind::SetFrequency)
             missing += " the frequency " + std::to_string(step.frequency_hz) + " Hz was not set";
-        if (step.kind == Kind::SetMode)
-            missing += (missing.empty() ? "" : ",") + (" the mode " + step.mode + " was not set");
+        if (step.kind == Kind::SetMode) {
+            if (!missing.empty()) missing += ",";
+            missing += " the mode ";
+            missing += step.mode;
+            missing += " was not set";
+        }
     }
     wanted_.clear();
     if (!missing.empty())

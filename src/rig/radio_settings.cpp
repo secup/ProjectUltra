@@ -55,7 +55,7 @@ std::optional<Number> numberIn(std::string_view text) {
 }
 
 // The letters to change, add or drop between the two.
-std::size_t distance(std::string_view from, std::string_view to) {
+std::size_t lettersApart(std::string_view from, std::string_view to) {
     std::vector<std::size_t> row(to.size() + 1);
     std::iota(row.begin(), row.end(), std::size_t{0});
     for (std::size_t i = 0; i < from.size(); ++i) {
@@ -92,7 +92,7 @@ std::vector<const RadioModel*> nearestTo(std::string_view text,
     for (const RadioModel& model : among) {
         const std::string title = bare(radioTitle(model));
         const std::size_t apart =
-            std::min(distance(wanted, title), distance(wanted, bare(model.name)));
+            std::min(lettersApart(wanted, title), lettersApart(wanted, bare(model.name)));
         const bool holds = !wanted.empty() && title.find(wanted) != std::string::npos;
         ranked.emplace_back(holds ? 0 : apart, &model);
     }
