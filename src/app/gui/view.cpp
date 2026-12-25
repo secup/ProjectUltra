@@ -127,8 +127,7 @@ void View::warnings() {
 }
 
 void View::header() {
-    const Headline headline =
-        headlineOf(desk_.station().snapshot(), desk_.station().settings().answering);
+    const Headline headline = headlineOf(desk_.station().snapshot(), desk_.station().answering());
     ImGui::PushStyleColor(ImGuiCol_ChildBg, backOf(headline.state));
     // As high in every state: what is under it must not move.
     const ImGuiStyle& style = ImGui::GetStyle();

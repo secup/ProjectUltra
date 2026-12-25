@@ -47,7 +47,7 @@ Word drawCaller(const Caller& caller) {
 }  // namespace
 
 void drawAnswering(Desk& desk, float width) {
-    const session::Answering chosen = desk.station().settings().answering;
+    const session::Answering chosen = desk.station().answering();
     ImGui::SetNextItemWidth(width);
     if (!ImGui::BeginCombo("##answering", answeringText(chosen).c_str())) return;
     for (const session::Answering choice : kChoices)

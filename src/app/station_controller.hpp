@@ -99,6 +99,8 @@ class StationController {
     bool hangUp(std::string& error);
     // What a station that calls gets, from now on.
     bool setAnswering(session::Answering answering, std::string& error);
+    // What a call gets now: what a frontend shows, never the saved setting.
+    session::Answering answering() const { return settings_.answering; }
     // The stations that call and wait for the operator (session::Answering::Ask), and the
     // operator's word on one of them. An accepted one is answered when it calls again.
     const std::vector<Caller>& callers() const { return callers_.waiting(); }

@@ -31,7 +31,7 @@ namespace ultra::app::gui {
 namespace {
 
 StationState stateOf(const StationController& station) {
-    return headlineOf(station.snapshot(), station.settings().answering).state;
+    return headlineOf(station.snapshot(), station.answering()).state;
 }
 
 void theCaller(SimulatedStations& on, Pictures& pictures) {
