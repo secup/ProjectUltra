@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "app/files.hpp"
+#include "audio/card_choice.hpp"
 #include "base/parse_number.hpp"
 
 namespace ultra::app {

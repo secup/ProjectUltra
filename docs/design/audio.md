@@ -25,12 +25,13 @@ the radio. It makes no DSP or protocol decision.
 - **`audio/sound_card.hpp`:** a real card, duplex at 48 kHz mono float, on miniaudio (SPEC 17;
   `thirdparty/miniaudio`, device I/O only, no other part of it compiled in).
   - `SoundCard::open(config, callback)`: capture and playback by their whole names
-    (`cardDeviceNamed`; empty for the system default), `period_samples` and the buffering
+    (`card_choice.hpp`, `cardDeviceNamed`; empty for the system default), `period_samples` and the buffering
     `periods`. A missing card stops the start: no other is taken for it, since on a VOX radio
     playing to the wrong device transmits. Two devices of one name refuse too. A name as typed is
     resolved once before (`pickCardDevice`: the whole name, else the one name holding it; none or
     several refuse, naming the candidates).
     `capture_only` opens no playback device, for a station that only listens.
+    `input_channel` hears one of the input's channels, below.
     A direction the operator did not name opens by an id: the backend's default by its id,
     listed or not (the backends find a device by id at open), else the enumerator's lone flag
     where its flags speak for the direction (ALSA's `default` PCM; ALSA is never queried, nor is a
@@ -53,7 +54,23 @@ the radio. It makes no DSP or protocol decision.
   - `listCardDevices()`: the names, the default first when it is known (`capture_default`,
     `playback_default`).
 
+- **`audio/input_channel.hpp`:** one channel of the input, below.
 - **`audio/ptt.hpp`, `audio/ptt_line.hpp`:** the radio's transmit switch, below.
+
+## One channel of the input
+
+`SoundCardConfig::input_channel` is 0 for all of the input's channels, or one of them, from 1.
+
+- **All of them** is miniaudio's own mix to one channel, their plain average. Measured on a virtual
+  cable: a level on one channel of 2 comes in at a half, on one of 16 at a sixteenth. Where the
+  system mixes before miniaudio does (ALSA, PulseAudio), the mix is the system's.
+- **One of them** opens the input with all the channels it has and copies that one out on the audio
+  thread (`InputChannel`), which allocates nothing there. A period of another length gives no samples
+  and so stays a bad period.
+- **A channel the input lacks** refuses the start, naming how many it has (`hasInputChannel`):
+  asked for more channels than there are, miniaudio makes them up. An input that does not tell
+  refuses too, as an ALSA device that converts to any number does; PulseAudio, tried before ALSA,
+  tells. So does one that opens with another number than it told.
 
 ## PTT
 

@@ -47,13 +47,15 @@ class SimulatedComputer final : public sim::CardClient {
                         error = "no sound card is named missing";
                         return nullptr;
                     }
+                    opened = config;
                     return std::make_unique<Connector>(*this, callback);
                 },
                 .seed = [this] { return seed_++; }};
     }
 
-    std::string fault;    // what the card says is wrong with it
-    std::string refusal;  // why it does not start
+    std::string fault;              // what the card says is wrong with it
+    std::string refusal;            // why it does not start
+    audio::SoundCardConfig opened;  // what the card was last opened with
 
    private:
     class Connector final : public Card {

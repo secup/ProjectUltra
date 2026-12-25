@@ -4,6 +4,8 @@
 #include <span>
 #include <utility>
 
+#include "audio/card_choice.hpp"
+#include "audio/input_channel.hpp"
 #include "base/units.hpp"
 #include "miniaudio.h"
 
@@ -135,8 +137,7 @@ bool idOf(ma_backend backend, const Direction& direction, std::optional<ma_devic
 }  // namespace
 
 struct SoundCard::Impl {
-    Impl(CardCallback& station, std::size_t period)
-        : periods(station, period), period_samples(period) {}
+    Impl(CardCallback& station, std::size_t period) : periods(station, period) {}
     ~Impl() {
         if (device_open) ma_device_uninit(device.get());
         if (context_open) ma_context_uninit(&context);
@@ -146,12 +147,13 @@ struct SoundCard::Impl {
 
     // miniaudio's audio thread: never allocates, locks or waits.
     void run(float* out, const float* in, ma_uint32 frames) {
+        std::span<const float> heard(in, std::size_t{frames} * device->capture.channels);
+        if (channel) heard = channel->of(heard);
         if (out == nullptr) {
-            periods.listen(std::span<const float>(in, frames));
+            periods.listen(heard);
             return;
         }
-        const bool up =
-            periods.run(std::span<const float>(in, frames), std::span<float>(out, frames));
+        const bool up = periods.run(heard, std::span<float>(out, frames));
         const std::uint64_t edges = ptt_edges.load(std::memory_order_relaxed);
         if (up != ((edges & 1U) != 0)) ptt_edges.store(edges + 1, std::memory_order_relaxed);
     }
@@ -170,8 +172,8 @@ struct SoundCard::Impl {
     }
 
     CardPeriods periods;
-    std::size_t period_samples;
-    std::atomic<bool> stopping{false};  // set before our own stop: its notification is no loss
+    std::optional<InputChannel> channel;  // none: miniaudio averages the input's channels
+    std::atomic<bool> stopping{false};    // set before our own stop: its notification is no loss
     std::atomic<CardLoss> loss{CardLoss::None};
     SampleTime buffered = 0;
     ma_context context{};
@@ -192,6 +194,44 @@ void onPeriod(ma_device* device, void* out, const void* in, ma_uint32 frames) {
 void onNotification(const ma_device_notification* notification) {
     auto* impl = static_cast<SoundCard::Impl*>(notification->pDevice->pUserData);
     impl->notified(notification->type);
+}
+
+// How many channels the input has for programs that share it; 0: it does not tell, as an ALSA
+// device that converts to any number.
+std::size_t inputChannels(ma_context& context, const std::optional<ma_device_id>& capture) {
+    ma_device_info info{};
+    if (ma_context_get_device_info(&context, ma_device_type_capture, capture ? &*capture : nullptr,
+                                   &info) != MA_SUCCESS)
+        return 0;
+    ma_uint32 most = 0;
+    for (const auto& format : std::span(info.nativeDataFormats).first(info.nativeDataFormatCount)) {
+        if ((format.flags & MA_DATA_FORMAT_FLAG_EXCLUSIVE_MODE) != 0) continue;
+        if (format.channels == 0) return 0;
+        most = std::max(most, format.channels);
+    }
+    return most;
+}
+
+// Opens the devices of `config`. Asked for one channel, miniaudio averages the input's (a map
+// that labels some unused leaves those out); asked for more than the input has, it makes them up:
+// a chosen channel is taken from all of the input's own, and nothing else will do.
+bool openDevice(const SoundCardConfig& config, ma_device_config device, SoundCard::Impl& impl,
+                const std::optional<ma_device_id>& capture, std::string& error) {
+    if (config.input_channel != 0) {
+        const std::size_t channels = inputChannels(impl.context, capture);
+        if (!hasInputChannel(config.input_channel, channels, error)) return false;
+        device.capture.channels = static_cast<ma_uint32>(channels);
+        impl.channel.emplace(config.input_channel, channels, config.period_samples);
+    }
+    if (ma_device_init(&impl.context, &device, impl.device.get()) != MA_SUCCESS) {
+        error = "cannot open the sound devices at 48 kHz mono";
+        return false;
+    }
+    impl.device_open = true;
+    if (!impl.channel || impl.device->capture.internalChannels == device.capture.channels)
+        return true;
+    error = "the sound input opened with another number of channels than it said it has";
+    return false;
 }
 
 // The ids are borrowed: they outlive the device's opening.
@@ -218,24 +258,6 @@ ma_device_config deviceConfig(const SoundCardConfig& config,
 
 }  // namespace
 
-DefaultOpen defaultOpen(bool resolved_id, bool lone_flag, bool null_follows_default) {
-    if (resolved_id || lone_flag) return DefaultOpen::ById;
-    return null_follows_default ? DefaultOpen::Refused : DefaultOpen::BackendDefault;
-}
-
-std::optional<std::size_t> soleDefault(const std::vector<bool>& flagged,
-                                       const ResolvedDefault& resolved) {
-    if (resolved.named) return resolved.at;  // unlisted: unresolved, never a stale flag
-    if (!resolved.flags_trusted) return std::nullopt;
-    std::optional<std::size_t> at;
-    for (std::size_t i = 0; i < flagged.size(); ++i) {
-        if (!flagged[i]) continue;
-        if (at) return std::nullopt;  // ambiguous: the backend picks at open
-        at = i;
-    }
-    return at;
-}
-
 bool CardPeriods::run(std::span<const float> heard, std::span<float> played) {
     delivered_.fetch_add(1, std::memory_order_relaxed);
     if (lost_.load(std::memory_order_acquire)) {
@@ -254,43 +276,6 @@ bool CardPeriods::run(std::span<const float> heard, std::span<float> played) {
     std::fill(played.begin(), played.end(), 0.0F);
     bad_.fetch_add(1, std::memory_order_relaxed);
     return false;
-}
-
-namespace {
-
-// The devices `matches` names: one, or the choice is the operator's to make.
-std::optional<std::size_t> onlyMatch(std::span<const std::string> names,
-                                     const std::vector<std::size_t>& matches,
-                                     const std::string& wanted, std::string& error) {
-    if (matches.size() == 1) return matches.front();
-    error = matches.empty() ? "no sound device matches \"" + wanted + "\" (list them with --list)"
-                            : "\"" + wanted + "\" matches several sound devices:";
-    for (const std::size_t i : matches)
-        error += "\n  " + names[i];
-    return std::nullopt;
-}
-
-std::vector<std::size_t> namesEqual(std::span<const std::string> names, const std::string& name) {
-    std::vector<std::size_t> matches;
-    for (std::size_t i = 0; i < names.size(); ++i)
-        if (names[i] == name) matches.push_back(i);
-    return matches;
-}
-
-}  // namespace
-
-std::optional<std::size_t> cardDeviceNamed(std::span<const std::string> names,
-                                           const std::string& name, std::string& error) {
-    return onlyMatch(names, namesEqual(names, name), name, error);
-}
-
-std::optional<std::size_t> pickCardDevice(std::span<const std::string> names,
-                                          const std::string& wanted, std::string& error) {
-    std::vector<std::size_t> matches = namesEqual(names, wanted);
-    if (matches.empty())
-        for (std::size_t i = 0; i < names.size(); ++i)
-            if (names[i].find(wanted) != std::string::npos) matches.push_back(i);
-    return onlyMatch(names, matches, wanted, error);
 }
 
 std::optional<CardDevices> listCardDevices(std::string& error) {
@@ -335,12 +320,9 @@ std::unique_ptr<SoundCard> SoundCard::open(const SoundCardConfig& config, CardCa
     if (!idOf(backend, in, capture, error) ||
         (!config.capture_only && !idOf(backend, out, playback, error)))
         return nullptr;
-    const ma_device_config device = deviceConfig(config, capture, playback, impl.get());
-    if (ma_device_init(&impl->context, &device, impl->device.get()) != MA_SUCCESS) {
-        error = "cannot open the sound devices at 48 kHz mono";
+    if (!openDevice(config, deviceConfig(config, capture, playback, impl.get()), *impl, capture,
+                    error))
         return nullptr;
-    }
-    impl->device_open = true;
     impl->buffered = static_cast<SampleTime>(config.period_samples) * config.periods;
     return std::unique_ptr<SoundCard>(new SoundCard(std::move(impl)));
 }

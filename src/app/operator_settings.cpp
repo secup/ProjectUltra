@@ -243,6 +243,7 @@ std::optional<StationPlan> planStation(const OperatorSettings& settings, std::st
         return std::nullopt;
     }
     plan.card.capture = settings.capture;
+    plan.card.input_channel = static_cast<std::size_t>(settings.input_channel);
     plan.card.playback = settings.playback;
     engine::StationSettings& station = plan.station;
     station.callsign = *callsign;

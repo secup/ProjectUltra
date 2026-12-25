@@ -8,6 +8,7 @@
 #include "app/settings_file.hpp"
 #include "check.hpp"
 #include "scratch.hpp"
+#include "simulated_stations.hpp"
 
 namespace ultra::app {
 
@@ -78,6 +79,18 @@ ULTRA_TEST(noStationRunsOnASoundDeviceNobodyChose) {
     CHECK(error.ends_with("line 3: playback: no sound card output is chosen"));
     settings->playback = "Rig";
     CHECK(planStation(*settings, error));
+}
+
+ULTRA_TEST(theCardIsOpenedOnTheChosenChannel) {
+    SimulatedComputer computer(1);
+    OperatorSettings settings = operatorOf("VE2ABC");
+    std::string error;
+    for (const int channel : {0, 1, 2, 5}) {
+        settings.input_channel = channel;
+        StationController station(settings, computer.machine());
+        CHECK(station.start(error));
+        CHECK(computer.opened.input_channel == static_cast<std::size_t>(channel));
+    }
 }
 
 ULTRA_TEST(aCardThatOpensOtherDevicesThanItWasToldIsRefused) {
