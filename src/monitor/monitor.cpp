@@ -258,11 +258,11 @@ void Monitor::deliver(PathKey key, std::span<const std::uint8_t> info, bool late
         .header = frame->header, .turn = key.turn, .bytes = frame->payload.size(), .late = late};
     heard.push_back(base);
     for (const link::FoundItem& found : placed.items) {
-        base.what = ItemRead{.item = found.item, .described = found.described};
+        base.what = ItemRead{.item = found.item, .turn = key.turn, .described = found.described};
         heard.push_back(base);
     }
     for (const link::DescribedItem& described : placed.described) {
-        base.what = ItemDescribed{described};
+        base.what = ItemDescribed{.what = described, .turn = key.turn};
         heard.push_back(base);
     }
 }

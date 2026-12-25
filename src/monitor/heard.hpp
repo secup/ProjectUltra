@@ -46,11 +46,13 @@ struct AckHeard {
 // it perhaps its name and type.
 struct ItemRead {
     link::DeliveredItem item;
+    std::uint16_t turn;
     bool described;
 };
 // The name and type of an item of the same call, sender and turn told undescribed before.
 struct ItemDescribed {
     link::DescribedItem what;
+    std::uint16_t turn;
 };
 
 enum class CallEnd : std::uint8_t {
