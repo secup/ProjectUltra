@@ -65,6 +65,7 @@ void Monitor::step(std::span<const float> audio, bool received, std::vector<Hear
         points_.note(frames_);
     }
     if (now_ % rx::RobustReceiver::kStepSamples == 0) endStep(heard);
+    tellResumed(heard);
 }
 
 void Monitor::tellUnread(const std::optional<NotReadable>& ended, std::vector<Heard>& heard) {
@@ -101,6 +102,18 @@ void Monitor::finish(std::vector<Heard>& heard) {
     tellUnread(air_.finish(), heard);
     while (callees_.busy())
         tryCallees(heard);
+    tellResumed(heard);
+}
+
+void Monitor::tellResumed(std::vector<Heard>& heard) {
+    for (const CallBook::Resumed& resumed : book_.takeResumed()) {
+        const Call* const call = book_.find(resumed.is);
+        if (call == nullptr) continue;
+        Heard told = toldAt(now_, call->record.band);
+        told.call = resumed.is;
+        told.what = CallResumed{resumed.was};
+        heard.push_back(std::move(told));
+    }
 }
 
 void Monitor::remember(std::span<const wire::Callsign> callsigns) {
@@ -211,7 +224,7 @@ void Monitor::takeControl(Side& side, const rx::RxEvent& event, std::vector<Hear
     if (call != nullptr) {
         said.call = call->record.number;
         noteEvidence(call->record, event.evidence.end);
-        if (held) nameCallee(call->record, *held);
+        if (held) nameCallee(call->record, *held, keys_.names());
         noteIdent(call->record, *frame);
     }
     said.what = ControlHeard{*frame};
@@ -276,9 +289,9 @@ void Monitor::deliver(PathKey key, std::span<const std::uint8_t> info, std::opti
     base.from = key.from();
     base.to = key.to();
     base.proven = true;
-    const Placed placed = place(call, key, *frame);
+    const Placed placed = book_.place(call, key, *frame);
     if (record.caller_sign) keys_.names().add(*record.caller_sign);
-    nameCallee(record, key);
+    nameCallee(record, key, keys_.names());
     if (!placed.again) ++record.frames_read;
     base.what = DataHeard{.header = frame->header,
                           .turn = key.turn,
@@ -358,7 +371,8 @@ void Monitor::takeAck(Side& side, const rx::AckEvent& event, std::vector<Heard>&
     said.proven = key->proven;
     said.cfo_hz = cfos_.of(key->from()).value_or(said.cfo_hz);
     said.what = AckHeard{*word};
-    Call* call = book_.between(said.from, said.to);
+    Call* call = book_.ofSeq(key->call.caller, key->call.callee, key->call.seq);
+    if (call == nullptr) call = book_.between(said.from, said.to);
     if (call != nullptr) {
         said.call = call->record.number;
         ++call->record.acks;
@@ -381,13 +395,6 @@ void Monitor::end(Call& call, CallEnd how, const Heard& by, std::vector<Heard>& 
                      .snr_db = by.snr_db,
                      .cfo_hz = by.cfo_hz,
                      .what = CallEnded{how}});
-}
-
-// The callee's key is its callsign's: proven by a checksum, it proves the remembered callsign.
-void Monitor::nameCallee(CallRecord& record, const PathKey& key) const {
-    if (!key.callee_key) return;
-    for (const Names::Name& name : keys_.names().of(record.callee))
-        if (name.key == *key.callee_key) record.callee_sign = name.callsign;
 }
 
 }  // namespace ultra::monitor

@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <deque>
 #include <optional>
-#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -56,11 +55,13 @@ class HeardList {
         double cfo_hz;
         double best_snr_db;
         std::optional<RungCode> rung;  // its last burst's
+        SampleTime heard_at;           // `last` on this listening's air
     };
 
     void add(monitor::Heard heard, const AirClock& clock);
     void add(const monitor::CallRecord& record, const AirClock& clock);
-    void setNames(std::vector<wire::Callsign> names) { names_ = std::move(names); }
+    // The callsigns remembered, the least recently heard first.
+    void setNames(std::vector<wire::Callsign> names);
     // The listening ended: what is still open was not heard to its end, and the next listening's
     // calls count on from these.
     void close();
@@ -79,18 +80,22 @@ class HeardList {
     const std::deque<Line>& lines() const { return lines_; }
     const std::deque<Call>& calls() const { return calls_; }            // in the order first heard
     const std::vector<Station>& stations() const { return stations_; }  // the latest heard last
+    // Those known, for stationText: of two with one hash the first is shown, one a checksum proved
+    // since before any only remembered, and of these the latest heard.
     std::span<const wire::Callsign> names() const { return names_; }
     // The speed of the latest data of the call on the air; none without a call that goes on, or
     // before its first data.
     std::optional<RungCode> rungNow() const;
-    // Whether the station's name is only remembered from another day: nothing heard since has said
-    // it, and another station's hash may be the same.
-    bool remembered(wire::StationHash station) const { return !said_.contains(station.value); }
+    // Whether the station's name is only remembered from another day: nothing heard since has
+    // proved it, and another station's hash may be the same. Also where two were proved with that
+    // hash.
+    bool remembered(wire::StationHash station) const;
 
    private:
     void noteStation(const Line& line);
     void noteName(const std::optional<wire::Callsign>& callsign);
     bool describe(const monitor::Heard& late);
+    bool resume(const monitor::Heard& heard);
     void settle(monitor::CallNumber ended);
     void drop();
     Line& place(Line line);
@@ -98,8 +103,8 @@ class HeardList {
     std::deque<Line> lines_;
     std::deque<Call> calls_;
     std::vector<Station> stations_;
-    std::vector<wire::Callsign> names_;
-    std::set<std::uint32_t> said_;        // the hashes of those a checksum proved by their callsign
+    std::vector<wire::Callsign> names_;   // said_, then those remembered, the latest first
+    std::vector<wire::Callsign> said_;    // those a checksum proved by their callsign
     std::vector<std::uint64_t> unnamed_;  // lines whose item waits for its name
     std::vector<std::uint64_t> ready_;
     std::size_t item_bytes_ = 0;

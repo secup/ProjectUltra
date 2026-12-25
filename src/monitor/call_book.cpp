@@ -20,7 +20,10 @@ Call& CallBook::open(const CallRecord& record) {
     if (calls_.size() == kMaxCalls) {
         const auto ended =
             std::ranges::find_if(calls_, [](const Call& c) { return c.record.end.has_value(); });
-        calls_.erase(ended != calls_.end() ? ended : calls_.begin());
+        const auto gone = ended != calls_.end() ? ended : calls_.begin();
+        for (const link::ItemSearch& stream : gone->streams)
+            held_bytes_ -= stream.heldBytes();
+        calls_.erase(gone);
     }
     calls_.push_back({.record = record});
     calls_.back().record.number = ++last_number_;
@@ -63,8 +66,23 @@ Call& CallBook::ofBurst(wire::StationHash from, wire::StationHash to, Band band,
 
 Call* CallBook::ofSeq(wire::StationHash a, wire::StationHash b, std::uint16_t seq) {
     for (Call& call : calls_ | std::views::reverse)
-        if (call.record.seq == seq && joins(call.record, a, b)) return &call;
+        if (call.record.seq == seq && joins(call.record, a, b))
+            return call.record.end == CallEnd::Lost ? find(resume(call.record.number)) : &call;
     return nullptr;
+}
+
+// Nothing is placed in a call of unknown seq: its bursts and ACKs are all there is to take over.
+CallNumber CallBook::resume(CallNumber lost) {
+    CallRecord& record = find(lost)->record;
+    const Call* const since = between(record.caller, record.callee);
+    if (since == nullptr || since->record.seq || since->record.number < lost) return lost;
+    const CallNumber was = since->record.number;
+    record.last = std::max(record.last, since->record.last);
+    record.frames_missed += since->record.frames_missed;
+    record.acks += since->record.acks;
+    std::erase_if(calls_, [was](const Call& c) { return c.record.number == was; });
+    resumed_.push_back({.was = was, .is = lost});
+    return lost;
 }
 
 Call* CallBook::find(CallNumber number) {
@@ -98,7 +116,7 @@ void noteEvidence(CallRecord& record, SampleTime at) {
     if (record.end == CallEnd::Lost) record.end.reset();
 }
 
-Placed place(Call& call, const PathKey& key, const wire::DataFrame& frame) {
+Placed CallBook::place(Call& call, const PathKey& key, const wire::DataFrame& frame) {
     CallRecord& record = call.record;
     const auto known = std::ranges::find_if(record.streams, [&](const StreamRecord& s) {
         return s.turn == key.turn && s.from == key.from();
@@ -110,16 +128,34 @@ Placed place(Call& call, const PathKey& key, const wire::DataFrame& frame) {
     }
     StreamRecord& told = record.streams[index];
     link::ItemSearch& stream = call.streams[index];
+    const std::size_t before = stream.heldBytes();
     stream.add(frame.header.offset, frame.payload);
-    const bool again = !frame.payload.empty() && stream.heldBytes() == told.held;
-    Placed placed{.items = stream.take(), .described = stream.takeDescribed(), .again = again};
-    told.held = stream.heldBytes();
+    const std::size_t added = stream.heldBytes() - before;
+    Placed placed{.items = stream.take(),
+                  .described = stream.takeDescribed(),
+                  .again = !frame.payload.empty() && added == 0};
+    told.held += added;
     told.holes = stream.holes();
     if (!told.total) told.total = totalOf(key);
     told.items += placed.items.size();
     if (stream.sender())
         (key.from() == record.caller ? record.caller_sign : record.callee_sign) = stream.sender();
+    held_bytes_ += added;
+    while (held_bytes_ > kMaxHeldBytes && forgetOldest(stream)) {
+    }
     return placed;
+}
+
+bool CallBook::forgetOldest(const link::ItemSearch& kept) {
+    for (Call& call : calls_)
+        for (std::size_t i = 0; i < call.streams.size(); ++i) {
+            link::ItemSearch& stream = call.streams[i];
+            if (&stream == &kept || stream.heldBytes() == 0) continue;
+            held_bytes_ -= stream.heldBytes();
+            stream = link::ItemSearch(call.record.streams[i].from);
+            return true;
+        }
+    return false;
 }
 
 void noteIdent(CallRecord& record, const wire::ControlFrame& frame) {
@@ -128,6 +164,12 @@ void noteIdent(CallRecord& record, const wire::ControlFrame& frame) {
     const bool by_caller = record.caller == frame.from;
     (by_caller ? record.caller_sign : record.callee_sign) = ident->station;
     if (ident->peer) (by_caller ? record.callee_sign : record.caller_sign) = ident->peer;
+}
+
+void nameCallee(CallRecord& record, const PathKey& key, const Names& names) {
+    if (!key.callee_key) return;
+    for (const Names::Name& name : names.of(record.callee))
+        if (name.key == *key.callee_key) record.callee_sign = name.callsign;
 }
 
 }  // namespace ultra::monitor

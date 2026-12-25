@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdio>
+#include <optional>
 #include <variant>
 
 #include "app/contact_log.hpp"
@@ -96,6 +97,7 @@ std::string whatText(const monitor::Heard& heard) {
         std::string operator()(const monitor::CallEnded& w) const {
             return "call " + endText(w.how);
         }
+        std::string operator()(const monitor::CallResumed&) const { return "call goes on"; }
     };
     return std::visit(Words{heard.proven}, heard.what);
 }
@@ -149,7 +151,10 @@ std::string airText(const monitor::OnAir& air) {
 }
 
 std::string callText(const monitor::CallRecord& call, std::span<const wire::Callsign> names) {
-    return stationText(call.caller, names) + " to " + stationText(call.callee, names) + ": " +
+    const auto end = [names](const std::optional<wire::Callsign>& sign, wire::StationHash station) {
+        return sign ? callsignText(*sign) : stationText(station, names);
+    };
+    return end(call.caller_sign, call.caller) + " to " + end(call.callee_sign, call.callee) + ": " +
            howText(call);
 }
 

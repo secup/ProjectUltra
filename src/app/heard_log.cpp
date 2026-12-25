@@ -1,8 +1,10 @@
 #include "app/heard_log.hpp"
 
 #include <cmath>
+#include <optional>
 #include <string_view>
 
+#include "app/contact_log.hpp"
 #include "app/monitor_words.hpp"
 #include "app/words.hpp"
 
@@ -31,10 +33,17 @@ std::string lineText(const HeardList& heard, const HeardList::Line& line) {
     return text + "\n";
 }
 
+// An end of a call, by the callsign its own frames proved.
+std::string endOf(const HeardList& heard, const std::optional<wire::Callsign>& sign,
+                  wire::StationHash station) {
+    return sign ? callsignText(*sign) : markedText(heard, station);
+}
+
 std::string callLines(const HeardList& heard, const HeardList::Call& call) {
     const monitor::CallRecord& record = call.record;
     std::string text = dateText(call.first) + " to " + clockText(call.last) + "  " +
-                       betweenText(heard, record.caller, record.callee) + ": " + howText(record) +
+                       endOf(heard, record.caller_sign, record.caller) + " to " +
+                       endOf(heard, record.callee_sign, record.callee) + ": " + howText(record) +
                        "\n";
     for (const monitor::StreamRecord& stream : record.streams)
         text += "    " + streamText(stream, heard.names()) + "\n";

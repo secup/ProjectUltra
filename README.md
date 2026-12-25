@@ -279,7 +279,7 @@ configuration of the same code; the narrow chirp is 2.2 s (session.md, Open).
 
 Gate: a three-station monitor test; file transfers with 500 ms VOX. Station ID, monitor mode
 (its reader is built and gated, late joins included, and listens live in the app, telling what
-is on the air and cannot be read; the recording reader and its window are left: [monitor.md](docs/design/monitor.md); Mac), VOX handling.
+is on the air and cannot be read; the recording reader is left: [monitor.md](docs/design/monitor.md); Mac), VOX handling.
 Whether the frequency is in use is written in rx
 ([rx.md](docs/design/rx.md#is-the-frequency-in-use); Mac), and the engine asks it before a call or a
 lone Ident ([engine.md](docs/design/engine.md#listening-first); Windows). Left of
