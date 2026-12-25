@@ -122,4 +122,12 @@ Placed place(Call& call, const PathKey& key, const wire::DataFrame& frame) {
     return placed;
 }
 
+void noteIdent(CallRecord& record, const wire::ControlFrame& frame) {
+    const auto* ident = std::get_if<wire::Ident>(&frame.body);
+    if (ident == nullptr) return;
+    const bool by_caller = record.caller == frame.from;
+    (by_caller ? record.caller_sign : record.callee_sign) = ident->station;
+    if (ident->peer) (by_caller ? record.callee_sign : record.caller_sign) = ident->peer;
+}
+
 }  // namespace ultra::monitor

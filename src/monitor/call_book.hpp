@@ -57,4 +57,7 @@ void noteEvidence(CallRecord& record, SampleTime at);
 // Places a DATA payload, opened under `key`, in its turn's stream; what it completed.
 Placed place(Call& call, const PathKey& key, const wire::DataFrame& frame);
 
+// The callsigns an identification among the call's frames gives.
+void noteIdent(CallRecord& record, const wire::ControlFrame& frame);
+
 }  // namespace ultra::monitor

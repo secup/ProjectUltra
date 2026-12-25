@@ -211,7 +211,8 @@ void Monitor::takeControl(Side& side, const rx::RxEvent& event, std::vector<Hear
     if (call != nullptr) {
         said.call = call->record.number;
         noteEvidence(call->record, event.evidence.end);
-        noteNames(call->record, *frame, held);
+        if (held) nameCallee(call->record, *held);
+        noteIdent(call->record, *frame);
     }
     said.what = ControlHeard{*frame};
     heard.push_back(said);
@@ -368,24 +369,18 @@ void Monitor::takeAck(Side& side, const rx::AckEvent& event, std::vector<Heard>&
         end(*call, CallEnd::Closed, said, heard);
 }
 
-void Monitor::end(Call& call, CallEnd how, Heard base, std::vector<Heard>& heard) {
+void Monitor::end(Call& call, CallEnd how, const Heard& by, std::vector<Heard>& heard) {
     if (call.record.end) return;
     call.record.end = how;
-    base.call = call.record.number;
-    base.from = call.record.caller;
-    base.to = call.record.callee;
-    base.what = CallEnded{how};
-    heard.push_back(std::move(base));
-}
-
-void Monitor::noteNames(CallRecord& record, const wire::ControlFrame& frame,
-                        const std::optional<PathKey>& held) {
-    if (held) nameCallee(record, *held);
-    const auto* ident = std::get_if<wire::Ident>(&frame.body);
-    if (ident == nullptr) return;
-    const bool by_caller = record.caller == frame.from;
-    (by_caller ? record.caller_sign : record.callee_sign) = ident->station;
-    if (ident->peer) (by_caller ? record.callee_sign : record.caller_sign) = ident->peer;
+    heard.push_back({.at = by.at,
+                     .band = by.band,
+                     .call = call.record.number,
+                     .from = call.record.caller,
+                     .to = call.record.callee,
+                     .proven = by.proven,
+                     .snr_db = by.snr_db,
+                     .cfo_hz = by.cfo_hz,
+                     .what = CallEnded{how}});
 }
 
 // The callee's key is its callsign's: proven by a checksum, it proves the remembered callsign.

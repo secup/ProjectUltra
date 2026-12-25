@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <span>
 #include <string_view>
 #include <utility>
 
@@ -120,8 +121,9 @@ std::optional<Command> readCommand(const std::string& line) {
     if (command.words.empty()) return std::nullopt;
     const std::string name = std::move(command.words.front());
     command.words.erase(command.words.begin());
-    const auto* const form = std::ranges::find(kForms, name, &Form::name);
-    if (form == kForms.end() || !form->fits(command.words)) return std::nullopt;
+    const std::span forms(kForms);
+    const auto form = std::ranges::find(forms, name, &Form::name);
+    if (form == forms.end() || !form->fits(command.words)) return std::nullopt;
     command.verb = form->verb;
     command.notice = form->notice;
     if (form->verb == Verb::Bandwidth) command.words.push_back(name.substr(2));

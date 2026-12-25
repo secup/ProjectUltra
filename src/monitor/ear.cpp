@@ -1,6 +1,7 @@
 #include "monitor/ear.hpp"
 
 #include <algorithm>
+#include <span>
 #include <utility>
 
 #include "engine/data_geometry.hpp"
@@ -27,8 +28,8 @@ rx::Expectation anyone(Band band, BlockJudge& judge) {
         expected.other_bursts.push_back(engine::burstExpectation(band, rung));
     expected.burst = expected.down_up_burst = expected.other_bursts.front();
     // The members' places are every OFDM rung's alike; the settled rung only sizes the reader.
-    const auto* rung =
-        std::ranges::find_if(kOfdmRungCodes, [band](RungCode r) { return carries(band, r); });
+    const std::span rungs(kOfdmRungCodes);
+    const auto rung = std::ranges::find_if(rungs, [band](RungCode r) { return carries(band, r); });
     expected.ofdm_burst = engine::ofdmBurstExpectation(band, *rung, sync::ChirpOrder::UpDown,
                                                        wire::kEveryStation, nullptr);
     expected.ofdm_burst->order.reset();

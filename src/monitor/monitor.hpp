@@ -93,9 +93,7 @@ class Monitor {
                  Heard base, std::vector<Heard>& heard);
     // The blocks set aside that a key now held opens.
     void openLate(Side& side, std::vector<Heard>& heard);
-    void end(Call& call, CallEnd how, Heard base, std::vector<Heard>& heard);
-    void noteNames(CallRecord& record, const wire::ControlFrame& frame,
-                   const std::optional<PathKey>& held);
+    void end(Call& call, CallEnd how, const Heard& by, std::vector<Heard>& heard);
     void nameCallee(CallRecord& record, const PathKey& key) const;
 
     KeyRing keys_;
