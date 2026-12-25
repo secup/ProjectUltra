@@ -4,6 +4,8 @@ A half-duplex HF data modem for SSB radios, rebuilt from an empty tree with one 
 thing. `docs/SPEC.md` is the contract: scope, standards, architecture, proof rules, build order
 and the targets v2 must meet before it replaces v1 (branch `main`).
 
+The source is under the MIT licence (`LICENSE`); the libraries in `thirdparty` keep their own.
+
 ## Build and test
 
 ```sh
