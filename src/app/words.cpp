@@ -46,7 +46,7 @@ const char* whenCalled(session::Answering answering) {
 }
 
 // A signal with no frequency of its own.
-const char* signalText(rx::ChannelSignal kind) {
+const char* kindText(rx::ChannelSignal kind) {
     switch (kind) {
         case rx::ChannelSignal::Ofdm:
         case rx::ChannelSignal::Spread:
@@ -94,16 +94,18 @@ Headline headlineOf(const StationSnapshot& snapshot, session::Answering answerin
     return {StationState::Listening, "Listening", detail};
 }
 
+std::string signalText(const rx::HeardSignal& signal) {
+    if (!signal.frequency_hz) return kindText(signal.kind);
+    std::string text = numberText(*signal.frequency_hz, 0) + " Hz";
+    if (signal.over_noise_db)
+        text += ", " + numberText(*signal.over_noise_db, 0) + " dB over the noise";
+    return text;
+}
+
 std::string heardText(const rx::ChannelReading& reading) {
     if (reading.use == rx::ChannelUse::Clear) return "nothing heard";
     if (reading.use == rx::ChannelUse::Unknown) return {};
-    std::string text = "in use";
-    if (!reading.signal) return text;
-    if (!reading.signal->frequency_hz) return text + ", " + signalText(reading.signal->kind);
-    text += ", " + numberText(*reading.signal->frequency_hz, 0) + " Hz";
-    if (reading.signal->over_noise_db)
-        text += ", " + numberText(*reading.signal->over_noise_db, 0) + " dB over the noise";
-    return text;
+    return reading.signal ? "in use, " + signalText(*reading.signal) : "in use";
 }
 
 std::string waitingText(const StationSnapshot& snapshot) {

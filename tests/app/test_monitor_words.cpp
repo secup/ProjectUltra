@@ -67,4 +67,19 @@ ULTRA_TEST(whatWasHeardOfAStreamIsToldInFull) {
           "VE2ABC sent 6026 bytes: 4396 bytes heard (72 %), 1 gap, 0 items whole");
 }
 
+ULTRA_TEST(whatIsOnTheAirIsSaid) {
+    monitor::OnAir air;
+    CHECK(airText(air).empty());
+    air.channel.use = rx::ChannelUse::Clear;
+    CHECK(airText(air) == "nothing heard");
+    air.channel.use = rx::ChannelUse::Busy;
+    air.channel.signal = rx::HeardSignal{
+        .kind = rx::ChannelSignal::Line, .frequency_hz = 1450.0, .over_noise_db = 12.0};
+    CHECK(airText(air) == "in use, 1450 Hz, 12 dB over the noise");
+    air.unread_for = samplesFromMs(8000);
+    CHECK(airText(air) == "on the air for 8 s, not readable: 1450 Hz, 12 dB over the noise");
+    air.reading = true;
+    CHECK(airText(air) == "receiving");
+}
+
 }  // namespace ultra::app

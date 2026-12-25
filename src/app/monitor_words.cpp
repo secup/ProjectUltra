@@ -56,6 +56,12 @@ std::string itemText(const monitor::ItemRead& read) {
     return "file " + shown + ", " + sizeText(item.bytes.size());
 }
 
+std::string unreadText(SampleTime samples, const std::optional<rx::HeardSignal>& signal) {
+    const std::string text =
+        "on the air for " + numberText(secondsFromSamples(samples), 0) + " s, not readable";
+    return signal ? text + ": " + signalText(*signal) : text;
+}
+
 std::string whatText(const monitor::Heard& heard) {
     struct Words {
         bool proven;
@@ -82,6 +88,9 @@ std::string whatText(const monitor::Heard& heard) {
             if (what.type == link::ContentType::Message) return "that was a message";
             return "that was the file " + summaryText(what, {}, kShownBytes);
         }
+        std::string operator()(const monitor::NotReadable& w) const {
+            return unreadText(w.samples, w.signal);
+        }
         std::string operator()(const monitor::CallEnded& w) const {
             return "call " + endText(w.how);
         }
@@ -104,6 +113,12 @@ std::string heardText(const monitor::Heard& heard, std::span<const wire::Callsig
     std::string what = whatText(heard);
     if (heard.from == wire::kNoStation) return what;
     return stationText(heard.from, names) + " to " + stationText(heard.to, names) + ": " + what;
+}
+
+std::string airText(const monitor::OnAir& air) {
+    if (air.reading) return "receiving";
+    if (air.unread_for != 0) return unreadText(air.unread_for, air.channel.signal);
+    return heardText(air.channel);
 }
 
 std::string callText(const monitor::CallRecord& call, std::span<const wire::Callsign> names) {

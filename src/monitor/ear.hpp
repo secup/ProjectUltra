@@ -41,6 +41,7 @@ class Ear {
               std::vector<rx::AckEvent>& acks);
     // Every frame that starts before it had its events.
     SampleTime decidedThrough() const { return receiver_.decidedThrough(); }
+    bool frameUnderWay() const { return receiver_.frameUnderWay(0); }
     std::vector<std::vector<std::uint8_t>> takeSettled() { return judge_.takeSettled(); }
 
     // DATA from `sender` in a burst whose chirp starts at `start`: another sender's sound card is

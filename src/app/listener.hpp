@@ -38,6 +38,7 @@ class Listener final : public audio::CardCallback {
         std::vector<monitor::Heard> heard;
         std::vector<monitor::CallRecord> calls;
         std::vector<wire::Callsign> names;  // all it remembers; empty: nothing was told
+        monitor::OnAir air;                 // as of the audio read last
     };
     // One frontend thread, regularly: what is told waits for it. Never holds up the card.
     Told look();
@@ -58,7 +59,7 @@ class Listener final : public audio::CardCallback {
     void queue(std::span<const float> heard);
     void run();
     void readQueued();
-    void read(std::span<const float> audio);
+    void read(std::span<const float> audio, bool received);
     void tell();
 
     HeardTap tap_;

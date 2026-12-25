@@ -14,6 +14,7 @@
 
 #include "base/band.hpp"
 #include "base/sample_time.hpp"
+#include "monitor/air_watch.hpp"
 #include "monitor/block_judge.hpp"
 #include "monitor/call_book.hpp"
 #include "monitor/ear.hpp"
@@ -29,7 +30,11 @@ class Monitor {
     Monitor();
 
     // The next received audio at 48 kHz; appends what it told to `heard`.
-    void push(std::span<const float> audio, std::vector<Heard>& heard);
+    void push(std::span<const float> audio, std::vector<Heard>& heard) { push(audio, true, heard); }
+    // Quiet in the place of audio that was lost.
+    void pushLost(std::span<const float> quiet, std::vector<Heard>& heard) {
+        push(quiet, false, heard);
+    }
     // The stream ended: hears quiet until all of it is decided, and ends a key's search (seconds).
     void finish(std::vector<Heard>& heard);
 
@@ -38,6 +43,7 @@ class Monitor {
     // Those and every one learned since, the least recently heard first.
     std::span<const Names::Name> names() const { return keys_.names().all(); }
 
+    OnAir air() const { return air_.air(); }
     // The calls, in the order they were first heard.
     const std::deque<Call>& calls() const { return book_.calls(); }
 
@@ -63,7 +69,9 @@ class Monitor {
         double cfo_hz;
     };
 
-    void step(std::span<const float> audio, std::vector<Heard>& heard);
+    void push(std::span<const float> audio, bool received, std::vector<Heard>& heard);
+    void step(std::span<const float> audio, bool received, std::vector<Heard>& heard);
+    static void tellUnread(const std::optional<NotReadable>& ended, std::vector<Heard>& heard);
     // What waits for a whole step of the receivers, however the audio is cut.
     void endStep(std::vector<Heard>& heard);
     void seekKey(Side& side, std::uint32_t data_key, std::vector<Heard>& heard);
@@ -95,6 +103,7 @@ class Monitor {
     CalleeSearch callees_;
     CallBook book_;
     std::array<Side, kBands.size()> sides_;
+    AirWatch air_;
     std::vector<SenderCfo> cfos_;  // the latest heard last
     SampleTime now_ = 0;
     std::vector<rx::RxEvent> frames_;

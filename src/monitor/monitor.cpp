@@ -45,18 +45,19 @@ Monitor::Monitor() {
 
 // The receivers decide in steps of the stream, and a key one frame shows opens the next: every step
 // is handled before the one after it, however much audio came at once.
-void Monitor::push(std::span<const float> audio, std::vector<Heard>& heard) {
+void Monitor::push(std::span<const float> audio, bool received, std::vector<Heard>& heard) {
     constexpr SampleTime kStep = rx::RobustReceiver::kStepSamples;
     while (!audio.empty()) {
         const auto left = static_cast<std::size_t>(kStep - now_ % kStep);
         const std::span<const float> piece = audio.first(std::min(left, audio.size()));
-        step(piece, heard);
+        step(piece, received, heard);
         audio = audio.subspan(piece.size());
     }
 }
 
-void Monitor::step(std::span<const float> audio, std::vector<Heard>& heard) {
+void Monitor::step(std::span<const float> audio, bool received, std::vector<Heard>& heard) {
     now_ += static_cast<SampleTime>(audio.size());
+    air_.push(audio, received);
     for (Side& side : sides_) {
         frames_.clear();
         acks_.clear();
@@ -68,7 +69,20 @@ void Monitor::step(std::span<const float> audio, std::vector<Heard>& heard) {
     if (now_ % rx::RobustReceiver::kStepSamples == 0) endStep(heard);
 }
 
+void Monitor::tellUnread(const std::optional<NotReadable>& ended, std::vector<Heard>& heard) {
+    if (!ended) return;
+    Heard told = toldAt(ended->start, Band::Wide);
+    told.what = *ended;
+    heard.push_back(std::move(told));
+}
+
 void Monitor::endStep(std::vector<Heard>& heard) {
+    const bool reading =
+        std::ranges::any_of(sides_, [](const Side& s) { return s.ear->frameUnderWay(); });
+    SampleTime decided = now_;
+    for (const Side& side : sides_)
+        decided = std::min(decided, side.ear->decidedThrough());
+    tellUnread(air_.step(now_, decided, reading), heard);
     if (callees_.busy()) tryCallees(heard);
     // A frame begun in time may still be read: only what the receiver has decided is silence.
     for (const Side& side : sides_) {
@@ -84,7 +98,8 @@ void Monitor::finish(std::vector<Heard>& heard) {
     const SampleTime end = now_;
     while (
         std::ranges::any_of(sides_, [end](const Side& s) { return s.ear->decidedThrough() < end; }))
-        push(quiet, heard);
+        pushLost(quiet, heard);
+    tellUnread(air_.finish(), heard);
     while (callees_.busy())
         tryCallees(heard);
 }

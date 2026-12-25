@@ -71,16 +71,23 @@ void Listener::readQueued() {
         SampleTime missing = block.start - read_.load(std::memory_order_relaxed);
         while (missing > 0 && !stop_.load(std::memory_order_acquire)) {
             const auto part = std::min(kSilence.size(), static_cast<std::size_t>(missing));
-            read(std::span(kSilence).first(part));
+            read(std::span(kSilence).first(part), false);
             missing -= static_cast<SampleTime>(part);
         }
-        read(std::span(block.audio).first(block.samples));
+        read(std::span(block.audio).first(block.samples), true);
     }
 }
 
-void Listener::read(std::span<const float> audio) {
-    monitor_.push(audio, heard_);
+void Listener::read(std::span<const float> audio, bool received) {
+    if (received)
+        monitor_.push(audio, heard_);
+    else
+        monitor_.pushLost(audio, heard_);
     if (!heard_.empty()) tell();
+    {
+        const std::scoped_lock lock(mutex_);
+        told_.air = monitor_.air();
+    }
     read_.fetch_add(static_cast<SampleTime>(audio.size()), std::memory_order_release);
 }
 
@@ -102,7 +109,10 @@ void Listener::tell() {
 
 Listener::Told Listener::look() {
     const std::scoped_lock lock(mutex_);
-    return std::exchange(told_, {});
+    const monitor::OnAir air = told_.air;
+    Told told = std::exchange(told_, {});
+    told_.air = air;
+    return told;
 }
 
 }  // namespace ultra::app

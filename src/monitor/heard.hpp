@@ -14,6 +14,7 @@
 #include "base/sample_time.hpp"
 #include "link/file_stream.hpp"
 #include "link/item_search.hpp"
+#include "rx/channel_sense.hpp"
 #include "wire/ack_word.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/data_frame.hpp"
@@ -55,6 +56,14 @@ struct ItemDescribed {
     std::uint16_t turn;
 };
 
+// A signal the frequency's sensor heard for longer than any part of a call goes without a frame,
+// and nothing of it was read: another mode, a voice, or a call too weak.
+struct NotReadable {
+    SampleTime start;
+    SampleTime samples;
+    std::optional<rx::HeardSignal> signal;  // the latest sign of it
+};
+
 enum class CallEnd : std::uint8_t {
     Disconnected,  // its Disconnect was heard
     Closed,        // the receiving station closed it in its ACK
@@ -78,6 +87,13 @@ struct StreamRecord {
     bool whole() const { return total && held >= *total; }
 };
 
+// What is on the air at this moment.
+struct OnAir {
+    bool reading = false;  // a frame is under way
+    rx::ChannelReading channel{};
+    SampleTime unread_for = 0;  // how long a signal has gone on that cannot be read; 0: none
+};
+
 using CallNumber = std::uint32_t;  // from 1, in the order the calls were first heard
 inline constexpr CallNumber kNoCall = 0;
 
@@ -93,7 +109,7 @@ struct Heard {
     double snr_db;  // PEP over the noise in 3 kHz; NaN where not measured
     double cfo_hz;  // the sender's signal arrives this far up
     std::variant<ControlHeard, BurstHeard, DataHeard, Unread, AckHeard, ItemRead, ItemDescribed,
-                 CallEnded>
+                 CallEnded, NotReadable>
         what;
 };
 

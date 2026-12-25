@@ -33,6 +33,8 @@ struct Headline {
 
 Headline headlineOf(const StationSnapshot& snapshot, session::Answering answering);
 
+// "1450 Hz, 12 dB over the noise", or what fills the band: "a voice or keying".
+std::string signalText(const rx::HeardSignal& signal);
 // "in use, 1450 Hz, 12 dB over the noise", or that nothing is heard, which never means that the
 // frequency is free; empty before there is a verdict.
 std::string heardText(const rx::ChannelReading& reading);

@@ -17,6 +17,10 @@ std::string stationText(wire::StationHash station, std::span<const wire::Callsig
 // and is cut to what a line holds.
 std::string heardText(const monitor::Heard& heard, std::span<const wire::Callsign> names);
 
+// What is on the air now: "receiving", "on the air for 8 s, not readable: 1450 Hz, 12 dB over the
+// noise", or the sensor's word (heardText); empty before there is one.
+std::string airText(const monitor::OnAir& air);
+
 // A call and how it went: "VE2ABC to W1AW: 17 frames read, 1 missed, ended by its Disconnect".
 std::string callText(const monitor::CallRecord& call, std::span<const wire::Callsign> names);
 // What of a stream was heard: "VE2ABC sent 6026 bytes: 4396 heard (73 %), 1 gap, 0 items whole".
