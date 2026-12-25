@@ -19,7 +19,7 @@ namespace ultra::rig {
 inline constexpr std::chrono::milliseconds kAnswer{400};
 // The same while connecting: Hamlib asks a network radio three things before it gives a silent one
 // up. The first connection, made before the radio is used, is given longer.
-inline constexpr std::chrono::milliseconds kAnswerConnecting{250};
+inline constexpr std::chrono::milliseconds kAnswerConnecting{200};
 inline constexpr std::chrono::milliseconds kAnswerAtFirst{1000};
 // What Hamlib sleeps as it closes a connection, and some more.
 inline constexpr std::chrono::milliseconds kClosing{220};
@@ -43,6 +43,8 @@ class HamlibLink {
     // Each false or none when the command failed: error() says why. A failure that leaves the
     // connection of no more use closes it.
     bool key(bool keyed);
+    // Whether the radio says it transmits; a driver that cannot ask says no.
+    std::optional<bool> transmitting();
     std::optional<std::int64_t> frequencyHz();
     std::optional<std::string> mode();
     bool setFrequency(std::int64_t hz);
@@ -56,14 +58,14 @@ class HamlibLink {
 
    private:
     struct Handle;
-    HamlibLink(RadioConfig config, RadioPort port);
+    HamlibLink(RadioConfig config, const RadioModel& model);
     bool configure(std::chrono::milliseconds answer);
     bool reach();
     bool settle(int code);
     std::string saidOf(int code) const;
 
     RadioConfig config_;
-    RadioPort port_;
+    const RadioModel& model_;
     std::string path_;  // what Hamlib opens
     std::shared_ptr<const audio::TcpClient::Addresses> at_;
     std::unique_ptr<Handle> rig_;

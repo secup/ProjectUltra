@@ -4,6 +4,7 @@
 // one lock and one clock. The commands themselves run outside it.
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -18,7 +19,14 @@
 namespace ultra::rig {
 
 struct RadioStep {
-    enum class Kind : std::uint8_t { Connect, ReadFrequency, ReadMode, SetFrequency, SetMode };
+    enum class Kind : std::uint8_t {
+        Connect,
+        ReadPtt,
+        ReadFrequency,
+        ReadMode,
+        SetFrequency,
+        SetMode
+    };
     Kind kind = Kind::Connect;
     std::int64_t frequency_hz = 0;  // SetFrequency's
     std::string mode{};             // SetMode's
@@ -32,12 +40,16 @@ struct RadioAnswer {
     std::string error{};
     std::optional<std::int64_t> frequency_hz{};
     std::optional<std::string> mode{};
+    std::optional<bool> transmitting{};
 };
 
 struct Radio::Desk {
     using Clock = std::chrono::steady_clock;
     // `keys`: the connection is what keys the radio.
-    Desk(std::function<RadioUse()> rule, bool keys) : use_(std::move(rule)), keys_radio_(keys) {}
+    Desk(std::function<RadioUse()> rule, bool keys, std::string warning)
+        : use_(std::move(rule)), keys_radio_(keys) {
+        known_.warning = std::move(warning);
+    }
 
     // PttLine's thread: the command to send now, if any; answer() must follow it.
     std::optional<RadioStep> next(Clock::time_point now);
@@ -62,7 +74,8 @@ struct Radio::Desk {
     bool under_way_ = false;        // a step is out
     bool operators_ = false;        // and it is the operator's
     bool refused_ = false;          // the operator's last wish: said until the next one
-    bool mode_next_ = false;        // the reads by themselves alternate
+    std::size_t read_next_ = 0;     // the reads by themselves take turns
+    int on_air_ = 0;                // readings in a row of a released radio that transmits
     RadioState known_;
     std::optional<Clock::time_point> read_at_;  // the frequency's last reading
     Clock::time_point look_at_{};               // nothing to decide before it

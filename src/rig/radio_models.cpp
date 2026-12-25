@@ -1,6 +1,7 @@
 #include "rig/radio_models.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <hamlib/rig.h>
 #include <string>
@@ -30,6 +31,11 @@ std::string textOf(rig_model_t model, rig_caps_cptr_e which) {
     return text == nullptr ? std::string() : std::string(text);
 }
 
+bool keysByCat(rig_model_t model) {
+    const auto type = rig_get_caps_int(model, RIG_CAPS_PTT_TYPE);
+    return type == RIG_PTT_RIG || type == RIG_PTT_RIG_MICDATA;
+}
+
 int takeModel(const rig_model_t model, rig_ptr_t into) {
     static_cast<std::vector<RadioModel>*>(into)->push_back(
         {.number = static_cast<int>(model),
@@ -37,7 +43,7 @@ int takeModel(const rig_model_t model, rig_ptr_t into) {
          .name = textOf(model, RIG_CAPS_MODEL_NAME_CPTR),
          .status = textOf(model, RIG_CAPS_STATUS_CPTR),
          .port = portOf(model),
-         .keys_by_cat = rig_get_caps_int(model, RIG_CAPS_PTT_TYPE) != RIG_PTT_NONE});
+         .keys_by_cat = keysByCat(model)});
     return 1;  // go on to the next
 }
 
@@ -63,6 +69,17 @@ std::vector<RadioModel> loadModels() {
 const std::vector<RadioModel>& radioModels() {
     static const std::vector<RadioModel> models = loadModels();
     return models;
+}
+
+bool holdsRts(const RadioModel& model) {
+    if (model.port != RadioPort::Serial) return false;
+    RIG* rig = rig_init(static_cast<rig_model_t>(model.number));
+    if (rig == nullptr) return false;
+    std::array<char, 128> how{};
+    const auto token = rig_token_lookup(rig, "serial_handshake");
+    const bool read = rig_get_conf2(rig, token, how.data(), static_cast<int>(how.size())) == RIG_OK;
+    (void)rig_cleanup(rig);
+    return read && std::string(how.data()) == "Hardware";
 }
 
 const RadioModel* findRadioModel(int number) {

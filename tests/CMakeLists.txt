@@ -119,6 +119,7 @@ foreach(module IN LISTS ULTRA_MODULE_ORDER)
 endforeach()
 
 if(TARGET test_rig)
+  target_link_libraries(test_rig PRIVATE ultra_hamlib)  # its own names for the settings
   ultra_ship_hamlib(test_rig)
 endif()
 

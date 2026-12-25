@@ -9,6 +9,10 @@
 #include <string>
 #include <utility>
 
+#include "rig/link_settings.hpp"
+#include "rig/radio_config.hpp"
+#include "rig/radio_models.hpp"
+
 namespace ultra::rig {
 
 namespace {
@@ -40,20 +44,6 @@ bool isRefusal(int code) {
     }
 }
 
-const char* pttTypeOf(RadioKeying keying) {
-    switch (keying) {
-        case RadioKeying::Cat:
-            return nullptr;  // the model's own
-        case RadioKeying::Rts:
-            return "RTS";
-        case RadioKeying::Dtr:
-            return "DTR";
-        case RadioKeying::Elsewhere:
-            return "None";
-    }
-    return nullptr;
-}
-
 bool ownsALine(RadioKeying keying) {
     return keying == RadioKeying::Rts || keying == RadioKeying::Dtr;
 }
@@ -66,6 +56,8 @@ std::string faultOf(const RadioConfig& config, const RadioModel* model) {
         return "Hamlib cannot key the " + name + " by CAT: choose RTS, DTR or VOX";
     if (ownsALine(config.keying) && model->port != RadioPort::Serial)
         return "the " + name + " has no serial port to key by";
+    if (config.keying == RadioKeying::Rts && holdsRts(*model))
+        return "the " + name + " uses RTS for its handshake: choose CAT or DTR";
     if (model->port == RadioPort::Serial && config.port.empty())
         return "no serial port is chosen for the " + name;
     return {};
@@ -86,8 +78,8 @@ struct HamlibLink::Handle {
     RIG* rig;
 };
 
-HamlibLink::HamlibLink(RadioConfig config, RadioPort port)
-    : config_(std::move(config)), port_(port), path_(config_.port) {}
+HamlibLink::HamlibLink(RadioConfig config, const RadioModel& model)
+    : config_(std::move(config)), model_(model), path_(config_.port) {}
 
 HamlibLink::~HamlibLink() = default;
 
@@ -95,7 +87,7 @@ std::unique_ptr<HamlibLink> HamlibLink::make(const RadioConfig& config, std::str
     const RadioModel* model = findRadioModel(config.model);
     error = faultOf(config, model);
     if (!error.empty()) return nullptr;
-    std::unique_ptr<HamlibLink> link(new HamlibLink(config, model->port));
+    std::unique_ptr<HamlibLink> link(new HamlibLink(config, *model));
     if (model->port == RadioPort::Network) {
         link->at_ = audio::TcpClient::find(config.host, config.tcp_port, error);
         if (!link->at_) return nullptr;
@@ -106,7 +98,7 @@ std::unique_ptr<HamlibLink> HamlibLink::make(const RadioConfig& config, std::str
 // Hamlib's own connect waits as long as the system does, a minute or more for a host that is off:
 // it is only sent where a connection was just accepted.
 bool HamlibLink::reach() {
-    if (port_ != RadioPort::Network) return true;
+    if (model_.port != RadioPort::Network) return true;
     const auto peer = audio::TcpClient::connect(*at_, kReach, error_);
     if (!peer) return false;
     const std::string host = peer->address();
@@ -116,19 +108,10 @@ bool HamlibLink::reach() {
 }
 
 bool HamlibLink::configure(std::chrono::milliseconds answer) {
-    RIG* rig = rig_->rig;
-    if (!path_.empty() && !confSet(rig, "rig_pathname", path_)) return false;
-    if (port_ == RadioPort::Serial && config_.baud > 0 &&
-        !confSet(rig, "serial_speed", std::to_string(config_.baud)))
-        return false;
-    const char* ptt = pttTypeOf(config_.keying);
-    if (ptt != nullptr && !confSet(rig, "ptt_type", ptt)) return false;
-    // A read that timed out is not repeated: earlier Hamlibs, without the setting, never did.
-    (void)confSet(rig, "timeout_retry", "0");
-    // No thread of Hamlib's own asks the radio anything, and no answer is an old one. In this
-    // order: the poll interval sets the cache's time too.
-    return setTimeout(rig, answer) && confSet(rig, "retry", "0") &&
-           confSet(rig, "poll_interval", "0") && confSet(rig, "cache_timeout", "0");
+    for (const LinkSetting& setting : linkSettings(config_, model_, path_))
+        if (!confSet(rig_->rig, setting.name.c_str(), setting.value) && setting.needed)
+            return false;
+    return setTimeout(rig_->rig, answer);
 }
 
 bool HamlibLink::open(std::chrono::milliseconds answer) {
@@ -188,13 +171,19 @@ std::string HamlibLink::saidOf(int code) const {
 bool HamlibLink::settle(int code) {
     answered_ = code == RIG_OK || isRefusal(code);
     error_ = code == RIG_OK ? std::string() : saidOf(code);
-    if (!answered_ && !(port_ == RadioPort::Serial && code == -RIG_ETIMEOUT)) close();
+    if (!answered_ && !(model_.port == RadioPort::Serial && code == -RIG_ETIMEOUT)) close();
     return code == RIG_OK;
 }
 
 bool HamlibLink::key(bool keyed) {
     return isOpen() &&
            settle(rig_set_ptt(rig_->rig, RIG_VFO_CURR, keyed ? RIG_PTT_ON : RIG_PTT_OFF));
+}
+
+std::optional<bool> HamlibLink::transmitting() {
+    ptt_t ptt = RIG_PTT_OFF;
+    if (!isOpen() || !settle(rig_get_ptt(rig_->rig, RIG_VFO_CURR, &ptt))) return std::nullopt;
+    return ptt != RIG_PTT_OFF;
 }
 
 std::optional<std::int64_t> HamlibLink::frequencyHz() {

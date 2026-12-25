@@ -149,7 +149,8 @@ std::string FakeRigctld::answerTo(const std::string& line) {
         keyed = key;
         return key && dies_at_key ? std::string() : kDone;
     }
-    reads += line == "f" || line == "m";
+    reads += line == "f" || line == "m" || line == "t";
+    if (line == "t") return keyed || stuck ? "1\n" : "0\n";
     if (line == "f") return std::to_string(hz.load()) + "\n";
     if (line == "m") return std::string(lsb ? "LSB" : "USB") + "\n2400\n";
     if (line == "v") return "VFOA\n";

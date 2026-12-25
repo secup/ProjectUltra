@@ -1,5 +1,6 @@
 #include "rig/radio_desk.hpp"
 
+#include <array>
 #include <chrono>
 #include <deque>
 #include <mutex>
@@ -17,6 +18,11 @@ constexpr std::chrono::milliseconds kConnectEvery{5000};
 constexpr std::chrono::milliseconds kHold{1000};
 
 using Kind = RadioStep::Kind;
+// The dial is what an operator watches.
+constexpr std::array kReadsInTurn{Kind::ReadPtt, Kind::ReadFrequency, Kind::ReadMode,
+                                  Kind::ReadFrequency};
+// One reading may still see a VOX radio's hang after the station's last sound.
+constexpr int kSureOnAir = 2;
 
 }  // namespace
 
@@ -55,8 +61,9 @@ std::optional<RadioStep> Radio::Desk::choose(RadioUse allowed, Clock::time_point
     }
     if (allowed != RadioUse::Free || now < read_due_) return std::nullopt;
     read_due_ = now + kReadEvery;
-    mode_next_ = !mode_next_;
-    return RadioStep{.kind = mode_next_ ? Kind::ReadMode : Kind::ReadFrequency};
+    const Kind kind = kReadsInTurn[read_next_];
+    read_next_ = (read_next_ + 1) % kReadsInTurn.size();
+    return RadioStep{.kind = kind};
 }
 
 void Radio::Desk::drop() {
@@ -74,6 +81,10 @@ void Radio::Desk::answer(const RadioStep& step, const RadioAnswer& got, Clock::t
         read_at_ = now;
     }
     if (got.mode) known_.mode = *got.mode;
+    if (got.transmitting) {
+        on_air_ = *got.transmitting ? on_air_ + 1 : 0;
+        known_.alarm = on_air_ >= kSureOnAir ? kStuckOnAir : "";
+    }
     const bool set = step.kind == Kind::SetFrequency || step.kind == Kind::SetMode;
     if (got.done) {
         // A read that follows a refused setting must not hide the refusal.

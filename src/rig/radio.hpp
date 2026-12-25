@@ -20,6 +20,8 @@ namespace ultra::rig {
 // Between two of the reads the radio is asked by itself, frequency and mode in turn.
 inline constexpr std::chrono::milliseconds kReadEvery{500};
 
+inline constexpr const char* kStuckOnAir = "The radio is transmitting. Unkey it by hand.";
+
 struct RadioState {
     bool connected = false;
     std::optional<std::int64_t> frequency_hz{};  // as last read
@@ -27,6 +29,9 @@ struct RadioState {
     std::optional<double> age_s{};               // since the frequency was read
     bool busy = false;                           // something the operator asked is under way
     std::string error{};                         // plain words, empty while all is well
+    // Not empty: the radio transmits though it was released. To be shown over everything else.
+    std::string alarm{};
+    std::string warning{};  // what this radio's settings ask of its own menu, as long as it is open
 };
 
 struct OpenedRadio;

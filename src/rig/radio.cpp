@@ -7,12 +7,15 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 
 #include "audio/ptt.hpp"
 #include "base/sample_time.hpp"
 #include "rig/hamlib_link.hpp"
+#include "rig/radio_config.hpp"
 #include "rig/radio_desk.hpp"
+#include "rig/radio_models.hpp"
 
 namespace ultra::rig {
 
@@ -31,6 +34,10 @@ RadioAnswer carryOut(HamlibLink& link, const RadioStep& step) {
     switch (step.kind) {
         case Kind::Connect:
             got.done = link.open(kAnswerConnecting);
+            break;
+        case Kind::ReadPtt:
+            got.transmitting = link.transmitting();
+            got.done = got.transmitting.has_value();
             break;
         case Kind::ReadFrequency:
             got.frequency_hz = link.frequencyHz();
@@ -51,6 +58,17 @@ RadioAnswer carryOut(HamlibLink& link, const RadioStep& step) {
     got.connected = link.isOpen();
     got.error = link.error();
     return got;
+}
+
+// Between the two looks at whether a radio just opened transmits: the line pulse of the opening is
+// over by then.
+constexpr std::chrono::milliseconds kSettles{300};
+
+std::string warningOf(const RadioConfig& config) {
+    const RadioModel* model = findRadioModel(config.model);
+    if (model == nullptr || !holdsRts(*model)) return {};
+    return "The " + model->name +
+           " uses RTS for its handshake, so RTS stays up: its menu must not key it by RTS.";
 }
 
 }  // namespace
@@ -98,7 +116,8 @@ RadioState Radio::state() const {
 }
 
 bool Radio::refresh() {
-    return desk_->ask({{.kind = Kind::ReadFrequency}, {.kind = Kind::ReadMode}});
+    return desk_->ask(
+        {{.kind = Kind::ReadPtt}, {.kind = Kind::ReadFrequency}, {.kind = Kind::ReadMode}});
 }
 
 bool Radio::tune(std::optional<std::int64_t> frequency_hz, const std::string& mode) {
@@ -124,12 +143,18 @@ std::optional<OpenedRadio> Radio::open(const RadioConfig& config, std::function<
         error = link->error();
         return std::nullopt;
     }
-    const std::shared_ptr<Radio> radio(new Radio(std::make_unique<Desk>(std::move(use), keys)));
+    const std::shared_ptr<Radio> radio(
+        new Radio(std::make_unique<Desk>(std::move(use), keys, warningOf(config))));
     radio->desk_->keyed(true, {});
-    for (const Kind kind : {Kind::ReadFrequency, Kind::ReadMode}) {
+    const auto read = [&](Kind kind) {
         const RadioStep step{.kind = kind};
         if (link->isOpen()) radio->desk_->answer(step, carryOut(*link, step), Clock::now());
-    }
+    };
+    read(Kind::ReadPtt);
+    read(Kind::ReadFrequency);
+    read(Kind::ReadMode);
+    std::this_thread::sleep_for(kSettles);
+    read(Kind::ReadPtt);
     return OpenedRadio{
         radio, std::make_unique<RadioSwitch>(radio, std::move(link), std::move(beside), keys)};
 }

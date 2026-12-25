@@ -26,11 +26,15 @@ struct RadioModel {
     std::string name;
     std::string status;  // how far Hamlib vouches for it: Stable, Beta, Alpha, Untested or Buggy
     RadioPort port = RadioPort::None;
-    bool keys_by_cat = false;
+    bool keys_by_cat = false;  // by a command: a few models key by a line of the port instead
 };
 
 // Every radio of this Hamlib, by maker and name.
 const std::vector<RadioModel>& radioModels();
+
+// Whether the radio's port moves RTS by itself, as a hardware handshake: nobody can hold it low,
+// nor key by it.
+bool holdsRts(const RadioModel& model);
 
 // None when this Hamlib does not know `number`.
 const RadioModel* findRadioModel(int number);

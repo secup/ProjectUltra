@@ -13,7 +13,8 @@ Hamlib is missing.
   - `keying`, an `audio::PttSwitch` for `PttLine`. Every command, reads included, runs on the line's
     thread. The connection closes with the line.
   - `radio`, for the frontend, from any thread: `state()` (connected, frequency, mode, the
-    reading's age, an error in plain words), `refresh()`, `tune(frequency, mode)`, `readyToCall()`.
+    reading's age, an error in plain words, `alarm`, `warning`), `refresh()`,
+    `tune(frequency, mode)`, `readyToCall()`.
 - **`rig/radio_config.hpp`:** the radio as its operator describes it. `RadioKeying`:
   - `Cat`: the radio's own PTT command;
   - `Rts`, `Dtr`: a line of the CAT port itself, which one program can open only once;
@@ -43,17 +44,18 @@ Hamlib's own connect has no time limit. `audio::TcpClient` connects first, withi
 address looked up at the start, and Hamlib is only sent where that was accepted. A new connection
 that took too long leaves the command to the line's next turn, 50 ms later.
 
-Measured on macOS against a fake rigctld (`noCommandTakesASecond`), and the same within 30 ms
-against Hamlib's own with its process stopped:
+Measured against a fake rigctld (`noCommandTakesASecond`); on macOS Hamlib's own with its process
+stopped agrees within 30 ms. The Windows machine was under load, and before `kAnswerConnecting` went
+from 250 to 200 ms:
 
-| The other end | Time |
-| --- | --- |
-| Answers at once | under 1 ms |
-| Takes the command, never answers | 0.62 s: 0.4 s, and Hamlib sleeps 0.2 s as it closes |
-| Accepts the new connection, never answers | 0.88 s |
-| Dies in mid command | 0.21 s |
-| Is gone | under 1 ms |
-| Is back: connecting and the release | 0.17 s |
+| The other end | macOS | Windows |
+| --- | --- | --- |
+| Answers at once | under 1 ms | under 1 ms |
+| Takes the command, never answers | 0.62 s: 0.4 s, and Hamlib sleeps 0.2 s as it closes | 0.64 s |
+| Accepts the new connection, never answers | 0.74 s | 0.90 s, 0.75 s expected now |
+| Dies in mid command | 0.22 s | 0.22 s |
+| Is gone, the connection closed | under 1 ms | 0.31 s: a closed port is not refused at once |
+| Is back: connecting and the release | 0.17 s | 0.17 s |
 
 **A mode counts as set once it is read back.** Hamlib reports success without sending it when a
 rigctld's mode lock is on, and may do so when the rigctld does not know the lock command, since it
@@ -63,11 +65,39 @@ that does not know the lock. Hamlib asks nine or ten things for one mode, so a n
 takes 100 ms an answer needs 0.96 s, and a slower one more than a second. It happens only on the
 operator's wish.
 
-**Not bounded by this:** a new connection asks about six things in turn, 250 ms each at most. A
-rigctld that answers each in over 150 ms takes up to 1.6 s to connect again. That happens only
+**Not bounded by this:** a new connection asks about six things in turn, 200 ms each at most. A
+rigctld that answers each in over 150 ms takes up to 1.3 s to connect again. That happens only
 after a failure, with the warning already standing, and the release follows. A serial radio's
 backend may send several commands for one, each with its own timeout: `PttFault::CommandHangs` is
 the net under both.
+
+## The lines of the CAT port
+
+Hamlib raises DTR and RTS as it opens a serial port (Windows: its `FillDCB`; elsewhere the driver
+does) and lowers only a line that is its PTT. Many radios' menus can key by either line, and such a
+radio would transmit from the moment of connecting, with no CAT release to end it. So `linkSettings`
+holds every line that does not key: low, or high by `cat_lines` for an interface that takes its
+power from them (`kCatLinesHelp` is the setting's text). One line cannot be held: RTS of a radio
+with hardware handshake, 54 of Hamlib's models, the FT-891 and FT-991 among them. Hamlib refuses the
+setting there, and `RadioState::warning` says that its menu must not key by RTS.
+
+**The pulse at opening** cannot be avoided from outside. Hamlib sleeps 50 ms between opening the
+port and setting the lines, and 100 ms more before it lowers one that is its PTT: a line is up for
+50 ms at least, the PTT line for 150 ms, at every connection. Holding the port first does not help:
+Windows lets nobody else open it then, and Linux raises the lines again at a second opening and at
+the change of speed. On closing, the lines stay as they were last set.
+
+**The alarm** catches a stuck transmitter whatever its cause: at the opening and in turn with the
+other reads the radio is asked whether it transmits, always after it was released. Two readings in a
+row, since a VOX radio may still hang, set `RadioState::alarm`, which a frontend shows over all
+else. A driver that cannot ask says that it does not transmit.
+
+**Before the first connection** the operator:
+
+1. sets the radio's USB SEND or PC KEYING menu to off, or to the line the settings name;
+2. connects a dummy load, or turns the power to its least;
+3. connects, and sees that the radio stays in receive;
+4. only then keys the test transmission.
 
 ## When the radio is asked
 
@@ -103,6 +133,8 @@ measured.
   the radio released, but a key-up due then waits without a warning.
 - A rigctld whose radio has no PTT command still answers that it keyed it. Only a test
   transmission shows that.
+- On Windows Hamlib's port settings keep DTR raised: a driver that sets the port up again while it
+  is open may raise it for that moment.
 - The radio is keyed with Hamlib's plain PTT. Some radios then take the microphone and not the rear
   input unless they are in a data mode.
 - Hamlib ignores SIGPIPE for the whole process once it has opened a network radio.
@@ -115,5 +147,6 @@ a program. macOS and Linux link the system's.
 
 ## Tests
 
-Hamlib's dummy radio, and a fake rigctld that answers, is slow, is silent, refuses, dies while keyed
-and comes back. No test opens a serial port.
+Hamlib's dummy radio, and a fake rigctld that answers, is slow, is silent, refuses, dies while
+keyed, transmits by itself and comes back. The lines are tested as what Hamlib is told, on every
+serial model of its list. No test opens a serial port, so no test has seen a line move.

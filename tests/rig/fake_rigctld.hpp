@@ -27,9 +27,10 @@ class FakeRigctld {
     std::atomic<bool> mode_locked{false};  // says so, as rigctld does
     std::atomic<bool> knows_lock{true};    // or has no such command
     std::atomic<int> delay_ms{0};          // before every answer
+    std::atomic<bool> stuck{false};        // it transmits, whatever it is told
     std::atomic<bool> keyed{false};        // the radio, as last told
     std::atomic<int> key_commands{0};
-    std::atomic<int> reads{0};  // of the frequency and the mode, after opening too
+    std::atomic<int> reads{0};  // of PTT, frequency and mode
     std::atomic<std::int64_t> hz{7'074'000};
     std::atomic<bool> lsb{false};
 

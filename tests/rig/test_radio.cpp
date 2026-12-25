@@ -300,7 +300,7 @@ ULTRA_TEST(theRadioIsAskedOnlyWhenTheStationLeavesIt) {
     net.use = RadioUse::Operator;
     CHECK(quiet_for(1'200));
     CHECK(net.radio().refresh());
-    CHECK(until([&] { return rigctld.reads == at_first + 2; }) && quiet_for(1'200));
+    CHECK(until([&] { return rigctld.reads == at_first + 3; }) && quiet_for(1'200));
     net.use = RadioUse::Free;
     rigctld.hz = 7'050'000;
     CHECK(until([&] { return net.radio().state().frequency_hz == 7'050'000; }));
@@ -321,6 +321,29 @@ ULTRA_TEST(aWishTheStationCutsShortIsDroppedAndSaid) {
     net.keying().rest();
     const RadioState now = net.radio().state();
     CHECK(rigctld.hz == 3'590'000 && !rigctld.lsb && !now.busy && !now.error.empty());
+}
+
+// Whatever keys it: a line held up, its own menu, a stuck relay.
+ULTRA_TEST(aRadioThatTransmitsThoughReleasedRaisesTheAlarm) {
+    FakeRigctld rigctld;
+    rigctld.stuck = true;
+    const Opened net(rigctldAt(rigctld.port()), RadioUse::Operator);
+    CHECK(static_cast<bool>(net));
+    if (!net) return;
+    CHECK(net.radio().state().alarm == kStuckOnAir);
+    const auto read = [&net] {
+        CHECK(net.radio().refresh());
+        while (net.radio().state().busy)
+            net.keying().rest();
+    };
+    rigctld.stuck = false;
+    read();
+    CHECK(net.radio().state().alarm.empty());
+    rigctld.stuck = true;
+    read();
+    CHECK(net.radio().state().alarm.empty());  // once may be a VOX radio's hang
+    read();
+    CHECK(net.radio().state().alarm == kStuckOnAir);
 }
 
 // Beside VOX, or a key line on another port, CAT only asks, and its loss is not the keying's.
