@@ -142,6 +142,8 @@ ULTRA_TEST(aReleaseNeverTakenWarnsUntilTheOperatorSaysSo) {
 ULTRA_TEST(aRadioThatFallsSilentIsShownWithItsLastFrequency) {
     CatStation on;
     CHECK(on.turnOn());
+    // The releases of the opening and of the line's start: one left unanswered raises the alarm.
+    CHECK(within(5.0, [&on] { return on.rigctld.key_commands == 2; }));
     on.rigctld.silent = true;
     CHECK(within(20.0, [&on] {
         on.station.update();
