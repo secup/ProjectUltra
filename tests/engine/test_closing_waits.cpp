@@ -8,6 +8,7 @@
 
 #include "base/band.hpp"
 #include "check.hpp"
+#include "engine/idle_listening.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
 #include "session/call_control.hpp"
@@ -130,23 +131,26 @@ ULTRA_TEST(aHangUpBehindAGrantRefusesThePeersItems) {
     CHECK(p.b.failed_why.size() == 1 && simultaneous(p.a, p.b) == 0);
 }
 
-// A lost Disconnect: the held one answers the next Grant, as ever.
+// A lost Disconnect: the held one answers the next Grant, as ever. That Grant also ends the wait
+// for the holder's Ident, which is still on when the Disconnect went as late as it may.
 ULTRA_TEST(aMissedEarlyDisconnectGoesAgainBehindTheNextGrant) {
-    Pair p(Band::Wide, 0);
-    p.idleCall();
-    p.pass(60.0);
-    p.a.deaf_to_peer = true;
-    CHECK(p.b.core.hangUp());
-    CHECK(p.until(
-        30.0, [&] { return p.b.controls_sent.back().control == session::ControlJob::Disconnect; }));
-    p.a.deaf_to_peer = false;
-    CHECK(p.until(120.0, [&] { return p.a.saw(Kind::Disconnected); }));
-    CHECK(p.until(60.0, [&] { return p.a.core.settled() && p.b.core.settled(); }));
-    CHECK(simultaneous(p.a, p.b) == 0);
+    for (const double wait : {60.0, 28.0}) {
+        Pair p(Band::Wide, 0);
+        p.idleCall();
+        p.pass(wait);
+        p.a.deaf_to_peer = true;
+        CHECK(p.b.core.hangUp());
+        CHECK(p.until(30.0, [&] {
+            return p.b.controls_sent.back().control == session::ControlJob::Disconnect;
+        }));
+        p.a.deaf_to_peer = false;
+        CHECK(p.until(120.0, [&] { return p.a.saw(Kind::Disconnected); }));
+        CHECK(p.until(60.0, [&] { return p.a.core.settled() && p.b.core.settled(); }));
+        CHECK(simultaneous(p.a, p.b) == 0);
+    }
 }
 
-// Both ends count the idle time from the answer to the last burst. Counted from the burst's start,
-// the receiver of a long one would hang up into the holder's poll.
+// Both ends know when the holder polls, whatever content the call had and however long it took.
 ULTRA_TEST(anEarlyDisconnectAfterABurstKeepsOffThePoll) {
     for (const double level : {kQuiet, 0.85})
         for (const double wait : {4.0, 6.0, 8.0, 10.0, 12.0}) {
@@ -178,6 +182,94 @@ ULTRA_TEST(anEarlyDisconnectKeepsOffTheGrantsNextAttempt) {
         CHECK(within(p.seconds(200.0, [&] { return p.a.saw(Kind::Disconnected); }), 25.0));
         CHECK(simultaneous(p.a, p.b) == 0);
     }
+}
+
+// The caller missed the first ConnectAck and took a repeated one: its clock started later than the
+// callee's, its turns did not.
+ULTRA_TEST(aRepeatedConnectAckLeavesThePollsKnown) {
+    for (const Band band : kBands)
+        for (const double wait : {9.0, 13.0, 17.0}) {
+            Pair p(band, 0);
+            CHECK(p.a.core.call(callsignOf("W1AW"), 1, true));
+            p.a.deaf_to_peer = true;
+            CHECK(p.until(90.0, [&] { return p.b.sent == 1; }));
+            p.a.deaf_to_peer = false;
+            CHECK(p.until(200.0, [&] { return Pair::emptiesOf(p.b) == 1; }));
+            p.pass(wait);
+            CHECK(p.b.core.hangUp());
+            CHECK(within(p.seconds(400.0, [&] { return p.a.saw(Kind::Disconnected); }), 30.0));
+            CHECK(simultaneous(p.a, p.b) == 0);
+        }
+}
+
+// The early Disconnect is lost, and the holder's next key-down is its own name, due inside a long
+// call. That answers nothing: the held Disconnect stays for the Grant behind it.
+ULTRA_TEST(theHoldersNameInsideTheCallConfirmsNoDisconnect) {
+    const auto names = [](const Station& s) {
+        return std::ranges::count(s.controls_sent, session::ControlJob::Ident,
+                                  &StationEvent::control);
+    };
+    Pair dry(Band::Wide, 0);
+    CHECK(dry.a.core.call(callsignOf("W1AW"), 1, true));
+    CHECK(dry.until(590.0, [&] { return names(dry.a) == 1; }));
+    const std::ptrdiff_t polls = Pair::emptiesOf(dry.b);
+
+    Pair p(Band::Wide, 0);
+    CHECK(p.a.core.call(callsignOf("W1AW"), 1, true));
+    CHECK(p.until(590.0, [&] { return Pair::emptiesOf(p.b) == polls; }));
+    p.pass(20.0);
+    p.a.deaf_to_peer = true;
+    CHECK(p.b.core.hangUp() && p.b.core.call(callsignOf("K1ABC"), 2));
+    CHECK(p.until(
+        30.0, [&] { return p.b.controls_sent.back().control == session::ControlJob::Disconnect; }));
+    p.a.deaf_to_peer = false;
+    CHECK(within(p.seconds(400.0, [&] { return p.a.saw(Kind::Disconnected); }), 80.0));
+    CHECK(names(p.a) >= 1 && simultaneous(p.a, p.b) == 0);
+}
+
+// The early Disconnect and the Grant behind it are lost: the next attempt still finds the held one,
+// and no redial comes in between.
+ULTRA_TEST(aHeldDisconnectWaitsForEveryAttemptOfTheGrant) {
+    Pair p(Band::Wide, 0);
+    p.idleCall();
+    p.pass(60.0);
+    const std::ptrdiff_t grants = Pair::emptiesOf(p.a);
+    p.a.deaf_to_peer = p.b.deaf_to_peer = true;
+    CHECK(p.b.core.hangUp() && p.b.core.call(callsignOf("K1ABC"), 2));
+    CHECK(p.until(200.0, [&] { return Pair::emptiesOf(p.a) == grants + 1; }));
+    p.a.deaf_to_peer = p.b.deaf_to_peer = false;
+    CHECK(within(p.seconds(400.0, [&] { return p.a.saw(Kind::Disconnected); }), 65.0));
+    CHECK(std::ranges::none_of(p.b.controls_sent, [](const StationEvent& e) {
+        return e.control == session::ControlJob::Connect;
+    }));
+    CHECK(simultaneous(p.a, p.b) == 0);
+}
+
+// Items queued while the peer's Disconnect is being received wait for what it says.
+ULTRA_TEST(itemsKeepOffADisconnectBeingReceived) {
+    for (const Band band : kBands) {
+        Pair p(band, 0);
+        p.idleCall();
+        p.pass(60.0);
+        CHECK(p.b.core.hangUp());
+        CHECK(p.until(30.0, [&] { return p.b.airAt(p.air.at - 480) != 0.0F; }));
+        p.pass(limitOf(band, 2.4, 4.6));
+        CHECK(p.a.core.queueItem(callsignOf("W1AW"), {}, fileOf(3000, 1)));
+        CHECK(within(p.seconds(200.0, [&] { return p.a.saw(Kind::Disconnected); }), 10.0));
+        CHECK(p.a.count(Kind::ItemsTaken) == 0 && simultaneous(p.a, p.b) == 0);
+    }
+}
+
+// What is no frame of the peer's holds the turn for one key-down of its at most.
+ULTRA_TEST(falseChirpsHoldTheTurnForOneKeyDown) {
+    IdleListening listening;
+    CHECK(!listening.waits(false, 0, 10, 100));
+    CHECK(listening.waits(true, 5, 10, 100) && listening.waits(false, 15, 10, 100));
+    CHECK(!listening.waits(false, 16, 10, 100));  // nothing followed
+    for (SampleTime now = 20; now < 120; ++now)
+        CHECK(listening.waits(true, now, 10, 100));
+    for (SampleTime now = 120; now < 200; ++now)
+        CHECK(!listening.waits(true, now, 10, 100));
 }
 
 // The callee calls back as soon as its own closing Ident is out: a short call, answered at its

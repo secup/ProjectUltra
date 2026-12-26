@@ -49,6 +49,10 @@ class ChirpDetector {
     static std::optional<SampleTime> reportLagWithin(const ChirpGeometry& geometry,
                                                      SampleTime max_report_lag);
 
+    // The most input samples between a chirp's start and chirpWaiting telling of it, no bound
+    // given.
+    static SampleTime pairKnownLag(const ChirpGeometry& geometry);
+
     // The next received audio; positions count the stream's samples from the first pushed.
     // Appends every dual chirp completed in it to `found`.
     void push(std::span<const float> audio, std::vector<ChirpDetection>& found);

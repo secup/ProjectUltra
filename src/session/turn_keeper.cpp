@@ -16,6 +16,11 @@ void TurnKeeper::pass(TurnState next) {
     state_ = next;
 }
 
+void TurnKeeper::carry(TurnState next) {
+    content_turn_ = turn_;
+    state_ = next;
+}
+
 bool TurnKeeper::turnsLeft() const {
     return turn_ < std::numeric_limits<std::uint16_t>::max();
 }
@@ -59,6 +64,7 @@ TurnKeeper::Grant TurnKeeper::nextGrant() const {
 void TurnKeeper::sendNext() {
     assert(maySendNext());
     pass(TurnState::Sending);
+    carry(TurnState::Sending);
 }
 
 bool TurnKeeper::heard(const wire::TurnOver& word, SampleTime end,
@@ -97,6 +103,7 @@ void TurnKeeper::burstTaken() {
     assert(bursts_ < kMaxUnanswered);
     ++bursts_;
     begun_ = true;
+    carry(TurnState::Granted);
 }
 
 bool TurnKeeper::mayDecline(SampleTime start) const {
@@ -114,8 +121,11 @@ void TurnKeeper::acknowledged() {
 }
 
 void TurnKeeper::burstHeard() {
-    if (state_ == TurnState::Granting) state_ = TurnState::Receiving;
-    if (state_ == TurnState::Waiting && turnsLeft()) pass(TurnState::Receiving);
+    if (state_ == TurnState::Waiting && turnsLeft())
+        pass(TurnState::Receiving);
+    else if (state_ != TurnState::Granting)
+        return;
+    carry(TurnState::Receiving);
 }
 
 void TurnKeeper::advance(SampleTime decided_through) {

@@ -115,12 +115,12 @@ class CallControl {
     // The next job's not_before, if one waits. A job stays revocable (hang-up, an answer, a new
     // exchange) until taken, so the engine takes it only when its transmitter would key it.
     std::optional<SampleTime> nextJobAt() const;
-    // The wire's longest control frame on `band`'s air: a long frame (Connect, ConnectAck, Ident).
+    // On `band`'s air: a long frame (Connect, ConnectAck, Ident), and a TurnOver or Disconnect.
     static SampleTime longFrameSamples(Band band);
+    static SampleTime wordFrameSamples(Band band);
     // Frame 3's or 4's, at the longer code behind the Full chirp.
     static SampleTime shortFrameSamples(Band band);
-    // When the key-down of a Disconnect heard ending at `end` ends: its sender's Ident follows it,
-    // on the band it was heard on.
+    // When the key-down of a Disconnect heard ending at `end` ends: its sender's Ident follows it.
     static SampleTime disconnectKeyDownEnd(Band band, SampleTime end) {
         return end + longFrameSamples(band);
     }

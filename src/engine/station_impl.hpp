@@ -28,6 +28,7 @@
 #include "engine/duty_meter.hpp"
 #include "engine/frequency_watch.hpp"
 #include "engine/frontend_events.hpp"
+#include "engine/idle_listening.hpp"
 #include "engine/member_points.hpp"
 #include "engine/received_items.hpp"
 #include "engine/receiver_request.hpp"
@@ -135,6 +136,8 @@ struct StationCore::Impl {
     session::TurnKeeper& whoseTurn() { return closing ? closing_turns : calls->turns(); }
     void turnHeard();
     void closeEarly(SampleTime take_until);
+    SampleTime shownBy(SampleTime from) const;
+    bool peerMayBeClosing(SampleTime from);
     bool closingHeard(const session::Heard& heard);
     bool closingTurnWord(const wire::ControlFrame& frame, SampleTime end);
     bool deliverSignature(const rx::RxEvent& event,
@@ -260,8 +263,9 @@ struct StationCore::Impl {
     bool link_lost = false;             // the hang-up under way is the link-lost timer's
     std::uint8_t taken_attempt = 0;     // Granted: the attempt this station's batch was set up for
     SampleTime turn_decided = 0;        // everything on the air until then is decided
-    SampleTime content_at = 0;          // the call's last content either way, or its start
+    SampleTime content_at = 0;          // the call's last content heard or acknowledged, or start
     std::optional<SampleTime> poll_at;  // Holding behind an Empty: the next Grant with no items
+    IdleListening idle_listening;       // and what holds it back
     std::deque<AckJob> acks_due;
     // The answer to the call's first burst, until the caller goes on: it may ask for it again.
     std::optional<AckJob> first_burst_ack;
@@ -289,8 +293,7 @@ struct StationCore::Impl {
     std::atomic<SampleTime> frequency_from{0};  // the frontend's last change of frequency
     bool call_anyway = false;                   // the operator's word on the call being placed
     std::uint32_t aborted_cut = 0;              // the last abort carried out (Playout::cut)
-    // This station hung up where only the peer may start (station_close.cpp): session's call is
-    // over, its side of the transfer stays for the peer's word, and its Disconnect is held.
+    // It hung up where only the peer may start (station_close.cpp).
     bool closing = false;
     std::uint16_t closing_seq = 0;  // the closing call's seq: its Disconnect's
     session::TurnKeeper closing_turns{session::DataRole::Receiver};  // whose turn it was
@@ -298,14 +301,13 @@ struct StationCore::Impl {
     link::PeerTiming closing_timing{};
     SampleTime closing_until = 0;        // the peer surely gave up (air time; fixed at the hang-up)
     bool closing_between_polls = false;  // the turn's holder listens until its next Grant,
-    std::optional<SampleTime> closed_early;          // and got the Disconnect then
-    SampleTime empty_end = 0;                        // this station's latest Empty's, on the air
+    bool closed_early = false;           // and got the Disconnect then
+    SampleTime empty_end = 0;            // this station's latest Empty's, on the air
     std::optional<session::AwaitedAsk> closing_ask;  // the closing call still answers this frame 3
     // Recent control frames heard from a peer, what a data setup's CFO and a Short chirp this
     // station named are read at.
     std::deque<HeardChirp> control_cfo;
-    // The next DATA burst this station named Short (the call's setup for the first, each ACK
-    // keyed for the next): the prior its chirp is read at, until an ACK names it no more.
+    // The prior the next DATA burst's chirp is read at while the setup or an ACK names it Short.
     std::optional<sync::CfoPrior> named_data_short;
     std::uint32_t ack_turn = 0;              // reported DATA bursts, including retired ones
     std::optional<std::uint32_t> open_turn;  // the window whose event control waits for
@@ -390,8 +392,6 @@ std::optional<SampleTime> shortCallReportLag(const StationSettings& settings, Ba
 // decision: rx::frameDecisionLag over the control and short-call frames and a full window of each
 // robust rung, on the worse band the station listens on. An OFDM read has no tail past its frame.
 SampleTime answeredFrameLag(const StationSettings& settings);
-// The turn's holder grants an idle peer the turn again after this, no content sent for `idle`.
-SampleTime pollAfter(SampleTime idle);
 std::vector<rx::RobustShape> controlShapes();
 std::vector<rx::RobustShape> shortCallShapes();
 // Only a control decode on the call waveform can reach closing or session state.

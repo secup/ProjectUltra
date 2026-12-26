@@ -163,6 +163,41 @@ ULTRA_TEST(aBatchBehindABatchNeedsAGrant) {
     CHECK(!keeper.maySendNext());
 }
 
+// The holder and the station that says Empty, side by side: a lost frame sent again changes no
+// count, and content starts both anew.
+ULTRA_TEST(bothEndsCountTheSameIdleTurns) {
+    TurnKeeper holder(DataRole::Sender);
+    TurnKeeper other(DataRole::Receiver);
+    holder.batchDone();
+    CHECK(holder.idleTurns() == 0 && other.idleTurns() == 0);
+    const auto exchange = [&](std::uint16_t turn, bool empty_lost) {
+        for (const int attempt : {1, 2}) {
+            const auto number = static_cast<std::uint8_t>(attempt);
+            holder.grantTaken();
+            holder.grantSent(0, kTiming);
+            CHECK(other.heard(grant(turn, number), 0, kTiming));
+            other.emptyTaken();
+            if (empty_lost && attempt == 1) continue;
+            CHECK(holder.heard(empty(turn, number), 0, kTiming));
+            return;
+        }
+    };
+    for (std::uint16_t turn = 1; turn <= 3; ++turn) {
+        exchange(turn, turn == 2);
+        CHECK(holder.idleTurns() == turn && other.idleTurns() == turn);
+    }
+    holder.sendNext();
+    other.burstHeard();
+    CHECK(holder.idleTurns() == 0 && other.idleTurns() == 0);
+    holder.batchDone();
+    holder.grantTaken();
+    holder.grantSent(0, kTiming);
+    CHECK(other.heard(grant(5, 1), 0, kTiming));
+    other.burstTaken();
+    holder.burstHeard();
+    CHECK(holder.idleTurns() == 0 && other.idleTurns() == 0);
+}
+
 ULTRA_TEST(turnNumbersNeverComeBack) {
     TurnKeeper keeper(DataRole::Sender);
     keeper.batchDone();

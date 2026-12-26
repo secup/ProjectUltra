@@ -1,6 +1,7 @@
 #include "rx/frame_lag.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 #include "base/units.hpp"
@@ -8,6 +9,7 @@
 #include "rx/analytic_design.hpp"
 #include "rx/frame_span.hpp"
 #include "sync/chirp.hpp"
+#include "sync/chirp_detector.hpp"
 #include "sync/clock_tracker.hpp"
 
 namespace ultra::rx {
@@ -44,6 +46,19 @@ SampleTime frameDecisionLag(Band band, std::span<const BurstExpectation> bursts)
         tail = std::max(tail, reader->tailSamples(widestRead(band, burst, true)));
     }
     return receiverDecisionLag() + static_cast<SampleTime>(std::ceil(tail));
+}
+
+SampleTime chirpShownAfter(Band band) {
+    // The correlator is built for its lag alone: work for once.
+    static const std::array<SampleTime, kBands.size()> lags = [] {
+        std::array<SampleTime, kBands.size()> each{};
+        std::ranges::transform(kBands, each.begin(), [](Band b) {
+            return sync::ChirpDetector::pairKnownLag(sync::chirpOf(b, sync::ChirpLength::Full)) +
+                   RobustReceiver::kStepSamples;
+        });
+        return each;
+    }();
+    return lags.at(indexOf(band));
 }
 
 }  // namespace ultra::rx

@@ -31,4 +31,7 @@ phy::RobustFrameRead widestRead(Band band, const BurstExpectation& burst, bool f
 // one tried has been refused, is not in it.
 SampleTime frameDecisionLag(Band band, std::span<const BurstExpectation> bursts);
 
+// How long a frame is on the air, at most, before RobustReceiver::frameUnderWay tells of it.
+SampleTime chirpShownAfter(Band band);
+
 }  // namespace ultra::rx

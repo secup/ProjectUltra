@@ -119,11 +119,7 @@ void StationCore::Impl::installSetups(SampleTime from, rx::FirstBurstId first) {
         data_dial = calls->dialNumber();
         data_turn = setup->turn;
         data_seq = setup->seq;
-        // The answerer's setup stands from its answer's start, the caller's from the end.
-        if (data_turn == 0)
-            content_at = from + (setup->role == session::DataRole::Receiver
-                                     ? session::CallControl::longFrameSamples(data_band)
-                                     : 0);
+        if (data_turn == 0) content_at = from;
         file_received = false;
         file_unidentified.reset();
         data_heard = false;

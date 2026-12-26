@@ -19,6 +19,7 @@
 #include "link/turns.hpp"
 #include "rate/first_burst.hpp"
 #include "rx/data_shape.hpp"
+#include "rx/frame_lag.hpp"
 #include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/control_tx.hpp"
@@ -152,6 +153,7 @@ void StationCore::Impl::startSession(SampleTime period) {
     calls = std::make_unique<session::CallControl>(call);
     calls->takeCalls(settings.answering);
     followAcceptance(0);
+    (void)rx::chirpShownAfter(settings.band);  // worked out once: 10 ms no control step has
 }
 
 void StationCore::Impl::emit(StationEvent event) {

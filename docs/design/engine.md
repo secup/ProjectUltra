@@ -1065,8 +1065,8 @@ this station does with it is `station_turns.cpp`, once each control step:
   Nothing else tells it what to send: the frontend queues items as for a call (`queueItem`), at any
   time, on either side.
 - **Holding it**, it sends at once behind the peer's Empty, else gives the turn: at once behind its
-  own batch, then at a poll that waits as long again as the call has been idle, 5 to 60 s. Ten
-  minutes with no content either way close the call.
+  own batch, then at a poll whose wait grows with each idle turn, up to 60 s (link.md, Hanging up).
+  Ten minutes with no content either way close the call.
 - **A grant nobody took** goes again after its span, a rung slower, three times in all; then the
   Disconnect.
 
