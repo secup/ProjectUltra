@@ -206,10 +206,7 @@ ULTRA_TEST(theOrderHeardDoesNotMatter) {
             for (FoundItem& found : search.take())
                 given.push_back(std::move(found.item.bytes));
         }
-        std::ranges::sort(given);
-        std::vector<std::vector<std::uint8_t>> wanted = s.items;
-        std::ranges::sort(wanted);
-        CHECK(given == wanted && search.holes() == 0);
+        CHECK(std::ranges::is_permutation(given, s.items) && search.holes() == 0);
     }
 }
 
