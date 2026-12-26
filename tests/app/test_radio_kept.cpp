@@ -56,6 +56,21 @@ ULTRA_TEST(anotherRadioIsReachedAndTheFirstLeft) {
     CHECK(!on.rigctld.keyed);
 }
 
+// One port serves one connection: the old one is closed by the time that the new one opens.
+ULTRA_TEST(aRadioSetAnotherWayIsLeftBeforeItIsReachedAnew) {
+    CatStation on;
+    CHECK(on.turnOn());
+    OperatorSettings settings = on.station.settings();
+    settings.keying_audio = "mic";
+    CHECK(on.station.configure(settings, on.error));
+    CHECK(within(20.0, [&on] {
+        on.station.update();
+        return on.station.snapshot().power != Power::Connecting;
+    }));
+    CHECK(on.station.takeRefusal().empty() && on.station.snapshot().power == Power::On);
+    CHECK(on.rigctld.openings == 2);
+}
+
 ULTRA_TEST(aStopInMidTransmissionReleasesARadioOnCat) {
     CatStation on;
     CHECK(on.turnOn() && on.station.call("W1AW", on.error) && on.runUntilKeyed(true));

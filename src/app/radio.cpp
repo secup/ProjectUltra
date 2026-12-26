@@ -32,12 +32,12 @@ const char* reasonOf(audio::PttFault fault) {
 // The line's hold on a switch that outlives it.
 class KeptSwitch final : public audio::PttSwitch {
    public:
-    explicit KeptSwitch(std::shared_ptr<audio::PttSwitch> radio) : radio_(std::move(radio)) {}
-    bool set(bool keyed) override { return radio_->set(keyed); }
-    void rest() override { radio_->rest(); }
+    explicit KeptSwitch(audio::PttSwitch& radio) : radio_(radio) {}
+    bool set(bool keyed) override { return radio_.set(keyed); }
+    void rest() override { radio_.rest(); }
 
    private:
-    std::shared_ptr<audio::PttSwitch> radio_;
+    audio::PttSwitch& radio_;
 };
 
 }  // namespace
@@ -66,7 +66,7 @@ bool Radio::connect(const Machine& machine, const RadioPlan& plan,
     if (!connection_.keying) return true;
     Card& followed = *card_;
     line_ = std::make_unique<audio::PttLine>(
-        std::make_unique<KeptSwitch>(connection_.keying),
+        std::make_unique<KeptSwitch>(*connection_.keying),
         audio::PttLine::Source{.edges = [&followed] { return followed.pttEdges(); },
                                .periods = [&followed] { return followed.periods(); }},
         audio::PttLimits{.longest = plan.longest_key_down, .stall = followed.stallBound()});

@@ -22,11 +22,12 @@
 namespace ultra::app {
 
 // What keys a radio and reaches it by CAT, once opened. Each opening may pulse a serial port's
-// lines, so a station that starts again on the same radio goes on with it.
+// lines, so a station that starts again on the same radio goes on with it. It has one holder, which
+// closes it: a port opens for no second one.
 struct RadioConnection {
     audio::PttConfig ptt;
     std::optional<rig::RadioConfig> radio;
-    std::shared_ptr<audio::PttSwitch> keying;  // null: VOX, with no CAT to ask by
+    std::unique_ptr<audio::PttSwitch> keying;  // null: VOX, with no CAT to ask by
     std::shared_ptr<rig::Radio> cat;
 
     // Whether it is what `plan` asks for.

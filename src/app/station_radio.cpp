@@ -22,14 +22,14 @@ bool StationController::reachRadio(const StationPlan& plan, RadioConnection kept
     const bool slow = plan.radio && !kept.serves(plan);
     // One that is kept goes on asking whichever station runs: none changes while a line does.
     const auto use = [this] { return station_->use(); };
-    const auto reach = [radio = radio_.get(), machine = machine_, plan = plan, use,
-                        kept = std::move(kept)]() mutable {
+    auto reach = [radio = radio_.get(), machine = machine_, plan = plan, use,
+                  kept = std::move(kept)]() mutable {
         std::string why;
         const bool reached = radio->connect(machine, plan, use, std::move(kept), why);
         return reached ? std::string{} : why;
     };
     try {
-        reaching_ = std::async(slow ? std::launch::async : std::launch::deferred, reach);
+        reaching_ = std::async(slow ? std::launch::async : std::launch::deferred, std::move(reach));
     } catch (const std::system_error& refused) {
         error = std::string("cannot start the station: ") + refused.what();
         return false;
