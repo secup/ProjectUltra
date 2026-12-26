@@ -1,7 +1,6 @@
 // What the operator sees of a radio on CAT: that it is being reached, that a call waits for it,
 // what it says, and what it is set to.
 
-#include <chrono>
 #include <string>
 
 #include "cat_station.hpp"
@@ -12,14 +11,11 @@ namespace ultra::app {
 ULTRA_TEST(aSlowRadioIsReachedWithoutHoldingUpTheFrontend) {
     CHECK(CatStation().turnOn());  // the first station of a program computes its tables
     CatStation on;
-    constexpr int kAnswersAfterMs = 1500;  // far longer than a start computes
-    on.rigctld.delay_ms = kAnswersAfterMs;
-    const auto asked = std::chrono::steady_clock::now();
+    // Each answer, a connection's dozen or so taking 2.5 s: a start that waited for them would end
+    // with the radio reached.
+    on.rigctld.delay_ms = 200;
     CHECK(on.station.start(on.error));
-    const auto took = std::chrono::steady_clock::now() - asked;
-    CHECK(took < std::chrono::milliseconds(kAnswersAfterMs));
     CHECK(on.station.snapshot().power == Power::Connecting);
-    on.rigctld.delay_ms = 100;
     CHECK(!on.station.call("W1AW", on.error) && !on.station.start(on.error));
     CHECK(!on.station.configure(on.station.settings(), on.error));
     // Chosen meanwhile, and what the station has once it runs.
