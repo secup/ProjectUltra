@@ -166,6 +166,13 @@ if(TARGET ultra_window)
   add_test(NAME gui_pictures COMMAND gui_pictures usual)
   add_test(NAME gui_pictures_least COMMAND gui_pictures least)
   add_test(NAME gui_pictures_double COMMAND gui_pictures double)
+  if(ULTRA_TSAN)
+    set_property(
+      TEST gui_pictures gui_pictures_least gui_pictures_double
+      APPEND
+      PROPERTY ENVIRONMENT
+               "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/gui/system_locks.tsan")
+  endif()
   # The log's clicks and keys, with neither window nor renderer.
   add_executable(gui_clicks ${CMAKE_CURRENT_SOURCE_DIR}/gui/clicks.cpp)
   target_include_directories(gui_clicks PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
