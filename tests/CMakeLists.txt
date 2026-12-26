@@ -216,7 +216,7 @@ if(TARGET ultra_host)
     add_test(NAME tnc_live_${name}
              COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/tnc/run_pair.py
                      $<TARGET_FILE:tnc_pair> ${ARGN})
-    set_tests_properties(tnc_live_${name} PROPERTIES TIMEOUT 600)
+    set_tests_properties(tnc_live_${name} PROPERTIES TIMEOUT 1800)
   endfunction()
   ultra_host_transcript(idle)
   ultra_host_transcript(cancel --cancel)

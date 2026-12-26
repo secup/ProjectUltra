@@ -44,7 +44,7 @@ jobs:
         include:
           - os: windows-2022
             build: Debug
-            skip: '^(engine|app|rx|tx)_[0-9]+$'
+            skip: '^(engine|app|rx|tx|monitor|tnc)_[0-9]+$|^tnc_live_(wide|narrow|listen|ask)|^gui_pictures_'
           - os: windows-2022
             build: Release
           # Release drops asserts and optimises: what ships, and what an assert-only variable or

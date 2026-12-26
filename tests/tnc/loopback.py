@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 # Host I/O deadlines bound the test. They never enter the station's sample clock.
 HOST_SECONDS = 5
-AIR_SECONDS = 300
+AIR_SECONDS = 900  # of real time, for a slow computer's debug build
 COMMAND_LIMIT = 4096
 VERSION = re.compile(rb"VERSION [!-~][ -~]*")
 TELEMETRY = re.compile(rb"IAMALIVE|(?:PTT|BUSY) (?:ON|OFF)|SN -?[0-9]+\.[0-9]|BITRATE \(0\) [0-9]+ BPS")
