@@ -295,8 +295,12 @@ hand-over, so both stations send within one call the caller keeps open, is writt
 [engine.md](docs/design/engine.md#a-call-kept-open); Windows), and a turn carries every item
 queued for it. Left of it: the poll's intervals measured, and runs on fading channels. Resume: an interrupted transfer continues in a
 later call from the pieces the receiver holds (Windows). The give-up time scales with the payload's
-expected time (Windows). From session.md, Open: a hang-up
-while the answer is on the air; the connect time against SPEC's 11.0 s (user decides whether the
+expected time (Windows). A hang-up between two polls goes before the
+next one where there is room for it, and with any one frame of the
+closing lost the two stations never key together
+([link.md](docs/design/link.md); Mac). Left of it: items queued before the Disconnect's chirp can be
+heard still collide with it, and a lost Disconnect that answered a Grant keeps the peer in the call
+for up to 214 s. From session.md, Open: the connect time against SPEC's 11.0 s (user decides whether the
 target changes; the spread Connect study moves it); `C_max` measured on a Pi 5; the VOX attack bound
 in `K_max`.
 
@@ -323,9 +327,9 @@ compressed pieces after a short wait to batch keystrokes, pass the transcripts b
 stations. Left: a real host program, a radio, Windows, aliases, and the engine's live stream in place of the
 pieces.
 
-- Packages with everything included ([packaging](packaging/README.md)): those for macOS and Windows
-  are built and tried by the packages workflow. Left: the Linux and Raspberry Pi ones, the first
-  hosted run of its window tries (macOS and Windows), a try on an operator's own computer, and an icon.
+- Packages with everything included ([packaging](packaging/README.md)): those for macOS, Windows,
+  Linux and the Raspberry Pi are built and tried by the packages workflow. Left: a try on an
+  operator's own computer, and an icon.
 - Built: calls between two stations through the operating system's sound path, over virtual cables
   ([cable_calls](docs/design/tools.md#cable_calls)). Left: a run of hours, and two real sound cards,
   whose clocks differ.
