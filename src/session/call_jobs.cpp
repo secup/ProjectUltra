@@ -263,6 +263,7 @@ void CallControl::retimeDisconnect(SampleTime not_before) {
 void CallControl::answerWithDisconnect(SampleTime not_before, const TurnKeeper& turns) {
     const auto left = std::ranges::find(jobs_, ControlJob::Disconnect, &QueuedJob::kind);
     if (left == jobs_.end()) return;
+    holds_.grantedBy(left->to, not_before);
     left->job.not_before = not_before;
     left->job.start_by = turns.replyBy();
     left->clear_at = turns.grantsOver(longFrameSamples(left->job.band));

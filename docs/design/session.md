@@ -649,8 +649,10 @@ an Ident with a full Connect, changing peers and starting another signature all 
   the longest recovery and guard. A missed ACK may have left the peer owing an Ident. Even
   when playout cuts the key-down, the peer may use its planned end, so the retry waits too. That
   peer's own Connect ends the wait: it carries the callsign in the Ident's place. So does the
-  Ident itself once heard, which an idle station therefore accepts from that peer while it waits
-  (`ControlCheck`'s `ident_from`). Either is known by its callsign, since another station can share
+  Ident itself, started inside the reply window: later, that station is naming itself in a call it
+  still believes in. An idle station therefore accepts an Ident from that peer while it waits
+  (`ControlCheck`'s `ident_from`). A Grant from it ends the wait too, since it did not hear the
+  Disconnect: the held one can then answer in time. Either is known by its callsign, since another station can share
   the address. A short call's signature ends no wait: it names no caller. One heard behind the Ident
   finds the air free and is answered, so a station can be called back at once; if the Ident was
   missed, the signature is refused as before.

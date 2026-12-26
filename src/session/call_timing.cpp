@@ -19,6 +19,12 @@ SampleTime CallControl::longFrameSamples(Band band) {
                                   tx::controlCode(kModulation, wire::kLongContentBytes).air_bits);
 }
 
+SampleTime CallControl::wordFrameSamples(Band band) {
+    constexpr Modulation kModulation = tx::kControlModulation;
+    return tx::robustFrameSamples(band, kModulation,
+                                  tx::controlCode(kModulation, wire::kShortContentBytes).air_bits);
+}
+
 SampleTime CallControl::shortFrameSamples(Band band) {
     SampleTime longest = 0;
     for (const tx::ShortCallCode& code : tx::kShortCallCodes)
@@ -71,10 +77,7 @@ SampleTime CallControl::calleeIdentOver(Band band, SampleTime answer_end, Sample
 
 // From the Grant's end, as its sender counts.
 SampleTime CallControl::closingIdentBy(Band band, SampleTime heard, SampleTime waited) const {
-    const SampleTime grant = tx::robustFrameSamples(
-        band, tx::kControlModulation,
-        tx::controlCode(tx::kControlModulation, wire::kShortContentBytes).air_bits);
-    return heard + grant + waited + settings_.reply_slack;
+    return heard + wordFrameSamples(band) + waited + settings_.reply_slack;
 }
 
 SampleTime CallControl::closingIdentRoom(SampleTime waited) const {

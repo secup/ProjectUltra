@@ -14,6 +14,7 @@
 #include "check.hpp"
 #include "rx/band_receiver.hpp"
 #include "rx/data_shape.hpp"
+#include "rx/frame_lag.hpp"
 #include "sync/chirp.hpp"
 
 namespace ultra::rx {
@@ -191,6 +192,7 @@ ULTRA_TEST(aFrameIsUnderWayFromItsChirpToItsEvent) {
         CHECK(rose && events.size() == 1 && !receiver.frameUnderWay());
         if (!rose) return;
         CHECK(*rose > start && *rose < start + receiver.longestReportLag() - 24'000);
+        CHECK(*rose <= start + chirpShownAfter(bands[k]));
     }
 }
 

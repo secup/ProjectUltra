@@ -10,8 +10,8 @@
 #include "engine/data_geometry.hpp"
 #include "engine/station_impl.hpp"
 #include "link/turn_timing.hpp"
+#include "rx/frame_lag.hpp"
 #include "session/turn_keeper.hpp"
-#include "sync/chirp.hpp"
 #include "wire/reply_timing.hpp"
 
 namespace ultra::engine {
@@ -65,32 +65,45 @@ void StationCore::Impl::enterClosing() {
     if (closing_turns.state() != session::TurnState::Granting) calls->retimeDisconnect(kHeldJob);
 }
 
+// By when a frame the peer starts as late as it may, `from` on, has shown its chirp.
+SampleTime StationCore::Impl::shownBy(SampleTime from) const {
+    return link::replyWindow(from, 0).latest + rx::chirpShownAfter(data_band);
+}
+
 // Between two polls the turn's holder listens, so the Disconnect of a station that said Empty need
 // not wait for the next Grant: it goes once nothing the peer sends behind that Empty can still
 // begin, if the peer reads it before it polls. The peer's Ident in answer confirms it. The held one
-// stays for a Grant that shows it was missed, until that Grant's time is past.
+// stays for a Grant that shows it was missed, until the last attempt of that Grant is over.
 void StationCore::Impl::closeEarly(SampleTime take_until) {
     if (!closing || !closing_between_polls || !mayKey(take_until)) return;
-    const SampleTime poll = empty_end + pollAfter(empty_end - content_at);
-    const SampleTime frame =
-        session::CallControl::longFrameSamples(data_band) + wire::kMaxAnswerLateness;
-    if (take_until + frame > poll) {
+    const SampleTime poll = empty_end + pollAfter(data_band, closing_turns.idleTurns());
+    const SampleTime word = session::CallControl::wordFrameSamples(data_band);
+    // The key-down, its Ident included, and the latest start of the answer to it.
+    const SampleTime over =
+        link::replyWindow(session::CallControl::disconnectKeyDownEnd(
+                              data_band, take_until + wire::kMaxAnswerLateness + word),
+                          closing_timing.my_deaf_after)
+            .latest;
+    if (over > poll) {
         closing_between_polls = false;
         return;
     }
-    // Had the peer missed the Empty, its next attempt is due apart from any poll.
+    // Had the peer missed the Empty, its next attempt is due apart from any poll: it reads the
+    // Disconnect before that, or the attempt would have shown its chirp by now. The attempt goes
+    // once a reply's chirp would have shown.
     const SampleTime again = closing_turns.nextAttempt();
-    const bool meets = take_until + frame > again && step_from < again + frame;
-    const SampleTime chirp =
-        2 * sync::sweepSpacingSamples(sync::chirpOf(data_band, sync::ChirpLength::Full));
-    const SampleTime quiet = link::replyWindow(empty_end, closing_timing.my_deaf_after).latest +
-                             chirp + kAnalyticDelayBound;
+    const SampleTime read =
+        take_until + wire::kMaxAnswerLateness + session::CallControl::longFrameSamples(data_band);
+    const bool meets = read > again && step_from < shownBy(again + rx::chirpShownAfter(data_band));
+    const SampleTime quiet = shownBy(empty_end + closing_timing.my_deaf_after);
     if (meets || step_from < quiet ||
         !keysNow(std::max(calls->airFreeAt(), turn_held_until), take_until) || !nobodyHeard())
         return;
     calls->sendDisconnectEarly(step_from);
-    closed_early = step_from;
-    closing_until = std::min(closing_until, poll + pollAfter(0) + frame);
+    closed_early = true;
+    closing_until = std::min(
+        closing_until, closing_turns.grantsOver(
+                           poll + link::replyWindow(0, closing_timing.my_deaf_after).latest, word));
     closing_between_polls = false;
 }
 
@@ -124,7 +137,7 @@ void StationCore::Impl::endClosing() {
     closing = false;
     closing_ask.reset();
     closing_between_polls = false;
-    closed_early.reset();
+    closed_early = false;
     if (data_tx) traceRetirement();
     data_tx.reset();
     data_rx.reset();
@@ -184,9 +197,10 @@ bool StationCore::Impl::closingHeard(const session::Heard& heard) {
         repeatAck(heard.start, link::replyNotBefore(heard_until, deaf_after));
     }
     if (frame.seq == closing_seq && closingTurnWord(frame, heard_until)) return true;
-    // It names itself behind the Disconnect it heard: session's, which waits for that Ident.
-    if (closed_early && heard.start > *closed_early &&
-        std::holds_alternative<wire::Ident>(frame.body)) {
+    // It names itself in answer to the Disconnect it heard: session's, which waits for that Ident.
+    // At any other time it names itself inside the call, and has heard nothing.
+    const auto* ident = std::get_if<wire::Ident>(&frame.body);
+    if (closed_early && ident && calls->air().awaits(ident->station, heard.start)) {
         calls->dropDisconnect(true);
         endClosing();
         return false;

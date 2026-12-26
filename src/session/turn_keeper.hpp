@@ -39,6 +39,9 @@ class TurnKeeper {
     TurnState state() const { return state_; }
     std::uint16_t turn() const { return turn_; }       // the last number used
     std::uint8_t attempt() const { return attempt_; }  // of its grant
+    // Turns since the last that carried content, or since the call came up. Both ends count them
+    // alike, whichever frame was lost and sent again.
+    int idleTurns() const { return turn_ - content_turn_; }
     // Holds the turn, a grant still out included: this station alone starts anything, once
     // freeAt() has passed.
     bool holds() const {
@@ -82,9 +85,10 @@ class TurnKeeper {
     SampleTime burstBy(SampleTime samples) const { return until_ - reserve_ - samples; }
     SampleTime replyBy() const { return reply_by_; }
     // When a peer that heard no reply has surely granted for the last time, its frames `frame`
-    // long.
-    SampleTime grantsOver(SampleTime frame) const {
-        return reply_by_ + kMaxAttempts * (frame + attempt_span_);
+    // long: to the grant heard, or to one it keys by `keyed_by`.
+    SampleTime grantsOver(SampleTime frame) const { return grantsOver(reply_by_, frame); }
+    SampleTime grantsOver(SampleTime keyed_by, SampleTime frame) const {
+        return keyed_by + kMaxAttempts * (frame + attempt_span_);
     }
     // When that peer grants the turn again, had it heard no reply to the latest attempt.
     SampleTime nextAttempt() const { return reply_by_ + attempt_span_ - wire::kMaxAnswerLateness; }
@@ -107,10 +111,12 @@ class TurnKeeper {
 
    private:
     bool turnsLeft() const;
-    void pass(TurnState next);  // to the next turn's number
+    void pass(TurnState next);   // to the next turn's number
+    void carry(TurnState next);  // this turn has content
 
     TurnState state_;
     std::uint16_t turn_ = 0;
+    std::uint16_t content_turn_ = 0;
     bool peer_waits_ = false;  // Holding: the peer said Empty
     std::uint8_t attempt_ = 0;
     bool begun_ = false;           // this turn, in any attempt: a burst was handed over

@@ -89,6 +89,10 @@ std::optional<SampleTime> ChirpDetector::reportLagWithin(const ChirpGeometry& ge
     return report - lag >= pairKnownDelay(geometry) ? std::optional(report) : std::nullopt;
 }
 
+SampleTime ChirpDetector::pairKnownLag(const ChirpGeometry& geometry) {
+    return ChirpCorrelator(geometry, std::nullopt).lag() + pairKnownDelay(geometry);
+}
+
 // Every sweep may end a pair and begin another, and a stray sweep one spacing before a chirp could
 // take its first sweep. So a pair is decided only once every pair that competes for one of its
 // sweeps is known (or the report bound comes), and the stronger pair takes the sweeps: each sweep

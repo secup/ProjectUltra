@@ -9,6 +9,7 @@
 #include "base/sample_time.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/station_impl.hpp"
+#include "rx/frame_lag.hpp"
 #include "session/turn_keeper.hpp"
 #include "wire/control_frame.hpp"
 
@@ -18,16 +19,19 @@ namespace {
 
 // With no content either way for this long the holder closes the call.
 constexpr SampleTime kIdleClose = samplesFromMs(600'000);
-// The holder polls an idle peer at intervals that grow with the idle time: as long again as the
-// call has been idle, within these. The longest, a lost exchange after it included, stays inside
-// the peer's link-lost time.
-constexpr SampleTime kShortestPoll = samplesFromMs(5'000);
+// The longest wait between two polls: with a lost exchange after it, inside the peer's link-lost
+// time.
 constexpr SampleTime kLongestPoll = kLinkLostSamples / 3;
 
 }  // namespace
 
-SampleTime pollAfter(SampleTime idle) {
-    return std::clamp(idle, kShortestPoll, kLongestPoll);
+// As long as the call has been idle, counted in turns, each a Grant and an Empty. Not by a clock:
+// the ends start theirs at different frames, and the other end must know when the holder listens.
+SampleTime pollAfter(Band band, int idle_turns) {
+    SampleTime idle = 0;
+    for (int turn = 0; turn < idle_turns && idle < kLongestPoll; ++turn)
+        idle = 2 * (idle + session::CallControl::wordFrameSamples(band));
+    return std::min(idle, kLongestPoll);
 }
 
 // Items for the call's peer, once it has proven the callsign they are queued under.
@@ -81,10 +85,18 @@ void StationCore::Impl::answerGrant(SampleTime from) {
         calls->queueWord(wire::TurnWord::Empty, calls->peerRung());
 }
 
+// Behind its Empty the peer keys nothing but its Disconnect, and its Ident behind that.
+bool StationCore::Impl::peerMayBeClosing(SampleTime from) {
+    const SampleTime closing_key_down = session::CallControl::disconnectKeyDownEnd(
+        data_band, session::CallControl::wordFrameSamples(data_band));
+    return idle_listening.waits(receiving, from, rx::chirpShownAfter(data_band), closing_key_down);
+}
+
 // The holder: its items at once behind the peer's Empty; else a Grant, at once behind its own
 // batch, or at the poll's time.
 void StationCore::Impl::holdTurn(SampleTime from) {
     const session::TurnKeeper& turns = calls->turns();
+    if (turns.maySendNext() && peerMayBeClosing(from)) return;
     if (turns.maySendNext() && itemsForPeer()) {
         calls->dropWord();
         poll_at.reset();
@@ -93,12 +105,13 @@ void StationCore::Impl::holdTurn(SampleTime from) {
         return;
     }
     if (calls->wordQueued()) return;
+    if (turns.maySendNext() && !poll_at) poll_at = from + pollAfter(data_band, turns.idleTurns());
+    if (poll_at && from < *poll_at) return;
     if (from - content_at > kIdleClose) {
         hangUpCall(false);
         return;
     }
-    if (turns.maySendNext() && !poll_at) poll_at = from + pollAfter(from - content_at);
-    if ((poll_at && from < *poll_at) || !turns.mayGrant(turn_decided)) return;
+    if (!turns.mayGrant(turn_decided)) return;
     const SampleTime next = std::max(from, calls->peerFreeAt());
     if (from < calls->namingOver() || calls->namesBeforeGrant(next, kLongestPoll)) return;
     poll_at.reset();

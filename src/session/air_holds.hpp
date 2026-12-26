@@ -22,24 +22,33 @@ class AirHolds {
     void holdForGrant(SampleTime until) { granted_ = std::max(granted_, until); }
     void grantOver() { granted_ = 0; }
 
-    // The Ident a station may still send behind this one's Disconnect or closing Ident, over by
-    // `until`; `from` unknown: nothing heard ends the wait. That station is deaf for `deaf_after`
-    // past it.
-    void awaitIdent(const std::optional<wire::Callsign>& from, SampleTime until,
-                    SampleTime deaf_after) {
-        ident_ = {from, until, deaf_after};
+    // The Ident a station may still send behind this one's Disconnect or closing Ident, started by
+    // `start_by` and over by `until`; `from` unknown: nothing heard ends the wait. That station is
+    // deaf for `deaf_after` past it.
+    void awaitIdent(const std::optional<wire::Callsign>& from, SampleTime start_by,
+                    SampleTime until, SampleTime deaf_after) {
+        ident_ = {from, start_by, until, deaf_after};
+    }
+    // Whether that is the one starting at `start`: a later one says nothing of the frame before.
+    bool awaits(const wire::Callsign& from, SampleTime start) const {
+        return ident_.from == from && start <= ident_.start_by;
     }
     // Whose; no station once it cannot come any more.
     wire::StationHash identFrom() const {
         return ident_.from ? wire::hashCallsign(*ident_.from) : wire::kNoStation;
     }
-    // An Ident was heard, ending at `end`.
-    void identHeard(const wire::Callsign& from, SampleTime end) {
-        endIdent(from, link::replyNotBefore(end, ident_.deaf_after));
+    // An Ident was heard.
+    void identHeard(const wire::Callsign& from, SampleTime start, SampleTime end) {
+        if (awaits(from, start)) endIdent(from, link::replyNotBefore(end, ident_.deaf_after));
     }
     // That station's Connect carries its callsign in the Ident's place, and its answer may start at
     // `due`. By callsign, not address: two stations can share one.
     void calledBy(const wire::Callsign& caller, SampleTime due) { endIdent(caller, due); }
+    // That station grants the turn again, and may be answered at `due`: it heard nothing to answer
+    // with an Ident.
+    void grantedBy(wire::StationHash granter, SampleTime due) {
+        if (ident_.from && identFrom() == granter) endIdent(*ident_.from, due);
+    }
     void advance(SampleTime decided_through) {
         if (decided_through > ident_.until) ident_.from.reset();
     }
@@ -55,6 +64,7 @@ class AirHolds {
 
     struct AwaitedIdent {
         std::optional<wire::Callsign> from;
+        SampleTime start_by = 0;
         SampleTime until = 0;
         SampleTime deaf_after = 0;
     };

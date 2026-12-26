@@ -311,9 +311,11 @@ void CallControl::sent(const Sent& sent) {
     // A Disconnect cut short may have lost its Ident: it goes once more, alone. A closing Ident
     // cut short is not retried (a fault that persists would loop): the next end owes it.
     // The peer's own Ident may follow either: a redial waits until that is over.
-    if (taken.kind == ControlJob::Disconnect || taken.answerable)
-        holds_.awaitIdent(taken.peer, missedAnswerOver(taken.band, replyLatest(sent, announced_)),
+    if (taken.kind == ControlJob::Disconnect || taken.answerable) {
+        const SampleTime latest = replyLatest(sent, announced_);
+        holds_.awaitIdent(taken.peer, latest, missedAnswerOver(taken.band, latest),
                           peer_deaf_after_);
+    }
     if (taken.kind == ControlJob::Disconnect) {
         if (!sent.whole) identifyAtEnd(sent.hears_again);
         return;

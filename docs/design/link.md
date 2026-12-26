@@ -1324,22 +1324,54 @@ loss; nor does one that has sent in its grant, except that its last burst's usab
 holder. A redial waits behind that Disconnect.
 
 One Waiting need not wait for a poll up to a minute away. Between two polls the holder listens, and
-both ends know when the next is due: as long after the Empty as the call had been idle, within the
-same limits. So the Disconnect goes early (`closeEarly`), the one frame a station keys without the
-turn, when all of this holds:
+the other station knows how soon the next can come. So the Disconnect goes early (`closeEarly`), the
+one frame a station keys without the turn, when all of this holds:
 
 - Whatever the holder may send at once behind the Empty would have shown its chirp by now.
-- The holder has read the Disconnect before its poll is due. Else the station waits for that Grant.
-- Nor does it meet the grant's next attempt, which a holder that missed the Empty makes at the end
-  of the span.
+- The Disconnect, the Ident on the same key-down and the latest start of an answer all come before
+  the poll. Else the station waits for that Grant.
+- Nor does the key-down meet the grant's next attempt, which a holder that missed the Empty makes at
+  the end of the span, once a reply's chirp would have shown.
 - Nothing is heard, by the sensor where the station listens first.
 
-Items its operator queues in that very moment can still make the holder key into it. Nothing
-acknowledged is lost by that: its burst's retry gets a Close. The holder's Ident behind the
-Disconnect confirms it. Without that Ident a second Disconnect stays held, as the answer to a Grant,
-until the next poll's time is past. Measured on a clean channel, from the hang-up to the end at the
-other station: 62.5 s at worst before, 4.5 s now (54 s and 6.6 s at 500 Hz), and up to 14 s (22 s)
-where a poll is close.
+*When the poll comes* is counted in turns, never in time since the last content: each end starts
+such a clock at another frame, and a repeated ConnectAck or a long burst moves one and not the other
+(by 27 s between slow stations). n turns after the last that carried content, or after the call came up, the holder
+waits w(n) = 2 (w(n - 1) + F) from the Empty, at most 60 s, F being a Grant's length: 8.6, 26 and
+60 s wide. A turn's number is on every Grant and Empty, and a frame sent again keeps it, so both
+ends hold the same n (`TurnKeeper::idleTurns`). The holder counts from when it has read the Empty,
+which only makes it later. The poll's time is also the only one at which it names itself or closes
+an idle call.
+
+*What the holder does meanwhile.* Only its operator can make it key between two polls, with new
+items. It keeps off a frame it is receiving and off the next chirp behind that one
+(`IdleListening`), no longer than the closing key-down, so false chirps cannot keep the turn. Items
+queued before the Disconnect's chirp has shown (2.1 s wide, 4.1 s at 500 Hz) still meet it: nothing
+acknowledged is lost by that, and the burst's retry gets a Close.
+
+*What confirms it* is the holder's Ident, started inside the reply window behind that key-down. One
+at any other time is the holder naming itself inside a call it still believes in. Without that
+answer a second Disconnect stays held, and a redial behind it, as the answer to a Grant, until the
+poll's three attempts are over. So a lost Disconnect ends the call at the next poll; if that Grant
+is lost as well, at the next attempt, a span later.
+
+*Measured* (hang-ups every 9 s over the first two polls, each frame of the opening and of the turn
+exchange lost once). No two key-downs met, wide or at 500 Hz: fast stations, with a redial queued
+and without, slow ones (500 ms recovery, 200 ms card buffers each way), 500 ms VOX, listening first. How long the other station stayed in the call, mean and longest:
+
+| Lost | Wide | 500 Hz | Slow, wide | Slow, 500 Hz |
+|---|---|---|---|---|
+| nothing | 11.8 / 31.0 s | 15.4 / 35.4 s | 11.9 / 32.0 s | 16.2 / 36.4 s |
+| ConnectAck | 11.3 / 30.3 s | 14.9 / 34.7 s | 12.1 / 31.3 s | 15.7 / 35.6 s |
+| Grant | 30.9 / 54.7 s | 39.3 / 63.8 s | 34.5 / 58.5 s | 43.2 / 67.6 s |
+| Empty | 12.0 / 40.5 s | 16.3 / 39.7 s | 14.0 / 44.0 s | 16.4 / 42.0 s |
+| Disconnect | 91.8 / 179.8 s | 120.7 / 209.6 s | 96.7 / 189.8 s | 111.5 / 210.5 s |
+| Ident | 12.9 / 35.8 s | 16.8 / 40.2 s | 11.2 / 27.8 s | 17.6 / 41.2 s |
+
+With a redial queued the lost Disconnect costs up to 194 s wide and 214 s at 500 Hz. The longest are
+hang-ups too close to a poll to go early: the Disconnect answers the Grant, that answer is lost, and
+nothing is held for the attempts behind it. The other station then ends the call itself after its
+third attempt.
 
 **Not carried.** A callee cannot ask for a turn on a call its caller did not keep open: it calls
 back.
