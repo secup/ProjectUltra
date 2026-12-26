@@ -26,16 +26,16 @@ jobs:
 
   test:
     if: ${{ !inputs.packages }}
-    name: test (${{ matrix.os }}, ${{ matrix.build }}${{ matrix.part && format(', part {0} of 2', matrix.part) || '' }})
+    name: test (${{ matrix.os }}, ${{ matrix.build }}${{ matrix.part && format(', part {0} of 4', matrix.part) || '' }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2022]
         build: [Debug]
-        # Debug runs its tests in two jobs, each the alternate test numbers (ctest -I 1,,2 and
-        # -I 2,,2), so every test runs in exactly one, and a fixture's setup test in each that
-        # needs it.
-        part: [1, 2]
+        # Debug runs its tests in four jobs, each every fourth test number (ctest -I 1,,4 to
+        # -I 4,,4), so every test runs in exactly one, and a fixture's setup test in each that
+        # needs it. In two, 4 to 5.4 h each, a slower runner reached GitHub's 6 h job limit.
+        part: [1, 2, 3, 4]
         # Windows Debug runs whole calls some 45 times slower than Release and reached GitHub's 6 h
         # job limit in two parts. It leaves the simulated calls (`skip`) to Windows Release, which
         # runs every test, and to the Debug jobs of the other systems, which keep the asserts.
@@ -77,25 +77,41 @@ jobs:
       - name: Test
         run: >-
           ctest --test-dir build -C ${{ matrix.build }} --output-on-failure --parallel 3
-          ${{ matrix.part && format('-I "{0},,2"', matrix.part) || '' }}
+          ${{ matrix.part && format('-I "{0},,4"', matrix.part) || '' }}
           ${{ matrix.skip && format('-E "{0}"', matrix.skip) || '' }}
 
   sanitize:
     if: ${{ !inputs.packages }}
-    name: sanitize (${{ matrix.kind }}${{ matrix.part && format(', part {0} of 2', matrix.part) || '' }})
+    name: sanitize (${{ matrix.kind }}, part ${{ matrix.part }} of ${{ matrix.parts }})
     strategy:
       fail-fast: false
       matrix:
         include:
+          # In parts, as Debug: whole, thread took 4.4 h, and on a slower runner reached the 6 h limit.
           - kind: address+undefined
             flag: -DULTRA_SANITIZE=ON
-          # In two jobs, as Debug: whole, it took 4.4 h, and on a slower runner reached the 6 h limit.
+            part: 1
+            parts: 2
+          - kind: address+undefined
+            flag: -DULTRA_SANITIZE=ON
+            part: 2
+            parts: 2
           - kind: thread
             flag: -DULTRA_TSAN=ON
             part: 1
+            parts: 4
           - kind: thread
             flag: -DULTRA_TSAN=ON
             part: 2
+            parts: 4
+          - kind: thread
+            flag: -DULTRA_TSAN=ON
+            part: 3
+            parts: 4
+          - kind: thread
+            flag: -DULTRA_TSAN=ON
+            part: 4
+            parts: 4
     runs-on: ubuntu-24.04
     env:
       CC: clang
@@ -116,7 +132,7 @@ jobs:
       - name: Test
         run: >-
           ctest --test-dir build --output-on-failure --parallel 4
-          ${{ matrix.part && format('-I "{0},,2"', matrix.part) || '' }}
+          -I "${{ matrix.part }},,${{ matrix.parts }}"
 
   lint:
     if: ${{ !inputs.packages }}
