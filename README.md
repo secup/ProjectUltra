@@ -298,8 +298,9 @@ contact is written: both stations name themselves at least every ten minutes, wi
 hand-over, so both stations send within one call the caller keeps open, is written
 ([link.md](docs/design/link.md#turn-hand-over-m7-both-stations-send-within-one-call),
 [engine.md](docs/design/engine.md#a-call-kept-open); Windows), and a turn carries every item
-queued for it. Left of it: the poll's intervals measured, and runs on fading channels. Resume: an interrupted transfer continues in a
-later call from the pieces the receiver holds (Windows). The give-up time scales with the payload's
+queued for it. Left of it: the poll's intervals measured, and runs on fading channels. Not built: resume, by which
+an interrupted transfer continues in a later call where it stopped (designed,
+[link.md](docs/design/link.md#resume-m7)). The give-up time scales with the payload's
 expected time (Windows). A hang-up between two polls goes before the
 next one where there is room for it, and with any one frame of the
 closing lost the two stations never key together
@@ -336,8 +337,10 @@ pieces.
   Linux and the Raspberry Pi are built and tried by the packages workflow. Left: a try on an
   operator's own computer, and an icon.
 - Built: calls between two stations through the operating system's sound path, over virtual cables
-  ([cable_calls](docs/design/tools.md#cable_calls)). Left: a run of hours, and two real sound cards,
-  whose clocks differ.
+  ([cable_calls](docs/design/tools.md#cable_calls)). In five hours of them (255 calls with a file each,
+  a third of them at 12 dB, 14 restarts of a process in mid call) every call kept its promises, and
+  what a process holds did not grow (75 minutes, 61 calls). Left: messages as well as files, and two
+  real sound cards, whose clocks differ.
 - Built: the library every frontend shares (docs/design/app.md): the operator's settings and their
   file, the station's controller, the contact log. One channel of the audio input can be chosen, and
   calls work with no latency set on sound paths of 20 to 300 ms there and back, simulated
