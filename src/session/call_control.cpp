@@ -59,6 +59,7 @@ void CallControl::endExchange() {
     connect_end_.reset();
     stream_bytes_ = 0;
     accepted_bytes_ = 0;
+    continued_ = {};
     by_burst_ = false;
     resumes_.reset();
     callee_ident_until_ = 0;  // the call's fallback, no new exchange, keeps it (endShort)
@@ -73,7 +74,7 @@ void CallControl::endExchange() {
 }
 
 bool CallControl::call(const wire::Callsign& peer, std::size_t stream_bytes, std::uint32_t dial,
-                       bool keep_open) {
+                       bool keep_open, const std::optional<wire::ContinuedStream>& continued) {
     assert(dial != 0);
     if (state_ != CallState::Idle) return false;
     const auto address = wire::hashCallsign(peer);
@@ -92,6 +93,7 @@ bool CallControl::call(const wire::Callsign& peer, std::size_t stream_bytes, std
     called_ = peer;
     dial_ = dial;
     stream_bytes_ = stream_bytes;
+    continued_.stream = continued;
     peer_callsign_ = peer;
     callee_key_ = wire::callsignKey(peer);
     drawSeq();
@@ -100,8 +102,9 @@ bool CallControl::call(const wire::Callsign& peer, std::size_t stream_bytes, std
     emit(CallEventKind::Calling);
     keep_open_ = keep_open;
     // Both ends of a call kept open pick their queue, and deliver, by the other's proven callsign:
-    // only the full exchange carries both.
-    if (settings_.short_attempts > 0 && !keep_open && link::fitsBehindCallsign(stream_bytes))
+    // only the full exchange carries both. It alone says what a stream goes on with.
+    if (settings_.short_attempts > 0 && !keep_open && !continued &&
+        link::fitsBehindCallsign(stream_bytes))
         sendCallSignature(0);
     else
         sendConnect(0);
@@ -158,6 +161,7 @@ void CallControl::sendConnect(SampleTime not_before) {
     connect.payload_bytes =
         by_burst_ ? shortPayloadBytes() : wire::announcedPayloadBytes(stream_bytes_);
     connect.callsign_item = by_burst_;
+    connect.continued = continued_.stream;
     ++attempt_;
     queue(ControlJob::Connect, {connect}, not_before);
 }
@@ -226,6 +230,7 @@ void CallControl::onConnect(const Heard& heard) {
     identify(request.caller);
     accepted_bytes_ = request.payload_bytes;
     callsign_item_ = request.callsign_item;
+    continued_ = {request.continued, heard.continue_at};
     first_rung_ = connectRung(heard, offered, request.forced_rung, request.payload_bytes);
     queueAck();  // the rung is picked once a call: a repeated answer repeats it
 }
@@ -264,6 +269,7 @@ void CallControl::queueAck() {
     ack.answerer = settings_.me;
     ack.rung = first_rung_;
     ack.deaf_after_ms = deafMs(settings_.deaf_after);
+    ack.continue_at = continued_.at;
     queue(ControlJob::ConnectAck, {ack}, peer_free_at_);
 }
 
@@ -282,7 +288,10 @@ void CallControl::onConnectAck(const Heard& heard) {
     // The call is answered: a retry waiting for its slot, or queued, is dropped.
     const bool named = by_burst_;
     const auto bytes = named ? shortPayloadBytes() : wire::announcedPayloadBytes(stream_bytes_);
+    const auto continued = continued_.stream;
     endExchange();
+    if (continued)
+        continued_ = {continued, ack.continue_at > continued->start ? ack.continue_at : 0};
     callsign_item_ = named;
     notePeer(heard, ack.deaf_after_ms);
     // The answer's rung; an answer naming none of the catalog's leaves this station's.

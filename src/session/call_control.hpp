@@ -1,8 +1,7 @@
 #pragma once
 
 // The CONNECT exchange as a pure step machine (docs/design/session.md): no audio, no threads, no
-// clock of its own. The engine's control step feeds it what the station heard and sent and rx's
-// decidedThrough(), and carries out the key-downs it asks for.
+// clock of its own. The engine's control step feeds it and carries out the key-downs it asks for.
 
 #include <algorithm>
 #include <cstddef>
@@ -46,12 +45,14 @@ class CallControl {
     // The operator's word on the IncomingCall of this caller, seq and band, if it waits.
     void acceptCall(const wire::Callsign& caller, std::uint16_t seq, Band band);
     void refuseCall(const wire::Callsign& caller, std::uint16_t seq, Band band);
-    // True when an idle station starts a call to a distinct address and queues its first job.
-    // Supply the exact encoded byte count before any short-call callsign item, zero if unknown.
+    // True when an idle station starts a call to a distinct address and queues its first job. Its
+    // exact encoded byte count, before any callsign item, zero if unknown.
     // `dial`, never 0, comes back on every event of this call.
     // `keep_open`: its end does not follow its batch; the turn passes instead (call_turns.cpp).
+    // `continued`: the interrupted stream its content goes on with, in a long call.
     bool call(const wire::Callsign& peer, std::size_t stream_bytes = 0, std::uint32_t dial = 1,
-              bool keep_open = false);
+              bool keep_open = false,
+              const std::optional<wire::ContinuedStream>& continued = std::nullopt);
     // Ends the call: if connected, a Disconnect once the peer hears again, this station's Ident
     // behind it; else an Ident if owed (session.md, Identification). Work not yet taken is dropped.
     void hangUp(CallClose close = {});
@@ -173,8 +174,7 @@ class CallControl {
     void queueWord(wire::TurnWord word, RungCode rung);
     bool wordQueued() const;  // not yet taken
     void dropWord();
-    // The rung a word sent now names: the first-rung pick on the peer's latest control chirp.
-    RungCode peerRung() const;
+    RungCode peerRung() const;  // a word sent now names it: picked on the peer's latest chirp
     RungCode turnRung() const { return turn_rung_; }  // the latest word's, either way
     // This station's batch goes in the turn it was granted, or in the next one behind the peer's
     // Empty: its setup, at the rung that word named.
@@ -324,8 +324,7 @@ class CallControl {
     void withholdCrossedAnswer(SampleTime heard_end, SampleTime envelope);
     // When the peer, heard ending at `heard_end`, hears again (link::replyNotBefore).
     SampleTime peerFreeAfter(SampleTime heard_end) const;
-    // When an answer this station may have missed, started by `deadline`, has surely ended and its
-    // sender hears again: a long frame, then the wire's longest deaf-after (the sender's: unheard).
+    // When an answer missed, started by `deadline`, has surely ended and its sender hears again.
     SampleTime missedAnswerOver(Band band, SampleTime deadline) const;
 
     CallSettings settings_;
@@ -336,6 +335,7 @@ class CallControl {
     std::uint32_t dial_ = 0;                // call()'s number, until this station answers a call
     std::size_t stream_bytes_ = 0;          // frozen at dial, before any callsign item
     std::uint16_t accepted_bytes_ = 0;      // the first request this answerer accepted
+    Continued continued_;                   // this exchange's Connect's, and its answer
     CallNaming naming_;                     // the callsign this station owes the air
     // The name dialled or heard. A public Ident can constrain a required callsign item.
     std::optional<wire::Callsign> peer_callsign_;

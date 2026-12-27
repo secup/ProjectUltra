@@ -37,6 +37,13 @@ struct DeliveredItem {
     std::uint32_t end;  // exclusive encoded offset, including any callsign and metadata
 };
 
+// What an interrupted stream left at its receiver: its bytes up to the first one missing, of which
+// [0, delivered) are items the operator has.
+struct KeptStream {
+    std::vector<std::uint8_t> bytes;
+    std::uint32_t delivered = 0;
+};
+
 class FileAssembler {
    public:
     enum class Status : std::uint8_t { Receiving, Complete, Corrupt };
@@ -54,6 +61,11 @@ class FileAssembler {
         sink.open_ = true;
         return sink;
     }
+    // The interrupted stream goes on, at its own offsets, in a call that names its caller. The
+    // count is the whole stream's, `kept` included. What was delivered is not delivered again.
+    FileAssembler(KeptStream kept, std::uint16_t payload_bytes);
+    // None of a corrupt stream, nor of one whose first byte is missing.
+    std::optional<KeptStream> kept() const;
     std::optional<wire::Callsign> caller() const { return caller_; }
     // Whether the stream itself names its caller, at offset zero.
     bool namesCaller() const { return expected_ != wire::kNoStation; }
@@ -104,6 +116,7 @@ class FileAssembler {
     bool open_ = false;
     std::size_t observed_end_ = 0;    // lower bound where no exact end is announced
     std::size_t cursor_ = 0;          // first unparsed byte
+    std::uint32_t delivered_ = 0;     // the end of what finishBurst() released
     std::size_t original_bytes_ = 0;  // checked before each allocation, across bursts
     std::optional<ItemMetadata> metadata_;
     std::vector<DeliveredItem> pending_;

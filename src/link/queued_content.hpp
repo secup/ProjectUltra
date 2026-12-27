@@ -50,6 +50,7 @@ class ContentQueue {
     // later only append, so the first `items` are still that prefix.
     std::size_t plannedBytes() const;
     std::size_t plannedItems() const;
+    std::vector<std::uint8_t> plannedContent() const;
     PreparedBatch take() { return take(plannedItems()); }
     PreparedBatch take(std::size_t items);
     // Drops all but the first `items`; returns how many went.

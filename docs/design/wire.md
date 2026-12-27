@@ -85,7 +85,8 @@ Kind fields, in order, one byte each unless noted:
   `catalogWaveformMask(band)`. Bit w means the caller receives `Waveform` w.
   `validWaveformMask` rejects bit 0 and any bit beyond the last waveform. Deaf-after is
   the delay from the end of the sender's frames until it hears again, rounded up in 10 ms steps.
-- **ConnectAck:** rung, codewords, selection SNR ((dB + 20) x 4), channel verdict, deaf-after.
+- **ConnectAck:** rung, codewords, selection SNR ((dB + 20) x 4), channel verdict, deaf-after,
+  `continue_at` (3 bytes; 0 but in answer to a Connect that goes on, link.md, Resume).
 - **Ident:** the peer's callsign, packed as the sender's (bytes 19-28): "<station> TO <peer>". It
   must hash to `to`, a station other than the sender. All zero when the sender has not heard its
   peer's callsign (a short call's callee before the caller's Ident; one that never heard frame 3
@@ -103,7 +104,9 @@ compressed stream bytes, including item headers. Zero means unknown. `announcedP
 saturates at 65,535 before narrowing. The count informs the first rung choice (link.md, The
 first rung). A larger stream still travels in full. Byte 25 of a Connect is 1 when the
 stream begins with the caller's callsign item, as it does after a first burst (CallBurst below)
-that was never answered; bytes 26–35 are zero.
+that was never answered, and 2 when it goes on with an interrupted one (link.md, Resume): then
+bytes 26–28 are `start`, 29–31 `held` and 32–35 `crc`, big-endian, and a `start` not below `held` is
+refused. They are zero otherwise.
 
 **Short call.** These two kinds use the nine-byte header, whitening and directional
 pair key above. They require distinct unicast stations. Neither is a first contact.
@@ -209,7 +212,8 @@ even when every content bit is: it is the decode's own check, and a decoder pinn
 could only return the template, accepted on any waveform with any evidence.
 - **The answer to a call** (`knownConnectAck`): its kind, seq, both stations, the answerer's
   callsign and the zero padding, 31 of the 36 content bytes, **248 bits**. The five fields (rung,
-  codewords, SNR, verdict, deaf-after) and so the CRC are not. Tests seal 2000 answers with random
+  codewords, SNR, verdict, deaf-after) and so the CRC are not. `continue_at` is part of that
+  padding: only a caller whose Connect goes on with nothing knows it. Tests seal 2000 answers with random
   fields and check every known bit, and check that another seq, answerer or destination breaks
   them.
 - **The short answer** (`knownShortConnectAck`). The caller knows the kind, sequence and both

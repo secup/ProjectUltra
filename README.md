@@ -298,9 +298,10 @@ contact is written: both stations name themselves at least every ten minutes, wi
 hand-over, so both stations send within one call the caller keeps open, is written
 ([link.md](docs/design/link.md#turn-hand-over-m7-both-stations-send-within-one-call),
 [engine.md](docs/design/engine.md#a-call-kept-open); Windows), and a turn carries every item
-queued for it. Left of it: the poll's intervals measured, and runs on fading channels. Not built: resume, by which
-an interrupted transfer continues in a later call where it stopped (designed,
-[link.md](docs/design/link.md#resume-m7)). The give-up time scales with the payload's
+queued for it. Left of it: the poll's intervals measured, and runs on fading channels. Resume, by which
+an interrupted transfer goes on in a later call where it stopped once the same content is queued
+again, is written ([link.md](docs/design/link.md#resume-m7)); left: a try over real sound paths, and
+keeping it through a restart of the program. The give-up time scales with the payload's
 expected time (Windows). A hang-up between two polls goes before the
 next one where there is room for it, and with any one frame of the
 closing lost the two stations never key together

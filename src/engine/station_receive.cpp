@@ -106,12 +106,17 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     const HeardChirp chirp = heardChirpOf(event);
     noteControlCfo(chirp);
     const SampleTime samples = spanOf(chirp, event);
-    const session::Heard heard{*frame,
-                               chirp.band,
-                               chirp.start,
-                               samples,
-                               event.evidence.channel_snr_db,
-                               namedPriorBound(chirp, samples)};
+    session::Heard heard{*frame,
+                         chirp.band,
+                         chirp.start,
+                         samples,
+                         event.evidence.channel_snr_db,
+                         namedPriorBound(chirp, samples)};
+    if (const auto* connect = std::get_if<wire::Connect>(&frame->body);
+        connect != nullptr && connect->continued) {
+        keepHeld();  // the caller may have lost the very call this station is still in
+        heard.continue_at = continuing.heldFor(frame->from, *connect);
+    }
     if (closingHeard(heard)) return;
     const std::uint32_t identified = calls->identifications();
     calls->heard(heard);

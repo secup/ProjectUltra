@@ -42,7 +42,8 @@ class DataSender {
    public:
     // `setup`: the caller's DataSetup; `me`: this station. The file goes in one transfer.
     // `chirpless_floor_db`: StationSettings::chirpless_floor_db. A short call carrying
-    // content supplies its callsign item as `prefix` once, on this first cut.
+    // content supplies its callsign item as `prefix` once, on this first cut. What the peer
+    // holds of a continued stream (setup.continued.at) is acknowledged, and never sent.
     DataSender(const session::DataSetup& setup, wire::StationHash me, const link::FileStream& file,
                double chirpless_floor_db = link::kChirplessFloorDb,
                std::span<const std::uint8_t> prefix = {});
@@ -58,7 +59,8 @@ class DataSender {
     // increasing order, without the callsign item. The sender owns a copy in air offsets.
     void trackItems(std::span<const std::uint32_t> unprefixed_ends);
     // Ends newly covered by the last answer, including the callsign prefix in each offset.
-    // No entry for the callsign itself. A new burst or another answer clears the result.
+    // No entry for the callsign itself. A new burst or another answer clears the result; before
+    // the first, those the peer held as the call began.
     std::span<const std::uint32_t> newlyReceived() const { return newly_received_; }
 
     // The next burst's job, keyed no earlier than `now` nor before the peer hears again; nullopt
@@ -183,6 +185,7 @@ class DataSender {
     link::ArqSender arq_;
     std::unique_ptr<link::SenderTurns> turns_;  // holds arq_
     std::uint32_t prefix_bytes_;
+    std::uint32_t held_;
     std::size_t stream_bytes_;
     std::optional<link::ReceiptTracker> receipts_;
     std::span<const std::uint32_t> newly_received_;  // borrows the tracker's stable list

@@ -110,7 +110,9 @@ void StationCore::Impl::dial(const wire::Callsign& to, std::uint32_t number, boo
         calls->call(to, 0, number, keep_open);
         return;
     }
-    if (!calls->call(to, queue->items.plannedBytes(), number, keep_open)) return;
+    if (!calls->call(to, queue->items.plannedBytes(), number, keep_open,
+                     continuing.offer(to, queue->items)))
+        return;
     dialled = Dialled{.peer = to, .items = queue->items.plannedItems(), .number = number};
 }
 

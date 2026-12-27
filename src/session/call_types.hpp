@@ -48,6 +48,8 @@ struct Heard {
     // The bound of the CFO prior this station's receiver reads a Short chirp it names from this
     // frame at (the engine's namedChirpPrior; PeerReading). +inf: none, the Full chirp.
     double prior_bound_hz = std::numeric_limits<double>::infinity();
+    // A Connect's: where its content goes on, by what this station kept (wire::ConnectAck's).
+    std::uint32_t continue_at = 0;
 };
 
 // The one frame 3 that asks a first burst's callee for its answer again: its caller's, of this call
@@ -214,6 +216,13 @@ enum class DataRole : std::uint8_t { Sender, Receiver };
 // robust.
 inline constexpr RungCode kFirstDataRung{1};
 
+// The Connect's word on the interrupted stream its content goes on with, and where the answerer
+// said it does (0: it holds none of it, and the content starts as any other).
+struct Continued {
+    std::optional<wire::ContinuedStream> stream{};
+    std::uint32_t at = 0;
+};
+
 // What the data path needs from the CONNECT exchange (docs/design/engine.md, The call's data
 // setup), published once per call before any DATA can come: by the answerer when it takes its
 // first ConnectAck (once on the air, the caller may key its first burst as soon as it ends: the
@@ -258,6 +267,7 @@ struct DataSetup {
     // The caller's: a full Connect made the call after unanswered first bursts, so its stream and
     // its seqs start over at a callee that may hold what those bursts carried.
     bool restarts = false;
+    Continued continued{};
 
     // The keys of this transfer's DATA and ACKs from `from` to `to`, its two stations.
     std::uint32_t dataKey(wire::StationHash from, wire::StationHash to) const {

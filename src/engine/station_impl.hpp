@@ -22,6 +22,7 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "engine/burst_pump.hpp"
+#include "engine/continuing.hpp"
 #include "engine/data_receiver.hpp"
 #include "engine/data_reducers.hpp"
 #include "engine/data_sender.hpp"
@@ -66,7 +67,7 @@ struct StationCore::Impl {
     void meterKeyDown(const audio::KeyDownReport& report);
     void readDuty(SampleTime now);
     std::optional<CallWait> callWait() const;
-    void publishStatus();  // the frontend's snapshot, at the end of each control step
+    void publishStatus();
     void deliver(const rx::RxEvent& event, SampleTime at);
     void followAcceptance(SampleTime from);
     std::optional<sync::CfoPrior> shortChirpPrior(SampleTime from) const;
@@ -93,6 +94,8 @@ struct StationCore::Impl {
     void emitCallEvents(SampleTime at);
     bool deliverFirstBurst(const rx::RxEvent& event);
     void dropStaleData();
+    void keepHeld();
+    void dropReceiver();
     void dropSender();
     void reportFailure(SampleTime at, TransferEnd why);
     void peerEndedTransfer(SampleTime at);
@@ -200,9 +203,8 @@ struct StationCore::Impl {
     bool periodInline(std::span<const float> heard, std::span<float> played);
     void receiveInline(SampleTime at, std::span<const float> heard);
     void hold(RxItem&& item, SampleTime end);
-    // One receive step, either mode's: `samples` (the stream's next) through the frame and ACK
-    // receivers; `step` then holds their events, then the ACKs, then the step's progress, each
-    // stamped `at`. Only the receiving side (the period in Inline, the receiver thread) calls it.
+    // One receive step, either mode's: `samples` through the frame and ACK receivers; `step` then
+    // holds their events, the ACKs, and the step's progress, each stamped `at`.
     void receiveStep(std::span<const float> samples, SampleTime at);
 
     // Threads (station_threads.cpp).
@@ -225,9 +227,7 @@ struct StationCore::Impl {
     std::array<rx::AckReceiver, kBands.size()> acks{rx::AckReceiver(Band::Wide),
                                                     rx::AckReceiver(Band::Narrow)};
     std::deque<KeyedJob> keyed;  // handed to Playout, not yet reported
-    // The data path: the call's generation and its one side (M3 sends one way), the CFO of the
-    // peer frame its setup rests on, the file queued for the next call, the ACKs to key, and the
-    // air time of the peer's latest qualifying evidence.
+    // The data path: the call's generation and its one side.
     std::optional<std::uint32_t> data_generation;
     Band data_band = Band::Wide;  // that call's, kept while it closes behind a redial
     std::unique_ptr<DataSender> data_tx;
@@ -237,11 +237,11 @@ struct StationCore::Impl {
     std::optional<BurstPump> burst_pump;  // the OFDM burst being streamed, until it is all out
     std::optional<RenderAhead> ahead;     // optional work after a whole burst is published
     // The longest frame render the last streamed burst measured (BurstPump::slowestRender): the
-    // next burst is scheduled at it when it exceeds the declared frame_render_bound. The last
-    // burst's, not the session's worst: a one-off stall costs one burst's lead.
+    // next is scheduled at it past the declared frame_render_bound. A stall costs one burst's lead.
     std::atomic<SampleTime> measured_render{0};
     std::size_t streamed_bursts = 0;  // the station's streamed bursts so far (RenderStall's count)
     std::unique_ptr<DataReceiver> data_rx;
+    Continuing continuing;
     // The input stream sample data_rx was installed from: a DATA event that started before it
     // belongs to no call of this receiver (a late read of an older chirp) and changes no state.
     SampleTime data_rx_from = 0;

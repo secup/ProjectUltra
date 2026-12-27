@@ -952,8 +952,8 @@ field zero means "none". The parse rule stays: unused bytes are zero.
 
 | Frame | Used today | Spare | Proposal |
 | --- | --- | --- | --- |
-| Connect | 23 of 36 bytes | 13 | `payload_bytes` (2); `transfer_token` (8, M7 resume); 3 left |
-| ConnectAck | 24 of 36 | 12 | `payload_bytes` (2, the answerer's own queue); M7 resume: state (1), `resume_from` (3), `prefix_crc` (4) |
+| Connect | 23 of 36 bytes | 13 | `payload_bytes` (2); how the stream begins (1); M7 resume: `start` (3), `held` (3), `crc` (4); none left |
+| ConnectAck | 24 of 36 | 12 | `payload_bytes` (2, the answerer's own queue); M7 resume: `continue_at` (3) |
 | ShortConnect | 14 of 16 | 2 | `payload_bytes` (2) |
 | ShortConnectAck | 14 of 16 | 2 | `payload_bytes` (2, the answerer's own queue) |
 | Descriptor | 15 of 16; flags bits 1-7 | 1 byte, 7 bits | none: kept spare |
@@ -1378,61 +1378,36 @@ back.
 
 ### Resume (M7)
 
-Codex's review of the first form (a whole-stream CRC as the id) found that it cannot be computed
-from an interrupted prefix, is no second check when compared twice, aliases a repeated identical
-message, and shifts every offset when a redial drops the callsign item. Resume separates three
-things: the transfer's identity, the held prefix's agreement, and the content's check.
+A transfer that broke off goes on in a later call where it stopped (`engine::Continuing`). A first
+call pays nothing for it: neither its frames nor its type change.
 
-- **Which transfers.** Only the caller's initial stream on a long call, with its size known, can
-  resume. Choose the long call before setup whenever the application requests resume. Its Connect
-  identifies, so the stream has no callsign item. Later turns have no token. A short-call
-  transfer starts again on redial. The remote rate estimate arrives too late to select a call type.
-- **Identity: a token.** A nonzero 64-bit `transfer_token`, drawn at random when the transfer is
-  queued, rides every Connect of that transfer; 0 means "not resumable". It is independent of the
-  content, so two sends of one message are two transfers. Its scope is the pair of callsigns. The
-  sender never reuses a token: a restart draws a fresh one. 64 bits, not 32 (Codex): with N live
-  tokens per peer, the collision odds are about 1 - exp(-N(N-1)/2^(b+1)). At 32 bits that is
-  0.0116 % at 1,000 and 1.16 % at 10,000; at 64 bits, about 2.7e-12 at 10,000. The Connect's 13
-  spare bytes hold it with `payload_bytes`, and 3 are left.
-- **A frozen stream.** The sender serializes the stream once (items, compression, headers) and keeps
-  those bytes until the transfer is delivered or abandoned. Every call of the transfer sends the
-  same bytes at the same offsets. A frozen stream identifies by a grant (Periodic identification),
-  never by a callsign item in the middle of it.
-- **What the callee keeps.** The contiguous prefix it verified from byte 0 and nothing above its
-  first hole: a suffix kept past a hole could be stale. Its retention is an operator-set size and
-  age per peer. The cache is reset once per new call of a token, never because offset 0 repeats
-  inside a call.
-- **The answer.** A callee holding that token from that peer answers in the ConnectAck:
-  - **none** (0): it holds nothing from byte 0 (a hole at 0 included);
-  - **partial** (1), iff 0 < `resume_from` < the stream's exact length: `resume_from` is the first
-    byte it lacks (24 bits; 0xffffff is valid when the length is 2^24), and `prefix_crc` is the
-    CRC-32C of its bytes below it;
-  - **complete** (2): it delivered the transfer. `prefix_crc` is then the CRC of the whole frozen
-    stream, and the offset slot carries the exact length less one. Without that check an unrelated
-    cached COMPLETE under the same callsigns and token would "succeed" with no content check
-    (Codex, P1). Zero is a valid CRC.
-- **Agreement: the prefix check.** The sender resumes at `resume_from` only when it lies inside its
-  frozen stream and `prefix_crc` equals the CRC of its own bytes below it. It reports a complete
-  as sent, without keying data, only when the length and the whole-stream CRC both match. That
-  outcome is separate from a resume. This check is independent of the token, so a stale cache or a
-  token collision fails it. On any mismatch the sender restarts from 0 under a fresh token.
-- **Resuming.** A resumed sender starts its seqs over at 0 at the absolute offset, and seeds its
-  coverage with the agreed prefix. Every DATA frame carries its stream offset (wire.md, Data
-  frame). The receiver reassembles a header or a deflate stream split at the offset from the
-  prefix it kept. Holes past `resume_from` are sent again: a mask is not worth its bytes.
-- **Content.** The per-item CRCs check the content when each item completes, as in any transfer.
-- **Duplicates.** The receiver keeps a per-item delivery record across the calls of a token, so a
-  resumed transfer never delivers an item twice. The boundary has no persistent id: when a final
-  Ack is lost and the sender restarts, e.g. a short call redialled long, an item already
-  delivered can be delivered again. The app is told it may see a duplicate there.
-- Tests (Codex):
-  - holes at 0, mid-header, mid-compressed-item and the stream's last byte;
-  - a hole followed by a stale suffix;
-  - a stale cache and a token collision;
-  - a cached COMPLETE of another transfer (the same token, another content);
-  - a duplicate completion;
-  - a short call redialled long;
-  - a length of exactly 2^24.
+- **No token and no saved file.** An item's encoding depends only on its content, so the same content
+  queued again gives the same bytes. The sender remembers, for each of its last eight interrupted
+  peers, the stream, its items' ends and the acknowledged prefix.
+- **When a call goes on.** The content queued for that callsign must start as the interrupted
+  stream's first item without a receipt does, to the end of the shorter of the two, and some of that
+  item must have been acknowledged. An item with its receipt never counts: the same message sent
+  again on purpose is a new one and arrives again. Items queued behind it follow in the same stream.
+- **The Connect says so,** in a long call, the only one with room: `start` (24 bits), where that item
+  begins in the interrupted stream; `held` (24 bits), the acknowledged prefix's length; `crc`, that
+  prefix's CRC-32C. `start` < `held`.
+- **The answer.** The callee keeps its last eight callers' streams, each to its first missing byte.
+  One of this caller's with those first `held` bytes goes on: the ConnectAck's `continue_at` is its
+  first missing byte, or the end of the announced content if that comes first. 0: it holds none, and
+  the content starts at offset 0 as any other. A callee still in the lost call counts what that
+  call's receiver holds.
+- **Offsets go on.** The resumed stream keeps the interrupted one's offsets, from `continue_at`; seqs
+  start at 0. The receiver's assembler goes on from the bytes it kept, its cursor behind the last
+  item delivered, so none is delivered twice. Holes past `continue_at` are sent again.
+- **A stream that arrived whole** but for its last answer: `continue_at` is its end. The sender has
+  its receipts at once, sends no DATA and hangs up.
+- **What is not kept.** A corrupt stream clears its caller's: going on with it would fail again. Nor
+  a stream with a whole item the operator never got, its sender unidentified. Later turns do not
+  resume. Both ends hold this in memory: a station switched off or a program closed starts anew.
+- **Content.** The items' CRCs check it as in any transfer. A `held` prefix that matches by chance
+  (2^-32) fails there.
+- **Left.** A stream none of whose first item was acknowledged, its last answer lost, is sent anew
+  and can be delivered twice.
 
 ### Periodic identification (M7)
 
@@ -1493,9 +1468,6 @@ Each station identifies at least every ten minutes of its own transmissions in a
 
 1. Windows and Codex: this budget and the M5/M7 split. Is any field better elsewhere?
 2. The receipt's granularity for the app: per item (this proposal) or per stream.
-3. Resume: Codex's review of the redrawn form is folded in (the 64-bit token, a COMPLETE checked
-   by its length and the whole stream's CRC, the kept prefix, resets, duplicates). Open to its next
-   review.
 
 Decided: the callsign item is the caller's identification ahead of DATA, so the short call's
 saving reaches the data (the user, 2026-12-18).

@@ -141,6 +141,9 @@ class DataReceiver {
     // hang-up that cannot wait for the burst to close.
     SampleTime openBurstAnswerBound(SampleTime input_latency) const;
 
+    // The stream goes on with what an earlier call left of it. Before the first event.
+    void goOn(link::FileAssembler stream) { file_ = std::move(stream); }
+
     // A local hang-up or a rejected file makes this burst's answer and every retry a Close,
     // timed as its ACK would be (docs/design/link.md, Close).
     void closeCall() { closing_ = true; }
@@ -176,6 +179,7 @@ class DataReceiver {
     bool namesCaller() const { return file_.namesCaller(); }
     std::vector<link::DeliveredItem> finishBurst() { return file_.finishBurst(); }
     std::span<const std::uint8_t> file() const { return file_.file(); }
+    std::optional<link::KeptStream> kept() const { return file_.kept(); }
 
    private:
     MemberRead readMember(const rx::RxEvent& event);

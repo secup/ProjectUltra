@@ -140,7 +140,7 @@ void StationCore::Impl::endClosing() {
     closed_early = false;
     if (data_tx) traceRetirement();
     data_tx.reset();
-    data_rx.reset();
+    dropReceiver();
     acks_due.clear();
     data_generation.reset();
     file_unidentified.reset();  // reported when the call ended (linkLost, peerEndedTransfer)

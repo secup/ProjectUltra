@@ -78,12 +78,13 @@ void packFields(const Connect& f, Writer& w) {
     w.callsign(f.caller);
     packRequest(f, w);
     w.u16(f.payload_bytes);
-    w.byte(f.callsign_item ? 1 : 0);
+    w.streamStart(f.callsign_item, f.continued);
 }
 
 void packFields(const ConnectAck& f, Writer& w) {
     w.callsign(f.answerer);
     packAnswer(f, w);
+    w.u24(f.continue_at);
 }
 
 void packFields(const ShortConnect& f, Writer& w) {
@@ -195,9 +196,7 @@ std::optional<FrameBody> parseConnect(Reader& r) {
     if (!caller || !readRequest(r, f)) return std::nullopt;
     f.caller = *caller;
     f.payload_bytes = r.u16();
-    const std::uint8_t flags = r.byte();
-    if (flags > 1) return std::nullopt;
-    f.callsign_item = flags == 1;
+    if (!r.streamStart(f.callsign_item, f.continued)) return std::nullopt;
     return f;
 }
 
@@ -206,6 +205,7 @@ std::optional<FrameBody> parseConnectAck(Reader& r) {
     ConnectAck f{};
     if (!answerer || !readAnswer(r, f)) return std::nullopt;
     f.answerer = *answerer;
+    f.continue_at = r.u24();
     return f;
 }
 

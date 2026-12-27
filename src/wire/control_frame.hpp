@@ -14,6 +14,7 @@
 #include <variant>
 
 #include "base/rung.hpp"
+#include "wire/continued_stream.hpp"
 #include "wire/field_widths.hpp"
 #include "wire/info_block.hpp"
 #include "wire/station.hpp"
@@ -54,6 +55,8 @@ struct Connect {
     // The stream begins with the caller's callsign item: a first burst (CallBurst) went before
     // this Connect, at its seq, and the stream is that burst's.
     bool callsign_item = false;
+    // Its content goes on with an interrupted stream: then no callsign item.
+    std::optional<ContinuedStream> continued{};
 };
 
 // The call accepted. Long frame.
@@ -64,6 +67,8 @@ struct ConnectAck {
     float selection_snr_db;  // -20..43.75, 0.25 dB steps
     ChannelVerdict channel;
     std::uint16_t deaf_after_ms;  // the answerer's, as Connect's
+    // Where the Connect's stream goes on: the first byte the answerer lacks. 0: it holds none.
+    std::uint32_t continue_at = 0;
 };
 
 // Station identification, "<station> TO <peer>": both callsigns, so a station hearing it names

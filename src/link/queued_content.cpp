@@ -86,6 +86,15 @@ std::size_t ContentQueue::plannedItems() const {
     return batch.ends.size();
 }
 
+std::vector<std::uint8_t> ContentQueue::plannedContent() const {
+    std::vector<std::uint8_t> bytes;
+    const std::size_t total = plannedBytes();
+    bytes.reserve(total);
+    for (auto item = items_.begin(); bytes.size() < total; ++item)
+        bytes.insert(bytes.end(), item->bytes.begin(), item->bytes.end());
+    return bytes;
+}
+
 std::size_t ContentQueue::keep(std::size_t items) {
     std::size_t gone = 0;
     for (; items_.size() > items; ++gone)

@@ -29,18 +29,21 @@ void StationCore::Impl::installSender(const session::DataSetup& setup, SampleTim
         kept = queue->items.take(taken);
         if (queue->items.empty()) queues.erase(queue);
     }
-    const link::PreparedBatch batch = *kept;
-    // A first burst may still give way to a Connect, whose sender sends it all again.
-    if (!setup.by_burst) dialled.reset();
     link::CallsignItem item{};
     std::span<const std::uint8_t> prefix;
     if (setup.callsign_item) {
         item = link::encodeCallsignItem(settings.callsign);
         prefix = item;
     }
+    // Only the call's first transfer can go on in another.
+    const link::PreparedBatch batch =
+        later ? *kept
+              : continuing.started(setup, dialled->peer, *kept, {prefix.begin(), prefix.end()});
     data_tx =
         std::make_unique<DataSender>(setup, me, batch.stream, settings.chirpless_floor_db, prefix);
     data_tx->trackItems(batch.ends);
+    // A first burst may still give way to a Connect, whose sender sends it all again.
+    if (!later && !setup.by_burst) dialled.reset();
     outcome_due = true;
     if (taken == 0) return;  // a full call sends its first burst's batch again
     StationEvent event{};
@@ -52,6 +55,7 @@ void StationCore::Impl::installSender(const session::DataSetup& setup, SampleTim
     event.turn = setup.turn;
     event.items = static_cast<std::uint32_t>(taken);
     emit(event);
+    emitReceipts(at);
 }
 
 // The transfer's failure, naming its own peer even if a different call has since started.
@@ -66,6 +70,7 @@ void StationCore::Impl::reportFailure(SampleTime at, TransferEnd why) {
     event.turn = data_turn;
     emit(event);
     if (!data_tx) return;
+    if (data_turn == 0) continuing.interrupted(data_tx->acknowledged());
     turn_batch.reset();
     dialled.reset();  // a first burst's batch: reported
     outcome_due = false;
@@ -207,6 +212,7 @@ void StationCore::Impl::emitReceipts(SampleTime at) {
 bool StationCore::Impl::senderEnded(SampleTime at) {
     if (data_tx->done()) {
         outcome_due = false;
+        if (data_turn == 0) continuing.delivered();
         if (batchOver()) return true;
         hangUpCall(false);  // each item already has its own receipt
         return true;

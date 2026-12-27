@@ -78,6 +78,20 @@ std::optional<FileStream> encodeFile(std::span<const std::uint8_t> file) {
     return stream;
 }
 
+FileAssembler::FileAssembler(KeptStream kept, std::uint16_t payload_bytes)
+    : advertised_(payload_bytes), cursor_(kept.delivered), delivered_(kept.delivered) {
+    assert(kept.delivered <= kept.bytes.size() && kept.bytes.size() <= limit());
+    add(0, kept.bytes);
+}
+
+std::optional<KeptStream> FileAssembler::kept() const {
+    if (status_ == Status::Corrupt || held_.empty() || held_.begin()->first != 0)
+        return std::nullopt;
+    const auto end = stream_.begin() + static_cast<std::ptrdiff_t>(held_.begin()->second);
+    const std::uint32_t named = caller_ ? kCallsignItemBytes : 0;
+    return KeptStream{.bytes = {stream_.begin(), end}, .delivered = std::max(delivered_, named)};
+}
+
 void FileAssembler::observeEnd(std::size_t end) {
     if (open_ || advertised_ == kSaturated) observed_end_ = std::max(observed_end_, end);
 }
@@ -229,6 +243,7 @@ bool FileAssembler::accept(std::span<const std::uint8_t> record, const ItemHead&
 
 std::vector<DeliveredItem> FileAssembler::finishBurst() {
     if (status_ == Status::Corrupt) pending_.clear();
+    if (!pending_.empty()) delivered_ = pending_.back().end;
     return std::exchange(pending_, {});
 }
 

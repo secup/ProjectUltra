@@ -100,8 +100,23 @@ void StationCore::Impl::retireSides(const session::DataSetup& next) {
         turn_batch.reset();
     }
     reapply_acceptance = reapply_acceptance || data_rx != nullptr;
-    data_rx.reset();
+    dropReceiver();
     acks_due.clear();
+}
+
+// What the receiver holds of the caller's stream stays for a call that goes on with it, unless a
+// whole item of it never reached the operator.
+void StationCore::Impl::keepHeld() {
+    if (!data_rx || data_turn != 0 || file_unidentified) return;
+    if (data_rx->status() == link::FileAssembler::Status::Corrupt)
+        continuing.forget(data_peer);
+    else
+        continuing.keep(data_peer, data_rx->kept());
+}
+
+void StationCore::Impl::dropReceiver() {
+    keepHeld();
+    data_rx.reset();
 }
 
 // Every setup session published: the call's generation, peer and side of the transfer, the CFO rx
@@ -146,10 +161,16 @@ void StationCore::Impl::installSetups(SampleTime from, rx::FirstBurstId first) {
                       .policy = settings.ofdm_rate,
                       .scripted = settings.scripted_ofdm_wishes},
             readBudget(settings));
+        if (auto stream = continuing.assemblerFor(*setup)) data_rx->goOn(std::move(*stream));
         data_rx_from = from;
         first_burst_at.reset();
         foreign_burst_at.reset();
         requestDataExpectation(from, first);
+        // An item the interrupted call read whole in a burst it never finished.
+        if (auto group = data_rx->finishBurst(); !group.empty()) {
+            file_unidentified = std::move(group);
+            deliverIdentified(from);
+        }
     }
 }
 
@@ -173,7 +194,7 @@ void StationCore::Impl::dropStaleData() {
     traceRetirement();
     dropSender();
     turn_batch.reset();
-    data_rx.reset();
+    dropReceiver();
     acks_due.clear();
     data_generation.reset();
     file_unidentified.reset();  // its failure was reported (peerEndedTransfer)

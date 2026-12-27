@@ -101,9 +101,10 @@ std::vector<CallNumber> CallBook::silentSince(Band band, SampleTime before) cons
 
 namespace {
 
-// The bytes a stream was announced to have, unless its field is at its limit (wire.md, Connect).
+// The bytes a stream was announced to have, unless its field is at its limit (wire.md, Connect) or
+// they are not all this call's.
 std::optional<std::size_t> totalOf(const PathKey& key) {
-    if (key.turn != 0 || !key.opening) return std::nullopt;
+    if (key.turn != 0 || !key.opening || key.opening->continued) return std::nullopt;
     const std::uint16_t announced = key.opening->payload_bytes;
     const bool says = announced != 0 && announced != std::numeric_limits<std::uint16_t>::max();
     return says ? std::optional<std::size_t>(announced) : std::nullopt;

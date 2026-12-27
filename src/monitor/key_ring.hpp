@@ -30,6 +30,7 @@ struct Opening {
     std::uint16_t payload_bytes = 0;
     bool callsign_item = false;  // the stream begins with the caller's callsign
     SampleTime deaf_after = 0;
+    bool continued = false;  // it goes on with an earlier call's, past what that one delivered
 };
 
 // One direction of a call under one pair key. `turn` is the latest known (link.md, Turn hand-over),

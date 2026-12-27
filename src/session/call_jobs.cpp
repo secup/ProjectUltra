@@ -217,7 +217,8 @@ void CallControl::publishSetup(DataRole role, std::uint16_t payload_bytes) {
                        .callsign_item = callsign_item_,
                        .payload_bytes = payload_bytes,
                        .first_chirp = first_chirp_,
-                       .by_burst = by_burst_};
+                       .by_burst = by_burst_,
+                       .continued = continued_};
 }
 
 std::optional<DataSetup> CallControl::takeSetup() {

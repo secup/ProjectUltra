@@ -53,6 +53,7 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
                        std::span<const std::uint8_t> prefix)
     : arq_(1),
       prefix_bytes_(static_cast<std::uint32_t>(prefix.size())),
+      held_(std::min(setup.continued.at, static_cast<std::uint32_t>(file.bytes.size()))),
       stream_bytes_(file.bytes.size() + prefix.size()),
       data_key_(setup.dataKey(me, setup.peer)),
       ack_key_(setup.ackKey(setup.peer, me)),
@@ -65,9 +66,10 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
     assert(setup.role == session::DataRole::Sender);
     assert(prefix.size() == (setup.callsign_item ? link::kCallsignItemBytes : 0));
     assert(file.bytes.size() <= wire::kStreamLimit - prefix.size());
+    assert(held_ == 0 || prefix.empty());
     auto rungs = senderRungs(band_, setup.first_rung);
-    for (link::StreamPiece& piece :
-         link::cutRun(0, file.bytes, rungs.capacity(setup.first_rung), prefix))
+    for (link::StreamPiece& piece : link::cutRun(held_, std::span(file.bytes).subspan(held_),
+                                                 rungs.capacity(setup.first_rung), prefix))
         arq_.push(std::move(piece));
     const link::PeerTiming timing{.my_deaf_after = setup.deaf_after,
                                   .peer_deaf_after = setup.peer_deaf_after};
@@ -141,6 +143,8 @@ void DataSender::trackItems(std::span<const std::uint32_t> unprefixed_ends) {
     if (unprefixed_ends.empty()) return;
     if (prefix_bytes_ == 0) {
         receipts_ = link::ReceiptTracker::make(unprefixed_ends);
+        const link::StreamInterval held{.offset = 0, .length = held_};
+        if (receipts_) newly_received_ = receipts_->acknowledge({&held, 1});
         return;
     }
     std::vector<std::uint32_t> ends;
