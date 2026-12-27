@@ -43,7 +43,7 @@ ULTRA_TEST(aCallSaysWhatItGoesOnWithAndItsAnswerWhere) {
     // Nothing acknowledged past its start: no such call.
     std::get<Connect>(call.body).continued = ContinuedStream{.start = 7, .held = 7, .crc = 1};
     CHECK(!parseControl(packed(call)));
-    std::get<Connect>(call.body).continued.reset();
+    std::get<Connect>(call.body).continued = {};
     Bytes bytes = packed(call);
     bytes[25] = 3;  // begins with neither
     CHECK(!parseControl(bytes));

@@ -74,7 +74,7 @@ void CallControl::endExchange() {
 }
 
 bool CallControl::call(const wire::Callsign& peer, std::size_t stream_bytes, std::uint32_t dial,
-                       bool keep_open, const std::optional<wire::ContinuedStream>& continued) {
+                       bool keep_open, const wire::ContinuedStream& continued) {
     assert(dial != 0);
     if (state_ != CallState::Idle) return false;
     const auto address = wire::hashCallsign(peer);
@@ -291,7 +291,7 @@ void CallControl::onConnectAck(const Heard& heard) {
     const auto continued = continued_.stream;
     endExchange();
     if (continued)
-        continued_ = {continued, ack.continue_at > continued->start ? ack.continue_at : 0};
+        continued_ = {continued, ack.continue_at > continued.start ? ack.continue_at : 0};
     callsign_item_ = named;
     notePeer(heard, ack.deaf_after_ms);
     // The answer's rung; an answer naming none of the catalog's leaves this station's.

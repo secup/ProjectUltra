@@ -209,9 +209,9 @@ ULTRA_TEST(aStreamIsOnlyGoneOnWithWhereItsAcknowledgedBytesMatch) {
     CHECK(kept.heldFor(wire::hashCallsign(calledStation()), connect) == 0);
     connect.payload_bytes = 250;  // it ends before what is held
     CHECK(kept.heldFor(caller, connect) == 450);
-    ++connect.continued->crc;
+    ++connect.continued.crc;
     CHECK(kept.heldFor(caller, connect) == 0);
-    --connect.continued->crc;
+    --connect.continued.crc;
     kept.forget(caller);
     CHECK(kept.heldFor(caller, connect) == 0);
 }

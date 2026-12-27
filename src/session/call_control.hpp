@@ -51,8 +51,7 @@ class CallControl {
     // `keep_open`: its end does not follow its batch; the turn passes instead (call_turns.cpp).
     // `continued`: the interrupted stream its content goes on with, in a long call.
     bool call(const wire::Callsign& peer, std::size_t stream_bytes = 0, std::uint32_t dial = 1,
-              bool keep_open = false,
-              const std::optional<wire::ContinuedStream>& continued = std::nullopt);
+              bool keep_open = false, const wire::ContinuedStream& continued = {});
     // Ends the call: if connected, a Disconnect once the peer hears again, this station's Ident
     // behind it; else an Ident if owed (session.md, Identification). Work not yet taken is dropped.
     void hangUp(CallClose close = {});

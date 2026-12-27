@@ -42,20 +42,20 @@ std::uint32_t Continuing::Sent::unreceipted() const {
     return next == ends.begin() ? first_item : *std::prev(next);
 }
 
-std::optional<wire::ContinuedStream> Continuing::offer(const wire::Callsign& to,
-                                                       const link::ContentQueue& queue) const {
+wire::ContinuedStream Continuing::offer(const wire::Callsign& to,
+                                        const link::ContentQueue& queue) const {
     const auto stream = std::ranges::find(sent_, to, &Sent::peer);
-    if (stream == sent_.end()) return std::nullopt;
+    if (stream == sent_.end()) return {};
     const std::uint32_t start = stream->unreceipted();
     const std::vector<std::uint8_t> next = queue.plannedContent();
     const auto rest = std::span(stream->bytes).subspan(start);
     const std::size_t common = std::min(rest.size(), next.size());
     if (stream->acknowledged <= start || next.size() > wire::kMaxContinuedOffset - start ||
         !std::ranges::equal(rest.first(common), std::span(next).first(common)))
-        return std::nullopt;
-    return wire::ContinuedStream{.start = start,
-                                 .held = stream->acknowledged,
-                                 .crc = crcOfFirst(stream->bytes, stream->acknowledged)};
+        return {};
+    return {.start = start,
+            .held = stream->acknowledged,
+            .crc = crcOfFirst(stream->bytes, stream->acknowledged)};
 }
 
 link::PreparedBatch Continuing::started(const session::DataSetup& setup, const wire::Callsign& peer,
@@ -66,10 +66,10 @@ link::PreparedBatch Continuing::started(const session::DataSetup& setup, const w
     if (offered && at != 0 && earlier != sent_.end()) {
         auto& bytes = batch.stream.bytes;
         bytes.insert(bytes.begin(), earlier->bytes.begin(),
-                     earlier->bytes.begin() + static_cast<std::ptrdiff_t>(offered->start));
+                     earlier->bytes.begin() + static_cast<std::ptrdiff_t>(offered.start));
         for (std::uint32_t& end : batch.ends)
-            end += offered->start;
-        sending_ = Sent{peer, bytes, batch.ends, offered->start};
+            end += offered.start;
+        sending_ = Sent{peer, bytes, batch.ends, offered.start};
     } else {
         const auto first = static_cast<std::uint32_t>(callsign_item.size());
         Sent sent{peer, callsign_item, batch.ends, first};
@@ -104,20 +104,20 @@ const Continuing::Held* Continuing::find(wire::StationHash caller,
 
 std::uint32_t Continuing::heldFor(wire::StationHash caller, const wire::Connect& connect) const {
     if (!connect.continued) return 0;
-    const Held* const held = find(caller, *connect.continued);
+    const Held* const held = find(caller, connect.continued);
     return held == nullptr ? 0
-                           : reachOf(held->stream, connect.continued->start, connect.payload_bytes);
+                           : reachOf(held->stream, connect.continued.start, connect.payload_bytes);
 }
 
 std::optional<link::FileAssembler> Continuing::assemblerFor(const session::DataSetup& setup) const {
     const auto& [stream, at] = setup.continued;
     if (setup.turn != 0 || !stream || at == 0) return std::nullopt;
-    const Held* const held = find(setup.peer, *stream);
+    const Held* const held = find(setup.peer, stream);
     if (held == nullptr || held->stream.bytes.size() < at) return std::nullopt;
     link::KeptStream kept = held->stream;
     kept.bytes.resize(at);
     kept.delivered = std::min(kept.delivered, at);
-    return link::FileAssembler(std::move(kept), announcedFrom(stream->start, setup.payload_bytes));
+    return link::FileAssembler(std::move(kept), announcedFrom(stream.start, setup.payload_bytes));
 }
 
 void Continuing::forget(wire::StationHash caller) {

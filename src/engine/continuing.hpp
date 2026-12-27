@@ -26,8 +26,7 @@ class Continuing {
 
     // The caller's side. What a call to `to` says of the content queued for it: the interrupted
     // stream it goes on with, if its content starts as that one's first unreceipted item does.
-    std::optional<wire::ContinuedStream> offer(const wire::Callsign& to,
-                                               const link::ContentQueue& queue) const;
+    wire::ContinuedStream offer(const wire::Callsign& to, const link::ContentQueue& queue) const;
     // The call is up: the stream its sender sends, `batch` in its place in the stream it goes on
     // with. Remembered until its outcome.
     link::PreparedBatch started(const session::DataSetup& setup, const wire::Callsign& peer,

@@ -56,7 +56,7 @@ struct Connect {
     // this Connect, at its seq, and the stream is that burst's.
     bool callsign_item = false;
     // Its content goes on with an interrupted stream: then no callsign item.
-    std::optional<ContinuedStream> continued{};
+    ContinuedStream continued{};
 };
 
 // The call accepted. Long frame.

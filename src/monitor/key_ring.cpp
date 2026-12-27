@@ -13,7 +13,8 @@ namespace {
 std::optional<Opening> openingOf(const wire::FrameBody& body) {
     if (const auto* connect = std::get_if<wire::Connect>(&body))
         return Opening{connect->payload_bytes, connect->callsign_item,
-                       samplesFromMs(connect->deaf_after_ms), connect->continued.has_value()};
+                       samplesFromMs(connect->deaf_after_ms),
+                       static_cast<bool>(connect->continued)};
     // A short call that carries anything carries its caller's callsign first (session.md).
     if (const auto* request = std::get_if<wire::ShortConnect>(&body))
         return Opening{request->payload_bytes, request->payload_bytes != 0,

@@ -219,7 +219,7 @@ inline constexpr RungCode kFirstDataRung{1};
 // The Connect's word on the interrupted stream its content goes on with, and where the answerer
 // said it does (0: it holds none of it, and the content starts as any other).
 struct Continued {
-    std::optional<wire::ContinuedStream> stream{};
+    wire::ContinuedStream stream{};
     std::uint32_t at = 0;
 };
 

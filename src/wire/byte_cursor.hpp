@@ -33,15 +33,15 @@ class Writer {
     }
     void station(StationHash hash) { u24(hash.value); }
     // A Connect's word on how its stream begins; what it does not say stays zero.
-    void streamStart(bool callsign_item, const std::optional<ContinuedStream>& stream) {
+    void streamStart(bool callsign_item, const ContinuedStream& stream) {
         assert(!callsign_item || !stream);
         if (callsign_item) byte(kCallsignItem);
         if (!stream) return;
         byte(kContinued);
-        u24(stream->start);
-        u24(stream->held);
-        u16(static_cast<std::uint16_t>(stream->crc >> 16));
-        u16(static_cast<std::uint16_t>(stream->crc));
+        u24(stream.start);
+        u24(stream.held);
+        u16(static_cast<std::uint16_t>(stream.crc >> 16));
+        u16(static_cast<std::uint16_t>(stream.crc));
     }
     void callsign(const Callsign& callsign) {
         packCallsign(callsign, out_.subspan(at_).first<kCallsignBytes>());
@@ -67,7 +67,7 @@ class Reader {
     }
     StationHash station() { return {u24()}; }
     // False on a word that is none, or one that goes on with nothing acknowledged.
-    bool streamStart(bool& callsign_item, std::optional<ContinuedStream>& stream) {
+    bool streamStart(bool& callsign_item, ContinuedStream& stream) {
         const std::uint8_t begins = byte();
         callsign_item = begins == kCallsignItem;
         if (begins != kContinued) return begins < kContinued;
