@@ -4,6 +4,10 @@
 
 #include "base/sample_time.hpp"
 
+#ifdef __APPLE__
+#include <malloc/malloc.h>
+#endif
+
 namespace ultra::cable {
 
 namespace {
@@ -97,6 +101,17 @@ void Teller::items() {
             std::cout << "item " << entry.id << " " << nameOf(entry.progress) << " " << entry.why
                       << "\n";
     }
+}
+
+bool Teller::memory() {
+#ifdef __APPLE__
+    malloc_statistics_t held{};
+    malloc_zone_statistics(nullptr, &held);
+    std::cout << "memory " << held.size_in_use << "\n" << std::flush;
+    return true;
+#else
+    return false;
+#endif
 }
 
 void Teller::clock() const {

@@ -25,6 +25,8 @@ class Teller {
     void look();
     // The card's timing since it was opened.
     void clock() const;
+    // What the process holds from the allocator, to the byte. False where the system does not say.
+    static bool memory();
 
    private:
     void items();

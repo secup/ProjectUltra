@@ -61,6 +61,18 @@ class Faults(unittest.TestCase):
                          ["the sender told 0 ends of the call"])
 
 
+class Memory(unittest.TestCase):
+    def test_a_process_counts_once_it_used_both_bands_and_in_wideband(self):
+        memory = verdict.Memory()
+        memory.used.add("wide")
+        memory.read("wide", 0.0, 60e6)
+        memory.used.add("narrow")
+        memory.read("narrow", 1.0, 90e6)
+        self.assertEqual(memory.readings, [])
+        memory.read("wide", 2.0, 80e6)
+        self.assertEqual(memory.readings, [(2.0, 80e6)])
+
+
 class Growth(unittest.TestCase):
     def test_too_few_readings_say_nothing(self):
         self.assertIsNone(verdict.growth_of([(float(k), 1e8) for k in range(7)]))

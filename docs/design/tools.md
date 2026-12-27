@@ -1916,11 +1916,13 @@ cable_station --me N0AAA --capture "BlackHole 2ch" --playback "BlackHole 16ch"
 - **A cable or nothing.** Both names must be whole and a BlackHole cable's; anything else exits 2
   before a device opens, and every `start` looks again. It is keyed by VOX: no port opens, and no radio can be keyed.
 - **Commands,** a line each on stdin: `start`, `stop`, `abort`, `band wide|narrow` (while off),
-  `text TO HEX`, `file TO NAME HEX`, `call TO`, `hangup`, `clock`, `quit`. The end of stdin quits.
+  `text TO HEX`, `file TO NAME HEX`, `call TO`, `hangup`, `clock`, `memory`, `quit`. The end of
+  stdin quits.
 - **It tells** a line a fact on stdout: `power`, `call`, `keyed`, `released`, `item ID ...`,
   `received FROM NAME HEX`, `notice`, `underruns`, `fault`, `refused`. It writes no file.
 - **`clock`** gives the audio heard before the newest period, how far that is behind the
   computer's clock since the first one (below 0: ahead), the longest gap between two periods, the station's longest work in one, and the loudest sample.
+- **`memory`** gives the bytes the process holds from the allocator (macOS; refused elsewhere).
 - **`--snr-db`** adds the simulator's white noise at the card's input, for a peer playing at this
   station's level: the cable itself has none. Without it the noise is 60 dB down, far
   under any rung's need: a cable at rest is digital silence, which a station that listens first
@@ -1934,7 +1936,7 @@ Calls between two `cable_station`s, one after another, for as long as asked: ten
 usual check. Nothing else may play on the two cables meanwhile.
 
 ```
-python3 tools/cable_calls/cable_calls.py [--minutes 10] [--seed 1] [--snr-db DB] [--log FILE]
+python3 tools/cable_calls/cable_calls.py [--minutes 10] [--seed 1] [--snr-db DB] [--no-restarts] [--log FILE]
 ```
 
 - **The calls** come in decks of some ten minutes, shuffled, and the first deck is always played
@@ -1948,10 +1950,12 @@ python3 tools/cable_calls/cable_calls.py [--minutes 10] [--seed 1] [--snr-db DB]
   among them; a card behind the computer's clock by more than 100 ms and 100 ppm; a process that
   ends badly or grows too much. Each is told as it is found with the computer's load beside it: one
   found on a busy machine counts once it also shows on a quiet one.
-- **Growth** is the slope of the resident memory, less the contents the log keeps, read before each
-  call with both stations idle and off the air for 10 s, from the second deck on: a station takes
-  more at its first call and at its first in the other band. It is too much beyond 6 MB an hour, a
-  GB a week, by three standard errors. Ten minutes are too short for it.
+- **Growth** is the slope of what a process holds from the allocator, less the contents its log
+  keeps, read with both stations idle and off the air for 10 s, in wideband, once that process
+  has had a call in each band: it takes buffers at the first call in each. The resident memory
+  says nothing here: it swings by tens of MB with what the system reclaims. Growth is
+  too much beyond 6 MB an hour, a GB a week, by three standard errors. It takes an hour or more with
+  `--no-restarts`, by which both processes last the whole run.
 - **The verdict** gives the time to connect for each band and kind of call, each process's memory and
   processor share, and PASS or FAIL (exit code 1). No file is written but the one
   `--log` names: every line told, with its time and the load then.

@@ -67,14 +67,23 @@ class Station:
             time.sleep(0.2)
         return False
 
-    def usage(self):
-        """Its resident memory in bytes and its CPU time so far in seconds."""
-        shown = subprocess.run(["ps", "-o", "rss=,time=", "-p", str(self.process.pid)],
-                               capture_output=True, text=True, check=True).stdout.split()
-        cpu_s = 0.0
-        for part in re.split("[-:]", shown[1]):
-            cpu_s = 60.0 * cpu_s + float(part)
-        return 1024 * int(shown[0]), cpu_s
+    def memory(self, limit_s):
+        """The bytes it holds from the allocator, less the contents its log keeps."""
+        mark = self.mark()
+        self.do("memory")
+        if self.wait("memory [0-9]+", limit_s, mark) is None:
+            raise RuntimeError(f"{self.call} did not tell its memory: {self.since(mark)}")
+        told = next(line for line in self.since(mark) if line.startswith("memory "))
+        return int(told.split()[1]) - self.held
+
+    def cpu_s(self):
+        """Its CPU time so far."""
+        shown = subprocess.run(["ps", "-o", "time=", "-p", str(self.process.pid)],
+                               capture_output=True, text=True, check=True).stdout
+        seconds = 0.0
+        for part in re.split("[-:]", shown.strip()):
+            seconds = 60.0 * seconds + float(part)
+        return seconds
 
     def end(self):
         """Its exit code: asked to quit, and stopped where it does not."""

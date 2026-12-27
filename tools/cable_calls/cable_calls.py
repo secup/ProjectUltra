@@ -1,7 +1,7 @@
 """Calls between two stations on this computer's virtual sound cables, one after another
 (docs/design/tools.md, cable_calls).
 
-  python3 tools/cable_calls/cable_calls.py [--minutes 10] [--seed 1] [--snr-db DB]
+  python3 tools/cable_calls/cable_calls.py [--minutes 10] [--seed 1] [--snr-db DB] [--no-restarts]
       [--station build/tools/cable_station] [--log FILE]
 
 Exits 0 when every call kept every promise."""
@@ -38,8 +38,7 @@ class Run:
         self.options = options
         self.random = random.Random(options.seed)
         self.stations = [None, None]
-        self.readings = [[], []]  # (seconds, bytes) of the process that runs now
-        self.warm = False  # both bands were used once: what a station sets up once is set up
+        self.memory = [verdict.Memory(), verdict.Memory()]  # of the process that runs now
         self.grown = []  # (call, Growth, last bytes, share of a processor), a process each
         self.born = [0.0, 0.0]
         self.connect_s = collections.defaultdict(list)  # (band, kind)
@@ -52,7 +51,7 @@ class Run:
         noise = [] if self.options.snr_db is None else [
             "--snr-db", str(self.options.snr_db), "--seed", str(self.random.getrandbits(32))]
         self.stations[k] = Station(self.options.station, CALLS[k], CABLES[k], CABLES[1 - k], noise)
-        self.readings[k], self.gaps[k] = [], 0.0
+        self.memory[k], self.gaps[k] = verdict.Memory(), 0.0
         self.born[k] = time.monotonic()
 
     def close(self, k):
@@ -61,10 +60,9 @@ class Run:
         if station is None:
             return
         if station.process.poll() is None:
-            size, cpu_s = station.usage()
-            share = cpu_s / (time.monotonic() - self.born[k])
-            growth = verdict.growth_of(self.readings[k])
-            self.grown.append((station.call, growth, size, share))
+            share = station.cpu_s() / (time.monotonic() - self.born[k])
+            growth = verdict.growth_of(self.memory[k].readings)
+            self.grown.append((station.call, growth, self.memory[k].last, share))
             if growth and growth.too_much():
                 self.fault(f"{station.call} grows by {growth.per_hour / 1e6:.1f} MB an hour")
         code = station.end()
@@ -93,15 +91,14 @@ class Run:
                 raise RuntimeError(f"{station.call} did not stop: {station.since(mark)}")
             self.switch_on(k, band)
 
-    def settle(self):
+    def settle(self, band):
         """Both stations idle, their closing off the air, and their memory read as they are."""
         time.sleep(20.0)
         for station in self.stations:
             if not station.quiet(10.0, CLOSED_S):
                 self.fault(f"{station.call} goes on transmitting after its call")
         for k, station in enumerate(self.stations):
-            if self.warm:
-                self.readings[k].append((time.monotonic(), station.usage()[0] - station.held))
+            self.memory[k].read(band, time.monotonic(), station.memory(START_S))
             self.read_clock(k)
 
     def read_clock(self, k):
@@ -133,6 +130,8 @@ class Run:
         marks = a.mark(), b.mark()
         content = self.random.randbytes(self.size_for(band, kind))
         self.calls += 1
+        for memory in self.memory:
+            memory.used.add(band)
         name = f"{self.calls}.bin"
         begun = time.monotonic()
         a.send(b.call, name, content)
@@ -158,11 +157,11 @@ class Run:
             by_receiver=[], stopped=stopped)
 
     def stop(self, sender):
-        """One of the two stops in mid call, by an abort or with its whole process."""
+        """One of the two stops in mid call, by an abort or, unless told not to, with its process."""
         time.sleep(self.random.uniform(0.0, 15.0))
         side = self.random.choice(("sender", "receiver"))
         k = sender if side == "sender" else 1 - sender
-        if self.random.random() < 0.5:
+        if self.random.random() < 0.5 or self.options.no_restarts:
             self.stations[k].do("abort")
         else:
             self.restarts += 1
@@ -196,6 +195,7 @@ class Run:
         return decks
 
     def calls_until(self, until):
+        whole_deck = False
         while True:
             for band, kinds in self.deck():
                 self.change_band(band)
@@ -207,13 +207,13 @@ class Run:
                     if i + 1 < len(kinds) and kinds[i + 1] == "reply":
                         time.sleep(self.random.uniform(0.0, 5.0))
                     else:
-                        self.settle()
+                        self.settle(band)
                     self.judge(called)
-                    if time.monotonic() > until and self.warm:
+                    if time.monotonic() > until and whole_deck:
                         return
             if time.monotonic() > until:
                 return
-            self.warm = True
+            whole_deck = True
 
     def tell(self, seconds):
         print(f"\n{self.calls} calls in {seconds / 60.0:.0f} min, {self.bytes} bytes in calls not "
@@ -235,6 +235,8 @@ def main():
     parser.add_argument("--minutes", type=float, default=10.0)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--snr-db", type=float)
+    parser.add_argument("--no-restarts", action="store_true",
+                        help="only aborts in mid call: both processes last the whole run")
     parser.add_argument("--station", default=os.path.join(here, "../../build/tools/cable_station"))
     parser.add_argument("--log", help="where to write every line the stations told")
     run = Run(parser.parse_args())

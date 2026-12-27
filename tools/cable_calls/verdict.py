@@ -10,7 +10,7 @@ ENDS = ("disconnected from .*", "call to .* failed: no answer",
         "call to .* failed: another call in progress")
 # Every other line of a call where nothing is wrong.
 EXPECTED = ("notice (calling|connected to) .*", "call .*", "power .*", "keyed", "released",
-            "item [0-9]+ (queued|sending|delivered) ?", "received .*", "clock .*",
+            "item [0-9]+ (queued|sending|delivered) ?", "received .*", "clock .*", "memory [0-9]+",
             *("notice " + end for end in ENDS))
 # After an abort, the other station loses what was on its way.
 CUT_SHORT = ("notice incomplete reception from .*: connection lost",
@@ -72,6 +72,21 @@ class Growth:
     def too_much(self):
         """More than a station may grow by, and not by chance."""
         return self.per_hour - 3.0 * self.error > MOST_GROWTH_PER_HOUR
+
+
+class Memory:
+    """What one process holds between its calls. Buffers are taken at the first call in each band
+    and differ between the bands: a reading counts in wideband, once both were used."""
+
+    def __init__(self):
+        self.used = set()
+        self.last = 0  # bytes, as last read in either band
+        self.readings = []  # (seconds, bytes)
+
+    def read(self, band, at, size):
+        self.last = size
+        if band == "wide" and self.used == {"wide", "narrow"}:
+            self.readings.append((at, size))
 
 
 def growth_of(readings):

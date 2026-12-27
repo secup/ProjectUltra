@@ -164,6 +164,10 @@ bool obey(app::StationController& station, const std::string& line, std::string&
     if (command == "band") return setBand(station, argument, error);
     if (command == "call") return station.call(argument, error);
     if (command == "hangup") return station.hangUp(error);
+    if (command == "memory") {
+        error = "this system does not tell the memory held";
+        return Teller::memory();
+    }
     if (command == "stop") {
         station.stop();
         return true;
