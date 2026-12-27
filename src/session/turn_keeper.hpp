@@ -29,7 +29,7 @@ class TurnKeeper {
    public:
     // Attempts of one grant before the call ends.
     static constexpr std::uint8_t kMaxAttempts = 3;
-    // A grantee's bursts before one is answered: its first and one retry.
+    // A grantee's bursts in one attempt before one is answered: its first and one retry.
     static constexpr int kMaxUnanswered = 2;
 
     // The call's first transfer, turn 0: the caller sends.
@@ -106,7 +106,8 @@ class TurnKeeper {
     // The peer has the turn; a granter grants it no more, so a repeated Grant always means that
     // nothing of the turn was read and both ends start its transfer afresh.
     void burstHeard();
-    // Everything heard up to here is decided.
+    // Everything heard up to here is decided. A grantee whose bursts all went unanswered may key
+    // one more inside the span of the next attempt it did not hear.
     void advance(SampleTime decided_through);
 
    private:
@@ -125,6 +126,8 @@ class TurnKeeper {
     bool reported_ = false;        // Granting: the grant's end is known
     SampleTime fence_ = 0;         // Granting: nothing starts before it
     SampleTime until_ = 0;         // Granted: the span's end
+    bool presumed_ = false;        // Granted, Silent: the next attempt's span was used so
+    link::NextSpan next_{};        // and that span
     SampleTime attempt_span_ = 0;  // and the granter's wait behind each attempt
     SampleTime reserve_ = 0;       // and what a burst reserves past its own end
 };

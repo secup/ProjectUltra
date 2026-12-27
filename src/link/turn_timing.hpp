@@ -57,6 +57,7 @@ struct GrantTiming {
     SampleTime grantee_deaf_after;
     SampleTime burst;   // the grantee's longest first burst, anchored
     SampleTime answer;  // the longest answer to it
+    SampleTime grant;   // a Grant's own length
 };
 
 // What one unanswered burst of the grantee reserves past its end: the granter's latest answer, and
@@ -87,6 +88,21 @@ constexpr SampleTime grantFence(SampleTime end, const GrantTiming& t) {
     const SampleTime span = grantSpan(t);
     return replyNotBefore(end + kRoundTrip + span + clockStretch(span) + wire::kReplyGuard,
                           t.grantee_deaf_after);
+}
+
+// The span of a grant's next attempt, as the grantee counts it when it did not hear that Grant: the
+// granter keys it only if it read nothing of the turn, and listens either way.
+struct NextSpan {
+    SampleTime from;   // the granter has keyed it and hears again
+    SampleTime until;  // its span's end, at the earliest
+};
+
+// `end`: the attempt heard. The granter keys the next once everything up to its fence is decided,
+// which a chirp found in the noise can hold up by the burst it might begin.
+constexpr NextSpan nextGrantSpan(SampleTime end, const GrantTiming& t) {
+    const SampleTime decided = grantFence(end, t) + t.burst + wire::kMaxAnswerLateness;
+    return {.from = replyNotBefore(decided + t.grant + wire::kMaxPropagation, t.granter_deaf_after),
+            .until = end + grantSpan(t) + t.grant + grantSpan(t)};
 }
 
 }  // namespace ultra::link

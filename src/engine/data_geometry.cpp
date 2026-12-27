@@ -12,6 +12,7 @@
 #include "link/arq.hpp"
 #include "link/turn_timing.hpp"
 #include "rx/data_shape.hpp"
+#include "session/call_control.hpp"
 #include "sync/burst_places.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/control_tx.hpp"
@@ -198,7 +199,8 @@ link::GrantTiming grantTiming(Band band, RungCode rung, SampleTime granter_deaf_
     link::GrantTiming timing{.granter_deaf_after = granter_deaf_after,
                              .grantee_deaf_after = grantee_deaf_after,
                              .burst = 0,
-                             .answer = 0};
+                             .answer = 0,
+                             .grant = session::CallControl::longFrameSamples(band)};
     for (const Rung& each : kRungs) {
         if (each.code.value > rung.value || !carries(band, each)) continue;
         timing.burst = std::max(timing.burst, fullBurstSamples(band, each.code));

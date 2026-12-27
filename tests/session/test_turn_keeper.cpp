@@ -16,8 +16,11 @@ namespace ultra::session {
 
 namespace {
 
-constexpr link::GrantTiming kTiming{
-    .granter_deaf_after = 4800, .grantee_deaf_after = 9600, .burst = 600'000, .answer = 80'000};
+constexpr link::GrantTiming kTiming{.granter_deaf_after = 4800,
+                                    .grantee_deaf_after = 9600,
+                                    .burst = 600'000,
+                                    .answer = 80'000,
+                                    .grant = 100'000};
 constexpr SampleTime kSpan = link::grantSpan(kTiming);
 constexpr SampleTime kReserve = link::grantAnswerSpan(kTiming);
 
@@ -120,6 +123,34 @@ ULTRA_TEST(aGranteeKeysTwoBurstsInsideTheSpan) {
     CHECK(keeper.state() == TurnState::Silent);
     CHECK(keeper.heard(grant(1, 2), 0, kTiming) && keeper.mayBurst(0));
     CHECK(keeper.turn() == 1 && !keeper.mayDecline(0));  // the same batch, never dropped
+}
+
+// The granter read a burst and its answers were lost, or it grants again unheard: it listens either
+// way, so one more burst fits that attempt's span. Never two, and none behind the last attempt.
+ULTRA_TEST(anUnansweredGranteeUsesTheNextAttemptsSpanOnce) {
+    constexpr link::NextSpan kNext = link::nextGrantSpan(0, kTiming);
+    static_assert(kNext.from > link::grantFence(0, kTiming) + kTiming.grant);
+    static_assert(kNext.from + kTiming.burst + kReserve < kNext.until);
+    TurnKeeper keeper = grantee();
+    keeper.burstTaken();
+    keeper.burstTaken();
+    keeper.advance(kNext.from - 1);
+    CHECK(keeper.state() == TurnState::Silent && !keeper.mayBurst(kNext.from));
+    keeper.advance(kNext.from);
+    CHECK(keeper.state() == TurnState::Granted && !keeper.holds());
+    CHECK(keeper.mayBurst(kNext.until - kReserve) && !keeper.mayBurst(kNext.until - kReserve + 1));
+    CHECK(!keeper.mayDecline(kNext.from));
+    keeper.burstTaken();
+    CHECK(!keeper.mayBurst(kNext.from));
+    TurnKeeper answered = keeper;
+    answered.acknowledged();
+    CHECK(answered.state() == TurnState::Sending);
+    keeper.advance(100 * kNext.until);
+    CHECK(keeper.state() == TurnState::Silent);
+    CHECK(keeper.heard(grant(1, 3), 0, kTiming) && keeper.mayBurst(0));
+    keeper.burstTaken();
+    keeper.advance(100 * kNext.until);
+    CHECK(keeper.state() == TurnState::Silent);
 }
 
 ULTRA_TEST(aUsableAckMakesTheGranteeTheSender) {

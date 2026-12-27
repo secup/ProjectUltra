@@ -132,8 +132,9 @@ ULTRA_TEST(aHangUpAheadOfAPollWaitsForTheGrant) {
     CHECK(words(p.a) == granted + 1 && simultaneous(p.a, p.b) == 0);
 }
 
-// B's answers are all lost: it sends its batch in the granted span only, twice at most, and reports
-// it unconfirmed once. Both stations then lose the call and name themselves, B first.
+// B's answers are all lost: it sends its batch twice in the granted span and once in the next
+// attempt's, and reports it unconfirmed once. Both stations then lose the call and name themselves,
+// B first.
 ULTRA_TEST(aBatchWhoseAnswersAreLostIsReportedOnce) {
     Pair p;
     CHECK(p.a.core.queueItem(p.of_b, {}, fileOf(100, 1)) &&
@@ -147,7 +148,7 @@ ULTRA_TEST(aBatchWhoseAnswersAreLostIsReportedOnce) {
     };
     const int before = p.b.sent;
     CHECK(p.until(260.0, [&] { return idents(p.a) == 1 && idents(p.b) == 1; }));
-    CHECK(p.b.sent - before == 3);  // the burst, its retry, the Ident
+    CHECK(p.b.sent - before == 4);  // the burst, its retry, one more, the Ident
     CHECK((p.b.failed_why == std::vector{TransferEnd::LinkLost}) && p.b.taken.size() == 1);
     CHECK(receipts(p.a, Kind::FileReceived) == 1 && p.a.failed_why.empty());
     CHECK(p.b.saw(Kind::Disconnected));
@@ -155,6 +156,27 @@ ULTRA_TEST(aBatchWhoseAnswersAreLostIsReportedOnce) {
     // A heard that Ident: evidence, so its own timer runs once more.
     CHECK(p.until(260.0, [&] { return p.a.saw(Kind::Disconnected); }));
     CHECK(simultaneous(p.a, p.b) == 0);
+}
+
+// Both answers to B's burst and its retry are lost, and no Grant follows, for A read them: B sends
+// once more a span later, and the call goes on.
+ULTRA_TEST(twoLostAnswersDoNotEndTheCall) {
+    Pair p;
+    const auto y = fileOf(60, 2);
+    CHECK(p.a.core.queueItem(p.of_b, {}, fileOf(100, 1)) && p.b.core.queueItem(p.of_a, {}, y));
+    CHECK(p.a.core.call(p.of_b, 19, true));
+    CHECK(p.until(120.0, [&] { return !p.b.taken.empty(); }));
+    const int before = p.b.sent;
+    p.b.deaf_to_peer = true;
+    CHECK(p.until(120.0, [&] { return p.b.sent - before == 2; }));
+    CHECK(!p.until(15.0, [&] { return p.b.sent - before > 2; }));
+    p.b.deaf_to_peer = false;
+    CHECK(p.until(120.0, [&] { return receipts(p.b, Kind::FileSent) == 1; }));
+    CHECK(p.b.sent - before == 3 && takeOne(p.a) == y);
+    const auto z = fileOf(80, 3);
+    CHECK(p.a.core.queueItem(p.of_b, {}, z));
+    CHECK(p.until(200.0, [&] { return receipts(p.a, Kind::FileSent) == 2; }));
+    CHECK(p.a.failed_why.empty() && p.b.failed_why.empty() && simultaneous(p.a, p.b) == 0);
 }
 
 // The same, B redialling as soon as its closing Ident is out: A, still in the call, answers that

@@ -1235,7 +1235,7 @@ first burst at, its deaf-after, and which of two things it says:
 | Receiving k | the answer to a burst heard: ACK, Close, Ident | a Grant of k + 1, to Granted; link loss |
 | Granting k | nothing until the span is over, then the Grant again, one attempt higher | a burst of k read, or its answer due, to Receiving k; Empty of k at this attempt, to Holding k; the last attempt's span over: the Disconnect |
 | Granted k | its first burst and one retry inside the span, or one Empty | a usable ACK of k, to Sending k; Empty keyed, to Waiting k; the span over, to Silent k |
-| Silent k | nothing | a Grant of k at a higher attempt, to Granted; link loss, which ends the call unkeyed |
+| Silent k | nothing | a Grant of k at a higher attempt, to Granted; once, the span of the next attempt it did not hear, to Granted for one burst; link loss, which ends the call unkeyed |
 | Holding k (the peer said Empty) | DATA of k + 1, a Grant of k + 1, its Ident, the Disconnect | data queued, to Sending k + 1; the poll due, to Granting k + 1; idle too long: the Disconnect |
 | Waiting k | the Ident an Ident heard asks for; a hang-up's Disconnect between two polls | DATA of k + 1, to Receiving; a Grant of k + 1, or of k at a higher attempt, to Granted; link loss |
 
@@ -1298,10 +1298,17 @@ for a stream of unknown length, so new input never changes the shape one end loo
   a higher attempt of k beside it.
 - *Every first burst of k + 1 after an Empty:* only the holder tries again, within a sender's usual
   bounds, and reports those items unconfirmed.
-- *Both ACKs of a first burst and its retry:* the items may have arrived. The grantee reports them
-  unconfirmed, once, and never queues them again by itself. It is Silent, the granter believes
-  itself Receiving, and the call ends on the link-lost timers. A second grant here could meet a
-  sender that did hear an ACK.
+- *Both ACKs of a first burst and its retry:* the granter read a burst, believes itself Receiving
+  and grants no more; the grantee is Silent. Left so, both wait for the link-lost timers and the
+  call is lost to one fade. So the grantee keys one more burst, in the span the next attempt would
+  have (`nextGrantSpan`). Had the granter read nothing, it has just granted again and listens for
+  that span; else it listens anyway. The burst starts after the latest end of that Grant, its
+  decision held up by a chirp in the noise for a burst's length, and its answer ends before the
+  earliest end of that span, which has room for it because the span is made for two. Once a Grant
+  heard, since each attempt further on adds its own uncertainty, and not behind the third, where a
+  Disconnect may follow. If that answer is lost too, the items may have arrived: the grantee
+  reports them unconfirmed, once, never queues them again by itself, and the call ends on the
+  link-lost timers. A second grant by the granter instead could meet a sender that did hear an ACK.
 
 **What a turn sends.** A finite batch: the items queued for the peer when the turn starts, taken
 once its callsign is proven, never by its address alone. A call kept open

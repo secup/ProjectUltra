@@ -117,7 +117,8 @@ class Exchange {
         return {.granter_deaf_after = stations_[granter].deaf_after,
                 .grantee_deaf_after = stations_[1 - granter].deaf_after,
                 .burst = kBurstSamples,
-                .answer = kAnswerSamples};
+                .answer = kAnswerSamples,
+                .grant = kWordSamples};
     }
 
     void key(std::size_t me, KeyDown key_down, SampleTime samples) {

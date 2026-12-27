@@ -90,6 +90,8 @@ bool TurnKeeper::heard(const wire::TurnOver& word, SampleTime end,
     until_ = end + link::grantSpan(timing);
     reserve_ = link::grantAnswerSpan(timing);
     attempt_span_ = link::grantFence(0, timing);
+    next_ = link::nextGrantSpan(end, timing);
+    presumed_ = false;
     return true;
 }
 
@@ -130,6 +132,14 @@ void TurnKeeper::burstHeard() {
 
 void TurnKeeper::advance(SampleTime decided_through) {
     if (state_ == TurnState::Granted && decided_through > until_) state_ = TurnState::Silent;
+    // The peer read a burst and listens on, its answers lost, or it has just granted again unheard.
+    if (state_ != TurnState::Silent || !begun_ || presumed_ || attempt_ >= kMaxAttempts ||
+        decided_through < next_.from)
+        return;
+    presumed_ = true;
+    state_ = TurnState::Granted;
+    bursts_ = kMaxUnanswered - 1;
+    until_ = next_.until;
 }
 
 }  // namespace ultra::session

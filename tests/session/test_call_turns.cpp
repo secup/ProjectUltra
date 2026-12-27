@@ -28,7 +28,8 @@ link::GrantTiming timingOf(Band /*band*/, RungCode /*rung*/, SampleTime granter,
     return {.granter_deaf_after = granter,
             .grantee_deaf_after = grantee,
             .burst = 600'000,
-            .answer = 80'000};
+            .answer = 80'000,
+            .grant = CallControl::longFrameSamples(Band::Wide)};
 }
 
 Station turnStation(const char* callsign, std::uint64_t seed) {
